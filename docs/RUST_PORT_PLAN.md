@@ -15,7 +15,7 @@
 - [10. Risks](#10-risks-and-mitigations) · [11. Open decisions](#11-open-decisions-and-assumptions) · [12. Reference](#12-reference)
 - [13. Coverage map and parity inventory](#13-coverage-map-and-parity-inventory-nothing-missed) · Appendices: [A files](#appendix-a--file-ownership-rules-complete) · [B settings](#appendix-b--settings-inventory-249) · [C commands](#appendix-c--built-in-command-inventory-96-registrations) · [D hotkeys](#appendix-d--hotkey-action-inventory-76) · [E DGG](#appendix-e--dgg-protocol-inventory-wp-106--wp-107) · [F tests](#appendix-f--test-inventory-549-cases-and-where-each-is-ported) · [G checker](#appendix-g--coverage-checker)
 
-**Decisions at a glance:** scope = everything except Lua plugins · order = DGG → Twitch → Kick/long tail · UI = egui + cosmic-text, **no hybrid** (ADR-001/002/013) · licence = MIT (ADR-010) · M0 status: see `rust/docs/rust-port/M0-STATUS.md`; still open: WP-002 manual traceability review, WP-004 UI validation, WP-006 baseline execution, Twitch PubSub (ADR-007), credential storage (ADR-008), `chatterino-embed` (ADR-009, assumed dropped), AVIF/WebP (ADR-012).
+**Decisions at a glance:** scope = everything except Lua plugins · order = DGG → Twitch → Kick/long tail · UI = GPUI (ADR-014, supersedes 001/002), **no hybrid** (ADR-013) · licence = MIT (ADR-010) · M0 status: see `rust/docs/rust-port/M0-STATUS.md`; still open: WP-002 manual traceability review, WP-004 UI validation, WP-006 baseline execution, Twitch PubSub (ADR-007), credential storage (ADR-008), `chatterino-embed` (ADR-009, assumed dropped), AVIF/WebP (ADR-012).
 
 ---
 
@@ -509,8 +509,8 @@ Follow-ups / blockers: …
 
 | ADR | Decision | Status | Owner | Blocks |
 |---|---|---|---|---|
-| ADR-001 | UI toolkit: **egui** (§5.1) | **DECIDED** — toolkit selected; all WP-004 validation gates remain pending; fallback iced only if a gate fails | project owner | WP-202+ |
-| ADR-002 | Text stack: `cosmic-text` for the chat view behind `TextMeasurer` (§5.1) | **DECIDED** — text stack selected; WP-004 validation gates remain pending | project owner | WP-201 (measurer impl), WP-203 |
+| ADR-001 | UI toolkit: **egui** (§5.1) | **SUPERSEDED by ADR-014** — toolkit selected; all WP-004 validation gates remain pending; fallback iced only if a gate fails | project owner | WP-202+ |
+| ADR-002 | Text stack: `cosmic-text` for the chat view behind `TextMeasurer` (§5.1) | **SUPERSEDED by ADR-014** — text stack selected; WP-004 validation gates remain pending | project owner | WP-201 (measurer impl), WP-203 |
 | ADR-003 | Settings JSON compatibility + unknown-key preservation | **DECIDED** — extensible JSON tree; preserve unknown keys; versioned/idempotent migrations; nine backups; see `rust/docs/rust-port/ADRs/ADR-003-settings.md` | project owner | WP-108, WP-308 |
 | ADR-004 | Regex engine | **DECIDED** — PCRE2 semantics with per-feature UTF/UCP/caseless flags; see `rust/docs/rust-port/ADRs/ADR-004-regex.md` | project owner | WP-304 |
 | ADR-005 | State/concurrency model (§6.3) | PROPOSED | project owner | WP-103+ |
@@ -522,6 +522,7 @@ Follow-ups / blockers: …
 | ADR-011 | Toolchain/MSRV/edition | PROPOSED: stable, edition 2024, pinned | project owner | WP-001 |
 | ADR-012 | AVIF/WebP decode strategy | **OPEN** | project owner | WP-105 |
 | ADR-013 | **No hybrid**: no Qt/C++ widget layer and no cxx-qt stepping stone; the final app is Rust-only (§5.1) | **DECIDED** | project owner | WP-004, WP-202+ |
+| ADR-014 | UI toolkit and text stack: **GPUI 0.3.0** (replaces egui + cosmic-text) | **DECIDED**; WP-004 gates open | project owner | WP-202+ |
 
 **ADR format:** `docs/rust-port/ADRs/ADR-NNN-title.md` with *Context · Options · Decision · Consequences*. Agents may draft an ADR; only the project owner sets it to `DECIDED`.
 

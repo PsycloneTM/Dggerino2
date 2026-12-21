@@ -1,6 +1,6 @@
 [package]
 name = "app-ui"
-description = "The only crate that depends on the UI toolkit (egui, cosmic-text)"
+description = "The only crate that depends on the UI toolkit (GPUI)"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -11,6 +11,10 @@ publish.workspace = true
 workspace = true
 
 [dependencies]
-cosmic-text = "0.17.0"
-eframe = "0.33.3"
-egui_extras = "0.33.3"
+gpui = "=0.3.0"
+gpui_platform = { version = "=0.3.0", features = ["wayland", "x11", "font-kit"] }
+unicode-segmentation = "1.12"
+
+[target.'cfg(windows)'.dependencies]
+raw-window-handle = "0.6"
+windows-sys = { version = "0.61", features = ["Win32_UI_WindowsAndMessaging", "Win32_Foundation"] }

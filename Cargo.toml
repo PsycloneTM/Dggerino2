@@ -30,8 +30,8 @@ members = [
 [workspace.package]
 version = "0.0.0"
 edition = "2024"
-# `time` >= 0.3.47 (RUSTSEC-2026-0009) needs 1.88. Raise this (and clippy.toml `msrv`) together if a dependency needs more.
-rust-version = "1.88"
+# GPUI 0.3.0 needs a newer Rust than 1.88. Raise this (and clippy.toml `msrv`) together if a dependency needs more.
+rust-version = "1.100"
 license = "MIT"
 publish = false
 

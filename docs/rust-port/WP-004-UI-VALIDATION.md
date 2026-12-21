@@ -2,11 +2,11 @@
 SPDX-FileCopyrightText: 2026 Contributors to Chatterino <https://chatterino.com>
 SPDX-License-Identifier: MIT
 -->
-# WP-004: egui + cosmic-text validation record
+# WP-004: GPUI validation record
 
-**Status: PROTOTYPE READY, gates open.** Run it with `cargo run --release -p app`. Uses egui/eframe 0.33.3 and cosmic-text 0.17 (newest releases that keep the 1.88 MSRV). It opens on Linux under Xvfb, which is not gate evidence.
+**Status: PROTOTYPE READY, gates open.** Run it with `cargo run --release -p app`. Uses `gpui` 0.3.0 (ADR-014).
 
-Prototype limits: messages are single-line, emotes are animated placeholders, placeholder emotes copy by sample name but the other C++ copy rules (modes, replies) are not covered, drag selection does not auto-scroll, and attached/embedded windows and screen-reader access to chat rows are not implemented.
+Prototype limits: messages are single-line, emotes are animated placeholders, drag selection does not auto-scroll, and there is no colour picker or screen-reader support for chat rows.
 
 ## Test matrix
 
@@ -16,9 +16,9 @@ Prototype limits: messages are single-line, emotes are animated placeholders, pl
 | 2. Selection/copy | Mouse selection crosses message and styled-element boundaries; copied text matches C++ selection rules | Linux, Windows, macOS | NOT RUN | test script + expected/actual clipboard text |
 | 3. IME | Composition, candidate window and commit/cancel behavior in chat input | Windows; macOS; Linux X11 and Wayland | NOT RUN | screen recording + IME/desktop environment details |
 | 4. Accessibility | Screen-reader navigation and names/roles/states for all non-chat widgets; written plan for custom chat content | Windows, macOS, Linux | NOT RUN | NVDA/VoiceOver/Orca results and remaining limitations |
-| 5. Window behavior | Multiple windows, always-on-top, frameless and attached/embedded behavior feasible through eframe/winit | Windows, macOS, Linux | NOT RUN | prototype and per-platform result matrix |
-| 6. Settings widgets | Editable tables, sorting/editing and color picker supported with `egui_extras` plus small custom widgets | Linux, Windows, macOS | NOT RUN | interactive prototype and test notes |
-| 7. Dependency licensing | `cargo deny check` passes for the prototype dependency graph | CI | FAIL: BSL-1.0 (clipboard crates), OFL-1.1 and Ubuntu-font-1.0 (egui default fonts) are not allowed | cargo-deny log |
+| 5. Window behavior | Multiple windows, always-on-top, frameless and attached/embedded behavior feasible through GPUI and Win32 | Windows, macOS, Linux | NOT RUN | prototype and per-platform result matrix |
+| 6. Settings widgets | Editable tables, sorting/editing and color picker supported with GPUI plus small custom widgets | Linux, Windows, macOS | NOT RUN | interactive prototype and test notes |
+| 7. Dependency licensing | `cargo deny check` passes for the prototype dependency graph | CI | NOT RUN (GPUI graph) | cargo-deny log |
 
 ## Prototype scope
 
