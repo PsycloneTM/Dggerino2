@@ -5,7 +5,6 @@
 //!
 //! For now it only opens the WP-004 UI validation spike.
 
-fn main() -> Result<(), Box<dyn std::error::Error>> {
-    app_ui::run_spike()?;
-    Ok(())
+fn main() {
+    app_ui::run_spike();
 }
