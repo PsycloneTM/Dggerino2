@@ -145,7 +145,9 @@ mod tests {
         let args = parse("-v --login=Cyclone --portable --portable-dir /tmp/x --safe-mode");
         assert!(args.verbose && args.portable && args.safe_mode);
         assert_eq!(args.initial_login.as_deref(), Some("Cyclone"));
-        assert_eq!(args.portable_directory, Some("/tmp/x".into()));
+        // Windows puts the current drive in front of a rooted path
+        let dir = std::path::absolute("/tmp/x").unwrap();
+        assert_eq!(args.portable_directory, Some(dir));
         assert!(!args.dont_save_settings);
     }
 
