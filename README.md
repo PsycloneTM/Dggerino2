@@ -18,7 +18,7 @@ The C++ tree is the specification; read plan sections 0 to 3 before touching any
 
 `twitch-pubsub` is not a crate yet: it waits for ADR-007.
 
-## Checks (what CI runs; see `.github/workflows/rust.yml`)
+## Checks (what CI runs; see `.github/workflows/`)
 
 ```
 cargo fmt --all --check
