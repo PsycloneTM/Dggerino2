@@ -291,6 +291,24 @@ impl std::fmt::Debug for DggWebSocketControl {
     }
 }
 
+/// `value` with every object's keys sorted, as Qt's `QJsonObject` writes them. `serde_json` only
+/// does this itself without its `preserve_order` feature, which GPUI turns on.
+fn sorted_keys(value: &Value) -> Value {
+    match value {
+        Value::Object(map) => {
+            let sorted: std::collections::BTreeMap<_, _> = map.iter().collect();
+            Value::Object(
+                sorted
+                    .into_iter()
+                    .map(|(key, value)| (key.clone(), sorted_keys(value)))
+                    .collect(),
+            )
+        }
+        Value::Array(items) => Value::Array(items.iter().map(sorted_keys).collect()),
+        other => other.clone(),
+    }
+}
+
 impl DggWebSocketControl {
     /// Sends `NAME {json}`. Returns false if the connection isn't open or the send queue is full.
     #[must_use]
@@ -298,7 +316,7 @@ impl DggWebSocketControl {
         if !self.shared.open.load(Ordering::Acquire) {
             return false;
         }
-        let Ok(json) = serde_json::to_string(payload) else {
+        let Ok(json) = serde_json::to_string(&sorted_keys(payload)) else {
             return false;
         };
         self.shared.send_raw(format!("{name} {json}").as_bytes())
@@ -486,7 +504,9 @@ async fn supervise(
                             if frame.name == "PING" {
                                 // chat-gui answers with the same data
                                 let pong = match &frame.payload {
-                                    Value::Object(_) => format!("PONG {}", frame.payload),
+                                    Value::Object(_) => {
+                                        format!("PONG {}", sorted_keys(&frame.payload))
+                                    }
                                     _ => "PONG".to_owned(),
                                 };
                                 let _ = shared.send_raw(pong.as_bytes());
