@@ -6,7 +6,7 @@ SPDX-License-Identifier: MIT
 
 **Status: PROTOTYPE READY, gates open.** Run it with `cargo run --release -p app`. Uses egui/eframe 0.33.3 and cosmic-text 0.17 (newest releases that keep the 1.88 MSRV). It opens on Linux under Xvfb, which is not gate evidence.
 
-Prototype limits: messages are single-line, emotes are animated placeholders, copy does not yet follow the C++ rules or include emote names, drag selection does not auto-scroll, and attached/embedded windows and screen-reader access to chat rows are not implemented.
+Prototype limits: messages are single-line, emotes are animated placeholders, placeholder emotes copy by sample name but the other C++ copy rules (modes, replies) are not covered, drag selection does not auto-scroll, and attached/embedded windows and screen-reader access to chat rows are not implemented.
 
 ## Test matrix
 
