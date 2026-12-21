@@ -26,6 +26,13 @@ allow = [
     "CC0-1.0",
     "BSL-1.0",
 ]
+# MPL-2.0 is accepted for these packages only (project owner, ADR-010). All come in through GPUI.
+exceptions = [
+    { crate = "cbindgen@0.28.0", allow = ["MPL-2.0"] },
+    { crate = "dwrote@0.11.5", allow = ["MPL-2.0"] },
+    { crate = "option-ext@0.2.0", allow = ["MPL-2.0"] },
+]
+
 [bans]
 multiple-versions = "warn"
 wildcards = "deny"
