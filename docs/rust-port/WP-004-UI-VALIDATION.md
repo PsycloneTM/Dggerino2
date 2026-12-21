@@ -4,8 +4,9 @@ SPDX-License-Identifier: MIT
 -->
 # WP-004: egui + cosmic-text validation record
 
-**Status: NOT RUN — M0 exit gate remains open.** The repository currently contains no `ChannelView`
-prototype in `app-ui`; this record is the acceptance checklist, not evidence that the toolkit passed.
+**Status: PROTOTYPE READY, gates open.** Run it with `cargo run --release -p app`. Uses egui/eframe 0.33.3 and cosmic-text 0.17 (newest releases that keep the 1.88 MSRV). It opens on Linux under Xvfb, which is not gate evidence.
+
+Prototype limits: messages are single-line, emotes are animated placeholders, copy does not yet follow the C++ rules or include emote names, drag selection does not auto-scroll, and attached/embedded windows and screen-reader access to chat rows are not implemented.
 
 ## Test matrix
 
@@ -17,7 +18,7 @@ prototype in `app-ui`; this record is the acceptance checklist, not evidence tha
 | 4. Accessibility | Screen-reader navigation and names/roles/states for all non-chat widgets; written plan for custom chat content | Windows, macOS, Linux | NOT RUN | NVDA/VoiceOver/Orca results and remaining limitations |
 | 5. Window behavior | Multiple windows, always-on-top, frameless and attached/embedded behavior feasible through eframe/winit | Windows, macOS, Linux | NOT RUN | prototype and per-platform result matrix |
 | 6. Settings widgets | Editable tables, sorting/editing and color picker supported with `egui_extras` plus small custom widgets | Linux, Windows, macOS | NOT RUN | interactive prototype and test notes |
-| 7. Dependency licensing | `cargo deny check` passes for the prototype dependency graph | CI | NOT RUN | cargo-deny log |
+| 7. Dependency licensing | `cargo deny check` passes for the prototype dependency graph | CI | FAIL: BSL-1.0 (clipboard crates), OFL-1.1 and Ubuntu-font-1.0 (egui default fonts) are not allowed | cargo-deny log |
 
 ## Prototype scope
 
