@@ -253,6 +253,42 @@ fn apply_window(window: &Window, on_top: bool, frameless: bool, cx: &mut App) {
 #[cfg(not(windows))]
 fn apply_window(_: &Window, _: bool, _: bool, _: &mut App) {}
 
+/// Keeps animations running while the title bar is held still. Windows stops dispatching messages
+/// there until the mouse moves, so post a movement, as winit does.
+#[cfg(windows)]
+#[allow(unsafe_code)]
+fn keep_animating_on_title_bar_press(window: &Window) {
+    use windows_sys::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
+    use windows_sys::Win32::UI::Shell::{DefSubclassProc, SetWindowSubclass};
+    use windows_sys::Win32::UI::WindowsAndMessaging::{
+        HTCAPTION, PostMessageW, WM_MOUSEMOVE, WM_NCLBUTTONDOWN,
+    };
+
+    unsafe extern "system" fn proc(
+        h: HWND,
+        msg: u32,
+        wparam: WPARAM,
+        lparam: LPARAM,
+        _: usize,
+        _: usize,
+    ) -> LRESULT {
+        // SAFETY: Windows calls this with the live handle of the subclassed window.
+        unsafe {
+            if msg == WM_NCLBUTTONDOWN && wparam == HTCAPTION as WPARAM {
+                PostMessageW(h, WM_MOUSEMOVE, 0, 0);
+            }
+            DefSubclassProc(h, msg, wparam, lparam)
+        }
+    }
+
+    if let Some(h) = hwnd(window) {
+        // SAFETY: called on the window's own thread; `proc` is a plain function with no state.
+        unsafe { SetWindowSubclass(h as _, Some(proc), 1, 0) };
+    }
+}
+#[cfg(not(windows))]
+fn keep_animating_on_title_bar_press(_: &Window) {}
+
 struct Second;
 impl Render for Second {
     fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
@@ -581,7 +617,8 @@ pub fn run_spike() {
             window_bounds: Some(WindowBounds::Windowed(bounds)),
             ..Default::default()
         };
-        cx.open_window(options, |_, cx| {
+        cx.open_window(options, |window, cx| {
+            keep_animating_on_title_bar_press(window);
             cx.new(|cx| Spike {
                 messages,
                 input,

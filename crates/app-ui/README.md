@@ -13,3 +13,4 @@ Core crates must not depend on any UI toolkit (plan section 3.5).
 ## `unsafe`
 
 `apply_window` in `src/lib.rs` (Windows only) calls Win32 to set always-on-top and frameless.
+`keep_animating_on_title_bar_press` (Windows only) subclasses the main window.
