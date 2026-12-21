@@ -9,3 +9,8 @@ publish.workspace = true
 
 [lints]
 workspace = true
+
+[dependencies]
+cosmic-text = "0.17.0"
+eframe = "0.33.3"
+egui_extras = "0.33.3"

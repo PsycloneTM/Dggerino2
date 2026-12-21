@@ -11,10 +11,10 @@ or Qt 6 development environment.
 
 | WP | Status | Evidence | Remaining gate |
 |---|---|---|---|
-| WP-001 — Workspace + CI | IN PROGRESS | 18-member workspace (16 libraries, 2 binaries); pinned toolchain; fmt/clippy/test matrix; cargo-deny and REUSE jobs; Appendix G checker; standalone Criterion harness and compile job | Run CI on Linux/macOS/Windows; cargo-deny and REUSE pass locally (see `../M1_PROGRESS.md`) |
+| WP-001 — Workspace + CI | DONE | All eight workflows passed on `main` at `77e74a3`, including build and test on Linux/macOS/Windows | None |
 | WP-002 — Parity checklist | IN PROGRESS | `PARITY.md`; checker reports 2,000 files, 0 unmapped, 273 rules, 249 settings, 96 commands, 76 hotkeys and 549 test cases; 1,396 changelog entries + 9 DGG README claims indexed | Review all 1,405 candidate mappings against source changes and parity rows; all currently remain `UNREVIEWED` |
 | WP-003 — Fixture extraction | IN PROGRESS | 244 snapshots, 8 APNG byte arrays, 5 DGG frame inputs, 70 link-parser cases; SHA-256 manifest; deterministic exporter and CI comparison | Export additional inline vectors as their owning port WPs identify them; current generated set matches the source archive |
-| WP-004 — egui validation | TODO | Seven-gate acceptance matrix documented in `WP-004-UI-VALIDATION.md` | Implement a real `ChannelView` prototype and run throughput, selection, IME, accessibility, window, settings-widget and licence gates on target platforms |
+| WP-004 — egui validation | IN PROGRESS | Spike in `app-ui` (`cargo run -p app`); opens on Linux under Xvfb | Run the seven gates on real machines; gate 7 fails pending an ADR-010 licence decision |
 | WP-005 — Settings spec | DONE | ADR-003 and `SETTINGS_COMPATIBILITY.md` specify paths, migrations, unknown-key preservation, backups and account fields | Implementation remains WP-108/WP-308, outside M0 |
 | WP-006 — C++ freeze + baseline | IN PROGRESS | `FREEZE.md` and `BASELINE.md` document allowed changes and reproducible build recipe | Run configure/build/CTest in a canonical checkout with Git submodules and Qt 6 installed |
 | WP-007 — Regex decision | DONE | ADR-004 selects PCRE2 semantics; 11-case compatibility corpus records UTF/UCP/case/backreference/lookaround behavior | Regex integration remains WP-304, outside M0 |
