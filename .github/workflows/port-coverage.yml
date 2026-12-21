@@ -2,7 +2,7 @@
 #
 # SPDX-License-Identifier: MIT
 ---
-name: Rust
+name: Port coverage
 
 on:
   pull_request:
@@ -25,7 +25,7 @@ on:
       - "deny.toml"
       - "README.md"
       - "REUSE.toml"
-      - ".github/workflows/rust.yml"
+      - ".github/workflows/**"
   workflow_dispatch:
   merge_group:
   push:
@@ -52,110 +52,21 @@ on:
       - "deny.toml"
       - "README.md"
       - "REUSE.toml"
-      - ".github/workflows/rust.yml"
+      - ".github/workflows/**"
 
 permissions:
   contents: read
 
 concurrency:
-  group: rust-${{ github.ref }}
+  group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
-
-defaults:
-  run:
-    working-directory: .
 
 env:
   CARGO_TERM_COLOR: always
 
 jobs:
-  fmt:
-    name: "Format"
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-
-      # Reads rust-toolchain.toml at the workspace root (pinned channel + rustfmt + clippy).
-      - name: Install toolchain
-        run: rustup toolchain install
-
-      - name: cargo fmt (workspace)
-        run: cargo fmt --all --check
-
-      - name: cargo fmt (standalone benchmarks)
-        run: cargo fmt --manifest-path benchmarks/Cargo.toml --all -- --check
-
-  test:
-    name: "Clippy and test (${{ matrix.os }})"
-    runs-on: ${{ matrix.os }}
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [ubuntu-latest, macos-latest, windows-latest]
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-
-      - name: Install toolchain
-        run: rustup toolchain install
-
-      - uses: Swatinem/rust-cache@2201cc584a476d1b508be977bbe4b7d1c7a52e9c # v2.9.3
-        with:
-          workspaces: .
-
-      - name: cargo clippy
-        run: cargo clippy --workspace --all-targets --locked -- -D warnings
-
-      - name: cargo test
-        run: cargo test --workspace --locked
-
-  benchmarks:
-    name: "Compile standalone benchmarks"
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-
-      - name: Install toolchain
-        run: rustup toolchain install
-
-      - uses: Swatinem/rust-cache@2201cc584a476d1b508be977bbe4b7d1c7a52e9c # v2.9.3
-        with:
-          workspaces: .
-
-      - name: Compile Criterion baselines
-        run: cargo bench --manifest-path benchmarks/Cargo.toml --bench baselines --no-run
-
-  deny:
-    name: "Licences and advisories (cargo-deny)"
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-
-      - uses: EmbarkStudios/cargo-deny-action@bf6969bd3a28ab1842040f7b8c52369e73543eba # v2.1.5
-        with:
-          manifest-path: Cargo.toml
-
-  reuse:
-    name: "REUSE licence compliance"
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-
-      - name: Install and run REUSE lint
-        working-directory: .
-        run: pipx run --spec reuse==6.3.0 reuse lint
-
   coverage:
-    name: "Port coverage (Appendix G)"
+    name: "Appendix G"
     runs-on: ubuntu-latest
     # The frozen C++ tree is not part of this repository. It is pinned here; the repository
     # variables CPP_REPOSITORY (owner/name) and CPP_REF (full 40-character SHA) override the pin.

@@ -1,0 +1,84 @@
+# SPDX-FileCopyrightText: 2026 Contributors to Chatterino <https://chatterino.com>
+#
+# SPDX-License-Identifier: MIT
+---
+name: Check formatting
+
+on:
+  pull_request:
+    paths:
+      - "crates/**"
+      - "apps/**"
+      - "benchmarks/**"
+      - "tools/**"
+      - "fixtures/**"
+      - "docs/**"
+      - "resources/**"
+      - "LICENSES/**"
+      - "LICENSE"
+      - ".gitignore"
+      - "Cargo.toml"
+      - "Cargo.lock"
+      - "rust-toolchain.toml"
+      - "rustfmt.toml"
+      - "clippy.toml"
+      - "deny.toml"
+      - "README.md"
+      - "REUSE.toml"
+      - ".github/workflows/**"
+  workflow_dispatch:
+  merge_group:
+  push:
+    branches:
+      - master
+      - main
+      - dgg
+    paths:
+      - "crates/**"
+      - "apps/**"
+      - "benchmarks/**"
+      - "tools/**"
+      - "fixtures/**"
+      - "docs/**"
+      - "resources/**"
+      - "LICENSES/**"
+      - "LICENSE"
+      - ".gitignore"
+      - "Cargo.toml"
+      - "Cargo.lock"
+      - "rust-toolchain.toml"
+      - "rustfmt.toml"
+      - "clippy.toml"
+      - "deny.toml"
+      - "README.md"
+      - "REUSE.toml"
+      - ".github/workflows/**"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  check:
+    name: "check"
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # Reads rust-toolchain.toml at the workspace root (pinned channel + rustfmt + clippy).
+      - name: Install toolchain
+        run: rustup toolchain install
+
+      - name: cargo fmt (workspace)
+        run: cargo fmt --all --check
+
+      - name: cargo fmt (standalone benchmarks)
+        run: cargo fmt --manifest-path benchmarks/Cargo.toml --all -- --check
