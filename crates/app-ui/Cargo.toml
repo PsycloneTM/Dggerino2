@@ -1,0 +1,11 @@
+[package]
+name = "app-ui"
+description = "The only crate that depends on the UI toolkit (egui, cosmic-text)"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true

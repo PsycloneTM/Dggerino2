@@ -1,0 +1,41 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- 2019 Artem Polishchuk <ego.cordatus@gmail.com> -->
+<component type="desktop-application">
+    <id>com.chatterino.chatterino.desktop</id>
+    <launchable type="desktop-id">com.chatterino.chatterino.desktop</launchable>
+    <metadata_license>CC0-1.0</metadata_license>
+    <project_license>MIT</project_license>
+    <content_rating type="oars-1.0">
+        <content_attribute id="social-chat">intense</content_attribute>
+    </content_rating>
+    <name>Chatterino DGG</name>
+    <developer_name>Chatterino Developers</developer_name>
+    <summary>
+        Chat client for destiny.gg
+    </summary>
+    <description>
+        <p>
+            Chatterino DGG is a chat client for destiny.gg, built on Chatterino 7TV.
+        </p>
+    </description>
+    <screenshots>
+        <screenshot type="default">
+            <image>https://chatterino.com/img/example_01.png</image>
+        </screenshot>
+    </screenshots>
+    <keywords>
+        <keyword>chat</keyword>
+        <keyword>destiny.gg</keyword>
+    </keywords>
+    <url type="homepage">https://github.com/PsycloneTM/dggerino</url>
+    <url type="bugtracker">https://github.com/PsycloneTM/dggerino/issues</url>
+    <url type="donation">https://chatterino.com/link/tips</url>
+    <provides>
+        <binary>chatterino</binary>
+    </provides>
+    <releases>
+        <release version="2.5.6" date="2026-10-14">
+            <url>https://github.com/PsycloneTM/dggerino/releases</url>
+        </release>
+    </releases>
+</component>

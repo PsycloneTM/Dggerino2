@@ -1,0 +1,22 @@
+# SPDX-FileCopyrightText: 2026 Contributors to Chatterino <https://chatterino.com>
+# SPDX-License-Identifier: MIT
+[package]
+name = "dggerino-rust-benchmarks"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+# Keep benchmarks outside the application workspace so Criterion does not change
+# the application Cargo.lock or add a benchmark-only dependency to production crates.
+[workspace]
+
+[dependencies]
+chat-util = { path = "../crates/chat-util" }
+emote-css = { path = "../crates/emote-css" }
+
+[dev-dependencies]
+criterion = "0.5.1"
+
+[[bench]]
+name = "baselines"
+harness = false

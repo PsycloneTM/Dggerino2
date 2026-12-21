@@ -1,0 +1,451 @@
+# SPDX-FileCopyrightText: 2025 Rasmus Karlsson <rasmus.karlsson@pajlada.com>
+# SPDX-License-Identifier: CC0-1.0
+
+version = 1
+SPDX-PackageName = "chatterino"
+SPDX-PackageDownloadLocation = "https://github.com/PsycloneTM/dggerino"
+
+# [[annotations]]
+# License files we embed for display to users
+# XXX: How do we license these?
+# path = "resources/licenses/*.txt"
+
+# [[annotations]]
+# # These files are part of code generation for the Twitch EventSub WebSocket library.
+# path = "lib/twitch-eventsub-ws/include/twitch-eventsub-ws/payloads/*.inc"
+# SPDX-FileCopyrightText = "Contributors to Chatterino <https://chatterino.com>"
+# SPDX-License-Identifier = "MIT"
+#
+# [[annotations]]
+# # Snapshot tests
+# path = [
+#     "tests/snapshots/**",
+#     "lib/twitch-eventsub-ws/tests/resources/**.json",
+# ]
+# SPDX-FileCopyrightText = "Contributors to Chatterino <https://chatterino.com>"
+# SPDX-License-Identifier = "CC0-1.0"
+
+[[annotations]]
+# Main Rust port distribution licence.
+path = "LICENSE"
+SPDX-FileCopyrightText = "2017 Chatterino contributors"
+SPDX-License-Identifier = "MIT"
+
+[[annotations]]
+# Rust port source and documentation.
+path = [
+    "README.md", "Cargo.toml", "Cargo.lock", "rust-toolchain.toml", "rustfmt.toml", "clippy.toml", "deny.toml", ".gitignore",
+    ".github/**", "apps/**", "crates/**", "benchmarks/**", "tools/**", "docs/**", "fixtures/**",
+]
+SPDX-FileCopyrightText = "2026 Contributors to Chatterino <https://chatterino.com>"
+SPDX-License-Identifier = "MIT"
+
+[[annotations]]
+# Golden snapshots are test data; the C++ project explicitly annotates snapshots as CC0.
+path = "fixtures/snapshots/**"
+precedence = "override"
+SPDX-FileCopyrightText = "Contributors to Chatterino <https://chatterino.com>"
+SPDX-License-Identifier = "CC0-1.0"
+
+[[annotations]]
+# Downloaded unmodified from iamcal/emoji-data (see scripts/update-emoji-data.sh in the C++ tree);
+# licence text: resources/licenses/emoji-data-source.txt.
+path = "resources/emoji.json"
+SPDX-FileCopyrightText = "2013 Cal Henderson"
+SPDX-License-Identifier = "MIT"
+
+[[annotations]]
+# Assets identical to Chatterino2 (d0b309f7), or edited from it; MIT is that repository's licence.
+# Third-party artwork and marks among them remain their owners'.
+path = [
+    "resources/.gitignore",
+    "resources/avatars/_1xelerate.png",
+    "resources/avatars/aelthorn.png",
+    "resources/avatars/alazymeme.png",
+    "resources/avatars/anon.png",
+    "resources/avatars/armpitslover420.jpg",
+    "resources/avatars/brian6932.png",
+    "resources/avatars/catquery.png",
+    "resources/avatars/crazysmc.png",
+    "resources/avatars/cyclone.png",
+    "resources/avatars/devpoland.png",
+    "resources/avatars/droidicus.png",
+    "resources/avatars/explooosion_code.png",
+    "resources/avatars/fourtf.png",
+    "resources/avatars/fraxx.png",
+    "resources/avatars/hicupalot.png",
+    "resources/avatars/iore.png",
+    "resources/avatars/iprodigy.png",
+    "resources/avatars/jakeryw.png",
+    "resources/avatars/janzezno.png",
+    "resources/avatars/jaxkey.png",
+    "resources/avatars/juliapixel.png",
+    "resources/avatars/kararty.png",
+    "resources/avatars/karlpolice.png",
+    "resources/avatars/knobby-tires.jpg",
+    "resources/avatars/leafyzito.png",
+    "resources/avatars/maliByatzes.png",
+    "resources/avatars/matthewde.jpg",
+    "resources/avatars/miguvt.png",
+    "resources/avatars/mm2pl.png",
+    "resources/avatars/mohad12211.png",
+    "resources/avatars/nealxm.png",
+    "resources/avatars/nevicar.png",
+    "resources/avatars/niller2005.png",
+    "resources/avatars/obertura777.png",
+    "resources/avatars/occluder.png",
+    "resources/avatars/otaviobia.png",
+    "resources/avatars/pajlada.png",
+    "resources/avatars/realtlos.jpg",
+    "resources/avatars/revolter.jpg",
+    "resources/avatars/slch.png",
+    "resources/avatars/supa.jpg",
+    "resources/avatars/techno.png",
+    "resources/avatars/vincent0955.png",
+    "resources/avatars/wissididom.png",
+    "resources/avatars/xheaveny.png",
+    "resources/avatars/ynot01.png",
+    "resources/avatars/zakary2841.png",
+    "resources/avatars/zhynks.png",
+    "resources/avatars/zneix.png",
+    "resources/avatars/zonianmidian.png",
+    "resources/buttons/account-darkMode.svg",
+    "resources/buttons/account-expired.svg",
+    "resources/buttons/account-lightMode.svg",
+    "resources/buttons/ban.png",
+    "resources/buttons/bold-darkMode.svg",
+    "resources/buttons/bold-lightMode.svg",
+    "resources/buttons/bullet-list-darkMode.svg",
+    "resources/buttons/bullet-list-lightMode.svg",
+    "resources/buttons/cancel.svg",
+    "resources/buttons/cancelDark.svg",
+    "resources/buttons/chatters-darkMode.svg",
+    "resources/buttons/chatters-lightMode.svg",
+    "resources/buttons/clearSearch.png",
+    "resources/buttons/copyDark.png",
+    "resources/buttons/copyLight.png",
+    "resources/buttons/edit.svg",
+    "resources/buttons/emote.svg",
+    "resources/buttons/emoteDark.svg",
+    "resources/buttons/heading-darkMode.svg",
+    "resources/buttons/heading-lightMode.svg",
+    "resources/buttons/italic-darkMode.svg",
+    "resources/buttons/italic-lightMode.svg",
+    "resources/buttons/link-darkMode.svg",
+    "resources/buttons/link-lightMode.svg",
+    "resources/buttons/mod.png",
+    "resources/buttons/moderationDisabled-darkMode.svg",
+    "resources/buttons/moderationDisabled-lightMode.svg",
+    "resources/buttons/moderationDisabledDarkMode18x18.png",
+    "resources/buttons/moderationEnabled-darkMode.svg",
+    "resources/buttons/moderationEnabled-lightMode.svg",
+    "resources/buttons/pinDisabled-darkMode.svg",
+    "resources/buttons/pinDisabled-lightMode.svg",
+    "resources/buttons/pinEnabled.svg",
+    "resources/buttons/pinnedMessage-chat.svg",
+    "resources/buttons/quote-darkMode.svg",
+    "resources/buttons/quote-lightMode.svg",
+    "resources/buttons/reloadDark.svg",
+    "resources/buttons/reloadLight.svg",
+    "resources/buttons/replyDark.png",
+    "resources/buttons/replyThreadDark.png",
+    "resources/buttons/settings-darkMode.svg",
+    "resources/buttons/settings-lightMode.svg",
+    "resources/buttons/streamerModeEnabledDark.svg",
+    "resources/buttons/streamerModeEnabledLight.svg",
+    "resources/buttons/text.svg",
+    "resources/buttons/trashCan.png",
+    "resources/buttons/unban.png",
+    "resources/buttons/unmod.png",
+    "resources/buttons/unvip.png",
+    "resources/buttons/update-darkMode.svg",
+    "resources/buttons/update-lightMode.svg",
+    "resources/buttons/updateError-darkMode.svg",
+    "resources/buttons/updateError-lightMode.svg",
+    "resources/buttons/vip.png",
+    "resources/chatterino.icns",
+    "resources/contributors.txt",
+    "resources/examples/moving.gif",
+    "resources/examples/splitting.gif",
+    "resources/qss/settings.qss",
+    "resources/raw/README.md",
+    "resources/raw/buttons/copyDark.svg",
+    "resources/raw/buttons/copyLight.svg",
+    "resources/raw/buttons/pinDisabledDark.svg",
+    "resources/raw/buttons/pinDisabledLight.svg",
+    "resources/raw/buttons/pinEnabled.svg",
+    "resources/raw/buttons/replyDark.svg",
+    "resources/raw/buttons/replyThreadDark.svg",
+    "resources/raw/buttons/trashcan.svg",
+    "resources/raw/scrolling/downScroll.svg",
+    "resources/raw/scrolling/neutralScroll.svg",
+    "resources/raw/scrolling/upScroll.svg",
+    "resources/scrolling/downScroll.png",
+    "resources/scrolling/neutralScroll.png",
+    "resources/scrolling/upScroll.png",
+    "resources/settings/about.svg",
+    "resources/settings/aboutlogo.png",
+    "resources/settings/accounts.svg",
+    "resources/settings/commands.svg",
+    "resources/settings/externaltools.svg",
+    "resources/settings/filters.svg",
+    "resources/settings/hint.svg",
+    "resources/settings/ignore.svg",
+    "resources/settings/keybinds.svg",
+    "resources/settings/moderation.svg",
+    "resources/settings/notification2.svg",
+    "resources/settings/notifications.svg",
+    "resources/settings/plugins.svg",
+    "resources/split/down.png",
+    "resources/split/left.png",
+    "resources/split/move.png",
+    "resources/split/right.png",
+    "resources/split/up.png",
+    "resources/streamerMode.png",
+    "resources/switcher/plus.svg",
+    "resources/switcher/popup.svg",
+    "resources/switcher/switch.svg",
+    "resources/themes/Black.json",
+    "resources/themes/Dark.json",
+    "resources/themes/Light.json",
+    "resources/themes/White.json",
+    "resources/tlds.txt",
+    "resources/twitch-badges.json",
+    "resources/twitch/automod.png",
+    "resources/twitch/sharedChat.png",
+    "resources/com.chatterino.chatterino.desktop",
+]
+SPDX-FileCopyrightText = "Contributors to Chatterino <https://github.com/Chatterino/chatterino2>"
+SPDX-License-Identifier = "MIT"
+
+[[annotations]]
+# Assets identical to Chatterino7 and not in Chatterino2; MIT is that repository's licence.
+# Third-party artwork and marks among them remain their owners'.
+path = [
+    "resources/buttons/predictions.svg",
+    "resources/kick/badges/bot-18.webp",
+    "resources/kick/badges/bot-36.webp",
+    "resources/kick/badges/broadcaster-18.webp",
+    "resources/kick/badges/broadcaster-36.webp",
+    "resources/kick/badges/founder-18.webp",
+    "resources/kick/badges/founder-36.webp",
+    "resources/kick/badges/gift-1-18.webp",
+    "resources/kick/badges/gift-1-36.webp",
+    "resources/kick/badges/gift-10-18.webp",
+    "resources/kick/badges/gift-10-36.webp",
+    "resources/kick/badges/gift-100-18.webp",
+    "resources/kick/badges/gift-100-36.webp",
+    "resources/kick/badges/gift-1000-18.webp",
+    "resources/kick/badges/gift-1000-36.webp",
+    "resources/kick/badges/gift-150-18.webp",
+    "resources/kick/badges/gift-150-36.webp",
+    "resources/kick/badges/gift-200-18.webp",
+    "resources/kick/badges/gift-200-36.webp",
+    "resources/kick/badges/gift-2000-18.webp",
+    "resources/kick/badges/gift-2000-36.webp",
+    "resources/kick/badges/gift-25-18.webp",
+    "resources/kick/badges/gift-25-36.webp",
+    "resources/kick/badges/gift-250-18.webp",
+    "resources/kick/badges/gift-250-36.webp",
+    "resources/kick/badges/gift-300-18.webp",
+    "resources/kick/badges/gift-300-36.webp",
+    "resources/kick/badges/gift-3000-18.webp",
+    "resources/kick/badges/gift-3000-36.webp",
+    "resources/kick/badges/gift-350-18.webp",
+    "resources/kick/badges/gift-350-36.webp",
+    "resources/kick/badges/gift-400-18.webp",
+    "resources/kick/badges/gift-400-36.webp",
+    "resources/kick/badges/gift-4000-18.webp",
+    "resources/kick/badges/gift-4000-36.webp",
+    "resources/kick/badges/gift-450-18.webp",
+    "resources/kick/badges/gift-450-36.webp",
+    "resources/kick/badges/gift-5-18.webp",
+    "resources/kick/badges/gift-5-36.webp",
+    "resources/kick/badges/gift-50-18.webp",
+    "resources/kick/badges/gift-50-36.webp",
+    "resources/kick/badges/gift-500-18.webp",
+    "resources/kick/badges/gift-500-36.webp",
+    "resources/kick/badges/gift-5000-18.webp",
+    "resources/kick/badges/gift-5000-36.webp",
+    "resources/kick/badges/gift-550-18.webp",
+    "resources/kick/badges/gift-550-36.webp",
+    "resources/kick/badges/gift-600-18.webp",
+    "resources/kick/badges/gift-600-36.webp",
+    "resources/kick/badges/gift-650-18.webp",
+    "resources/kick/badges/gift-650-36.webp",
+    "resources/kick/badges/gift-700-18.webp",
+    "resources/kick/badges/gift-700-36.webp",
+    "resources/kick/badges/gift-750-18.webp",
+    "resources/kick/badges/gift-750-36.webp",
+    "resources/kick/badges/gift-800-18.webp",
+    "resources/kick/badges/gift-800-36.webp",
+    "resources/kick/badges/gift-850-18.webp",
+    "resources/kick/badges/gift-850-36.webp",
+    "resources/kick/badges/gift-900-18.webp",
+    "resources/kick/badges/gift-900-36.webp",
+    "resources/kick/badges/gift-950-18.webp",
+    "resources/kick/badges/gift-950-36.webp",
+    "resources/kick/badges/moderator-18.webp",
+    "resources/kick/badges/moderator-36.webp",
+    "resources/kick/badges/og-18.webp",
+    "resources/kick/badges/og-36.webp",
+    "resources/kick/badges/sidekick-18.webp",
+    "resources/kick/badges/sidekick-36.webp",
+    "resources/kick/badges/staff-18.webp",
+    "resources/kick/badges/staff-36.webp",
+    "resources/kick/badges/sub_gifter-18.webp",
+    "resources/kick/badges/sub_gifter-36.webp",
+    "resources/kick/badges/subscriber-18.webp",
+    "resources/kick/badges/subscriber-36.webp",
+    "resources/kick/badges/trainwreckstv-18.webp",
+    "resources/kick/badges/trainwreckstv-36.webp",
+    "resources/kick/badges/verified-18.webp",
+    "resources/kick/badges/verified-36.webp",
+    "resources/kick/badges/vip-18.webp",
+    "resources/kick/badges/vip-36.webp",
+    "resources/raw/badges/platform-kick.svg",
+    "resources/raw/badges/platform-twitch.svg",
+]
+SPDX-FileCopyrightText = "Contributors to Chatterino7 <https://github.com/SevenTV/chatterino7>"
+SPDX-License-Identifier = "MIT"
+
+[[annotations]]
+# The file declares CC0-1.0 as its metadata licence.
+path = [
+    "resources/com.chatterino.chatterino.appdata.xml",
+]
+SPDX-FileCopyrightText = ["2019 Artem Polishchuk <ego.cordatus@gmail.com>", "Contributors to Chatterino <https://github.com/Chatterino/chatterino2>"]
+SPDX-License-Identifier = "CC0-1.0"
+
+# Verbatim MIT licence texts, credited to the holder each one names.
+
+[[annotations]]
+path = "resources/licenses/emoji-data-source.txt"
+SPDX-FileCopyrightText = "2013 Cal Henderson"
+SPDX-License-Identifier = "MIT"
+
+[[annotations]]
+path = "resources/licenses/fluenticons.txt"
+SPDX-FileCopyrightText = "2020 Microsoft Corporation"
+SPDX-License-Identifier = "MIT"
+
+[[annotations]]
+path = "resources/licenses/fmtlib.txt"
+SPDX-FileCopyrightText = "2012 - present Victor Zverovich and {fmt} contributors"
+SPDX-License-Identifier = "MIT"
+
+[[annotations]]
+path = "resources/licenses/howard-hinnant-date.txt"
+SPDX-FileCopyrightText = "2015-2017 Howard Hinnant and contributors"
+SPDX-License-Identifier = "MIT"
+
+[[annotations]]
+path = "resources/licenses/lua.txt"
+SPDX-FileCopyrightText = "1994-2021 Lua.org, PUC-Rio"
+SPDX-License-Identifier = "MIT"
+
+[[annotations]]
+path = "resources/licenses/magic_enum.txt"
+SPDX-FileCopyrightText = "2019 - 2022 Daniil Goncharov"
+SPDX-License-Identifier = "MIT"
+
+[[annotations]]
+path = "resources/licenses/pajlada_serialize.txt"
+SPDX-FileCopyrightText = "2019 pajlada"
+SPDX-License-Identifier = "MIT"
+
+[[annotations]]
+path = "resources/licenses/pajlada_settings.txt"
+SPDX-FileCopyrightText = "2017 pajlada"
+SPDX-License-Identifier = "MIT"
+
+[[annotations]]
+path = "resources/licenses/pajlada_signals.txt"
+SPDX-FileCopyrightText = "2017 pajlada"
+SPDX-License-Identifier = "MIT"
+
+[[annotations]]
+path = "resources/licenses/semver.txt"
+SPDX-FileCopyrightText = "2018 - 2021 Daniil Goncharov, 2020 - 2021 Alexander Gorbunov"
+SPDX-License-Identifier = "MIT"
+
+[[annotations]]
+# Dggerino's own images, made by the project owner.
+path = [
+    "resources/icon.ico",
+    "resources/icon.png",
+    "resources/icon.svg",
+    "resources/dggerino.icns",
+    "resources/badges/platform-dgg.svg",
+    "resources/badges/platform-kick.svg",
+    "resources/badges/platform-twitch.svg",
+]
+SPDX-FileCopyrightText = "2026 PsycloneTM"
+SPDX-License-Identifier = "MIT"
+
+# Third-party licence notices, labelled with the licence each file contains.
+
+[[annotations]]
+path = "resources/licenses/boost_boost.txt"
+SPDX-FileCopyrightText = "Boost contributors"
+SPDX-License-Identifier = "BSL-1.0"
+
+[[annotations]]
+path = "resources/licenses/certify.txt"
+SPDX-FileCopyrightText = "certify authors"
+SPDX-License-Identifier = "BSL-1.0"
+
+[[annotations]]
+path = "resources/licenses/expected-lite.txt"
+SPDX-FileCopyrightText = "expected-lite authors"
+SPDX-License-Identifier = "BSL-1.0"
+
+[[annotations]]
+path = "resources/licenses/crashpad.txt"
+SPDX-FileCopyrightText = "The Crashpad Authors"
+SPDX-License-Identifier = "Apache-2.0"
+
+[[annotations]]
+path = "resources/licenses/libcommuni_BSD3.txt"
+SPDX-FileCopyrightText = "2008-2016 The Communi Project"
+SPDX-License-Identifier = "BSD-3-Clause"
+
+[[annotations]]
+path = "resources/licenses/lrucache.txt"
+SPDX-FileCopyrightText = "2014 lamerman"
+SPDX-License-Identifier = "BSD-3-Clause"
+
+[[annotations]]
+path = "resources/licenses/rapidjson.txt"
+SPDX-FileCopyrightText = "2015 THL A29 Limited, a Tencent company, and Milo Yip; 2006-2013 Alexander Chemeris; 2002 JSON.org"
+SPDX-License-Identifier = "MIT AND BSD-3-Clause AND JSON"
+
+[[annotations]]
+path = "resources/licenses/miniaudio.txt"
+SPDX-FileCopyrightText = "2020 David Reid"
+SPDX-License-Identifier = "MIT-0"
+
+[[annotations]]
+path = "resources/licenses/openssl.txt"
+SPDX-FileCopyrightText = "The OpenSSL Project and Eric Young"
+SPDX-License-Identifier = "OpenSSL"
+
+[[annotations]]
+path = "resources/licenses/hunspell.txt"
+SPDX-FileCopyrightText = "1989, 1991 Free Software Foundation, Inc."
+SPDX-License-Identifier = "GPL-2.0-only"
+
+[[annotations]]
+path = "resources/licenses/kimageformats.txt"
+SPDX-FileCopyrightText = "1991, 1999 Free Software Foundation, Inc."
+SPDX-License-Identifier = "LGPL-2.1-only"
+
+[[annotations]]
+path = "resources/licenses/qt_lgpl-3.0.txt"
+SPDX-FileCopyrightText = "2007 Free Software Foundation, Inc."
+SPDX-License-Identifier = "LGPL-3.0-only"
+
+[[annotations]]
+path = "resources/licenses/unicode.txt"
+SPDX-FileCopyrightText = "1991-2025 Unicode, Inc."
+SPDX-License-Identifier = "Unicode-3.0"

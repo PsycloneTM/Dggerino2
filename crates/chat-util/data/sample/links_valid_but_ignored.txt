@@ -1,0 +1,6 @@
+http://username:password@github.com/
+https://username:password@github.com/
+http://userid:password@example.com
+http://userid:password@example.com/
+http://userid:password@example.com:8080
+http://userid:password@example.com:8080/

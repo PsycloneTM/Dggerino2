@@ -1,0 +1,4 @@
+# SPDX-License-Identifier: MIT
+msrv = "1.88"
+allow-unwrap-in-tests = true
+allow-expect-in-tests = true
