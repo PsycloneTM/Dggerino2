@@ -1,0 +1,19 @@
+[package]
+name = "chat-util"
+description = "Small pure helpers (time formatting, backoff, link parser, flags)."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+jiff = { version = "0.2", default-features = false, features = ["std"] }
+unicode-general-category = "0.6.0"
+unicode-segmentation = "1.12.0"
+
+[dev-dependencies]
+serde_json = "1"

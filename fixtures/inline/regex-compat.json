@@ -1,0 +1,117 @@
+{
+  "format_version": 1,
+  "engine": "PCRE2 / QRegularExpression compatibility",
+  "cases": [
+    {
+      "id": "lookbehind-lookahead",
+      "owner": "filters",
+      "pattern": "(?<!#)\\bpajlada\\b(?!\\.se)",
+      "subject": "hello pajlada!",
+      "case_insensitive": false,
+      "unicode_properties": false,
+      "expected_match": true,
+      "note": "Fixed-width negative lookbehind, word boundary and negative lookahead demonstrate PCRE syntax."
+    },
+    {
+      "id": "lookahead-negative",
+      "owner": "filters",
+      "pattern": "foo(?!bar)",
+      "subject": "foobar",
+      "case_insensitive": false,
+      "unicode_properties": false,
+      "expected_match": false,
+      "note": "Negative lookahead must not match when the excluded suffix follows."
+    },
+    {
+      "id": "backreference",
+      "owner": "filters",
+      "pattern": "(\\w+)\\s+\\1",
+      "subject": "echo echo",
+      "case_insensitive": false,
+      "unicode_properties": false,
+      "expected_match": true,
+      "note": "Backreferences are valid PCRE syntax and rejected by Rust regex."
+    },
+    {
+      "id": "named-capture",
+      "owner": "filters",
+      "pattern": "(?<word>hello)",
+      "subject": "hello there",
+      "case_insensitive": false,
+      "unicode_properties": false,
+      "expected_match": true,
+      "note": "Named capture syntax must compile and match."
+    },
+    {
+      "id": "unicode-property",
+      "owner": "ignore-phrase",
+      "pattern": "\\p{L}+",
+      "subject": "café",
+      "case_insensitive": false,
+      "unicode_properties": true,
+      "expected_match": true,
+      "note": "Explicit Unicode letter property works in UTF mode."
+    },
+    {
+      "id": "unicode-word-class-ucp",
+      "owner": "nickname",
+      "pattern": "^\\w+$",
+      "subject": "café",
+      "case_insensitive": false,
+      "unicode_properties": true,
+      "expected_match": true,
+      "note": "QRegularExpression UseUnicodePropertiesOption makes word classes Unicode-aware."
+    },
+    {
+      "id": "unicode-word-class-no-ucp",
+      "owner": "filter-r-literal",
+      "pattern": "^\\w+$",
+      "subject": "café",
+      "case_insensitive": false,
+      "unicode_properties": false,
+      "expected_match": false,
+      "note": "The filter r literal does not set UCP; UTF mode is still required to process UTF-8 text safely."
+    },
+    {
+      "id": "caseless",
+      "owner": "highlight-blacklist",
+      "pattern": "^destiny$",
+      "subject": "DESTINY",
+      "case_insensitive": true,
+      "unicode_properties": true,
+      "expected_match": true,
+      "note": "Case-insensitive flag mapping."
+    },
+    {
+      "id": "case-sensitive",
+      "owner": "filter-r-literal",
+      "pattern": "^destiny$",
+      "subject": "DESTINY",
+      "case_insensitive": false,
+      "unicode_properties": false,
+      "expected_match": false,
+      "note": "Filter r literal remains case-sensitive."
+    },
+    {
+      "id": "multiline-default",
+      "owner": "filters",
+      "pattern": "^second$",
+      "subject": "first\\nsecond\\nthird",
+      "case_insensitive": false,
+      "unicode_properties": false,
+      "expected_match": false,
+      "note": "C++ filter RegexExpression does not enable multiline; anchors apply to the full subject by default."
+    },
+    {
+      "id": "invalid-pattern",
+      "owner": "all-user-patterns",
+      "pattern": "(unfinished",
+      "subject": "unfinished",
+      "case_insensitive": false,
+      "unicode_properties": false,
+      "expected_match": false,
+      "valid": false,
+      "note": "Invalid patterns are represented as invalid and safely do not match."
+    }
+  ]
+}

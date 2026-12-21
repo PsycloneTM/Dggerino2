@@ -1,0 +1,2758 @@
+{
+  "format_version": 1,
+  "source_tree": "Dggerino-dgg source archive supplied for the Rust port",
+  "snapshot_counts": {
+    "EventSub": 82,
+    "IrcMessageHandler": 120,
+    "Settings": 26,
+    "ImageUploader": 16
+  },
+  "snapshot_file_count": 244,
+  "excluded": [
+    "tests/snapshots/PluginMessageCtor/**",
+    "tests/snapshots/REUSE.toml"
+  ],
+  "inline_vector_counts": {
+    "apng_byte_arrays": 8,
+    "dgg_frame_inputs": 5,
+    "link_parser_cases": 70
+  },
+  "snapshots": [
+    {
+      "source": "tests/snapshots/EventSub/automod-message-hold/automod-category.json",
+      "file": "snapshots/EventSub/automod-message-hold/automod-category.json",
+      "bytes": 8535,
+      "sha256": "aa4a1191909562dce43dad76a1363052de93170c2154f9cd37e60800c24eb36f"
+    },
+    {
+      "source": "tests/snapshots/EventSub/automod-message-hold/blocked-link.json",
+      "file": "snapshots/EventSub/automod-message-hold/blocked-link.json",
+      "bytes": 8367,
+      "sha256": "d147f57764b159af498f13608cd374d2e1a7c0c93d136232eda7155fb4ff8e4a"
+    },
+    {
+      "source": "tests/snapshots/EventSub/automod-message-hold/blocked-term-enclosed.json",
+      "file": "snapshots/EventSub/automod-message-hold/blocked-term-enclosed.json",
+      "bytes": 9385,
+      "sha256": "c274f3a5dd1c011b6312c7c6fe9cd5e2383aaa0ca3dd1ab9107cf2800b8f181a"
+    },
+    {
+      "source": "tests/snapshots/EventSub/automod-message-hold/blocked-term.json",
+      "file": "snapshots/EventSub/automod-message-hold/blocked-term.json",
+      "bytes": 8983,
+      "sha256": "9016cd22bcc30a5151f6504ccba42417bdf53263e783969e298877a3804700c1"
+    },
+    {
+      "source": "tests/snapshots/EventSub/automod-message-hold/blocked-terms-4.json",
+      "file": "snapshots/EventSub/automod-message-hold/blocked-terms-4.json",
+      "bytes": 11196,
+      "sha256": "188ae8b034941f153bfcb057d6b3b5b4f606c0e5aa30fc6a1fd6e75c71153170"
+    },
+    {
+      "source": "tests/snapshots/EventSub/automod-message-hold/blocked-terms-dupe-2.json",
+      "file": "snapshots/EventSub/automod-message-hold/blocked-terms-dupe-2.json",
+      "bytes": 16888,
+      "sha256": "eb6a151fca68023fae5448ac43e82280da37a06e06b622a99e9ec7917b0a0078"
+    },
+    {
+      "source": "tests/snapshots/EventSub/automod-message-hold/blocked-terms-dupe.json",
+      "file": "snapshots/EventSub/automod-message-hold/blocked-terms-dupe.json",
+      "bytes": 9979,
+      "sha256": "2507b63ee2597ac252eee2ffe54f33dff075688d34aca0be25089274e2cf7001"
+    },
+    {
+      "source": "tests/snapshots/EventSub/automod-message-hold/localized-name.json",
+      "file": "snapshots/EventSub/automod-message-hold/localized-name.json",
+      "bytes": 8654,
+      "sha256": "aaf513d760c76f2fa43731af3a48ddb5aca90ee8f615c15298ee1fca62262ad1"
+    },
+    {
+      "source": "tests/snapshots/EventSub/automod-message-update/approved.json",
+      "file": "snapshots/EventSub/automod-message-update/approved.json",
+      "bytes": 9981,
+      "sha256": "94be4f6a190d517512290ffbb800704e653eebd863b12b1223457a642259644a"
+    },
+    {
+      "source": "tests/snapshots/EventSub/automod-message-update/blocked-link-approved.json",
+      "file": "snapshots/EventSub/automod-message-update/blocked-link-approved.json",
+      "bytes": 9564,
+      "sha256": "efe82eddcf5b126040353f92c96039c26f69e776ef1e1c7bc0eb2d39569d21e7"
+    },
+    {
+      "source": "tests/snapshots/EventSub/automod-message-update/denied.json",
+      "file": "snapshots/EventSub/automod-message-update/denied.json",
+      "bytes": 9979,
+      "sha256": "ddedfbbd5b82289301218ab87fafca0e73e342ac75e7685d85cd5b883ab64b65"
+    },
+    {
+      "source": "tests/snapshots/EventSub/automod-message-update/expired.json",
+      "file": "snapshots/EventSub/automod-message-update/expired.json",
+      "bytes": 9980,
+      "sha256": "f6f052be54300d5cf12adb4e3f342033d0342d6ea13298f27d4501f8e4a588d6"
+    },
+    {
+      "source": "tests/snapshots/EventSub/automod-message-update/unknown-msg.json",
+      "file": "snapshots/EventSub/automod-message-update/unknown-msg.json",
+      "bytes": 1126,
+      "sha256": "16cb7298bdc9110220e60037de286e704b4c6bcea0e0f24c0ebb5f40d1d40bfa"
+    },
+    {
+      "source": "tests/snapshots/EventSub/channel-ban/ban.json",
+      "file": "snapshots/EventSub/channel-ban/ban.json",
+      "bytes": 573,
+      "sha256": "bc412367c3ddbe9a72c6d2f1fc18f4ee05211368ef32d1ff2de4c0234477b501"
+    },
+    {
+      "source": "tests/snapshots/EventSub/channel-ban/timeout.json",
+      "file": "snapshots/EventSub/channel-ban/timeout.json",
+      "bytes": 602,
+      "sha256": "5b7f65064935d47bfeb76b2457d8054f50cb7f3235c045cfa90f0078efcc1315"
+    },
+    {
+      "source": "tests/snapshots/EventSub/channel-chat-user-message-hold/message-held.json",
+      "file": "snapshots/EventSub/channel-chat-user-message-hold/message-held.json",
+      "bytes": 3559,
+      "sha256": "805b3f9553eb385841cce28b133153b1157882a54c5bd9cc07cb6fd8a47dca51"
+    },
+    {
+      "source": "tests/snapshots/EventSub/channel-chat-user-message-update/message-approved.json",
+      "file": "snapshots/EventSub/channel-chat-user-message-update/message-approved.json",
+      "bytes": 3270,
+      "sha256": "93a15850d5e2d6df39d1b4cf978d8bf30b56a6e1875b47628c60ec178f72f91b"
+    },
+    {
+      "source": "tests/snapshots/EventSub/channel-chat-user-message-update/message-denied.json",
+      "file": "snapshots/EventSub/channel-chat-user-message-update/message-denied.json",
+      "bytes": 3442,
+      "sha256": "af41b3f50081d4f07f2f1f6ce96acee9adb33e81b1cfa8bc1672b8dd39707362"
+    },
+    {
+      "source": "tests/snapshots/EventSub/channel-moderate/add-blocked-term-three.json",
+      "file": "snapshots/EventSub/channel-moderate/add-blocked-term-three.json",
+      "bytes": 6833,
+      "sha256": "6322cd0136f30cc5ab260c1f9ef4d5825afe15abaca376cb086b5942fa0a019d"
+    },
+    {
+      "source": "tests/snapshots/EventSub/channel-moderate/add-blocked-term.json",
+      "file": "snapshots/EventSub/channel-moderate/add-blocked-term.json",
+      "bytes": 7120,
+      "sha256": "508cf342cb0d6eac11f94b2778b45874e0dbc7a606d6f5198a4e337de9ce2aec"
+    },
+    {
+      "source": "tests/snapshots/EventSub/channel-moderate/add-permitted-term-two.json",
+      "file": "snapshots/EventSub/channel-moderate/add-permitted-term-two.json",
+      "bytes": 6755,
+      "sha256": "680e4c00be4de88b528014650b49614e6158dcbf8bf87fac91a1f991bfca380d"
+    },
+    {
+      "source": "tests/snapshots/EventSub/channel-moderate/add-permitted-term.json",
+      "file": "snapshots/EventSub/channel-moderate/add-permitted-term.json",
+      "bytes": 7130,
+      "sha256": "a6e6f921968c9bc746def9e69ec9b3c4ea486afd3e17c3f24be7cdfaa7d6ca7b"
+    },
+    {
+      "source": "tests/snapshots/EventSub/channel-moderate/ban-reason.json",
+      "file": "snapshots/EventSub/channel-moderate/ban-reason.json",
+      "bytes": 5707,
+      "sha256": "c964fae1f62c94c6beb366a2a583cf02577ef7d53341ccce964c93d45072b391"
+    },
+    {
+      "source": "tests/snapshots/EventSub/channel-moderate/ban-stacking-reason.json",
+      "file": "snapshots/EventSub/channel-moderate/ban-stacking-reason.json",
+      "bytes": 12528,
+      "sha256": "d32e0cc1a7367777e644279e0a02e4d38820107806fbeaec774ad1832a2aaf38"
+    },
+    {
+      "source": "tests/snapshots/EventSub/channel-moderate/ban-stacking.json",
+      "file": "snapshots/EventSub/channel-moderate/ban-stacking.json",
+      "bytes": 11875,
+      "sha256": "81edc8d0eb5b5551b6607818e5a366e04e484d7f39c9c60b71deff80386317f3"
+    },
+    {
+      "source": "tests/snapshots/EventSub/channel-moderate/ban.json",
+      "file": "snapshots/EventSub/channel-moderate/ban.json",
+      "bytes": 5156,
+      "sha256": "874e97117576825976042f3fa8fbe145eb34e4cf764fed9727411b47ae01e88c"
+    },
+    {
+      "source": "tests/snapshots/EventSub/channel-moderate/clear.json",
+      "file": "snapshots/EventSub/channel-moderate/clear.json",
+      "bytes": 3976,
+      "sha256": "394ac2da5995d7be2f742a40cf3fb4e84b8867d92d568ccc72d7d6ef525e6030"
+    },
+    {
+      "source": "tests/snapshots/EventSub/channel-moderate/delete-long.json",
+      "file": "snapshots/EventSub/channel-moderate/delete-long.json",
+      "bytes": 6258,
+      "sha256": "81eb1e417013fd3a6989f28df3d5825d659d1f7fb36ca0577debf05371363d96"
+    },
+    {
+      "source": "tests/snapshots/EventSub/channel-moderate/delete.json",
+      "file": "snapshots/EventSub/channel-moderate/delete.json",
+      "bytes": 6021,
+      "sha256": "06913fa63a8b6d7970445bce45ecd5166339a23eb1f4a4d9e090665e14302b6e"
+    },
+    {
+      "source": "tests/snapshots/EventSub/channel-moderate/emoteonly-off.json",
+      "file": "snapshots/EventSub/channel-moderate/emoteonly-off.json",
+      "bytes": 5357,
+      "sha256": "563b11dafb698a249b80e1ca45af669c9afc126854e7f0ab92aac81b61b2305a"
+    },
+    {
+      "source": "tests/snapshots/EventSub/channel-moderate/emoteonly.json",
+      "file": "snapshots/EventSub/channel-moderate/emoteonly.json",
+      "bytes": 5351,
+      "sha256": "91ef9115eaa56935df74398599304a633a8f4606871db522c338499efc9e5063"
+    },
+    {
+      "source": "tests/snapshots/EventSub/channel-moderate/followers-0s.json",
+      "file": "snapshots/EventSub/channel-moderate/followers-0s.json",
+      "bytes": 5411,
+      "sha256": "f34bb2f9164b406ea695058e98b73945568ae2f217f3962bc24d631f62eb247d"
+    },
+    {
+      "source": "tests/snapshots/EventSub/channel-moderate/followers-off.json",
+      "file": "snapshots/EventSub/channel-moderate/followers-off.json",
+      "bytes": 5369,
+      "sha256": "1eb2671507c13e81451841a2553a4bfea8178f6387698c67ff31b22eb99e2ef1"
+    },
+    {
+      "source": "tests/snapshots/EventSub/channel-moderate/followers.json",
+      "file": "snapshots/EventSub/channel-moderate/followers.json",
+      "bytes": 5963,
+      "sha256": "573446776d965704b39f93b4c6fbff9475e5d3a46b2815a4f6f204e310858843"
+    },
+    {
+      "source": "tests/snapshots/EventSub/channel-moderate/mod.json",
+      "file": "snapshots/EventSub/channel-moderate/mod.json",
+      "bytes": 5090,
+      "sha256": "adde720e73cc33c58342866a9e15c89a21306657142177109d9764b592cb9d57"
+    },
+    {
+      "source": "tests/snapshots/EventSub/channel-moderate/raid.json",
+      "file": "snapshots/EventSub/channel-moderate/raid.json",
+      "bytes": 5242,
+      "sha256": "74a072bbeb0f37e248d29f2acfccd1bb2e58880b9345c26173a5d1a08976a1fc"
+    },
+    {
+      "source": "tests/snapshots/EventSub/channel-moderate/remove-blocked-term-four.json",
+      "file": "snapshots/EventSub/channel-moderate/remove-blocked-term-four.json",
+      "bytes": 6922,
+      "sha256": "a2f40bd4d85170bbbd0ecaa28a7ac0bd1fe63214c3b3df624fa4cd264671afd6"
+    },
+    {
+      "source": "tests/snapshots/EventSub/channel-moderate/remove-blocked-term.json",
+      "file": "snapshots/EventSub/channel-moderate/remove-blocked-term.json",
+      "bytes": 7132,
+      "sha256": "83e2fb25595a28093e4c2bff7a6b13e54169539a44f9ba4e01afdebe22a14c5a"
+    },
+    {
+      "source": "tests/snapshots/EventSub/channel-moderate/remove-permitted-term-from-automod.json",
+      "file": "snapshots/EventSub/channel-moderate/remove-permitted-term-from-automod.json",
+      "bytes": 7141,
+      "sha256": "a38c0df4ad9681c68e8432e8f76da8895ffed60fd97351cd6164a04977093d4e"
+    },
+    {
+      "source": "tests/snapshots/EventSub/channel-moderate/remove-permitted-term.json",
+      "file": "snapshots/EventSub/channel-moderate/remove-permitted-term.json",
+      "bytes": 7142,
+      "sha256": "1d6f4e54d786271e9a3f3f88bf66ceaff744d9705f8fb91dc96ab1b140dbb521"
+    },
+    {
+      "source": "tests/snapshots/EventSub/channel-moderate/shared-ban-reason.json",
+      "file": "snapshots/EventSub/channel-moderate/shared-ban-reason.json",
+      "bytes": 7026,
+      "sha256": "9e5c14b232b726d1fbff16bbef49cab7127afb623c79bdbe9017664fcd223cd3"
+    },
+    {
+      "source": "tests/snapshots/EventSub/channel-moderate/shared-ban-stacking-diff-sources.json",
+      "file": "snapshots/EventSub/channel-moderate/shared-ban-stacking-diff-sources.json",
+      "bytes": 14270,
+      "sha256": "c52cce9155f469bfc7ebc0a8387414f9e157889f39b735ce1e931c66dc4f37a6"
+    },
+    {
+      "source": "tests/snapshots/EventSub/channel-moderate/shared-ban-stacking.json",
+      "file": "snapshots/EventSub/channel-moderate/shared-ban-stacking.json",
+      "bytes": 9135,
+      "sha256": "1d6dfc8f842ecbe1640474b1134c308bc4de2ed9a2d37102d794614ce189d1e9"
+    },
+    {
+      "source": "tests/snapshots/EventSub/channel-moderate/shared-ban.json",
+      "file": "snapshots/EventSub/channel-moderate/shared-ban.json",
+      "bytes": 6432,
+      "sha256": "8566f39bc709d368b3b11e6dd7204752a454475bef3b854a35b65c3e9d73178b"
+    },
+    {
+      "source": "tests/snapshots/EventSub/channel-moderate/shared-delete-long.json",
+      "file": "snapshots/EventSub/channel-moderate/shared-delete-long.json",
+      "bytes": 7437,
+      "sha256": "03c7386ebed40c32963ecef23f14c799c244e770c9103bc161c103c3140736f2"
+    },
+    {
+      "source": "tests/snapshots/EventSub/channel-moderate/shared-delete.json",
+      "file": "snapshots/EventSub/channel-moderate/shared-delete.json",
+      "bytes": 7200,
+      "sha256": "1f7b5b8fb26abe94ecd3109eb01d836eac14c1b45d7958ec1c7209401947e584"
+    },
+    {
+      "source": "tests/snapshots/EventSub/channel-moderate/shared-timeout-stacking-diff-sources.json",
+      "file": "snapshots/EventSub/channel-moderate/shared-timeout-stacking-diff-sources.json",
+      "bytes": 21385,
+      "sha256": "ebb02d7da04f60bd000c6771d11f3cf56bd8c2f64cc18c475e94792b0f292cf0"
+    },
+    {
+      "source": "tests/snapshots/EventSub/channel-moderate/shared-timeout-stacking-diff-sources2.json",
+      "file": "snapshots/EventSub/channel-moderate/shared-timeout-stacking-diff-sources2.json",
+      "bytes": 15210,
+      "sha256": "9c835af015ff4a7c79438050f9393d70abd505d283ff504d7c8195ced6c4b6d3"
+    },
+    {
+      "source": "tests/snapshots/EventSub/channel-moderate/shared-timeout-stacking.json",
+      "file": "snapshots/EventSub/channel-moderate/shared-timeout-stacking.json",
+      "bytes": 14166,
+      "sha256": "5223665feec16aa640930cd24c504cff8e0c6f4615640c6ef48f7468cdf689f8"
+    },
+    {
+      "source": "tests/snapshots/EventSub/channel-moderate/shared-timeout.json",
+      "file": "snapshots/EventSub/channel-moderate/shared-timeout.json",
+      "bytes": 7172,
+      "sha256": "a79eadfaca7f5e6dfc1299d6297e86e20a60b980d44228eac537df65f3e07db5"
+    },
+    {
+      "source": "tests/snapshots/EventSub/channel-moderate/shared-unban.json",
+      "file": "snapshots/EventSub/channel-moderate/shared-unban.json",
+      "bytes": 6366,
+      "sha256": "42bea50f9fbccc1fb87076e15720cdb52c8eae44f76daa2f17ee6305ba302ade"
+    },
+    {
+      "source": "tests/snapshots/EventSub/channel-moderate/shared-untimeout.json",
+      "file": "snapshots/EventSub/channel-moderate/shared-untimeout.json",
+      "bytes": 6376,
+      "sha256": "8536b8969441bca5061108fa6ab8a8eb43639205de3d63f7ae5094470ca9070c"
+    },
+    {
+      "source": "tests/snapshots/EventSub/channel-moderate/slow-off.json",
+      "file": "snapshots/EventSub/channel-moderate/slow-off.json",
+      "bytes": 5334,
+      "sha256": "c75bf167dcbaeb22a2edbed54d9172f4e866353ff43f83f649c1a0df0bb1eccb"
+    },
+    {
+      "source": "tests/snapshots/EventSub/channel-moderate/slow.json",
+      "file": "snapshots/EventSub/channel-moderate/slow.json",
+      "bytes": 5922,
+      "sha256": "d8238a3aefe560833f77472d64fe3e6a64c8e288660576df374f9942be3f87de"
+    },
+    {
+      "source": "tests/snapshots/EventSub/channel-moderate/subscribers-off.json",
+      "file": "snapshots/EventSub/channel-moderate/subscribers-off.json",
+      "bytes": 5377,
+      "sha256": "8a588695ddc4e648bc2940a6118516d0f20687e59b7a6e85aff7d117138345f8"
+    },
+    {
+      "source": "tests/snapshots/EventSub/channel-moderate/subscribers.json",
+      "file": "snapshots/EventSub/channel-moderate/subscribers.json",
+      "bytes": 5371,
+      "sha256": "82fb5ddb6063495690dafd05996d3a4bc35ebdba2d569ae03d31162bef9f0311"
+    },
+    {
+      "source": "tests/snapshots/EventSub/channel-moderate/timeout-stacking-reason.json",
+      "file": "snapshots/EventSub/channel-moderate/timeout-stacking-reason.json",
+      "bytes": 13529,
+      "sha256": "247733f1043889349b2827781cf8372ea1201717d34f66fa2445ababd289515c"
+    },
+    {
+      "source": "tests/snapshots/EventSub/channel-moderate/timeout-stacking.json",
+      "file": "snapshots/EventSub/channel-moderate/timeout-stacking.json",
+      "bytes": 12948,
+      "sha256": "4b4b9a7c7c147b71627a6aa31bae137efcb51d3d1c359a1e3a927bf6afc80512"
+    },
+    {
+      "source": "tests/snapshots/EventSub/channel-moderate/timeout.json",
+      "file": "snapshots/EventSub/channel-moderate/timeout.json",
+      "bytes": 6550,
+      "sha256": "263b99461fb62bb89a4fdf2e01e65d67653fcf0ad7ffafc568a011657b928f1e"
+    },
+    {
+      "source": "tests/snapshots/EventSub/channel-moderate/unban-request-approve-message.json",
+      "file": "snapshots/EventSub/channel-moderate/unban-request-approve-message.json",
+      "bytes": 5573,
+      "sha256": "126b440421b6358902c85b02d79d843ec117f7bb5ff36f4179a29789a0e58c29"
+    },
+    {
+      "source": "tests/snapshots/EventSub/channel-moderate/unban-request-approve.json",
+      "file": "snapshots/EventSub/channel-moderate/unban-request-approve.json",
+      "bytes": 5386,
+      "sha256": "05416c6b2ff4332deae6e92ab83ac69ebf38ab54643278f02a4dde3516759aad"
+    },
+    {
+      "source": "tests/snapshots/EventSub/channel-moderate/unban-request-deny-message.json",
+      "file": "snapshots/EventSub/channel-moderate/unban-request-deny-message.json",
+      "bytes": 5600,
+      "sha256": "a4f60c5a483ceaeda314d8d4aa6122c112f17f3b7af7ed63333cf31913edbec6"
+    },
+    {
+      "source": "tests/snapshots/EventSub/channel-moderate/unban-request-deny.json",
+      "file": "snapshots/EventSub/channel-moderate/unban-request-deny.json",
+      "bytes": 5378,
+      "sha256": "e77dfb1c97460dd5d7dc951c4f67930d6e9bdd11d901517aff192f9131ce5780"
+    },
+    {
+      "source": "tests/snapshots/EventSub/channel-moderate/unban.json",
+      "file": "snapshots/EventSub/channel-moderate/unban.json",
+      "bytes": 5133,
+      "sha256": "e40bc1907910f33e9c33c0de0429e9707c2998e663c4d45da26984314047c191"
+    },
+    {
+      "source": "tests/snapshots/EventSub/channel-moderate/uniquechat-off.json",
+      "file": "snapshots/EventSub/channel-moderate/uniquechat-off.json",
+      "bytes": 5361,
+      "sha256": "5225059cc301378513862644122b50090e17bdbc9fa3c9660f96ae576987dddd"
+    },
+    {
+      "source": "tests/snapshots/EventSub/channel-moderate/uniquechat.json",
+      "file": "snapshots/EventSub/channel-moderate/uniquechat.json",
+      "bytes": 5355,
+      "sha256": "41b36960e05a0246ad5ca1ee5a2b04da671cbe0b5a41f4369feb47976e4ad592"
+    },
+    {
+      "source": "tests/snapshots/EventSub/channel-moderate/unmod.json",
+      "file": "snapshots/EventSub/channel-moderate/unmod.json",
+      "bytes": 5098,
+      "sha256": "93ab0804100db4fbccccb76930fd9826b55958314e704a431fcbe6f2f3b00aa6"
+    },
+    {
+      "source": "tests/snapshots/EventSub/channel-moderate/unraid.json",
+      "file": "snapshots/EventSub/channel-moderate/unraid.json",
+      "bytes": 5216,
+      "sha256": "07807854d69bd59043752ad1c9f8c99c1ff1bb9e9fbfe2e71ff7b2095c7991c1"
+    },
+    {
+      "source": "tests/snapshots/EventSub/channel-moderate/untimeout.json",
+      "file": "snapshots/EventSub/channel-moderate/untimeout.json",
+      "bytes": 5143,
+      "sha256": "2d164352e9823ac0118f6fa7e3c837a2b0d839aab3b08242050ab7af3460eda4"
+    },
+    {
+      "source": "tests/snapshots/EventSub/channel-moderate/unvip.json",
+      "file": "snapshots/EventSub/channel-moderate/unvip.json",
+      "bytes": 5342,
+      "sha256": "185e2a4bacf2dfbf16cfa05e2585fbe4fddacd062c31654476488507b3acce02"
+    },
+    {
+      "source": "tests/snapshots/EventSub/channel-moderate/vip.json",
+      "file": "snapshots/EventSub/channel-moderate/vip.json",
+      "bytes": 5334,
+      "sha256": "b0e22a8e3d6dc5b324584e8306ac1155af66535c04491cea90d73e850924d757"
+    },
+    {
+      "source": "tests/snapshots/EventSub/channel-moderate/warn-shared.json",
+      "file": "snapshots/EventSub/channel-moderate/warn-shared.json",
+      "bytes": 5816,
+      "sha256": "49131f54152fe3d944aa4146b76840c8cd5c813c7c4f1538818275dbf98b5e06"
+    },
+    {
+      "source": "tests/snapshots/EventSub/channel-moderate/warn.json",
+      "file": "snapshots/EventSub/channel-moderate/warn.json",
+      "bytes": 5810,
+      "sha256": "5bee6bd583d827add99bdc0a029602cd38fe3c20bb74825b43798bdd3526e21b"
+    },
+    {
+      "source": "tests/snapshots/EventSub/channel-suspicious-user-message/monitored.json",
+      "file": "snapshots/EventSub/channel-suspicious-user-message/monitored.json",
+      "bytes": 825,
+      "sha256": "c1c348da867a2c3df95a95658fa42773ecce7e26edd63a38836927c63eab0c04"
+    },
+    {
+      "source": "tests/snapshots/EventSub/channel-suspicious-user-message/none.json",
+      "file": "snapshots/EventSub/channel-suspicious-user-message/none.json",
+      "bytes": 820,
+      "sha256": "bfdefe51acc8ed4af3a9f0c45cf22dcd245b4c8f42819ecbdcdc54d41a1315de"
+    },
+    {
+      "source": "tests/snapshots/EventSub/channel-suspicious-user-message/restricted-bad-type.json",
+      "file": "snapshots/EventSub/channel-suspicious-user-message/restricted-bad-type.json",
+      "bytes": 6688,
+      "sha256": "3009f2af56992cd54f4befb51509819f7b2beb2324dc9bf61576cdc3522619bd"
+    },
+    {
+      "source": "tests/snapshots/EventSub/channel-suspicious-user-message/restricted-ban-evader.json",
+      "file": "snapshots/EventSub/channel-suspicious-user-message/restricted-ban-evader.json",
+      "bytes": 6921,
+      "sha256": "4f6487c1410b4be1751871fbc8bceb570cfab3139c8e7403feaab2291838635a"
+    },
+    {
+      "source": "tests/snapshots/EventSub/channel-suspicious-user-message/restricted-emote.json",
+      "file": "snapshots/EventSub/channel-suspicious-user-message/restricted-emote.json",
+      "bytes": 6747,
+      "sha256": "ed5739fc280da8f3dc72d4246d6e78f6e63c1709e306f68fca73a5a73f1e35d8"
+    },
+    {
+      "source": "tests/snapshots/EventSub/channel-suspicious-user-message/restricted.json",
+      "file": "snapshots/EventSub/channel-suspicious-user-message/restricted.json",
+      "bytes": 6682,
+      "sha256": "112f7a4656eb61db58ce3e7ac696cb47a455978ba02bc74b4d1c095726f066d5"
+    },
+    {
+      "source": "tests/snapshots/EventSub/channel-suspicious-user-update/monitored.json",
+      "file": "snapshots/EventSub/channel-suspicious-user-update/monitored.json",
+      "bytes": 4626,
+      "sha256": "c15d43d30d4c6ad95e4c9c5d4e4b921055fed24ea7dce365bfe6b539744c740d"
+    },
+    {
+      "source": "tests/snapshots/EventSub/channel-suspicious-user-update/no-treatment.json",
+      "file": "snapshots/EventSub/channel-suspicious-user-update/no-treatment.json",
+      "bytes": 4629,
+      "sha256": "58813b04b2b6d2796dc12e71340e4a36920d87bebbbe4e95747039d6d75ec633"
+    },
+    {
+      "source": "tests/snapshots/EventSub/channel-suspicious-user-update/restricted.json",
+      "file": "snapshots/EventSub/channel-suspicious-user-update/restricted.json",
+      "bytes": 4636,
+      "sha256": "edab8899bf4724dc6793341bf48257fa34bc5eb291a244ab952f0095eee567d3"
+    },
+    {
+      "source": "tests/snapshots/IrcMessageHandler/action.json",
+      "file": "snapshots/IrcMessageHandler/action.json",
+      "bytes": 7338,
+      "sha256": "dc20e436684454db05f650885922752daa628a4432b94571f77bb5da78a63367"
+    },
+    {
+      "source": "tests/snapshots/IrcMessageHandler/all-usernames.json",
+      "file": "snapshots/IrcMessageHandler/all-usernames.json",
+      "bytes": 10967,
+      "sha256": "c96b11c32cc3d68fa6535d3bdfabe42485352bd093ab95d623962ea9d6c8dc8b"
+    },
+    {
+      "source": "tests/snapshots/IrcMessageHandler/announcement-blue.json",
+      "file": "snapshots/IrcMessageHandler/announcement-blue.json",
+      "bytes": 8646,
+      "sha256": "73815cf91599504b8baf060339cb46661a7b7a472afcdf46447b0d7b7581ad43"
+    },
+    {
+      "source": "tests/snapshots/IrcMessageHandler/announcement-green.json",
+      "file": "snapshots/IrcMessageHandler/announcement-green.json",
+      "bytes": 8652,
+      "sha256": "d677309102333881e5de6b9ec23cea84f1632548cd36511529319168f0c1886a"
+    },
+    {
+      "source": "tests/snapshots/IrcMessageHandler/announcement-orange.json",
+      "file": "snapshots/IrcMessageHandler/announcement-orange.json",
+      "bytes": 8658,
+      "sha256": "b9c4f0ef83f29640266031c4b78fb84f793aa7de6ac05fb09be29ec474cc0227"
+    },
+    {
+      "source": "tests/snapshots/IrcMessageHandler/announcement-purple.json",
+      "file": "snapshots/IrcMessageHandler/announcement-purple.json",
+      "bytes": 8658,
+      "sha256": "222b5c2839b8e5171922316e595ea7b3e8f57c30f430478331baae6a58295a62"
+    },
+    {
+      "source": "tests/snapshots/IrcMessageHandler/announcement.json",
+      "file": "snapshots/IrcMessageHandler/announcement.json",
+      "bytes": 8337,
+      "sha256": "431d611f73cade00053bd5be42dc886c39d6b2515d3c68505f61f95aa33382b9"
+    },
+    {
+      "source": "tests/snapshots/IrcMessageHandler/ascii-art.json",
+      "file": "snapshots/IrcMessageHandler/ascii-art.json",
+      "bytes": 10683,
+      "sha256": "eeca87df9221a6876b3a2332809c6f8da24e97f7f42a9b9b405d9471b8e1b2b3"
+    },
+    {
+      "source": "tests/snapshots/IrcMessageHandler/bad-emotes.json",
+      "file": "snapshots/IrcMessageHandler/bad-emotes.json",
+      "bytes": 5630,
+      "sha256": "3ffb8094aeaa7ecff8b5a41744017d9775045bd88fe2aa86bd9858e6529ac2f4"
+    },
+    {
+      "source": "tests/snapshots/IrcMessageHandler/bad-emotes2.json",
+      "file": "snapshots/IrcMessageHandler/bad-emotes2.json",
+      "bytes": 5631,
+      "sha256": "ac155c8d727c7a671ab124be36d0a7f601f8eb7f7e17c8d14f45bf4988733fc0"
+    },
+    {
+      "source": "tests/snapshots/IrcMessageHandler/bad-emotes3.json",
+      "file": "snapshots/IrcMessageHandler/bad-emotes3.json",
+      "bytes": 4149,
+      "sha256": "f91d6f40a5a5b071d51094cc65cf813eb9026c859bd1e7ae69f10b50654942ea"
+    },
+    {
+      "source": "tests/snapshots/IrcMessageHandler/bad-emotes4.json",
+      "file": "snapshots/IrcMessageHandler/bad-emotes4.json",
+      "bytes": 4149,
+      "sha256": "68f2bb778131442bc8e1df425b05527fd3379e1a33d08c48b47c4bfc271b0a37"
+    },
+    {
+      "source": "tests/snapshots/IrcMessageHandler/badges-invalid.json",
+      "file": "snapshots/IrcMessageHandler/badges-invalid.json",
+      "bytes": 9366,
+      "sha256": "d90970d9ec515d84bccdd8c72e0eea003e27c7e7cf7e187a42b9d30e21eedc3b"
+    },
+    {
+      "source": "tests/snapshots/IrcMessageHandler/badges.json",
+      "file": "snapshots/IrcMessageHandler/badges.json",
+      "bytes": 9396,
+      "sha256": "069eb10282286c05c062efd985aa6d61fa2564d1c1744cf1fb3b5ec639443fa1"
+    },
+    {
+      "source": "tests/snapshots/IrcMessageHandler/bitsbadge.json",
+      "file": "snapshots/IrcMessageHandler/bitsbadge.json",
+      "bytes": 3531,
+      "sha256": "f02783c4172ec48aaa2ea21c7d073c8c0b04b93cd94a4924c815c093d5e5ba3c"
+    },
+    {
+      "source": "tests/snapshots/IrcMessageHandler/blocked-user.json",
+      "file": "snapshots/IrcMessageHandler/blocked-user.json",
+      "bytes": 319,
+      "sha256": "b5b8838a984bdcced50f1927ee51c704aa4af136bc109c447032032737b7e772"
+    },
+    {
+      "source": "tests/snapshots/IrcMessageHandler/cheer1.json",
+      "file": "snapshots/IrcMessageHandler/cheer1.json",
+      "bytes": 16543,
+      "sha256": "41d86f3496279d229944222f3d7809a4bcec1ece5b203353ccd0ca9efaaddb45"
+    },
+    {
+      "source": "tests/snapshots/IrcMessageHandler/cheer2.json",
+      "file": "snapshots/IrcMessageHandler/cheer2.json",
+      "bytes": 7780,
+      "sha256": "d7846f4dbe189c9e349c2d7dad8bd150f750a4e22a9a89028b7f80778ad2ee78"
+    },
+    {
+      "source": "tests/snapshots/IrcMessageHandler/cheer3.json",
+      "file": "snapshots/IrcMessageHandler/cheer3.json",
+      "bytes": 7056,
+      "sha256": "332195bcb941353111c8c793080731cdbb275711aeed8f0ad233eceb174dbee8"
+    },
+    {
+      "source": "tests/snapshots/IrcMessageHandler/cheer4.json",
+      "file": "snapshots/IrcMessageHandler/cheer4.json",
+      "bytes": 5449,
+      "sha256": "452df55c6e66dd1db5efb0d95708ce4ae9c731f801e620bafbd4c6ef9e023c6a"
+    },
+    {
+      "source": "tests/snapshots/IrcMessageHandler/clearchat-stack-always.json",
+      "file": "snapshots/IrcMessageHandler/clearchat-stack-always.json",
+      "bytes": 10115,
+      "sha256": "701cc082869f0908abc947f13fb5c2a8d439e9e87e1688e72aa9ff158307b7af"
+    },
+    {
+      "source": "tests/snapshots/IrcMessageHandler/clearchat-stack-never.json",
+      "file": "snapshots/IrcMessageHandler/clearchat-stack-never.json",
+      "bytes": 3586,
+      "sha256": "57c131e3f2722d6977d311c1f607e8d3e6bf3c5f338acc42f468aee65b815e75"
+    },
+    {
+      "source": "tests/snapshots/IrcMessageHandler/clearchat-stack-no-user.json",
+      "file": "snapshots/IrcMessageHandler/clearchat-stack-no-user.json",
+      "bytes": 3602,
+      "sha256": "2507353baf23a7cca46e687fe7a8057f7b302e903bd5d6236569255e496db28d"
+    },
+    {
+      "source": "tests/snapshots/IrcMessageHandler/clearchat.json",
+      "file": "snapshots/IrcMessageHandler/clearchat.json",
+      "bytes": 2600,
+      "sha256": "3662d39e94c8bbe0549b6f3873ac47f5a2560f70fb3c4a0883c9ee4803b007df"
+    },
+    {
+      "source": "tests/snapshots/IrcMessageHandler/clearmsg-non-truncated.json",
+      "file": "snapshots/IrcMessageHandler/clearmsg-non-truncated.json",
+      "bytes": 4528,
+      "sha256": "c9420c756ebc9ae65e26e0e8b6f8cd97eb204b1a666008e7d506230aaf5f7472"
+    },
+    {
+      "source": "tests/snapshots/IrcMessageHandler/clearmsg-truncated.json",
+      "file": "snapshots/IrcMessageHandler/clearmsg-truncated.json",
+      "bytes": 5265,
+      "sha256": "a00094cc5670e75d2361f4152f42adf3499f279e08d81a38dd0234ed0b4ae071"
+    },
+    {
+      "source": "tests/snapshots/IrcMessageHandler/custom-mod.json",
+      "file": "snapshots/IrcMessageHandler/custom-mod.json",
+      "bytes": 5018,
+      "sha256": "393f9d7db3fe034af6782e4740517d656f10414271f31ca982a22df7ae1b43db"
+    },
+    {
+      "source": "tests/snapshots/IrcMessageHandler/custom-vip.json",
+      "file": "snapshots/IrcMessageHandler/custom-vip.json",
+      "bytes": 5161,
+      "sha256": "51877555a8dbbe61a6e574d48be6b0d24b5c797f7fda442db17f0ba230092403"
+    },
+    {
+      "source": "tests/snapshots/IrcMessageHandler/emote-emoji.json",
+      "file": "snapshots/IrcMessageHandler/emote-emoji.json",
+      "bytes": 8873,
+      "sha256": "05eeaece84eb6c2a70328fffc3db0a26239796c6b9b4492b6e99adf247d866c7"
+    },
+    {
+      "source": "tests/snapshots/IrcMessageHandler/emote.json",
+      "file": "snapshots/IrcMessageHandler/emote.json",
+      "bytes": 5766,
+      "sha256": "315ac4186a539b648cac09195fba7e16a17ee4cb72aaff91ff99efa0fd167fb9"
+    },
+    {
+      "source": "tests/snapshots/IrcMessageHandler/emoteonly-on.json",
+      "file": "snapshots/IrcMessageHandler/emoteonly-on.json",
+      "bytes": 2554,
+      "sha256": "142c8bc0d9c23c6ee40f8236d8c4d1f8a62b5ccc5330d8c976b6635bf7826501"
+    },
+    {
+      "source": "tests/snapshots/IrcMessageHandler/emotes-multi-word.json",
+      "file": "snapshots/IrcMessageHandler/emotes-multi-word.json",
+      "bytes": 5549,
+      "sha256": "24f71c2f17f70bd3ebb9b17a277c0fc6ca26cbb4d2562d17d701809643a1c5bd"
+    },
+    {
+      "source": "tests/snapshots/IrcMessageHandler/emotes.json",
+      "file": "snapshots/IrcMessageHandler/emotes.json",
+      "bytes": 7613,
+      "sha256": "d5bbfb100f1c1c0e7f08879a27fefec2558365ffc4d48039598cd1143df2538c"
+    },
+    {
+      "source": "tests/snapshots/IrcMessageHandler/emotes2.json",
+      "file": "snapshots/IrcMessageHandler/emotes2.json",
+      "bytes": 14692,
+      "sha256": "9ed06591ce3224fc55c12c252091861bbac2cb1813087c4ef42bd909fc6540ca"
+    },
+    {
+      "source": "tests/snapshots/IrcMessageHandler/emotes3.json",
+      "file": "snapshots/IrcMessageHandler/emotes3.json",
+      "bytes": 8126,
+      "sha256": "3e9cc43774e7bb820ad8f1f9dacfa7689bcfe2f513ab6a150438d0ba7626d4db"
+    },
+    {
+      "source": "tests/snapshots/IrcMessageHandler/emotes4.json",
+      "file": "snapshots/IrcMessageHandler/emotes4.json",
+      "bytes": 5019,
+      "sha256": "25ab85706a6cf37a97e79b8712caf3fe4bd53350e7f15d8ff9a1f8092ad494ca"
+    },
+    {
+      "source": "tests/snapshots/IrcMessageHandler/emotes5.json",
+      "file": "snapshots/IrcMessageHandler/emotes5.json",
+      "bytes": 5021,
+      "sha256": "5136d9d089aa74c8cca4421aeec6d0e2a99894be4782ece47aff27a64a567009"
+    },
+    {
+      "source": "tests/snapshots/IrcMessageHandler/first-msg.json",
+      "file": "snapshots/IrcMessageHandler/first-msg.json",
+      "bytes": 5956,
+      "sha256": "928b1d5e0bf8cf9455167491ba6fe5598b0e00cb12d17630167df503797823bb"
+    },
+    {
+      "source": "tests/snapshots/IrcMessageHandler/gifs1-image.json",
+      "file": "snapshots/IrcMessageHandler/gifs1-image.json",
+      "bytes": 7149,
+      "sha256": "77792e8d376b1610023418070b13697bba291aaeddb2ca29f808f5df40fc552b"
+    },
+    {
+      "source": "tests/snapshots/IrcMessageHandler/gifs1.json",
+      "file": "snapshots/IrcMessageHandler/gifs1.json",
+      "bytes": 7002,
+      "sha256": "eca408d9e92fa6f4bcab3affd83ec6fd464b573aef355f6831eea37513341ca6"
+    },
+    {
+      "source": "tests/snapshots/IrcMessageHandler/gifs2-image.json",
+      "file": "snapshots/IrcMessageHandler/gifs2-image.json",
+      "bytes": 8167,
+      "sha256": "b6dc1bf3c0ce03c3435ebfe5a66f0e63db7fca76fb3150d6296604754a71fb23"
+    },
+    {
+      "source": "tests/snapshots/IrcMessageHandler/gifs2.json",
+      "file": "snapshots/IrcMessageHandler/gifs2.json",
+      "bytes": 8020,
+      "sha256": "682e2234c595a287dcf9126be789dc1ea5c57a947ace083a49c6176b2b4139c6"
+    },
+    {
+      "source": "tests/snapshots/IrcMessageHandler/gigantified-emote-only.json",
+      "file": "snapshots/IrcMessageHandler/gigantified-emote-only.json",
+      "bytes": 5948,
+      "sha256": "a557b57293dda684d1f597b40ae34a6dd6fda1d107c5b6e5031e52a5270ce839"
+    },
+    {
+      "source": "tests/snapshots/IrcMessageHandler/gigantified-emote.json",
+      "file": "snapshots/IrcMessageHandler/gigantified-emote.json",
+      "bytes": 8874,
+      "sha256": "e709bc07cd413c36f3993d4aa352a0f020706298445a79e7eb7879ba98f77001"
+    },
+    {
+      "source": "tests/snapshots/IrcMessageHandler/highlight1.json",
+      "file": "snapshots/IrcMessageHandler/highlight1.json",
+      "bytes": 5354,
+      "sha256": "b49a05ece7a01ae0a667f339e7f8e35b4cb31bcd3e23d8733f7462fadd788425"
+    },
+    {
+      "source": "tests/snapshots/IrcMessageHandler/highlight2.json",
+      "file": "snapshots/IrcMessageHandler/highlight2.json",
+      "bytes": 5476,
+      "sha256": "e208aadab422fbae08075add0d5bd1c3992ccf4a8d8d7d09a69f73b041c2c65c"
+    },
+    {
+      "source": "tests/snapshots/IrcMessageHandler/highlight3.json",
+      "file": "snapshots/IrcMessageHandler/highlight3.json",
+      "bytes": 5434,
+      "sha256": "e8d5400674d85de6a1e7438e55c1ee91a192f470863ef3c08d1b7aa8cc3d3f77"
+    },
+    {
+      "source": "tests/snapshots/IrcMessageHandler/hype-chat-invalid.json",
+      "file": "snapshots/IrcMessageHandler/hype-chat-invalid.json",
+      "bytes": 6627,
+      "sha256": "7c11978165a151b71d4a6710e2a4f0a71df918a3662c811ca7ac8dc42fc7fb40"
+    },
+    {
+      "source": "tests/snapshots/IrcMessageHandler/hype-chat0.json",
+      "file": "snapshots/IrcMessageHandler/hype-chat0.json",
+      "bytes": 6626,
+      "sha256": "f13dc42c334de5aa667c4c13dbc5af3be58a1eea203b333c73b04e72a1e86e75"
+    },
+    {
+      "source": "tests/snapshots/IrcMessageHandler/hype-chat1.json",
+      "file": "snapshots/IrcMessageHandler/hype-chat1.json",
+      "bytes": 7257,
+      "sha256": "b886a9d9af6180ee3661d16db823b75a529e13f6809151022133ab625db50f8e"
+    },
+    {
+      "source": "tests/snapshots/IrcMessageHandler/hype-chat2.json",
+      "file": "snapshots/IrcMessageHandler/hype-chat2.json",
+      "bytes": 7002,
+      "sha256": "311a0357f3bc7ea5ff1a39a6a8ebef9eec0955176010b675db286e18ad24ee7f"
+    },
+    {
+      "source": "tests/snapshots/IrcMessageHandler/ignore-block1.json",
+      "file": "snapshots/IrcMessageHandler/ignore-block1.json",
+      "bytes": 5741,
+      "sha256": "62546f4c26215f4620ebc4660a0e4bf44e866d0d6950d86d339e7d95af092f4a"
+    },
+    {
+      "source": "tests/snapshots/IrcMessageHandler/ignore-block2.json",
+      "file": "snapshots/IrcMessageHandler/ignore-block2.json",
+      "bytes": 1148,
+      "sha256": "fe9ba39230fd930c65f475e41a6e76f46a1bc904c94eeb8ece6f88659dbda509"
+    },
+    {
+      "source": "tests/snapshots/IrcMessageHandler/ignore-infinite.json",
+      "file": "snapshots/IrcMessageHandler/ignore-infinite.json",
+      "bytes": 5117,
+      "sha256": "a2a6b19681edb2d4dad223a4e70f79fae37a07db83b302c72fc9f3b6ee778990"
+    },
+    {
+      "source": "tests/snapshots/IrcMessageHandler/ignore-replace.json",
+      "file": "snapshots/IrcMessageHandler/ignore-replace.json",
+      "bytes": 14382,
+      "sha256": "0ce41e15738ca755f92c95823aa80d06e46d16e403e84b4c472d038e04211d2c"
+    },
+    {
+      "source": "tests/snapshots/IrcMessageHandler/justinfan.json",
+      "file": "snapshots/IrcMessageHandler/justinfan.json",
+      "bytes": 4517,
+      "sha256": "adc0f79959be9459f23e27e0288a157cb53dc510e8f52655f1e28cc782dec74b"
+    },
+    {
+      "source": "tests/snapshots/IrcMessageHandler/links.json",
+      "file": "snapshots/IrcMessageHandler/links.json",
+      "bytes": 8625,
+      "sha256": "56a1e7038e91ea9eb275bda3bd53aae808edb1b76209c5e4b421965f3fb5d4eb"
+    },
+    {
+      "source": "tests/snapshots/IrcMessageHandler/mentions.json",
+      "file": "snapshots/IrcMessageHandler/mentions.json",
+      "bytes": 6301,
+      "sha256": "061f06421feee35617a36eeb8faac47f6508237953a57f0bbfce8626fdf90928"
+    },
+    {
+      "source": "tests/snapshots/IrcMessageHandler/mod-streak-no-msg.json",
+      "file": "snapshots/IrcMessageHandler/mod-streak-no-msg.json",
+      "bytes": 3602,
+      "sha256": "702add27271e5a0d00e3920ebc2e1fbae23b69c14e890fff9283c351f8b985fc"
+    },
+    {
+      "source": "tests/snapshots/IrcMessageHandler/mod-streak.json",
+      "file": "snapshots/IrcMessageHandler/mod-streak.json",
+      "bytes": 10467,
+      "sha256": "6f26d602dae8a29837ca3471b0d7112f4df0cb0fff9335bdb41f0fed207787a8"
+    },
+    {
+      "source": "tests/snapshots/IrcMessageHandler/mod.json",
+      "file": "snapshots/IrcMessageHandler/mod.json",
+      "bytes": 7559,
+      "sha256": "e9af84fb9b8cef9d8ffa486723d399bdd52d08e52fc4ec2a529c1a78d83f9381"
+    },
+    {
+      "source": "tests/snapshots/IrcMessageHandler/nickname.json",
+      "file": "snapshots/IrcMessageHandler/nickname.json",
+      "bytes": 4736,
+      "sha256": "7f6d183cde82f1d0277a91769504ed33321477600792df8c042e9d61b64fe24f"
+    },
+    {
+      "source": "tests/snapshots/IrcMessageHandler/no-nick.json",
+      "file": "snapshots/IrcMessageHandler/no-nick.json",
+      "bytes": 4442,
+      "sha256": "99a28d5076824b8a0e0338f1510bb64c1096234f9227c3b1f9664d705656f87c"
+    },
+    {
+      "source": "tests/snapshots/IrcMessageHandler/no-tags.json",
+      "file": "snapshots/IrcMessageHandler/no-tags.json",
+      "bytes": 4389,
+      "sha256": "233bed23e563723e231fce0247a61a7a4ca7b4a12620ea780d51c70c1d902656"
+    },
+    {
+      "source": "tests/snapshots/IrcMessageHandler/raid.json",
+      "file": "snapshots/IrcMessageHandler/raid.json",
+      "bytes": 4141,
+      "sha256": "da0fbf76fc30bc01021e36d74f63fb21385d954b9d35e239a98484fae5a7e71b"
+    },
+    {
+      "source": "tests/snapshots/IrcMessageHandler/redeemed-highlight.json",
+      "file": "snapshots/IrcMessageHandler/redeemed-highlight.json",
+      "bytes": 6270,
+      "sha256": "0b72691a5a8aeecfe474080428c65ba34f2e7cf7756aee9a3bad17af6a08179c"
+    },
+    {
+      "source": "tests/snapshots/IrcMessageHandler/reply-action.json",
+      "file": "snapshots/IrcMessageHandler/reply-action.json",
+      "bytes": 7534,
+      "sha256": "d7dfbfce129029984c605f33bcd8701296ff1e1fc4afd6eb43da89b9e2c5eb14"
+    },
+    {
+      "source": "tests/snapshots/IrcMessageHandler/reply-block.json",
+      "file": "snapshots/IrcMessageHandler/reply-block.json",
+      "bytes": 8179,
+      "sha256": "5def6dcbae6b64056a69f0f077335d2be460f7a7538086abceced80d1798339c"
+    },
+    {
+      "source": "tests/snapshots/IrcMessageHandler/reply-blocked-user.json",
+      "file": "snapshots/IrcMessageHandler/reply-blocked-user.json",
+      "bytes": 7275,
+      "sha256": "6c1a348eabfc174c59163f8fd5a725677511f6fb3aac60cdf2fcb93d57e16d29"
+    },
+    {
+      "source": "tests/snapshots/IrcMessageHandler/reply-child.json",
+      "file": "snapshots/IrcMessageHandler/reply-child.json",
+      "bytes": 8247,
+      "sha256": "30f21e7523b369115c9c9d21f5bd6a93f52f862fab67167e74cc71abcf03f378"
+    },
+    {
+      "source": "tests/snapshots/IrcMessageHandler/reply-ignore.json",
+      "file": "snapshots/IrcMessageHandler/reply-ignore.json",
+      "bytes": 8636,
+      "sha256": "684d3836ea6359f687153a096e2c9e6e0a7ac5170a9399b7d7daacd899b03bb1"
+    },
+    {
+      "source": "tests/snapshots/IrcMessageHandler/reply-no-prev.json",
+      "file": "snapshots/IrcMessageHandler/reply-no-prev.json",
+      "bytes": 6736,
+      "sha256": "967a4691d70c9d20034f37a3d8c703cc42e75820070a023977a6032128470121"
+    },
+    {
+      "source": "tests/snapshots/IrcMessageHandler/reply-root.json",
+      "file": "snapshots/IrcMessageHandler/reply-root.json",
+      "bytes": 8972,
+      "sha256": "b3cf839c9c74502ba07dafc216d7e2cbcf676f1f4b554e8c8b905d2e6c613988"
+    },
+    {
+      "source": "tests/snapshots/IrcMessageHandler/reply-single.json",
+      "file": "snapshots/IrcMessageHandler/reply-single.json",
+      "bytes": 10566,
+      "sha256": "34613602ed986b9a0b9d4dcabd7afee1e40c5b46d115c0c4be187d3f48385b32"
+    },
+    {
+      "source": "tests/snapshots/IrcMessageHandler/reply-unescape.json",
+      "file": "snapshots/IrcMessageHandler/reply-unescape.json",
+      "bytes": 8769,
+      "sha256": "fa2fbbfd2d6343813a33e9a0aee5904fb452a9583b94bae69ae2a4be157b6338"
+    },
+    {
+      "source": "tests/snapshots/IrcMessageHandler/reward-bits.json",
+      "file": "snapshots/IrcMessageHandler/reward-bits.json",
+      "bytes": 10251,
+      "sha256": "263c5dae49141502794a86c2e1eb172ad90a449645445a69046d8d18b722d2cb"
+    },
+    {
+      "source": "tests/snapshots/IrcMessageHandler/reward-blocked-user.json",
+      "file": "snapshots/IrcMessageHandler/reward-blocked-user.json",
+      "bytes": 396,
+      "sha256": "2e92862d1e98d1be924d3a7327b785bfcb36407ca842ad62ad3c594aebf12e94"
+    },
+    {
+      "source": "tests/snapshots/IrcMessageHandler/reward-empty.json",
+      "file": "snapshots/IrcMessageHandler/reward-empty.json",
+      "bytes": 8776,
+      "sha256": "7d64fb452a32a48650df1e1a9a4c533503b0af4c324b3935d99f44e69ae7d17c"
+    },
+    {
+      "source": "tests/snapshots/IrcMessageHandler/reward-known.json",
+      "file": "snapshots/IrcMessageHandler/reward-known.json",
+      "bytes": 8691,
+      "sha256": "a85c90bffb599ce4f48a13be866eaa2d5972248117e5ba5de41939c3e0043218"
+    },
+    {
+      "source": "tests/snapshots/IrcMessageHandler/reward-unknown.json",
+      "file": "snapshots/IrcMessageHandler/reward-unknown.json",
+      "bytes": 4646,
+      "sha256": "f2acfe16f7018fd2cf8187c4cfe6354d6865cfd60f9d70ca4ad976f74bf4bf7c"
+    },
+    {
+      "source": "tests/snapshots/IrcMessageHandler/rm-deleted.json",
+      "file": "snapshots/IrcMessageHandler/rm-deleted.json",
+      "bytes": 7867,
+      "sha256": "e6ccf645a36022cbf7ae1e2f42442bbed6450df5c21340b148f72263e19d43d9"
+    },
+    {
+      "source": "tests/snapshots/IrcMessageHandler/shared-chat-announcement.json",
+      "file": "snapshots/IrcMessageHandler/shared-chat-announcement.json",
+      "bytes": 11093,
+      "sha256": "e731b5803f3cb3f34c28d35d8d781eaf0413d100e40a67c578b1dc4b293d76f0"
+    },
+    {
+      "source": "tests/snapshots/IrcMessageHandler/shared-chat-emotes.json",
+      "file": "snapshots/IrcMessageHandler/shared-chat-emotes.json",
+      "bytes": 12649,
+      "sha256": "988f2029ace97043fbd8e0047d80f00b359cbc182c018326860d35997bc0c21e"
+    },
+    {
+      "source": "tests/snapshots/IrcMessageHandler/shared-chat-known.json",
+      "file": "snapshots/IrcMessageHandler/shared-chat-known.json",
+      "bytes": 8653,
+      "sha256": "f44caa6b7bfd87886a06ddbbb28cd26515782adbe636480ee741f9b95714f350"
+    },
+    {
+      "source": "tests/snapshots/IrcMessageHandler/shared-chat-moderator-badge-highlight.json",
+      "file": "snapshots/IrcMessageHandler/shared-chat-moderator-badge-highlight.json",
+      "bytes": 7418,
+      "sha256": "78026b67cf36a733ee3da8e1640ec976489ce0fa4e7983f21de7cfd9ca14b104"
+    },
+    {
+      "source": "tests/snapshots/IrcMessageHandler/shared-chat-moderator-both-channels.json",
+      "file": "snapshots/IrcMessageHandler/shared-chat-moderator-both-channels.json",
+      "bytes": 7633,
+      "sha256": "a6f054929704f83c6c5f0d3836d123886f82f27fca5dd78535171143bce5f153"
+    },
+    {
+      "source": "tests/snapshots/IrcMessageHandler/shared-chat-moderator-external-channel.json",
+      "file": "snapshots/IrcMessageHandler/shared-chat-moderator-external-channel.json",
+      "bytes": 7848,
+      "sha256": "c4d14b30731166a4139a6f3e5399802e625ff5c8aca10890996befd328e73b7b"
+    },
+    {
+      "source": "tests/snapshots/IrcMessageHandler/shared-chat-raid.json",
+      "file": "snapshots/IrcMessageHandler/shared-chat-raid.json",
+      "bytes": 756,
+      "sha256": "cf3084bab8830ad51dd1ae1cff113a52914c89c466039fbe6979eee5a11b4d65"
+    },
+    {
+      "source": "tests/snapshots/IrcMessageHandler/shared-chat-same-channel.json",
+      "file": "snapshots/IrcMessageHandler/shared-chat-same-channel.json",
+      "bytes": 6528,
+      "sha256": "0b9a9efb7619f3d5f67599565bb49be8800d38d20b1cfd0eec598a5b27376643"
+    },
+    {
+      "source": "tests/snapshots/IrcMessageHandler/shared-chat-unknown.json",
+      "file": "snapshots/IrcMessageHandler/shared-chat-unknown.json",
+      "bytes": 8624,
+      "sha256": "aec8f91d650e88474ac44048be16842759a2dac833d72be24290cccfd34139b7"
+    },
+    {
+      "source": "tests/snapshots/IrcMessageHandler/shared-chat-vip-both-channels.json",
+      "file": "snapshots/IrcMessageHandler/shared-chat-vip-both-channels.json",
+      "bytes": 8067,
+      "sha256": "c90974439445913907d5d0272fa9248c3768dc12186da62fda4f546919866e2d"
+    },
+    {
+      "source": "tests/snapshots/IrcMessageHandler/shared-chat-vip-external-channel.json",
+      "file": "snapshots/IrcMessageHandler/shared-chat-vip-external-channel.json",
+      "bytes": 7946,
+      "sha256": "68c6d1694db28e2b08c61f586e0c7547b3a30ca532ce78721b869909a65b78df"
+    },
+    {
+      "source": "tests/snapshots/IrcMessageHandler/simple.json",
+      "file": "snapshots/IrcMessageHandler/simple.json",
+      "bytes": 5888,
+      "sha256": "437c7638f250c5e0cef2bb500bec92354ef13b319e1699ddfae2274881a2d8b2"
+    },
+    {
+      "source": "tests/snapshots/IrcMessageHandler/social-media-badge1.json",
+      "file": "snapshots/IrcMessageHandler/social-media-badge1.json",
+      "bytes": 9077,
+      "sha256": "ea3af8c91a6dd08a067e05a81295b0708b5a990a5490adf11d9022b602725dc4"
+    },
+    {
+      "source": "tests/snapshots/IrcMessageHandler/sub-blocked-phrase.json",
+      "file": "snapshots/IrcMessageHandler/sub-blocked-phrase.json",
+      "bytes": 1278,
+      "sha256": "9212ae6dc62c430480457dfb2ed12eebe8a04ce48962bfa9384a5f5cd7bda324"
+    },
+    {
+      "source": "tests/snapshots/IrcMessageHandler/sub-blocked-user.json",
+      "file": "snapshots/IrcMessageHandler/sub-blocked-user.json",
+      "bytes": 455,
+      "sha256": "1459ecc8e27cd8699176c8823e3c3ab0bd703dd25537f01062258043dbcf6e24"
+    },
+    {
+      "source": "tests/snapshots/IrcMessageHandler/sub-first-gift.json",
+      "file": "snapshots/IrcMessageHandler/sub-first-gift.json",
+      "bytes": 5291,
+      "sha256": "ca6fd5bed11c24482ef08531d5b3f7fe1144445c85b6a3e594b4d46d49101bea"
+    },
+    {
+      "source": "tests/snapshots/IrcMessageHandler/sub-first-time.json",
+      "file": "snapshots/IrcMessageHandler/sub-first-time.json",
+      "bytes": 4248,
+      "sha256": "e3a649cac93dc3350150f8eea9dcb537a3ca0ea09bbb6a280a215d3114cf69de"
+    },
+    {
+      "source": "tests/snapshots/IrcMessageHandler/sub-gift-02.json",
+      "file": "snapshots/IrcMessageHandler/sub-gift-02.json",
+      "bytes": 5085,
+      "sha256": "8de95a29204d3668e5c53894fb7a4e4b6a7e61a9438b8a4c156db91e1670fcb9"
+    },
+    {
+      "source": "tests/snapshots/IrcMessageHandler/sub-gift.json",
+      "file": "snapshots/IrcMessageHandler/sub-gift.json",
+      "bytes": 4748,
+      "sha256": "7af25c14cbd487fdd1ecc63fdabd253ed9e71c517fdc39a1aabe23aee0997240"
+    },
+    {
+      "source": "tests/snapshots/IrcMessageHandler/sub-message-user-color-override.json",
+      "file": "snapshots/IrcMessageHandler/sub-message-user-color-override.json",
+      "bytes": 10130,
+      "sha256": "4e9c64aed120f6dbb9f5c73e6c72904ab280ebae6782132c1f96648aa44ad38a"
+    },
+    {
+      "source": "tests/snapshots/IrcMessageHandler/sub-message.json",
+      "file": "snapshots/IrcMessageHandler/sub-message.json",
+      "bytes": 10004,
+      "sha256": "fb33d6359a96890e99ab96ce1b19f2412179c2467fa4b800f4c3b6f84708c569"
+    },
+    {
+      "source": "tests/snapshots/IrcMessageHandler/sub-multi-month-anon-gift.json",
+      "file": "snapshots/IrcMessageHandler/sub-multi-month-anon-gift.json",
+      "bytes": 4752,
+      "sha256": "450e8d548f0596ad3fdf2138c7901ec903b3fcd61760dfa9c8a7ae66201e7c2a"
+    },
+    {
+      "source": "tests/snapshots/IrcMessageHandler/sub-multi-month-gift-count.json",
+      "file": "snapshots/IrcMessageHandler/sub-multi-month-gift-count.json",
+      "bytes": 5552,
+      "sha256": "a89e92d2760b76126ff889996dd3b25f300df71edafd9081faba79f8d15cf058"
+    },
+    {
+      "source": "tests/snapshots/IrcMessageHandler/sub-multi-month-gift.json",
+      "file": "snapshots/IrcMessageHandler/sub-multi-month-gift.json",
+      "bytes": 5050,
+      "sha256": "3c6363bb5f05fd54c7367253044c3be2151cd8bfce32948efb7d52cdf8a46173"
+    },
+    {
+      "source": "tests/snapshots/IrcMessageHandler/sub-multi-month-resub.json",
+      "file": "snapshots/IrcMessageHandler/sub-multi-month-resub.json",
+      "bytes": 4923,
+      "sha256": "cf9b60d0aa08f1ed804d763e07edb92e1dcc670fb7691b624685924e276a26a2"
+    },
+    {
+      "source": "tests/snapshots/IrcMessageHandler/sub-multi-month.json",
+      "file": "snapshots/IrcMessageHandler/sub-multi-month.json",
+      "bytes": 4521,
+      "sha256": "7d6f33910609bd7965fae8ca5e2b7cb846230ecc6b59506fac5e312ba2e5f73f"
+    },
+    {
+      "source": "tests/snapshots/IrcMessageHandler/sub-mysterygift.json",
+      "file": "snapshots/IrcMessageHandler/sub-mysterygift.json",
+      "bytes": 4189,
+      "sha256": "d8f3b6d890519523f23d9eb1f8803f209a271fc5086aa50af3719243bf170acf"
+    },
+    {
+      "source": "tests/snapshots/IrcMessageHandler/sub-no-message.json",
+      "file": "snapshots/IrcMessageHandler/sub-no-message.json",
+      "bytes": 5856,
+      "sha256": "38e2eef938eedbc39638fb6ef700f05e818917cbf6dcf0fc8d23d3c0a48329ee"
+    },
+    {
+      "source": "tests/snapshots/IrcMessageHandler/sub-shared-chat.json",
+      "file": "snapshots/IrcMessageHandler/sub-shared-chat.json",
+      "bytes": 939,
+      "sha256": "3b602da42116600842cf26b9e89bb603c14bcccedb578d1abfc4c11fe0508e24"
+    },
+    {
+      "source": "tests/snapshots/IrcMessageHandler/timeout-stack-always.json",
+      "file": "snapshots/IrcMessageHandler/timeout-stack-always.json",
+      "bytes": 8216,
+      "sha256": "fde9e192c613f5267c361632529c9b99573f592cedc29fa2cb41c62c3becc05a"
+    },
+    {
+      "source": "tests/snapshots/IrcMessageHandler/timeout-stack-never.json",
+      "file": "snapshots/IrcMessageHandler/timeout-stack-never.json",
+      "bytes": 13966,
+      "sha256": "7ec1ca45fff52f73376ddad4eeeb517047be920263e1c138d4a198875743826e"
+    },
+    {
+      "source": "tests/snapshots/IrcMessageHandler/timeout-stack-no-user.json",
+      "file": "snapshots/IrcMessageHandler/timeout-stack-no-user.json",
+      "bytes": 11039,
+      "sha256": "7ceabca67b5264bfcbdf1e9c615a5b5c3604b5eb15d2b5eb24a14060295e83e7"
+    },
+    {
+      "source": "tests/snapshots/IrcMessageHandler/timeout.json",
+      "file": "snapshots/IrcMessageHandler/timeout.json",
+      "bytes": 3113,
+      "sha256": "8b288642a9a6e8d92cbb41b950b87e7cac3b3de87d0816c16870f957ff9ea6fe"
+    },
+    {
+      "source": "tests/snapshots/IrcMessageHandler/username-localized.json",
+      "file": "snapshots/IrcMessageHandler/username-localized.json",
+      "bytes": 4471,
+      "sha256": "0982d6212a7e4e362e23285a84d8ea0ca6052667d48c35372a3ae3c5a5cf0f88"
+    },
+    {
+      "source": "tests/snapshots/IrcMessageHandler/username-localized2.json",
+      "file": "snapshots/IrcMessageHandler/username-localized2.json",
+      "bytes": 4361,
+      "sha256": "9b6fa83666fafb060343d59786522c42fb6be997a21bfd72bd27f27efdde7a27"
+    },
+    {
+      "source": "tests/snapshots/IrcMessageHandler/username.json",
+      "file": "snapshots/IrcMessageHandler/username.json",
+      "bytes": 4439,
+      "sha256": "d212791fbec60469e3f3ba9dc1fc248a0649743e4564ce67cc06b01e6da3e057"
+    },
+    {
+      "source": "tests/snapshots/IrcMessageHandler/vip.json",
+      "file": "snapshots/IrcMessageHandler/vip.json",
+      "bytes": 5494,
+      "sha256": "57f95707c40e92f9c2850dc7a29fa6bd22b82e91608b628d18b6d38f47fbdbc3"
+    },
+    {
+      "source": "tests/snapshots/IrcMessageHandler/watch-streak-no-msg.json",
+      "file": "snapshots/IrcMessageHandler/watch-streak-no-msg.json",
+      "bytes": 4570,
+      "sha256": "f82272deb0d4618b1c7b75090e0103a6f75b64901516e26a61153bcb1560cd44"
+    },
+    {
+      "source": "tests/snapshots/IrcMessageHandler/watch-streak.json",
+      "file": "snapshots/IrcMessageHandler/watch-streak.json",
+      "bytes": 10016,
+      "sha256": "182c7cdc81bb12a05378a96df8cbd4565b85e30e97fda16b35b0131f28a48f92"
+    },
+    {
+      "source": "tests/snapshots/Settings/cleanup/clean-01.json",
+      "file": "snapshots/Settings/cleanup/clean-01.json",
+      "bytes": 9408,
+      "sha256": "b38859d2674880c1a4944efe93b3fa18902c7e1a01aeb499dc73b688c74cd33d"
+    },
+    {
+      "source": "tests/snapshots/Settings/cleanup/duplicate-watchstreak.json",
+      "file": "snapshots/Settings/cleanup/duplicate-watchstreak.json",
+      "bytes": 2771,
+      "sha256": "e94da1b8b8f3f4d108a402ea43bbfd46d237d330062a0c1e566468dee1d2f657"
+    },
+    {
+      "source": "tests/snapshots/Settings/cleanup/empty.json",
+      "file": "snapshots/Settings/cleanup/empty.json",
+      "bytes": 1680,
+      "sha256": "65acc68fc4c961ee5aee68c8b00ff05645525770caac480384432b582b417302"
+    },
+    {
+      "source": "tests/snapshots/Settings/cleanup/invalid1.json",
+      "file": "snapshots/Settings/cleanup/invalid1.json",
+      "bytes": 3554,
+      "sha256": "d4110f13eb15e8dc271d5bdf66ecf2028f4435bd4ca17808dee9c9d6ebba78cc"
+    },
+    {
+      "source": "tests/snapshots/Settings/cleanup/invalid2.json",
+      "file": "snapshots/Settings/cleanup/invalid2.json",
+      "bytes": 3688,
+      "sha256": "1a466d4598936f237e434f155ba8596c6624564e776127d681ed715aae466d80"
+    },
+    {
+      "source": "tests/snapshots/Settings/cleanup/invalid3.json",
+      "file": "snapshots/Settings/cleanup/invalid3.json",
+      "bytes": 3554,
+      "sha256": "13c52fb6c8d6090bcb4914b177578759ff9cb6490bcb11f637f1801e3ebdb35b"
+    },
+    {
+      "source": "tests/snapshots/Settings/cleanup/invalid4.json",
+      "file": "snapshots/Settings/cleanup/invalid4.json",
+      "bytes": 3541,
+      "sha256": "329f1396a8c16ebdd01284762b7e897def49f5b3806de5dd36e2e766557bc598"
+    },
+    {
+      "source": "tests/snapshots/Settings/cleanup/invalid5.json",
+      "file": "snapshots/Settings/cleanup/invalid5.json",
+      "bytes": 3541,
+      "sha256": "a5f0d4da34add59ce59b773d407be8dbea46fc4de6288f7f551c4e915ba04d5a"
+    },
+    {
+      "source": "tests/snapshots/Settings/cleanup/invalid6.json",
+      "file": "snapshots/Settings/cleanup/invalid6.json",
+      "bytes": 3662,
+      "sha256": "4e6ce774b5c553928782f05a34534b5d694acdef9414593e74688a0b0d142ffc"
+    },
+    {
+      "source": "tests/snapshots/Settings/cleanup/missing-built-in.json",
+      "file": "snapshots/Settings/cleanup/missing-built-in.json",
+      "bytes": 1795,
+      "sha256": "6885a4049e3d1fbb8088d79d53f569925b63f627d6374400e7fe77fb9eb6e95d"
+    },
+    {
+      "source": "tests/snapshots/Settings/cleanup/multiple-duplicates.json",
+      "file": "snapshots/Settings/cleanup/multiple-duplicates.json",
+      "bytes": 6695,
+      "sha256": "c5e499c7ece5309756c1ed4de18531c67fa971f1246c4e77c1aab5b00c460a20"
+    },
+    {
+      "source": "tests/snapshots/Settings/cleanup/nothing-changed.json",
+      "file": "snapshots/Settings/cleanup/nothing-changed.json",
+      "bytes": 2694,
+      "sha256": "1027bfe80dba5087a5448141450dc7f4169213cadee09f06c0552c10838a125a"
+    },
+    {
+      "source": "tests/snapshots/Settings/cleanup/user-defined-highlights.json",
+      "file": "snapshots/Settings/cleanup/user-defined-highlights.json",
+      "bytes": 3724,
+      "sha256": "9230b263b6dcf06dc11f1739ef993f0d0200003f95b76989c025884dc51e0599"
+    },
+    {
+      "source": "tests/snapshots/Settings/migration/all-defaults-but-set.json",
+      "file": "snapshots/Settings/migration/all-defaults-but-set.json",
+      "bytes": 5988,
+      "sha256": "6e94262b63317f4ff6e6ce94eb570ac773569592e7e8955dc74c7f6b4c93935b"
+    },
+    {
+      "source": "tests/snapshots/Settings/migration/all-disabled.json",
+      "file": "snapshots/Settings/migration/all-disabled.json",
+      "bytes": 3341,
+      "sha256": "da7388a62de92c30d15b6ebbc408c6e45b4cafc18169f7fb3317fd4fa7acbd32"
+    },
+    {
+      "source": "tests/snapshots/Settings/migration/automod-color-changed.json",
+      "file": "snapshots/Settings/migration/automod-color-changed.json",
+      "bytes": 1433,
+      "sha256": "44d46259b7717db7286029b1317e74e29298c1633e8d8be2f0246f368a7d73a7"
+    },
+    {
+      "source": "tests/snapshots/Settings/migration/default.json",
+      "file": "snapshots/Settings/migration/default.json",
+      "bytes": 1140,
+      "sha256": "767822c825e4cf6e9a9f058d64d2b7d1b4b51b9e1b720dd5f8ce66ba1ad0db0b"
+    },
+    {
+      "source": "tests/snapshots/Settings/migration/mentions-set-to-default.json",
+      "file": "snapshots/Settings/migration/mentions-set-to-default.json",
+      "bytes": 1415,
+      "sha256": "dcbbea62fab7112d74438f4ed047d29d41c916822e1cc909dfea2865238e54db"
+    },
+    {
+      "source": "tests/snapshots/Settings/migration/mentions-set.json",
+      "file": "snapshots/Settings/migration/mentions-set.json",
+      "bytes": 1418,
+      "sha256": "e90d00e9fbd1124922b8d4100f61387da8b3f4b751ecedb7da3a39cc27014275"
+    },
+    {
+      "source": "tests/snapshots/Settings/migration/no-colored-announcements.json",
+      "file": "snapshots/Settings/migration/no-colored-announcements.json",
+      "bytes": 1515,
+      "sha256": "8fbbebb0b68f5066d1216c1991246f1e8c94654255076b62bfd462b871f39c04"
+    },
+    {
+      "source": "tests/snapshots/Settings/migration/subscription-sound-enabled.json",
+      "file": "snapshots/Settings/migration/subscription-sound-enabled.json",
+      "bytes": 1379,
+      "sha256": "d48a8d9d25d857802527cceb4bfbf722131b9675be013b74fcb61a066cff80a5"
+    },
+    {
+      "source": "tests/snapshots/Settings/migration/toggled-settings-but-still-default.json",
+      "file": "snapshots/Settings/migration/toggled-settings-but-still-default.json",
+      "bytes": 3243,
+      "sha256": "b04f1df177eb083decc2b88e50765b89d8bd8373d8e72dee2b2285b4bb8e5898"
+    },
+    {
+      "source": "tests/snapshots/Settings/migration/user-defined-highlights-1.json",
+      "file": "snapshots/Settings/migration/user-defined-highlights-1.json",
+      "bytes": 4556,
+      "sha256": "b34cb4b34f0d0520a74aa05f88e5abdf9b8fa813e1621a041420364b4ae427c7"
+    },
+    {
+      "source": "tests/snapshots/Settings/migration/user-submitted-01.json",
+      "file": "snapshots/Settings/migration/user-submitted-01.json",
+      "bytes": 19814,
+      "sha256": "7ae6ecbb2721ac95a92cdbe92cd3d58554dc68f8db286960fe551a74a5dc93db"
+    },
+    {
+      "source": "tests/snapshots/Settings/migration/user-submitted-02.json",
+      "file": "snapshots/Settings/migration/user-submitted-02.json",
+      "bytes": 4325,
+      "sha256": "21e96e406144f102ea4139c6ff5e51aa022d786fec083b80cec646827b36b51f"
+    },
+    {
+      "source": "tests/snapshots/Settings/migration/your-username-pink.json",
+      "file": "snapshots/Settings/migration/your-username-pink.json",
+      "bytes": 1321,
+      "sha256": "689267020f6f61520fd078b8fe44d02e443103bd42db1a0c96328326a62c9ffb"
+    },
+    {
+      "source": "tests/snapshots/ImageUploader/Export/basic.json",
+      "file": "snapshots/ImageUploader/Export/basic.json",
+      "bytes": 568,
+      "sha256": "32d06d1fb6b9b179b987e4ee7c7182dab949d9c5db0d36235917bb5e64ee6ddb"
+    },
+    {
+      "source": "tests/snapshots/ImageUploader/Export/headers.json",
+      "file": "snapshots/ImageUploader/Export/headers.json",
+      "bytes": 674,
+      "sha256": "ee01f0a420e8d0b8f9f445dfc66b5f5202ccac74b521b065093c9f83a1832d0e"
+    },
+    {
+      "source": "tests/snapshots/ImageUploader/Export/i-fourtf.json",
+      "file": "snapshots/ImageUploader/Export/i-fourtf.json",
+      "bytes": 606,
+      "sha256": "0e15ab25919e7bbd94cd20d4cc0fec82af2fce5fdc8b2c12d13ec9f06a3ba44a"
+    },
+    {
+      "source": "tests/snapshots/ImageUploader/Export/i-nuuls.json",
+      "file": "snapshots/ImageUploader/Export/i-nuuls.json",
+      "bytes": 485,
+      "sha256": "5e50daa4ec9804b7d265764de72125a0d953cef6f60fbd1bd8917ce7dd96df40"
+    },
+    {
+      "source": "tests/snapshots/ImageUploader/Export/imgur.json",
+      "file": "snapshots/ImageUploader/Export/imgur.json",
+      "bytes": 716,
+      "sha256": "c563a9d14dcbfd65de00d20c040c08743b2ae05fe5ab52a233c9937bdee128ca"
+    },
+    {
+      "source": "tests/snapshots/ImageUploader/Export/s-ul.json",
+      "file": "snapshots/ImageUploader/Export/s-ul.json",
+      "bytes": 677,
+      "sha256": "606b8701ef5b577a59e791a41e5bd8c514a1457c5ce955c6d8565734f3eea641"
+    },
+    {
+      "source": "tests/snapshots/ImageUploader/Import/basic.json",
+      "file": "snapshots/ImageUploader/Import/basic.json",
+      "bytes": 568,
+      "sha256": "6a018b8bfcfb727bb5ed5b79af808ddd3b2a155ca5758b6b8572a728a7f58a22"
+    },
+    {
+      "source": "tests/snapshots/ImageUploader/Import/delete-url.json",
+      "file": "snapshots/ImageUploader/Import/delete-url.json",
+      "bytes": 740,
+      "sha256": "3f5a0c555e6d18453751a1fd526961847b48f6f102ce73525f54baa137b086b0"
+    },
+    {
+      "source": "tests/snapshots/ImageUploader/Import/headers.json",
+      "file": "snapshots/ImageUploader/Import/headers.json",
+      "bytes": 710,
+      "sha256": "7a21ce0ecad0584e5f233d9ea24fb094f09d16786fd716ec36631882e2685361"
+    },
+    {
+      "source": "tests/snapshots/ImageUploader/Import/i-fourtf.json",
+      "file": "snapshots/ImageUploader/Import/i-fourtf.json",
+      "bytes": 606,
+      "sha256": "5508fbc899aaa0542e5247b73a4e6fbbad0883d48e0edfe455c8ac678099a0bf"
+    },
+    {
+      "source": "tests/snapshots/ImageUploader/Import/i-nuuls.json",
+      "file": "snapshots/ImageUploader/Import/i-nuuls.json",
+      "bytes": 485,
+      "sha256": "9c0ee3c6a6d61dba0e155c16c60d65d731b71757e3ce22a6a929515bf5ed0ca1"
+    },
+    {
+      "source": "tests/snapshots/ImageUploader/Import/imgur.json",
+      "file": "snapshots/ImageUploader/Import/imgur.json",
+      "bytes": 716,
+      "sha256": "4bb4eb7aabae6ed74f5c696b5ad454ca1a4b1e5986c8c92c2dbf5866c9f0d7fa"
+    },
+    {
+      "source": "tests/snapshots/ImageUploader/Import/jsonpath.json",
+      "file": "snapshots/ImageUploader/Import/jsonpath.json",
+      "bytes": 755,
+      "sha256": "f511c306d7859498dd9bf5fc90fcbc18ffd52e88eaf4fa5ac68cdb0c1d2a4541"
+    },
+    {
+      "source": "tests/snapshots/ImageUploader/Import/piped-jsonpath-bad.json",
+      "file": "snapshots/ImageUploader/Import/piped-jsonpath-bad.json",
+      "bytes": 741,
+      "sha256": "e06f601165d47ce78f9fce084fb349c570de517953ef79c6369a90ff36b5a2c0"
+    },
+    {
+      "source": "tests/snapshots/ImageUploader/Import/piped-jsonpath.json",
+      "file": "snapshots/ImageUploader/Import/piped-jsonpath.json",
+      "bytes": 764,
+      "sha256": "f4c34c8e05ddb4695ffb1857587cb1e915a6dc279260287a4cff9b5f03b44f0e"
+    },
+    {
+      "source": "tests/snapshots/ImageUploader/Import/s-ul.json",
+      "file": "snapshots/ImageUploader/Import/s-ul.json",
+      "bytes": 677,
+      "sha256": "264bdf55bba80187474371507f8f33f75360c8886fe3ecde8e28dc769f71ef01"
+    }
+  ],
+  "files": [
+    {
+      "file": "inline/apng/kBackgroundOver.bin",
+      "bytes": 624,
+      "sha256": "c7e57df525e082d1dd2c7bded656215ea5abc1841f6f69376626fbb04e0b09c1"
+    },
+    {
+      "file": "inline/apng/kBackgroundOverFrames.bin",
+      "bytes": 1280,
+      "sha256": "1e8f12c137e53b37d8a7e18ecb528b30a6760d3d000b6c7068b084dad0eab372"
+    },
+    {
+      "file": "inline/apng/kNone.bin",
+      "bytes": 788,
+      "sha256": "b2307ab7a35fc88e72b3f674b848570fb96e59c1a29babdb81a6ce7a66db8483"
+    },
+    {
+      "file": "inline/apng/kNoneFrames.bin",
+      "bytes": 1600,
+      "sha256": "b34a682310788a70923654f9d907ccbb04e2b3d272d31ac3b8629b1d6196e1cf"
+    },
+    {
+      "file": "inline/apng/kPalette.bin",
+      "bytes": 1117,
+      "sha256": "9a69b852e40aa62f3a6ea291e256dddf7a0fe041aadc5f5fc78145ec7e66a5dc"
+    },
+    {
+      "file": "inline/apng/kPaletteFrames.bin",
+      "bytes": 960,
+      "sha256": "8aa50ceff3ce4b441645c4e09842d8558638da89d430386eb9c7f133bbeb58fd"
+    },
+    {
+      "file": "inline/apng/kPrevious.bin",
+      "bytes": 602,
+      "sha256": "dcf8e88d95fea00bb02948c26ee27314c037bf2f478568077ca4811610e31afd"
+    },
+    {
+      "file": "inline/apng/kPreviousFrames.bin",
+      "bytes": 1280,
+      "sha256": "b44b6e86902ad36ea0e2abc1ed385035a7bf3d31d6177e6f7bbfecddb436b493"
+    },
+    {
+      "file": "inline/dgg-frame.json",
+      "bytes": 1104,
+      "sha256": "223a64594bf3994af57b992a776f25061a822bfff88a6b24712cbe46fd4da668"
+    },
+    {
+      "file": "inline/link-parser.json",
+      "bytes": 7620,
+      "sha256": "18522c051b73828ee3f4773a1559890f92f3304ae14aebf3aa174800d328875b"
+    },
+    {
+      "file": "snapshots/EventSub/automod-message-hold/automod-category.json",
+      "bytes": 8535,
+      "sha256": "aa4a1191909562dce43dad76a1363052de93170c2154f9cd37e60800c24eb36f"
+    },
+    {
+      "file": "snapshots/EventSub/automod-message-hold/blocked-link.json",
+      "bytes": 8367,
+      "sha256": "d147f57764b159af498f13608cd374d2e1a7c0c93d136232eda7155fb4ff8e4a"
+    },
+    {
+      "file": "snapshots/EventSub/automod-message-hold/blocked-term-enclosed.json",
+      "bytes": 9385,
+      "sha256": "c274f3a5dd1c011b6312c7c6fe9cd5e2383aaa0ca3dd1ab9107cf2800b8f181a"
+    },
+    {
+      "file": "snapshots/EventSub/automod-message-hold/blocked-term.json",
+      "bytes": 8983,
+      "sha256": "9016cd22bcc30a5151f6504ccba42417bdf53263e783969e298877a3804700c1"
+    },
+    {
+      "file": "snapshots/EventSub/automod-message-hold/blocked-terms-4.json",
+      "bytes": 11196,
+      "sha256": "188ae8b034941f153bfcb057d6b3b5b4f606c0e5aa30fc6a1fd6e75c71153170"
+    },
+    {
+      "file": "snapshots/EventSub/automod-message-hold/blocked-terms-dupe-2.json",
+      "bytes": 16888,
+      "sha256": "eb6a151fca68023fae5448ac43e82280da37a06e06b622a99e9ec7917b0a0078"
+    },
+    {
+      "file": "snapshots/EventSub/automod-message-hold/blocked-terms-dupe.json",
+      "bytes": 9979,
+      "sha256": "2507b63ee2597ac252eee2ffe54f33dff075688d34aca0be25089274e2cf7001"
+    },
+    {
+      "file": "snapshots/EventSub/automod-message-hold/localized-name.json",
+      "bytes": 8654,
+      "sha256": "aaf513d760c76f2fa43731af3a48ddb5aca90ee8f615c15298ee1fca62262ad1"
+    },
+    {
+      "file": "snapshots/EventSub/automod-message-update/approved.json",
+      "bytes": 9981,
+      "sha256": "94be4f6a190d517512290ffbb800704e653eebd863b12b1223457a642259644a"
+    },
+    {
+      "file": "snapshots/EventSub/automod-message-update/blocked-link-approved.json",
+      "bytes": 9564,
+      "sha256": "efe82eddcf5b126040353f92c96039c26f69e776ef1e1c7bc0eb2d39569d21e7"
+    },
+    {
+      "file": "snapshots/EventSub/automod-message-update/denied.json",
+      "bytes": 9979,
+      "sha256": "ddedfbbd5b82289301218ab87fafca0e73e342ac75e7685d85cd5b883ab64b65"
+    },
+    {
+      "file": "snapshots/EventSub/automod-message-update/expired.json",
+      "bytes": 9980,
+      "sha256": "f6f052be54300d5cf12adb4e3f342033d0342d6ea13298f27d4501f8e4a588d6"
+    },
+    {
+      "file": "snapshots/EventSub/automod-message-update/unknown-msg.json",
+      "bytes": 1126,
+      "sha256": "16cb7298bdc9110220e60037de286e704b4c6bcea0e0f24c0ebb5f40d1d40bfa"
+    },
+    {
+      "file": "snapshots/EventSub/channel-ban/ban.json",
+      "bytes": 573,
+      "sha256": "bc412367c3ddbe9a72c6d2f1fc18f4ee05211368ef32d1ff2de4c0234477b501"
+    },
+    {
+      "file": "snapshots/EventSub/channel-ban/timeout.json",
+      "bytes": 602,
+      "sha256": "5b7f65064935d47bfeb76b2457d8054f50cb7f3235c045cfa90f0078efcc1315"
+    },
+    {
+      "file": "snapshots/EventSub/channel-chat-user-message-hold/message-held.json",
+      "bytes": 3559,
+      "sha256": "805b3f9553eb385841cce28b133153b1157882a54c5bd9cc07cb6fd8a47dca51"
+    },
+    {
+      "file": "snapshots/EventSub/channel-chat-user-message-update/message-approved.json",
+      "bytes": 3270,
+      "sha256": "93a15850d5e2d6df39d1b4cf978d8bf30b56a6e1875b47628c60ec178f72f91b"
+    },
+    {
+      "file": "snapshots/EventSub/channel-chat-user-message-update/message-denied.json",
+      "bytes": 3442,
+      "sha256": "af41b3f50081d4f07f2f1f6ce96acee9adb33e81b1cfa8bc1672b8dd39707362"
+    },
+    {
+      "file": "snapshots/EventSub/channel-moderate/add-blocked-term-three.json",
+      "bytes": 6833,
+      "sha256": "6322cd0136f30cc5ab260c1f9ef4d5825afe15abaca376cb086b5942fa0a019d"
+    },
+    {
+      "file": "snapshots/EventSub/channel-moderate/add-blocked-term.json",
+      "bytes": 7120,
+      "sha256": "508cf342cb0d6eac11f94b2778b45874e0dbc7a606d6f5198a4e337de9ce2aec"
+    },
+    {
+      "file": "snapshots/EventSub/channel-moderate/add-permitted-term-two.json",
+      "bytes": 6755,
+      "sha256": "680e4c00be4de88b528014650b49614e6158dcbf8bf87fac91a1f991bfca380d"
+    },
+    {
+      "file": "snapshots/EventSub/channel-moderate/add-permitted-term.json",
+      "bytes": 7130,
+      "sha256": "a6e6f921968c9bc746def9e69ec9b3c4ea486afd3e17c3f24be7cdfaa7d6ca7b"
+    },
+    {
+      "file": "snapshots/EventSub/channel-moderate/ban-reason.json",
+      "bytes": 5707,
+      "sha256": "c964fae1f62c94c6beb366a2a583cf02577ef7d53341ccce964c93d45072b391"
+    },
+    {
+      "file": "snapshots/EventSub/channel-moderate/ban-stacking-reason.json",
+      "bytes": 12528,
+      "sha256": "d32e0cc1a7367777e644279e0a02e4d38820107806fbeaec774ad1832a2aaf38"
+    },
+    {
+      "file": "snapshots/EventSub/channel-moderate/ban-stacking.json",
+      "bytes": 11875,
+      "sha256": "81edc8d0eb5b5551b6607818e5a366e04e484d7f39c9c60b71deff80386317f3"
+    },
+    {
+      "file": "snapshots/EventSub/channel-moderate/ban.json",
+      "bytes": 5156,
+      "sha256": "874e97117576825976042f3fa8fbe145eb34e4cf764fed9727411b47ae01e88c"
+    },
+    {
+      "file": "snapshots/EventSub/channel-moderate/clear.json",
+      "bytes": 3976,
+      "sha256": "394ac2da5995d7be2f742a40cf3fb4e84b8867d92d568ccc72d7d6ef525e6030"
+    },
+    {
+      "file": "snapshots/EventSub/channel-moderate/delete-long.json",
+      "bytes": 6258,
+      "sha256": "81eb1e417013fd3a6989f28df3d5825d659d1f7fb36ca0577debf05371363d96"
+    },
+    {
+      "file": "snapshots/EventSub/channel-moderate/delete.json",
+      "bytes": 6021,
+      "sha256": "06913fa63a8b6d7970445bce45ecd5166339a23eb1f4a4d9e090665e14302b6e"
+    },
+    {
+      "file": "snapshots/EventSub/channel-moderate/emoteonly-off.json",
+      "bytes": 5357,
+      "sha256": "563b11dafb698a249b80e1ca45af669c9afc126854e7f0ab92aac81b61b2305a"
+    },
+    {
+      "file": "snapshots/EventSub/channel-moderate/emoteonly.json",
+      "bytes": 5351,
+      "sha256": "91ef9115eaa56935df74398599304a633a8f4606871db522c338499efc9e5063"
+    },
+    {
+      "file": "snapshots/EventSub/channel-moderate/followers-0s.json",
+      "bytes": 5411,
+      "sha256": "f34bb2f9164b406ea695058e98b73945568ae2f217f3962bc24d631f62eb247d"
+    },
+    {
+      "file": "snapshots/EventSub/channel-moderate/followers-off.json",
+      "bytes": 5369,
+      "sha256": "1eb2671507c13e81451841a2553a4bfea8178f6387698c67ff31b22eb99e2ef1"
+    },
+    {
+      "file": "snapshots/EventSub/channel-moderate/followers.json",
+      "bytes": 5963,
+      "sha256": "573446776d965704b39f93b4c6fbff9475e5d3a46b2815a4f6f204e310858843"
+    },
+    {
+      "file": "snapshots/EventSub/channel-moderate/mod.json",
+      "bytes": 5090,
+      "sha256": "adde720e73cc33c58342866a9e15c89a21306657142177109d9764b592cb9d57"
+    },
+    {
+      "file": "snapshots/EventSub/channel-moderate/raid.json",
+      "bytes": 5242,
+      "sha256": "74a072bbeb0f37e248d29f2acfccd1bb2e58880b9345c26173a5d1a08976a1fc"
+    },
+    {
+      "file": "snapshots/EventSub/channel-moderate/remove-blocked-term-four.json",
+      "bytes": 6922,
+      "sha256": "a2f40bd4d85170bbbd0ecaa28a7ac0bd1fe63214c3b3df624fa4cd264671afd6"
+    },
+    {
+      "file": "snapshots/EventSub/channel-moderate/remove-blocked-term.json",
+      "bytes": 7132,
+      "sha256": "83e2fb25595a28093e4c2bff7a6b13e54169539a44f9ba4e01afdebe22a14c5a"
+    },
+    {
+      "file": "snapshots/EventSub/channel-moderate/remove-permitted-term-from-automod.json",
+      "bytes": 7141,
+      "sha256": "a38c0df4ad9681c68e8432e8f76da8895ffed60fd97351cd6164a04977093d4e"
+    },
+    {
+      "file": "snapshots/EventSub/channel-moderate/remove-permitted-term.json",
+      "bytes": 7142,
+      "sha256": "1d6f4e54d786271e9a3f3f88bf66ceaff744d9705f8fb91dc96ab1b140dbb521"
+    },
+    {
+      "file": "snapshots/EventSub/channel-moderate/shared-ban-reason.json",
+      "bytes": 7026,
+      "sha256": "9e5c14b232b726d1fbff16bbef49cab7127afb623c79bdbe9017664fcd223cd3"
+    },
+    {
+      "file": "snapshots/EventSub/channel-moderate/shared-ban-stacking-diff-sources.json",
+      "bytes": 14270,
+      "sha256": "c52cce9155f469bfc7ebc0a8387414f9e157889f39b735ce1e931c66dc4f37a6"
+    },
+    {
+      "file": "snapshots/EventSub/channel-moderate/shared-ban-stacking.json",
+      "bytes": 9135,
+      "sha256": "1d6dfc8f842ecbe1640474b1134c308bc4de2ed9a2d37102d794614ce189d1e9"
+    },
+    {
+      "file": "snapshots/EventSub/channel-moderate/shared-ban.json",
+      "bytes": 6432,
+      "sha256": "8566f39bc709d368b3b11e6dd7204752a454475bef3b854a35b65c3e9d73178b"
+    },
+    {
+      "file": "snapshots/EventSub/channel-moderate/shared-delete-long.json",
+      "bytes": 7437,
+      "sha256": "03c7386ebed40c32963ecef23f14c799c244e770c9103bc161c103c3140736f2"
+    },
+    {
+      "file": "snapshots/EventSub/channel-moderate/shared-delete.json",
+      "bytes": 7200,
+      "sha256": "1f7b5b8fb26abe94ecd3109eb01d836eac14c1b45d7958ec1c7209401947e584"
+    },
+    {
+      "file": "snapshots/EventSub/channel-moderate/shared-timeout-stacking-diff-sources.json",
+      "bytes": 21385,
+      "sha256": "ebb02d7da04f60bd000c6771d11f3cf56bd8c2f64cc18c475e94792b0f292cf0"
+    },
+    {
+      "file": "snapshots/EventSub/channel-moderate/shared-timeout-stacking-diff-sources2.json",
+      "bytes": 15210,
+      "sha256": "9c835af015ff4a7c79438050f9393d70abd505d283ff504d7c8195ced6c4b6d3"
+    },
+    {
+      "file": "snapshots/EventSub/channel-moderate/shared-timeout-stacking.json",
+      "bytes": 14166,
+      "sha256": "5223665feec16aa640930cd24c504cff8e0c6f4615640c6ef48f7468cdf689f8"
+    },
+    {
+      "file": "snapshots/EventSub/channel-moderate/shared-timeout.json",
+      "bytes": 7172,
+      "sha256": "a79eadfaca7f5e6dfc1299d6297e86e20a60b980d44228eac537df65f3e07db5"
+    },
+    {
+      "file": "snapshots/EventSub/channel-moderate/shared-unban.json",
+      "bytes": 6366,
+      "sha256": "42bea50f9fbccc1fb87076e15720cdb52c8eae44f76daa2f17ee6305ba302ade"
+    },
+    {
+      "file": "snapshots/EventSub/channel-moderate/shared-untimeout.json",
+      "bytes": 6376,
+      "sha256": "8536b8969441bca5061108fa6ab8a8eb43639205de3d63f7ae5094470ca9070c"
+    },
+    {
+      "file": "snapshots/EventSub/channel-moderate/slow-off.json",
+      "bytes": 5334,
+      "sha256": "c75bf167dcbaeb22a2edbed54d9172f4e866353ff43f83f649c1a0df0bb1eccb"
+    },
+    {
+      "file": "snapshots/EventSub/channel-moderate/slow.json",
+      "bytes": 5922,
+      "sha256": "d8238a3aefe560833f77472d64fe3e6a64c8e288660576df374f9942be3f87de"
+    },
+    {
+      "file": "snapshots/EventSub/channel-moderate/subscribers-off.json",
+      "bytes": 5377,
+      "sha256": "8a588695ddc4e648bc2940a6118516d0f20687e59b7a6e85aff7d117138345f8"
+    },
+    {
+      "file": "snapshots/EventSub/channel-moderate/subscribers.json",
+      "bytes": 5371,
+      "sha256": "82fb5ddb6063495690dafd05996d3a4bc35ebdba2d569ae03d31162bef9f0311"
+    },
+    {
+      "file": "snapshots/EventSub/channel-moderate/timeout-stacking-reason.json",
+      "bytes": 13529,
+      "sha256": "247733f1043889349b2827781cf8372ea1201717d34f66fa2445ababd289515c"
+    },
+    {
+      "file": "snapshots/EventSub/channel-moderate/timeout-stacking.json",
+      "bytes": 12948,
+      "sha256": "4b4b9a7c7c147b71627a6aa31bae137efcb51d3d1c359a1e3a927bf6afc80512"
+    },
+    {
+      "file": "snapshots/EventSub/channel-moderate/timeout.json",
+      "bytes": 6550,
+      "sha256": "263b99461fb62bb89a4fdf2e01e65d67653fcf0ad7ffafc568a011657b928f1e"
+    },
+    {
+      "file": "snapshots/EventSub/channel-moderate/unban-request-approve-message.json",
+      "bytes": 5573,
+      "sha256": "126b440421b6358902c85b02d79d843ec117f7bb5ff36f4179a29789a0e58c29"
+    },
+    {
+      "file": "snapshots/EventSub/channel-moderate/unban-request-approve.json",
+      "bytes": 5386,
+      "sha256": "05416c6b2ff4332deae6e92ab83ac69ebf38ab54643278f02a4dde3516759aad"
+    },
+    {
+      "file": "snapshots/EventSub/channel-moderate/unban-request-deny-message.json",
+      "bytes": 5600,
+      "sha256": "a4f60c5a483ceaeda314d8d4aa6122c112f17f3b7af7ed63333cf31913edbec6"
+    },
+    {
+      "file": "snapshots/EventSub/channel-moderate/unban-request-deny.json",
+      "bytes": 5378,
+      "sha256": "e77dfb1c97460dd5d7dc951c4f67930d6e9bdd11d901517aff192f9131ce5780"
+    },
+    {
+      "file": "snapshots/EventSub/channel-moderate/unban.json",
+      "bytes": 5133,
+      "sha256": "e40bc1907910f33e9c33c0de0429e9707c2998e663c4d45da26984314047c191"
+    },
+    {
+      "file": "snapshots/EventSub/channel-moderate/uniquechat-off.json",
+      "bytes": 5361,
+      "sha256": "5225059cc301378513862644122b50090e17bdbc9fa3c9660f96ae576987dddd"
+    },
+    {
+      "file": "snapshots/EventSub/channel-moderate/uniquechat.json",
+      "bytes": 5355,
+      "sha256": "41b36960e05a0246ad5ca1ee5a2b04da671cbe0b5a41f4369feb47976e4ad592"
+    },
+    {
+      "file": "snapshots/EventSub/channel-moderate/unmod.json",
+      "bytes": 5098,
+      "sha256": "93ab0804100db4fbccccb76930fd9826b55958314e704a431fcbe6f2f3b00aa6"
+    },
+    {
+      "file": "snapshots/EventSub/channel-moderate/unraid.json",
+      "bytes": 5216,
+      "sha256": "07807854d69bd59043752ad1c9f8c99c1ff1bb9e9fbfe2e71ff7b2095c7991c1"
+    },
+    {
+      "file": "snapshots/EventSub/channel-moderate/untimeout.json",
+      "bytes": 5143,
+      "sha256": "2d164352e9823ac0118f6fa7e3c837a2b0d839aab3b08242050ab7af3460eda4"
+    },
+    {
+      "file": "snapshots/EventSub/channel-moderate/unvip.json",
+      "bytes": 5342,
+      "sha256": "185e2a4bacf2dfbf16cfa05e2585fbe4fddacd062c31654476488507b3acce02"
+    },
+    {
+      "file": "snapshots/EventSub/channel-moderate/vip.json",
+      "bytes": 5334,
+      "sha256": "b0e22a8e3d6dc5b324584e8306ac1155af66535c04491cea90d73e850924d757"
+    },
+    {
+      "file": "snapshots/EventSub/channel-moderate/warn-shared.json",
+      "bytes": 5816,
+      "sha256": "49131f54152fe3d944aa4146b76840c8cd5c813c7c4f1538818275dbf98b5e06"
+    },
+    {
+      "file": "snapshots/EventSub/channel-moderate/warn.json",
+      "bytes": 5810,
+      "sha256": "5bee6bd583d827add99bdc0a029602cd38fe3c20bb74825b43798bdd3526e21b"
+    },
+    {
+      "file": "snapshots/EventSub/channel-suspicious-user-message/monitored.json",
+      "bytes": 825,
+      "sha256": "c1c348da867a2c3df95a95658fa42773ecce7e26edd63a38836927c63eab0c04"
+    },
+    {
+      "file": "snapshots/EventSub/channel-suspicious-user-message/none.json",
+      "bytes": 820,
+      "sha256": "bfdefe51acc8ed4af3a9f0c45cf22dcd245b4c8f42819ecbdcdc54d41a1315de"
+    },
+    {
+      "file": "snapshots/EventSub/channel-suspicious-user-message/restricted-bad-type.json",
+      "bytes": 6688,
+      "sha256": "3009f2af56992cd54f4befb51509819f7b2beb2324dc9bf61576cdc3522619bd"
+    },
+    {
+      "file": "snapshots/EventSub/channel-suspicious-user-message/restricted-ban-evader.json",
+      "bytes": 6921,
+      "sha256": "4f6487c1410b4be1751871fbc8bceb570cfab3139c8e7403feaab2291838635a"
+    },
+    {
+      "file": "snapshots/EventSub/channel-suspicious-user-message/restricted-emote.json",
+      "bytes": 6747,
+      "sha256": "ed5739fc280da8f3dc72d4246d6e78f6e63c1709e306f68fca73a5a73f1e35d8"
+    },
+    {
+      "file": "snapshots/EventSub/channel-suspicious-user-message/restricted.json",
+      "bytes": 6682,
+      "sha256": "112f7a4656eb61db58ce3e7ac696cb47a455978ba02bc74b4d1c095726f066d5"
+    },
+    {
+      "file": "snapshots/EventSub/channel-suspicious-user-update/monitored.json",
+      "bytes": 4626,
+      "sha256": "c15d43d30d4c6ad95e4c9c5d4e4b921055fed24ea7dce365bfe6b539744c740d"
+    },
+    {
+      "file": "snapshots/EventSub/channel-suspicious-user-update/no-treatment.json",
+      "bytes": 4629,
+      "sha256": "58813b04b2b6d2796dc12e71340e4a36920d87bebbbe4e95747039d6d75ec633"
+    },
+    {
+      "file": "snapshots/EventSub/channel-suspicious-user-update/restricted.json",
+      "bytes": 4636,
+      "sha256": "edab8899bf4724dc6793341bf48257fa34bc5eb291a244ab952f0095eee567d3"
+    },
+    {
+      "file": "snapshots/ImageUploader/Export/basic.json",
+      "bytes": 568,
+      "sha256": "32d06d1fb6b9b179b987e4ee7c7182dab949d9c5db0d36235917bb5e64ee6ddb"
+    },
+    {
+      "file": "snapshots/ImageUploader/Export/headers.json",
+      "bytes": 674,
+      "sha256": "ee01f0a420e8d0b8f9f445dfc66b5f5202ccac74b521b065093c9f83a1832d0e"
+    },
+    {
+      "file": "snapshots/ImageUploader/Export/i-fourtf.json",
+      "bytes": 606,
+      "sha256": "0e15ab25919e7bbd94cd20d4cc0fec82af2fce5fdc8b2c12d13ec9f06a3ba44a"
+    },
+    {
+      "file": "snapshots/ImageUploader/Export/i-nuuls.json",
+      "bytes": 485,
+      "sha256": "5e50daa4ec9804b7d265764de72125a0d953cef6f60fbd1bd8917ce7dd96df40"
+    },
+    {
+      "file": "snapshots/ImageUploader/Export/imgur.json",
+      "bytes": 716,
+      "sha256": "c563a9d14dcbfd65de00d20c040c08743b2ae05fe5ab52a233c9937bdee128ca"
+    },
+    {
+      "file": "snapshots/ImageUploader/Export/s-ul.json",
+      "bytes": 677,
+      "sha256": "606b8701ef5b577a59e791a41e5bd8c514a1457c5ce955c6d8565734f3eea641"
+    },
+    {
+      "file": "snapshots/ImageUploader/Import/basic.json",
+      "bytes": 568,
+      "sha256": "6a018b8bfcfb727bb5ed5b79af808ddd3b2a155ca5758b6b8572a728a7f58a22"
+    },
+    {
+      "file": "snapshots/ImageUploader/Import/delete-url.json",
+      "bytes": 740,
+      "sha256": "3f5a0c555e6d18453751a1fd526961847b48f6f102ce73525f54baa137b086b0"
+    },
+    {
+      "file": "snapshots/ImageUploader/Import/headers.json",
+      "bytes": 710,
+      "sha256": "7a21ce0ecad0584e5f233d9ea24fb094f09d16786fd716ec36631882e2685361"
+    },
+    {
+      "file": "snapshots/ImageUploader/Import/i-fourtf.json",
+      "bytes": 606,
+      "sha256": "5508fbc899aaa0542e5247b73a4e6fbbad0883d48e0edfe455c8ac678099a0bf"
+    },
+    {
+      "file": "snapshots/ImageUploader/Import/i-nuuls.json",
+      "bytes": 485,
+      "sha256": "9c0ee3c6a6d61dba0e155c16c60d65d731b71757e3ce22a6a929515bf5ed0ca1"
+    },
+    {
+      "file": "snapshots/ImageUploader/Import/imgur.json",
+      "bytes": 716,
+      "sha256": "4bb4eb7aabae6ed74f5c696b5ad454ca1a4b1e5986c8c92c2dbf5866c9f0d7fa"
+    },
+    {
+      "file": "snapshots/ImageUploader/Import/jsonpath.json",
+      "bytes": 755,
+      "sha256": "f511c306d7859498dd9bf5fc90fcbc18ffd52e88eaf4fa5ac68cdb0c1d2a4541"
+    },
+    {
+      "file": "snapshots/ImageUploader/Import/piped-jsonpath-bad.json",
+      "bytes": 741,
+      "sha256": "e06f601165d47ce78f9fce084fb349c570de517953ef79c6369a90ff36b5a2c0"
+    },
+    {
+      "file": "snapshots/ImageUploader/Import/piped-jsonpath.json",
+      "bytes": 764,
+      "sha256": "f4c34c8e05ddb4695ffb1857587cb1e915a6dc279260287a4cff9b5f03b44f0e"
+    },
+    {
+      "file": "snapshots/ImageUploader/Import/s-ul.json",
+      "bytes": 677,
+      "sha256": "264bdf55bba80187474371507f8f33f75360c8886fe3ecde8e28dc769f71ef01"
+    },
+    {
+      "file": "snapshots/IrcMessageHandler/action.json",
+      "bytes": 7338,
+      "sha256": "dc20e436684454db05f650885922752daa628a4432b94571f77bb5da78a63367"
+    },
+    {
+      "file": "snapshots/IrcMessageHandler/all-usernames.json",
+      "bytes": 10967,
+      "sha256": "c96b11c32cc3d68fa6535d3bdfabe42485352bd093ab95d623962ea9d6c8dc8b"
+    },
+    {
+      "file": "snapshots/IrcMessageHandler/announcement-blue.json",
+      "bytes": 8646,
+      "sha256": "73815cf91599504b8baf060339cb46661a7b7a472afcdf46447b0d7b7581ad43"
+    },
+    {
+      "file": "snapshots/IrcMessageHandler/announcement-green.json",
+      "bytes": 8652,
+      "sha256": "d677309102333881e5de6b9ec23cea84f1632548cd36511529319168f0c1886a"
+    },
+    {
+      "file": "snapshots/IrcMessageHandler/announcement-orange.json",
+      "bytes": 8658,
+      "sha256": "b9c4f0ef83f29640266031c4b78fb84f793aa7de6ac05fb09be29ec474cc0227"
+    },
+    {
+      "file": "snapshots/IrcMessageHandler/announcement-purple.json",
+      "bytes": 8658,
+      "sha256": "222b5c2839b8e5171922316e595ea7b3e8f57c30f430478331baae6a58295a62"
+    },
+    {
+      "file": "snapshots/IrcMessageHandler/announcement.json",
+      "bytes": 8337,
+      "sha256": "431d611f73cade00053bd5be42dc886c39d6b2515d3c68505f61f95aa33382b9"
+    },
+    {
+      "file": "snapshots/IrcMessageHandler/ascii-art.json",
+      "bytes": 10683,
+      "sha256": "eeca87df9221a6876b3a2332809c6f8da24e97f7f42a9b9b405d9471b8e1b2b3"
+    },
+    {
+      "file": "snapshots/IrcMessageHandler/bad-emotes.json",
+      "bytes": 5630,
+      "sha256": "3ffb8094aeaa7ecff8b5a41744017d9775045bd88fe2aa86bd9858e6529ac2f4"
+    },
+    {
+      "file": "snapshots/IrcMessageHandler/bad-emotes2.json",
+      "bytes": 5631,
+      "sha256": "ac155c8d727c7a671ab124be36d0a7f601f8eb7f7e17c8d14f45bf4988733fc0"
+    },
+    {
+      "file": "snapshots/IrcMessageHandler/bad-emotes3.json",
+      "bytes": 4149,
+      "sha256": "f91d6f40a5a5b071d51094cc65cf813eb9026c859bd1e7ae69f10b50654942ea"
+    },
+    {
+      "file": "snapshots/IrcMessageHandler/bad-emotes4.json",
+      "bytes": 4149,
+      "sha256": "68f2bb778131442bc8e1df425b05527fd3379e1a33d08c48b47c4bfc271b0a37"
+    },
+    {
+      "file": "snapshots/IrcMessageHandler/badges-invalid.json",
+      "bytes": 9366,
+      "sha256": "d90970d9ec515d84bccdd8c72e0eea003e27c7e7cf7e187a42b9d30e21eedc3b"
+    },
+    {
+      "file": "snapshots/IrcMessageHandler/badges.json",
+      "bytes": 9396,
+      "sha256": "069eb10282286c05c062efd985aa6d61fa2564d1c1744cf1fb3b5ec639443fa1"
+    },
+    {
+      "file": "snapshots/IrcMessageHandler/bitsbadge.json",
+      "bytes": 3531,
+      "sha256": "f02783c4172ec48aaa2ea21c7d073c8c0b04b93cd94a4924c815c093d5e5ba3c"
+    },
+    {
+      "file": "snapshots/IrcMessageHandler/blocked-user.json",
+      "bytes": 319,
+      "sha256": "b5b8838a984bdcced50f1927ee51c704aa4af136bc109c447032032737b7e772"
+    },
+    {
+      "file": "snapshots/IrcMessageHandler/cheer1.json",
+      "bytes": 16543,
+      "sha256": "41d86f3496279d229944222f3d7809a4bcec1ece5b203353ccd0ca9efaaddb45"
+    },
+    {
+      "file": "snapshots/IrcMessageHandler/cheer2.json",
+      "bytes": 7780,
+      "sha256": "d7846f4dbe189c9e349c2d7dad8bd150f750a4e22a9a89028b7f80778ad2ee78"
+    },
+    {
+      "file": "snapshots/IrcMessageHandler/cheer3.json",
+      "bytes": 7056,
+      "sha256": "332195bcb941353111c8c793080731cdbb275711aeed8f0ad233eceb174dbee8"
+    },
+    {
+      "file": "snapshots/IrcMessageHandler/cheer4.json",
+      "bytes": 5449,
+      "sha256": "452df55c6e66dd1db5efb0d95708ce4ae9c731f801e620bafbd4c6ef9e023c6a"
+    },
+    {
+      "file": "snapshots/IrcMessageHandler/clearchat-stack-always.json",
+      "bytes": 10115,
+      "sha256": "701cc082869f0908abc947f13fb5c2a8d439e9e87e1688e72aa9ff158307b7af"
+    },
+    {
+      "file": "snapshots/IrcMessageHandler/clearchat-stack-never.json",
+      "bytes": 3586,
+      "sha256": "57c131e3f2722d6977d311c1f607e8d3e6bf3c5f338acc42f468aee65b815e75"
+    },
+    {
+      "file": "snapshots/IrcMessageHandler/clearchat-stack-no-user.json",
+      "bytes": 3602,
+      "sha256": "2507353baf23a7cca46e687fe7a8057f7b302e903bd5d6236569255e496db28d"
+    },
+    {
+      "file": "snapshots/IrcMessageHandler/clearchat.json",
+      "bytes": 2600,
+      "sha256": "3662d39e94c8bbe0549b6f3873ac47f5a2560f70fb3c4a0883c9ee4803b007df"
+    },
+    {
+      "file": "snapshots/IrcMessageHandler/clearmsg-non-truncated.json",
+      "bytes": 4528,
+      "sha256": "c9420c756ebc9ae65e26e0e8b6f8cd97eb204b1a666008e7d506230aaf5f7472"
+    },
+    {
+      "file": "snapshots/IrcMessageHandler/clearmsg-truncated.json",
+      "bytes": 5265,
+      "sha256": "a00094cc5670e75d2361f4152f42adf3499f279e08d81a38dd0234ed0b4ae071"
+    },
+    {
+      "file": "snapshots/IrcMessageHandler/custom-mod.json",
+      "bytes": 5018,
+      "sha256": "393f9d7db3fe034af6782e4740517d656f10414271f31ca982a22df7ae1b43db"
+    },
+    {
+      "file": "snapshots/IrcMessageHandler/custom-vip.json",
+      "bytes": 5161,
+      "sha256": "51877555a8dbbe61a6e574d48be6b0d24b5c797f7fda442db17f0ba230092403"
+    },
+    {
+      "file": "snapshots/IrcMessageHandler/emote-emoji.json",
+      "bytes": 8873,
+      "sha256": "05eeaece84eb6c2a70328fffc3db0a26239796c6b9b4492b6e99adf247d866c7"
+    },
+    {
+      "file": "snapshots/IrcMessageHandler/emote.json",
+      "bytes": 5766,
+      "sha256": "315ac4186a539b648cac09195fba7e16a17ee4cb72aaff91ff99efa0fd167fb9"
+    },
+    {
+      "file": "snapshots/IrcMessageHandler/emoteonly-on.json",
+      "bytes": 2554,
+      "sha256": "142c8bc0d9c23c6ee40f8236d8c4d1f8a62b5ccc5330d8c976b6635bf7826501"
+    },
+    {
+      "file": "snapshots/IrcMessageHandler/emotes-multi-word.json",
+      "bytes": 5549,
+      "sha256": "24f71c2f17f70bd3ebb9b17a277c0fc6ca26cbb4d2562d17d701809643a1c5bd"
+    },
+    {
+      "file": "snapshots/IrcMessageHandler/emotes.json",
+      "bytes": 7613,
+      "sha256": "d5bbfb100f1c1c0e7f08879a27fefec2558365ffc4d48039598cd1143df2538c"
+    },
+    {
+      "file": "snapshots/IrcMessageHandler/emotes2.json",
+      "bytes": 14692,
+      "sha256": "9ed06591ce3224fc55c12c252091861bbac2cb1813087c4ef42bd909fc6540ca"
+    },
+    {
+      "file": "snapshots/IrcMessageHandler/emotes3.json",
+      "bytes": 8126,
+      "sha256": "3e9cc43774e7bb820ad8f1f9dacfa7689bcfe2f513ab6a150438d0ba7626d4db"
+    },
+    {
+      "file": "snapshots/IrcMessageHandler/emotes4.json",
+      "bytes": 5019,
+      "sha256": "25ab85706a6cf37a97e79b8712caf3fe4bd53350e7f15d8ff9a1f8092ad494ca"
+    },
+    {
+      "file": "snapshots/IrcMessageHandler/emotes5.json",
+      "bytes": 5021,
+      "sha256": "5136d9d089aa74c8cca4421aeec6d0e2a99894be4782ece47aff27a64a567009"
+    },
+    {
+      "file": "snapshots/IrcMessageHandler/first-msg.json",
+      "bytes": 5956,
+      "sha256": "928b1d5e0bf8cf9455167491ba6fe5598b0e00cb12d17630167df503797823bb"
+    },
+    {
+      "file": "snapshots/IrcMessageHandler/gifs1-image.json",
+      "bytes": 7149,
+      "sha256": "77792e8d376b1610023418070b13697bba291aaeddb2ca29f808f5df40fc552b"
+    },
+    {
+      "file": "snapshots/IrcMessageHandler/gifs1.json",
+      "bytes": 7002,
+      "sha256": "eca408d9e92fa6f4bcab3affd83ec6fd464b573aef355f6831eea37513341ca6"
+    },
+    {
+      "file": "snapshots/IrcMessageHandler/gifs2-image.json",
+      "bytes": 8167,
+      "sha256": "b6dc1bf3c0ce03c3435ebfe5a66f0e63db7fca76fb3150d6296604754a71fb23"
+    },
+    {
+      "file": "snapshots/IrcMessageHandler/gifs2.json",
+      "bytes": 8020,
+      "sha256": "682e2234c595a287dcf9126be789dc1ea5c57a947ace083a49c6176b2b4139c6"
+    },
+    {
+      "file": "snapshots/IrcMessageHandler/gigantified-emote-only.json",
+      "bytes": 5948,
+      "sha256": "a557b57293dda684d1f597b40ae34a6dd6fda1d107c5b6e5031e52a5270ce839"
+    },
+    {
+      "file": "snapshots/IrcMessageHandler/gigantified-emote.json",
+      "bytes": 8874,
+      "sha256": "e709bc07cd413c36f3993d4aa352a0f020706298445a79e7eb7879ba98f77001"
+    },
+    {
+      "file": "snapshots/IrcMessageHandler/highlight1.json",
+      "bytes": 5354,
+      "sha256": "b49a05ece7a01ae0a667f339e7f8e35b4cb31bcd3e23d8733f7462fadd788425"
+    },
+    {
+      "file": "snapshots/IrcMessageHandler/highlight2.json",
+      "bytes": 5476,
+      "sha256": "e208aadab422fbae08075add0d5bd1c3992ccf4a8d8d7d09a69f73b041c2c65c"
+    },
+    {
+      "file": "snapshots/IrcMessageHandler/highlight3.json",
+      "bytes": 5434,
+      "sha256": "e8d5400674d85de6a1e7438e55c1ee91a192f470863ef3c08d1b7aa8cc3d3f77"
+    },
+    {
+      "file": "snapshots/IrcMessageHandler/hype-chat-invalid.json",
+      "bytes": 6627,
+      "sha256": "7c11978165a151b71d4a6710e2a4f0a71df918a3662c811ca7ac8dc42fc7fb40"
+    },
+    {
+      "file": "snapshots/IrcMessageHandler/hype-chat0.json",
+      "bytes": 6626,
+      "sha256": "f13dc42c334de5aa667c4c13dbc5af3be58a1eea203b333c73b04e72a1e86e75"
+    },
+    {
+      "file": "snapshots/IrcMessageHandler/hype-chat1.json",
+      "bytes": 7257,
+      "sha256": "b886a9d9af6180ee3661d16db823b75a529e13f6809151022133ab625db50f8e"
+    },
+    {
+      "file": "snapshots/IrcMessageHandler/hype-chat2.json",
+      "bytes": 7002,
+      "sha256": "311a0357f3bc7ea5ff1a39a6a8ebef9eec0955176010b675db286e18ad24ee7f"
+    },
+    {
+      "file": "snapshots/IrcMessageHandler/ignore-block1.json",
+      "bytes": 5741,
+      "sha256": "62546f4c26215f4620ebc4660a0e4bf44e866d0d6950d86d339e7d95af092f4a"
+    },
+    {
+      "file": "snapshots/IrcMessageHandler/ignore-block2.json",
+      "bytes": 1148,
+      "sha256": "fe9ba39230fd930c65f475e41a6e76f46a1bc904c94eeb8ece6f88659dbda509"
+    },
+    {
+      "file": "snapshots/IrcMessageHandler/ignore-infinite.json",
+      "bytes": 5117,
+      "sha256": "a2a6b19681edb2d4dad223a4e70f79fae37a07db83b302c72fc9f3b6ee778990"
+    },
+    {
+      "file": "snapshots/IrcMessageHandler/ignore-replace.json",
+      "bytes": 14382,
+      "sha256": "0ce41e15738ca755f92c95823aa80d06e46d16e403e84b4c472d038e04211d2c"
+    },
+    {
+      "file": "snapshots/IrcMessageHandler/justinfan.json",
+      "bytes": 4517,
+      "sha256": "adc0f79959be9459f23e27e0288a157cb53dc510e8f52655f1e28cc782dec74b"
+    },
+    {
+      "file": "snapshots/IrcMessageHandler/links.json",
+      "bytes": 8625,
+      "sha256": "56a1e7038e91ea9eb275bda3bd53aae808edb1b76209c5e4b421965f3fb5d4eb"
+    },
+    {
+      "file": "snapshots/IrcMessageHandler/mentions.json",
+      "bytes": 6301,
+      "sha256": "061f06421feee35617a36eeb8faac47f6508237953a57f0bbfce8626fdf90928"
+    },
+    {
+      "file": "snapshots/IrcMessageHandler/mod-streak-no-msg.json",
+      "bytes": 3602,
+      "sha256": "702add27271e5a0d00e3920ebc2e1fbae23b69c14e890fff9283c351f8b985fc"
+    },
+    {
+      "file": "snapshots/IrcMessageHandler/mod-streak.json",
+      "bytes": 10467,
+      "sha256": "6f26d602dae8a29837ca3471b0d7112f4df0cb0fff9335bdb41f0fed207787a8"
+    },
+    {
+      "file": "snapshots/IrcMessageHandler/mod.json",
+      "bytes": 7559,
+      "sha256": "e9af84fb9b8cef9d8ffa486723d399bdd52d08e52fc4ec2a529c1a78d83f9381"
+    },
+    {
+      "file": "snapshots/IrcMessageHandler/nickname.json",
+      "bytes": 4736,
+      "sha256": "7f6d183cde82f1d0277a91769504ed33321477600792df8c042e9d61b64fe24f"
+    },
+    {
+      "file": "snapshots/IrcMessageHandler/no-nick.json",
+      "bytes": 4442,
+      "sha256": "99a28d5076824b8a0e0338f1510bb64c1096234f9227c3b1f9664d705656f87c"
+    },
+    {
+      "file": "snapshots/IrcMessageHandler/no-tags.json",
+      "bytes": 4389,
+      "sha256": "233bed23e563723e231fce0247a61a7a4ca7b4a12620ea780d51c70c1d902656"
+    },
+    {
+      "file": "snapshots/IrcMessageHandler/raid.json",
+      "bytes": 4141,
+      "sha256": "da0fbf76fc30bc01021e36d74f63fb21385d954b9d35e239a98484fae5a7e71b"
+    },
+    {
+      "file": "snapshots/IrcMessageHandler/redeemed-highlight.json",
+      "bytes": 6270,
+      "sha256": "0b72691a5a8aeecfe474080428c65ba34f2e7cf7756aee9a3bad17af6a08179c"
+    },
+    {
+      "file": "snapshots/IrcMessageHandler/reply-action.json",
+      "bytes": 7534,
+      "sha256": "d7dfbfce129029984c605f33bcd8701296ff1e1fc4afd6eb43da89b9e2c5eb14"
+    },
+    {
+      "file": "snapshots/IrcMessageHandler/reply-block.json",
+      "bytes": 8179,
+      "sha256": "5def6dcbae6b64056a69f0f077335d2be460f7a7538086abceced80d1798339c"
+    },
+    {
+      "file": "snapshots/IrcMessageHandler/reply-blocked-user.json",
+      "bytes": 7275,
+      "sha256": "6c1a348eabfc174c59163f8fd5a725677511f6fb3aac60cdf2fcb93d57e16d29"
+    },
+    {
+      "file": "snapshots/IrcMessageHandler/reply-child.json",
+      "bytes": 8247,
+      "sha256": "30f21e7523b369115c9c9d21f5bd6a93f52f862fab67167e74cc71abcf03f378"
+    },
+    {
+      "file": "snapshots/IrcMessageHandler/reply-ignore.json",
+      "bytes": 8636,
+      "sha256": "684d3836ea6359f687153a096e2c9e6e0a7ac5170a9399b7d7daacd899b03bb1"
+    },
+    {
+      "file": "snapshots/IrcMessageHandler/reply-no-prev.json",
+      "bytes": 6736,
+      "sha256": "967a4691d70c9d20034f37a3d8c703cc42e75820070a023977a6032128470121"
+    },
+    {
+      "file": "snapshots/IrcMessageHandler/reply-root.json",
+      "bytes": 8972,
+      "sha256": "b3cf839c9c74502ba07dafc216d7e2cbcf676f1f4b554e8c8b905d2e6c613988"
+    },
+    {
+      "file": "snapshots/IrcMessageHandler/reply-single.json",
+      "bytes": 10566,
+      "sha256": "34613602ed986b9a0b9d4dcabd7afee1e40c5b46d115c0c4be187d3f48385b32"
+    },
+    {
+      "file": "snapshots/IrcMessageHandler/reply-unescape.json",
+      "bytes": 8769,
+      "sha256": "fa2fbbfd2d6343813a33e9a0aee5904fb452a9583b94bae69ae2a4be157b6338"
+    },
+    {
+      "file": "snapshots/IrcMessageHandler/reward-bits.json",
+      "bytes": 10251,
+      "sha256": "263c5dae49141502794a86c2e1eb172ad90a449645445a69046d8d18b722d2cb"
+    },
+    {
+      "file": "snapshots/IrcMessageHandler/reward-blocked-user.json",
+      "bytes": 396,
+      "sha256": "2e92862d1e98d1be924d3a7327b785bfcb36407ca842ad62ad3c594aebf12e94"
+    },
+    {
+      "file": "snapshots/IrcMessageHandler/reward-empty.json",
+      "bytes": 8776,
+      "sha256": "7d64fb452a32a48650df1e1a9a4c533503b0af4c324b3935d99f44e69ae7d17c"
+    },
+    {
+      "file": "snapshots/IrcMessageHandler/reward-known.json",
+      "bytes": 8691,
+      "sha256": "a85c90bffb599ce4f48a13be866eaa2d5972248117e5ba5de41939c3e0043218"
+    },
+    {
+      "file": "snapshots/IrcMessageHandler/reward-unknown.json",
+      "bytes": 4646,
+      "sha256": "f2acfe16f7018fd2cf8187c4cfe6354d6865cfd60f9d70ca4ad976f74bf4bf7c"
+    },
+    {
+      "file": "snapshots/IrcMessageHandler/rm-deleted.json",
+      "bytes": 7867,
+      "sha256": "e6ccf645a36022cbf7ae1e2f42442bbed6450df5c21340b148f72263e19d43d9"
+    },
+    {
+      "file": "snapshots/IrcMessageHandler/shared-chat-announcement.json",
+      "bytes": 11093,
+      "sha256": "e731b5803f3cb3f34c28d35d8d781eaf0413d100e40a67c578b1dc4b293d76f0"
+    },
+    {
+      "file": "snapshots/IrcMessageHandler/shared-chat-emotes.json",
+      "bytes": 12649,
+      "sha256": "988f2029ace97043fbd8e0047d80f00b359cbc182c018326860d35997bc0c21e"
+    },
+    {
+      "file": "snapshots/IrcMessageHandler/shared-chat-known.json",
+      "bytes": 8653,
+      "sha256": "f44caa6b7bfd87886a06ddbbb28cd26515782adbe636480ee741f9b95714f350"
+    },
+    {
+      "file": "snapshots/IrcMessageHandler/shared-chat-moderator-badge-highlight.json",
+      "bytes": 7418,
+      "sha256": "78026b67cf36a733ee3da8e1640ec976489ce0fa4e7983f21de7cfd9ca14b104"
+    },
+    {
+      "file": "snapshots/IrcMessageHandler/shared-chat-moderator-both-channels.json",
+      "bytes": 7633,
+      "sha256": "a6f054929704f83c6c5f0d3836d123886f82f27fca5dd78535171143bce5f153"
+    },
+    {
+      "file": "snapshots/IrcMessageHandler/shared-chat-moderator-external-channel.json",
+      "bytes": 7848,
+      "sha256": "c4d14b30731166a4139a6f3e5399802e625ff5c8aca10890996befd328e73b7b"
+    },
+    {
+      "file": "snapshots/IrcMessageHandler/shared-chat-raid.json",
+      "bytes": 756,
+      "sha256": "cf3084bab8830ad51dd1ae1cff113a52914c89c466039fbe6979eee5a11b4d65"
+    },
+    {
+      "file": "snapshots/IrcMessageHandler/shared-chat-same-channel.json",
+      "bytes": 6528,
+      "sha256": "0b9a9efb7619f3d5f67599565bb49be8800d38d20b1cfd0eec598a5b27376643"
+    },
+    {
+      "file": "snapshots/IrcMessageHandler/shared-chat-unknown.json",
+      "bytes": 8624,
+      "sha256": "aec8f91d650e88474ac44048be16842759a2dac833d72be24290cccfd34139b7"
+    },
+    {
+      "file": "snapshots/IrcMessageHandler/shared-chat-vip-both-channels.json",
+      "bytes": 8067,
+      "sha256": "c90974439445913907d5d0272fa9248c3768dc12186da62fda4f546919866e2d"
+    },
+    {
+      "file": "snapshots/IrcMessageHandler/shared-chat-vip-external-channel.json",
+      "bytes": 7946,
+      "sha256": "68c6d1694db28e2b08c61f586e0c7547b3a30ca532ce78721b869909a65b78df"
+    },
+    {
+      "file": "snapshots/IrcMessageHandler/simple.json",
+      "bytes": 5888,
+      "sha256": "437c7638f250c5e0cef2bb500bec92354ef13b319e1699ddfae2274881a2d8b2"
+    },
+    {
+      "file": "snapshots/IrcMessageHandler/social-media-badge1.json",
+      "bytes": 9077,
+      "sha256": "ea3af8c91a6dd08a067e05a81295b0708b5a990a5490adf11d9022b602725dc4"
+    },
+    {
+      "file": "snapshots/IrcMessageHandler/sub-blocked-phrase.json",
+      "bytes": 1278,
+      "sha256": "9212ae6dc62c430480457dfb2ed12eebe8a04ce48962bfa9384a5f5cd7bda324"
+    },
+    {
+      "file": "snapshots/IrcMessageHandler/sub-blocked-user.json",
+      "bytes": 455,
+      "sha256": "1459ecc8e27cd8699176c8823e3c3ab0bd703dd25537f01062258043dbcf6e24"
+    },
+    {
+      "file": "snapshots/IrcMessageHandler/sub-first-gift.json",
+      "bytes": 5291,
+      "sha256": "ca6fd5bed11c24482ef08531d5b3f7fe1144445c85b6a3e594b4d46d49101bea"
+    },
+    {
+      "file": "snapshots/IrcMessageHandler/sub-first-time.json",
+      "bytes": 4248,
+      "sha256": "e3a649cac93dc3350150f8eea9dcb537a3ca0ea09bbb6a280a215d3114cf69de"
+    },
+    {
+      "file": "snapshots/IrcMessageHandler/sub-gift-02.json",
+      "bytes": 5085,
+      "sha256": "8de95a29204d3668e5c53894fb7a4e4b6a7e61a9438b8a4c156db91e1670fcb9"
+    },
+    {
+      "file": "snapshots/IrcMessageHandler/sub-gift.json",
+      "bytes": 4748,
+      "sha256": "7af25c14cbd487fdd1ecc63fdabd253ed9e71c517fdc39a1aabe23aee0997240"
+    },
+    {
+      "file": "snapshots/IrcMessageHandler/sub-message-user-color-override.json",
+      "bytes": 10130,
+      "sha256": "4e9c64aed120f6dbb9f5c73e6c72904ab280ebae6782132c1f96648aa44ad38a"
+    },
+    {
+      "file": "snapshots/IrcMessageHandler/sub-message.json",
+      "bytes": 10004,
+      "sha256": "fb33d6359a96890e99ab96ce1b19f2412179c2467fa4b800f4c3b6f84708c569"
+    },
+    {
+      "file": "snapshots/IrcMessageHandler/sub-multi-month-anon-gift.json",
+      "bytes": 4752,
+      "sha256": "450e8d548f0596ad3fdf2138c7901ec903b3fcd61760dfa9c8a7ae66201e7c2a"
+    },
+    {
+      "file": "snapshots/IrcMessageHandler/sub-multi-month-gift-count.json",
+      "bytes": 5552,
+      "sha256": "a89e92d2760b76126ff889996dd3b25f300df71edafd9081faba79f8d15cf058"
+    },
+    {
+      "file": "snapshots/IrcMessageHandler/sub-multi-month-gift.json",
+      "bytes": 5050,
+      "sha256": "3c6363bb5f05fd54c7367253044c3be2151cd8bfce32948efb7d52cdf8a46173"
+    },
+    {
+      "file": "snapshots/IrcMessageHandler/sub-multi-month-resub.json",
+      "bytes": 4923,
+      "sha256": "cf9b60d0aa08f1ed804d763e07edb92e1dcc670fb7691b624685924e276a26a2"
+    },
+    {
+      "file": "snapshots/IrcMessageHandler/sub-multi-month.json",
+      "bytes": 4521,
+      "sha256": "7d6f33910609bd7965fae8ca5e2b7cb846230ecc6b59506fac5e312ba2e5f73f"
+    },
+    {
+      "file": "snapshots/IrcMessageHandler/sub-mysterygift.json",
+      "bytes": 4189,
+      "sha256": "d8f3b6d890519523f23d9eb1f8803f209a271fc5086aa50af3719243bf170acf"
+    },
+    {
+      "file": "snapshots/IrcMessageHandler/sub-no-message.json",
+      "bytes": 5856,
+      "sha256": "38e2eef938eedbc39638fb6ef700f05e818917cbf6dcf0fc8d23d3c0a48329ee"
+    },
+    {
+      "file": "snapshots/IrcMessageHandler/sub-shared-chat.json",
+      "bytes": 939,
+      "sha256": "3b602da42116600842cf26b9e89bb603c14bcccedb578d1abfc4c11fe0508e24"
+    },
+    {
+      "file": "snapshots/IrcMessageHandler/timeout-stack-always.json",
+      "bytes": 8216,
+      "sha256": "fde9e192c613f5267c361632529c9b99573f592cedc29fa2cb41c62c3becc05a"
+    },
+    {
+      "file": "snapshots/IrcMessageHandler/timeout-stack-never.json",
+      "bytes": 13966,
+      "sha256": "7ec1ca45fff52f73376ddad4eeeb517047be920263e1c138d4a198875743826e"
+    },
+    {
+      "file": "snapshots/IrcMessageHandler/timeout-stack-no-user.json",
+      "bytes": 11039,
+      "sha256": "7ceabca67b5264bfcbdf1e9c615a5b5c3604b5eb15d2b5eb24a14060295e83e7"
+    },
+    {
+      "file": "snapshots/IrcMessageHandler/timeout.json",
+      "bytes": 3113,
+      "sha256": "8b288642a9a6e8d92cbb41b950b87e7cac3b3de87d0816c16870f957ff9ea6fe"
+    },
+    {
+      "file": "snapshots/IrcMessageHandler/username-localized.json",
+      "bytes": 4471,
+      "sha256": "0982d6212a7e4e362e23285a84d8ea0ca6052667d48c35372a3ae3c5a5cf0f88"
+    },
+    {
+      "file": "snapshots/IrcMessageHandler/username-localized2.json",
+      "bytes": 4361,
+      "sha256": "9b6fa83666fafb060343d59786522c42fb6be997a21bfd72bd27f27efdde7a27"
+    },
+    {
+      "file": "snapshots/IrcMessageHandler/username.json",
+      "bytes": 4439,
+      "sha256": "d212791fbec60469e3f3ba9dc1fc248a0649743e4564ce67cc06b01e6da3e057"
+    },
+    {
+      "file": "snapshots/IrcMessageHandler/vip.json",
+      "bytes": 5494,
+      "sha256": "57f95707c40e92f9c2850dc7a29fa6bd22b82e91608b628d18b6d38f47fbdbc3"
+    },
+    {
+      "file": "snapshots/IrcMessageHandler/watch-streak-no-msg.json",
+      "bytes": 4570,
+      "sha256": "f82272deb0d4618b1c7b75090e0103a6f75b64901516e26a61153bcb1560cd44"
+    },
+    {
+      "file": "snapshots/IrcMessageHandler/watch-streak.json",
+      "bytes": 10016,
+      "sha256": "182c7cdc81bb12a05378a96df8cbd4565b85e30e97fda16b35b0131f28a48f92"
+    },
+    {
+      "file": "snapshots/Settings/cleanup/clean-01.json",
+      "bytes": 9408,
+      "sha256": "b38859d2674880c1a4944efe93b3fa18902c7e1a01aeb499dc73b688c74cd33d"
+    },
+    {
+      "file": "snapshots/Settings/cleanup/duplicate-watchstreak.json",
+      "bytes": 2771,
+      "sha256": "e94da1b8b8f3f4d108a402ea43bbfd46d237d330062a0c1e566468dee1d2f657"
+    },
+    {
+      "file": "snapshots/Settings/cleanup/empty.json",
+      "bytes": 1680,
+      "sha256": "65acc68fc4c961ee5aee68c8b00ff05645525770caac480384432b582b417302"
+    },
+    {
+      "file": "snapshots/Settings/cleanup/invalid1.json",
+      "bytes": 3554,
+      "sha256": "d4110f13eb15e8dc271d5bdf66ecf2028f4435bd4ca17808dee9c9d6ebba78cc"
+    },
+    {
+      "file": "snapshots/Settings/cleanup/invalid2.json",
+      "bytes": 3688,
+      "sha256": "1a466d4598936f237e434f155ba8596c6624564e776127d681ed715aae466d80"
+    },
+    {
+      "file": "snapshots/Settings/cleanup/invalid3.json",
+      "bytes": 3554,
+      "sha256": "13c52fb6c8d6090bcb4914b177578759ff9cb6490bcb11f637f1801e3ebdb35b"
+    },
+    {
+      "file": "snapshots/Settings/cleanup/invalid4.json",
+      "bytes": 3541,
+      "sha256": "329f1396a8c16ebdd01284762b7e897def49f5b3806de5dd36e2e766557bc598"
+    },
+    {
+      "file": "snapshots/Settings/cleanup/invalid5.json",
+      "bytes": 3541,
+      "sha256": "a5f0d4da34add59ce59b773d407be8dbea46fc4de6288f7f551c4e915ba04d5a"
+    },
+    {
+      "file": "snapshots/Settings/cleanup/invalid6.json",
+      "bytes": 3662,
+      "sha256": "4e6ce774b5c553928782f05a34534b5d694acdef9414593e74688a0b0d142ffc"
+    },
+    {
+      "file": "snapshots/Settings/cleanup/missing-built-in.json",
+      "bytes": 1795,
+      "sha256": "6885a4049e3d1fbb8088d79d53f569925b63f627d6374400e7fe77fb9eb6e95d"
+    },
+    {
+      "file": "snapshots/Settings/cleanup/multiple-duplicates.json",
+      "bytes": 6695,
+      "sha256": "c5e499c7ece5309756c1ed4de18531c67fa971f1246c4e77c1aab5b00c460a20"
+    },
+    {
+      "file": "snapshots/Settings/cleanup/nothing-changed.json",
+      "bytes": 2694,
+      "sha256": "1027bfe80dba5087a5448141450dc7f4169213cadee09f06c0552c10838a125a"
+    },
+    {
+      "file": "snapshots/Settings/cleanup/user-defined-highlights.json",
+      "bytes": 3724,
+      "sha256": "9230b263b6dcf06dc11f1739ef993f0d0200003f95b76989c025884dc51e0599"
+    },
+    {
+      "file": "snapshots/Settings/migration/all-defaults-but-set.json",
+      "bytes": 5988,
+      "sha256": "6e94262b63317f4ff6e6ce94eb570ac773569592e7e8955dc74c7f6b4c93935b"
+    },
+    {
+      "file": "snapshots/Settings/migration/all-disabled.json",
+      "bytes": 3341,
+      "sha256": "da7388a62de92c30d15b6ebbc408c6e45b4cafc18169f7fb3317fd4fa7acbd32"
+    },
+    {
+      "file": "snapshots/Settings/migration/automod-color-changed.json",
+      "bytes": 1433,
+      "sha256": "44d46259b7717db7286029b1317e74e29298c1633e8d8be2f0246f368a7d73a7"
+    },
+    {
+      "file": "snapshots/Settings/migration/default.json",
+      "bytes": 1140,
+      "sha256": "767822c825e4cf6e9a9f058d64d2b7d1b4b51b9e1b720dd5f8ce66ba1ad0db0b"
+    },
+    {
+      "file": "snapshots/Settings/migration/mentions-set-to-default.json",
+      "bytes": 1415,
+      "sha256": "dcbbea62fab7112d74438f4ed047d29d41c916822e1cc909dfea2865238e54db"
+    },
+    {
+      "file": "snapshots/Settings/migration/mentions-set.json",
+      "bytes": 1418,
+      "sha256": "e90d00e9fbd1124922b8d4100f61387da8b3f4b751ecedb7da3a39cc27014275"
+    },
+    {
+      "file": "snapshots/Settings/migration/no-colored-announcements.json",
+      "bytes": 1515,
+      "sha256": "8fbbebb0b68f5066d1216c1991246f1e8c94654255076b62bfd462b871f39c04"
+    },
+    {
+      "file": "snapshots/Settings/migration/subscription-sound-enabled.json",
+      "bytes": 1379,
+      "sha256": "d48a8d9d25d857802527cceb4bfbf722131b9675be013b74fcb61a066cff80a5"
+    },
+    {
+      "file": "snapshots/Settings/migration/toggled-settings-but-still-default.json",
+      "bytes": 3243,
+      "sha256": "b04f1df177eb083decc2b88e50765b89d8bd8373d8e72dee2b2285b4bb8e5898"
+    },
+    {
+      "file": "snapshots/Settings/migration/user-defined-highlights-1.json",
+      "bytes": 4556,
+      "sha256": "b34cb4b34f0d0520a74aa05f88e5abdf9b8fa813e1621a041420364b4ae427c7"
+    },
+    {
+      "file": "snapshots/Settings/migration/user-submitted-01.json",
+      "bytes": 19814,
+      "sha256": "7ae6ecbb2721ac95a92cdbe92cd3d58554dc68f8db286960fe551a74a5dc93db"
+    },
+    {
+      "file": "snapshots/Settings/migration/user-submitted-02.json",
+      "bytes": 4325,
+      "sha256": "21e96e406144f102ea4139c6ff5e51aa022d786fec083b80cec646827b36b51f"
+    },
+    {
+      "file": "snapshots/Settings/migration/your-username-pink.json",
+      "bytes": 1321,
+      "sha256": "689267020f6f61520fd078b8fe44d02e443103bd42db1a0c96328326a62c9ffb"
+    }
+  ]
+}

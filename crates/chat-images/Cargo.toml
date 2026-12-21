@@ -1,0 +1,29 @@
+[package]
+name = "chat-images"
+description = "Image decoding, APNG, image sets, animation clock, sprite sheets, emoji"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[features]
+# AVIF stills through libdav1d (own container reader, no MPL-2.0 `mp4parse`). Off by default:
+# it links the native libdav1d, which the headless core crates otherwise do not need.
+avif = ["dep:dav1d"]
+
+[dependencies]
+bitflags = "2"
+chat-model = { path = "../chat-model" }
+chat-util = { path = "../chat-util" }
+crc32fast = "1.5.6"
+dav1d = { version = "0.10", optional = true }
+emote-css = { path = "../emote-css" }
+image = { version = "0.25", default-features = false, features = ["png", "jpeg", "gif", "webp"] }
+png = "0.18.1"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tracing = "0.1"

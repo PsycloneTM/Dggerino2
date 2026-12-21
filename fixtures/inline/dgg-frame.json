@@ -1,0 +1,30 @@
+{
+  "source": "tests/src/DggFrame.cpp",
+  "cases": [
+    {
+      "id": "dgg-frame-01",
+      "source": "DggFrame.cpp",
+      "input": "MSG {\"id\":167779,\"nick\":\"frozenuser14\",\"roles\":[],\"features\":[\"flair1\",\"subscriber\"],\"subscription\":{\"tier\":2,\"source\":\"destiny.gg\"},\"timestamp\":1794165468400,\"data\":\"OOOO\"}"
+    },
+    {
+      "id": "dgg-frame-02",
+      "source": "DggFrame.cpp",
+      "input": "JOIN {\"id\":231286,\"nick\":\"justisabell\",\"roles\":[],\"features\":[\"flair58\"],\"watching\":null,\"subscription\":null,\"timestamp\":1794165462697}"
+    },
+    {
+      "id": "dgg-frame-03",
+      "source": "DggFrame.cpp",
+      "input": "msg {\"nick\":\"a\",\"data\":\"b\"}"
+    },
+    {
+      "id": "dgg-frame-04",
+      "source": "DggFrame.cpp",
+      "input": "MSG {\"nick\":\"a\",\"data\":\"\\u003e implying\"}"
+    },
+    {
+      "id": "dgg-frame-05",
+      "source": "DggFrame.cpp",
+      "input": "HISTORY [\"MSG {\\\"nick\\\":\\\"bwaat\\\",\\\"data\\\":\\\"hi\\\"}\",\"MSG {\\\"nick\\\":\\\"Kyati\\\",\\\"data\\\":\\\"there\\\"}\",\"not a frame {\"]"
+    }
+  ]
+}

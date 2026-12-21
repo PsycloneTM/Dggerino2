@@ -1,0 +1,57 @@
+# SPDX-License-Identifier: MIT
+#
+# Workspace root of the Rust port (ADR-006: lives beside the C++ tree during migration).
+# Plan: docs/RUST_PORT_PLAN.md, section 4.
+
+[workspace]
+resolver = "3"
+members = [
+  "crates/chat-util",
+  "crates/chat-net",
+  "crates/chat-rules",
+  "crates/app-core",
+  "crates/chat-model",
+  "crates/chat-layout",
+  "crates/chat-images",
+  "crates/dgg",
+  "crates/emote-css",
+  "crates/twitch-irc",
+  "crates/twitch-helix",
+  "crates/twitch-eventsub",
+  "crates/twitch-chat",
+  "crates/kick",
+  "crates/emote-providers",
+  "crates/app-ui",
+  "apps/app",
+  "apps/dgg-cli",
+]
+# `twitch-pubsub` is deliberately absent until ADR-007 (keep Twitch PubSub?) is decided.
+
+[workspace.package]
+version = "0.0.0"
+edition = "2024"
+# `time` >= 0.3.47 (RUSTSEC-2026-0009) needs 1.88. Raise this (and clippy.toml `msrv`) together if a dependency needs more.
+rust-version = "1.88"
+license = "MIT"
+publish = false
+
+# Crates opt in with `[lints] workspace = true`.
+[workspace.lints.rust]
+# Plan 3.3: no `unsafe` unless justified with a `// SAFETY:` comment and listed in the crate README.
+# `deny` (not `forbid`) so a justified crate can write a local `#![allow(unsafe_code)]`.
+unsafe_code = "deny"
+# Plan 3.3: public items are documented.
+missing_docs = "warn"
+
+# CI runs clippy with `-D warnings`, so every `warn` below fails the build there.
+[workspace.lints.clippy]
+# Plan 3.3: never panic on data from the network, disk or users. Allowed in tests (clippy.toml).
+unwrap_used = "warn"
+expect_used = "warn"
+panic = "warn"
+todo = "warn"
+unimplemented = "warn"
+dbg_macro = "warn"
+# Plan 3.3: use `tracing`; no `println!` outside the CLI binary (which may `allow` these locally).
+print_stdout = "warn"
+print_stderr = "warn"

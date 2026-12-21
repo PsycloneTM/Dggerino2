@@ -1,0 +1,22 @@
+[package]
+name = "dgg"
+description = "Destiny.gg chat provider"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+chat-model = { path = "../chat-model" }
+chat-net = { path = "../chat-net" }
+chat-util = { path = "../chat-util" }
+emote-css = { path = "../emote-css" }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tokio = { version = "1", features = ["rt", "macros", "time", "sync"] }
+tracing = "0.1"
+url = "2"

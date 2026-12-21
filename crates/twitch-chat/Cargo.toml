@@ -1,0 +1,14 @@
+[package]
+name = "twitch-chat"
+description = "Twitch channel, accounts, badges, emotes, commands"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+chat-net = { path = "../chat-net" }

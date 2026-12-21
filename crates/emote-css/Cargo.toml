@@ -1,0 +1,11 @@
+[package]
+name = "emote-css"
+description = "DGG emotes.css engine and animation baking"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true

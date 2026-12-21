@@ -1,0 +1,425 @@
+{
+  "source": "tests/src/LinkParser.cpp",
+  "cases": [
+    {
+      "protocol": "https://",
+      "host": "chatterino.com",
+      "rest": "",
+      "group": "1"
+    },
+    {
+      "protocol": "http://",
+      "host": "chatterino.com",
+      "rest": "",
+      "group": "1"
+    },
+    {
+      "protocol": "",
+      "host": "chatterino.com",
+      "rest": "",
+      "group": "1"
+    },
+    {
+      "protocol": "",
+      "host": "wiki.chatterino.com",
+      "rest": "",
+      "group": "1"
+    },
+    {
+      "protocol": "https://",
+      "host": "wiki.chatterino.com",
+      "rest": "",
+      "group": "1"
+    },
+    {
+      "protocol": "http://",
+      "host": "chatterino.co.uk",
+      "rest": "",
+      "group": "1"
+    },
+    {
+      "protocol": "http://",
+      "host": "a.io",
+      "rest": "",
+      "group": "1"
+    },
+    {
+      "protocol": "",
+      "host": "chatterino.com",
+      "rest": ":80",
+      "group": "1"
+    },
+    {
+      "protocol": "",
+      "host": "wiki.chatterino.com",
+      "rest": ":80",
+      "group": "1"
+    },
+    {
+      "protocol": "",
+      "host": "wiki.chatterino.com",
+      "rest": ":80/foo/bar",
+      "group": "1"
+    },
+    {
+      "protocol": "",
+      "host": "wiki.chatterino.com",
+      "rest": ":80?foo",
+      "group": "1"
+    },
+    {
+      "protocol": "",
+      "host": "wiki.chatterino.com",
+      "rest": ":80#foo",
+      "group": "1"
+    },
+    {
+      "protocol": "",
+      "host": "wiki.chatterino.com",
+      "rest": "/:80?foo/bar",
+      "group": "1"
+    },
+    {
+      "protocol": "",
+      "host": "wiki.chatterino.com",
+      "rest": "/127.0.0.1",
+      "group": "1"
+    },
+    {
+      "protocol": "",
+      "host": "a.b.c.chatterino.com",
+      "rest": "",
+      "group": "1"
+    },
+    {
+      "protocol": "https://",
+      "host": "a.b.c.chatterino.com",
+      "rest": "/foo",
+      "group": "1"
+    },
+    {
+      "protocol": "http://",
+      "host": "chatterino.com",
+      "rest": "?foo",
+      "group": "1"
+    },
+    {
+      "protocol": "http://",
+      "host": "xd.chatterino.com",
+      "rest": "/#?foo",
+      "group": "1"
+    },
+    {
+      "protocol": "",
+      "host": "chatterino.com",
+      "rest": "#foo",
+      "group": "1"
+    },
+    {
+      "protocol": "",
+      "host": "1.com",
+      "rest": "",
+      "group": "1"
+    },
+    {
+      "protocol": "",
+      "host": "127.0.0.1.com",
+      "rest": "",
+      "group": "1"
+    },
+    {
+      "protocol": "https://",
+      "host": "127.0.0.1.com",
+      "rest": "",
+      "group": "1"
+    },
+    {
+      "protocol": "https://",
+      "host": "http.cat",
+      "rest": "/200",
+      "group": "1"
+    },
+    {
+      "protocol": "https://",
+      "host": "http.cat",
+      "rest": "",
+      "group": "1"
+    },
+    {
+      "protocol": "",
+      "host": "http.cat",
+      "rest": ":8080",
+      "group": "1"
+    },
+    {
+      "protocol": "",
+      "host": "http.cat",
+      "rest": "",
+      "group": "1"
+    },
+    {
+      "protocol": "",
+      "host": "https.cat",
+      "rest": "",
+      "group": "1"
+    },
+    {
+      "protocol": "",
+      "host": "httpsd.cat",
+      "rest": "",
+      "group": "1"
+    },
+    {
+      "protocol": "",
+      "host": "http.cat",
+      "rest": "/200",
+      "group": "1"
+    },
+    {
+      "protocol": "",
+      "host": "http.cat",
+      "rest": "/200()",
+      "group": "1"
+    },
+    {
+      "protocol": "",
+      "host": "a.com",
+      "rest": "?()",
+      "group": "1"
+    },
+    {
+      "protocol": "",
+      "host": "a.com",
+      "rest": "#()",
+      "group": "1"
+    },
+    {
+      "protocol": "",
+      "host": "a.com",
+      "rest": "/__my_user__",
+      "group": "1"
+    },
+    {
+      "protocol": "",
+      "host": "a.b.c.-._.1.com",
+      "rest": "",
+      "group": "1"
+    },
+    {
+      "protocol": "",
+      "host": "0123456789.com",
+      "rest": "",
+      "group": "1"
+    },
+    {
+      "protocol": "",
+      "host": "ABCDEFGHIJKLMNOPQRSTUVWXYZ.com",
+      "rest": "",
+      "group": "1"
+    },
+    {
+      "protocol": "",
+      "host": "abcdefghijklmnopqrstuvwxyz.com",
+      "rest": "",
+      "group": "1"
+    },
+    {
+      "protocol": "",
+      "host": "example.com",
+      "rest": "/foo(bar)",
+      "group": "1"
+    },
+    {
+      "protocol": "",
+      "host": "example.com",
+      "rest": "/foo((bar))",
+      "group": "1"
+    },
+    {
+      "protocol": "",
+      "host": "example.com",
+      "rest": "/(f)(o)(o)(b)(a)r",
+      "group": "1"
+    },
+    {
+      "protocol": "",
+      "host": "example.com",
+      "rest": "/foobar()()",
+      "group": "1"
+    },
+    {
+      "protocol": "",
+      "host": "example.com",
+      "rest": "/foobar()(())baz",
+      "group": "1"
+    },
+    {
+      "protocol": "",
+      "host": "example.com",
+      "rest": "/(foo)",
+      "group": "1"
+    },
+    {
+      "protocol": "",
+      "host": "example.com",
+      "rest": "/()",
+      "group": "1"
+    },
+    {
+      "protocol": "",
+      "host": "köln.de",
+      "rest": "",
+      "group": "1"
+    },
+    {
+      "protocol": "",
+      "host": "ü.com",
+      "rest": "",
+      "group": "1"
+    },
+    {
+      "protocol": "",
+      "host": "─.com",
+      "rest": "",
+      "group": "1"
+    },
+    {
+      "protocol": "HtTpS://",
+      "host": "127.0.0.1.CoM",
+      "rest": "",
+      "group": "1"
+    },
+    {
+      "protocol": "HTTP://",
+      "host": "XD.CHATTERINO.COM",
+      "rest": "/#?FOO",
+      "group": "1"
+    },
+    {
+      "protocol": "HTTPS://",
+      "host": "wikI.chatterino.com",
+      "rest": "",
+      "group": "1"
+    },
+    {
+      "protocol": "",
+      "host": "chatterino.Org",
+      "rest": "#foo",
+      "group": "1"
+    },
+    {
+      "protocol": "",
+      "host": "CHATTERINO.com",
+      "rest": "",
+      "group": "1"
+    },
+    {
+      "protocol": "https://",
+      "host": "127.0.0.1",
+      "rest": "",
+      "group": "2"
+    },
+    {
+      "protocol": "http://",
+      "host": "127.0.0.1",
+      "rest": "",
+      "group": "2"
+    },
+    {
+      "protocol": "",
+      "host": "127.0.0.1",
+      "rest": "",
+      "group": "2"
+    },
+    {
+      "protocol": "",
+      "host": "127.0.0.1",
+      "rest": ":8080",
+      "group": "2"
+    },
+    {
+      "protocol": "",
+      "host": "255.255.255.255",
+      "rest": "",
+      "group": "2"
+    },
+    {
+      "protocol": "",
+      "host": "0.0.0.0",
+      "rest": "",
+      "group": "2"
+    },
+    {
+      "protocol": "",
+      "host": "1.1.1.1",
+      "rest": "",
+      "group": "2"
+    },
+    {
+      "protocol": "",
+      "host": "001.001.01.1",
+      "rest": "",
+      "group": "2"
+    },
+    {
+      "protocol": "",
+      "host": "123.246.87.0",
+      "rest": "",
+      "group": "2"
+    },
+    {
+      "protocol": "",
+      "host": "196.168.4.2",
+      "rest": "/foo",
+      "group": "2"
+    },
+    {
+      "protocol": "",
+      "host": "196.168.4.2",
+      "rest": "?foo",
+      "group": "2"
+    },
+    {
+      "protocol": "http://",
+      "host": "196.168.4.0",
+      "rest": "#foo",
+      "group": "2"
+    },
+    {
+      "protocol": "",
+      "host": "196.168.4.0",
+      "rest": "/?#foo",
+      "group": "2"
+    },
+    {
+      "protocol": "",
+      "host": "196.168.4.0",
+      "rest": "#?/foo",
+      "group": "2"
+    },
+    {
+      "protocol": "HTTP://",
+      "host": "196.168.4.0",
+      "rest": "#Foo",
+      "group": "2"
+    },
+    {
+      "protocol": "HTTPS://",
+      "host": "196.168.4.0",
+      "rest": "#Foo",
+      "group": "2"
+    },
+    {
+      "protocol": "htTp://",
+      "host": "127.0.0.1",
+      "rest": "",
+      "group": "2"
+    },
+    {
+      "protocol": "httpS://",
+      "host": "127.0.0.1",
+      "rest": "",
+      "group": "2"
+    }
+  ]
+}

@@ -1,0 +1,200 @@
+# SPDX-FileCopyrightText: 2026 Contributors to Chatterino <https://chatterino.com>
+#
+# SPDX-License-Identifier: MIT
+---
+name: Rust
+
+on:
+  pull_request:
+    paths:
+      - "crates/**"
+      - "apps/**"
+      - "benchmarks/**"
+      - "tools/**"
+      - "fixtures/**"
+      - "docs/**"
+      - "resources/**"
+      - "LICENSES/**"
+      - "LICENSE"
+      - ".gitignore"
+      - "Cargo.toml"
+      - "Cargo.lock"
+      - "rust-toolchain.toml"
+      - "rustfmt.toml"
+      - "clippy.toml"
+      - "deny.toml"
+      - "README.md"
+      - "REUSE.toml"
+      - ".github/workflows/rust.yml"
+  workflow_dispatch:
+  merge_group:
+  push:
+    branches:
+      - master
+      - main
+      - dgg
+    paths:
+      - "crates/**"
+      - "apps/**"
+      - "benchmarks/**"
+      - "tools/**"
+      - "fixtures/**"
+      - "docs/**"
+      - "resources/**"
+      - "LICENSES/**"
+      - "LICENSE"
+      - ".gitignore"
+      - "Cargo.toml"
+      - "Cargo.lock"
+      - "rust-toolchain.toml"
+      - "rustfmt.toml"
+      - "clippy.toml"
+      - "deny.toml"
+      - "README.md"
+      - "REUSE.toml"
+      - ".github/workflows/rust.yml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: rust-${{ github.ref }}
+  cancel-in-progress: true
+
+defaults:
+  run:
+    working-directory: .
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  fmt:
+    name: "Format"
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # Reads rust-toolchain.toml at the workspace root (pinned channel + rustfmt + clippy).
+      - name: Install toolchain
+        run: rustup toolchain install
+
+      - name: cargo fmt (workspace)
+        run: cargo fmt --all --check
+
+      - name: cargo fmt (standalone benchmarks)
+        run: cargo fmt --manifest-path benchmarks/Cargo.toml --all -- --check
+
+  test:
+    name: "Clippy and test (${{ matrix.os }})"
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install toolchain
+        run: rustup toolchain install
+
+      - uses: Swatinem/rust-cache@2201cc584a476d1b508be977bbe4b7d1c7a52e9c # v2.9.3
+        with:
+          workspaces: .
+
+      - name: cargo clippy
+        run: cargo clippy --workspace --all-targets --locked -- -D warnings
+
+      - name: cargo test
+        run: cargo test --workspace --locked
+
+  benchmarks:
+    name: "Compile standalone benchmarks"
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install toolchain
+        run: rustup toolchain install
+
+      - uses: Swatinem/rust-cache@2201cc584a476d1b508be977bbe4b7d1c7a52e9c # v2.9.3
+        with:
+          workspaces: .
+
+      - name: Compile Criterion baselines
+        run: cargo bench --manifest-path benchmarks/Cargo.toml --bench baselines --no-run
+
+  deny:
+    name: "Licences and advisories (cargo-deny)"
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: EmbarkStudios/cargo-deny-action@bf6969bd3a28ab1842040f7b8c52369e73543eba # v2.1.5
+        with:
+          manifest-path: Cargo.toml
+
+  reuse:
+    name: "REUSE licence compliance"
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install and run REUSE lint
+        working-directory: .
+        run: pipx run --spec reuse==6.3.0 reuse lint
+
+  coverage:
+    name: "Port coverage (Appendix G)"
+    runs-on: ubuntu-latest
+    # The frozen C++ tree is not part of this repository. It is pinned here; the repository
+    # variables CPP_REPOSITORY (owner/name) and CPP_REF (full 40-character SHA) override the pin.
+    # A private C++ repository also needs a `token` input on its checkout step.
+    # Submodule contents are left out, as in the archive Appendix G was calibrated against.
+    env:
+      CPP_REPOSITORY: ${{ vars.CPP_REPOSITORY || 'PsycloneTM/dggerino' }}
+      CPP_REF: ${{ vars.CPP_REF || '5efc6db2397d7492a0987fe43e80ec2dcd89f17d' }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Require a pinned C++ reference
+        run: |
+          if [[ -z "$CPP_REPOSITORY" || ! "$CPP_REF" =~ ^[0-9a-f]{40}$ ]]; then
+            echo "::error::CPP_REPOSITORY must be set and CPP_REF must be a full commit SHA."
+            exit 1
+          fi
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: ${{ env.CPP_REPOSITORY }}
+          ref: ${{ env.CPP_REF }}
+          path: cpp-reference
+          persist-credentials: false
+
+      - name: Check coverage against the frozen C++ tree
+        run: |
+          mkdir /tmp/cpp
+          git -C cpp-reference archive HEAD | tar -x -C /tmp/cpp
+          rm -rf /tmp/cpp/rust /tmp/cpp/docs/RUST_PORT_PLAN.md
+          python3 tools/check_port_coverage.py docs/RUST_PORT_PLAN.md /tmp/cpp
+          python3 tools/gen_parity.py docs/RUST_PORT_PLAN.md /tmp/cpp --output-dir docs/rust-port --check
+          python3 tools/export_cpp_fixtures.py /tmp/cpp --output /tmp/rust-fixtures
+          # Compare only exporter-owned artifacts. README.md and regex-compat.json are
+          # hand-maintained fixtures and intentionally do not come from the C++ exporter.
+          diff -ru fixtures/snapshots /tmp/rust-fixtures/snapshots
+          diff -ru fixtures/inline/apng /tmp/rust-fixtures/inline/apng
+          cmp fixtures/inline/dgg-frame.json /tmp/rust-fixtures/inline/dgg-frame.json
+          cmp fixtures/inline/link-parser.json /tmp/rust-fixtures/inline/link-parser.json
+          cmp fixtures/manifest.json /tmp/rust-fixtures/manifest.json
