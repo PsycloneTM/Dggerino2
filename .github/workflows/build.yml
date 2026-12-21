@@ -94,3 +94,27 @@ jobs:
       - name: cargo clippy (platform-specific code)
         if: runner.os != 'Linux'
         run: cargo clippy --workspace --all-targets --locked -- -D warnings
+
+      - name: Build release binaries
+        run: cargo build --release --locked -p app -p dgg-cli
+
+      - name: Collect files
+        shell: bash
+        run: |
+          mkdir dist
+          ext=""
+          if [[ "$RUNNER_OS" == "Windows" ]]; then ext=".exe"; fi
+          cp "target/release/app$ext" "target/release/dgg-cli$ext" LICENSE dist/
+          # A tar keeps the executable bit, which the artifact zip would drop.
+          if [[ "$RUNNER_OS" != "Windows" ]]; then
+            tar -C dist -cf dggerino.tar .
+            rm dist/*
+            mv dggerino.tar dist/
+          fi
+
+      - name: Upload archive
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: dggerino-${{ matrix.name }}
+          path: dist/
+          if-no-files-found: error
