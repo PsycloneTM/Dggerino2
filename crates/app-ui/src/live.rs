@@ -48,7 +48,8 @@ use dgg::{
 use gpui::prelude::*;
 use gpui::{
     App, Bounds, ClickEvent, Context, Entity, KeyDownEvent, Modifiers, ModifiersChangedEvent,
-    TitlebarOptions, Window, WindowBounds, WindowOptions, div, px, relative, rgb, size,
+    TitlebarOptions, Window, WindowAppearance, WindowBounds, WindowOptions, div, px, relative,
+    size,
 };
 use tokio::sync::{
     broadcast::error::RecvError,
@@ -56,12 +57,12 @@ use tokio::sync::{
 };
 
 use crate::{
-    channel_view::{ChannelView, ViewEvent},
+    appearance::{Appearance, Saved},
+    channel_view::{ChannelView, ViewEvent, color},
     emotes::{self, Factory},
     images::ImageSetSource,
     input,
     poll_banner::{PollState, all_votes},
-    theme::Theme,
 };
 
 /// Messages kept in the channel and in the view.
@@ -187,8 +188,10 @@ fn pause_settings() -> (f32, Option<Modifiers>) {
 type BannerView = ChannelView<ImagePtr, ImageSet>;
 
 /// A view for one line of banner text.
-fn banner_view(_: &mut Context<BannerView>) -> BannerView {
-    let mut view = BannerView::new(1, Theme::built_in("Dark"), Box::new(ImageSetSource));
+fn banner_view(appearance: &Appearance) -> BannerView {
+    let theme = appearance.theme.clone();
+    let mut view = BannerView::new(1, theme, Box::new(ImageSetSource));
+    view.set_fonts(appearance.fonts.clone(), appearance.scale);
     view.set_flags(Flags::TEXT | Flags::EMOTE_IMAGE | Flags::EMOJI_TEXT | Flags::ALWAYS_SHOW);
     view.set_banner();
     view
@@ -430,6 +433,7 @@ fn connect(typed: UnboundedReceiver<String>, updates: UnboundedSender<Update>) {
 }
 
 struct ChatWindow {
+    appearance: Appearance,
     view: Entity<ChannelView<ImagePtr, ImageSet>>,
     input: Entity<input::TextInput>,
     typed: UnboundedSender<String>,
@@ -449,6 +453,11 @@ struct ChatWindow {
 }
 
 impl ChatWindow {
+    /// The theme's colour at `path`.
+    fn color(&self, path: &str) -> gpui::Rgba {
+        color(self.appearance.theme.color(path))
+    }
+
     fn apply(&mut self, update: Update, cx: &mut Context<Self>) {
         match update {
             Update::Add(message) => {
@@ -492,7 +501,7 @@ impl ChatWindow {
                     .into_iter()
                     .enumerate()
                     .map(|(index, message)| {
-                        let view = cx.new(banner_view);
+                        let view = cx.new(|_| banner_view(&self.appearance));
                         view.update(cx, |view, cx| {
                             // A click on an option is a vote.
                             if index > 0 {
@@ -618,14 +627,14 @@ impl ChatWindow {
                 .flex()
                 .justify_between()
                 .border_b_1()
-                .border_color(rgb(0x3c_3c3c))
+                .border_color(self.color("splits.messageSeperator"))
                 .child(div().children(state).children(report))
                 .when(offer, |bar| {
                     bar.child(
                         div()
                             .id("reconnect")
                             .cursor_pointer()
-                            .text_color(rgb(0x4a_a3ff))
+                            .text_color(self.color("messages.textColors.link"))
                             .child("Reconnect")
                             .on_click(cx.listener(Self::reconnect)),
                     )
@@ -667,18 +676,18 @@ impl ChatWindow {
                 .px_2()
                 .py(px(4.0))
                 .border_b_1()
-                .border_color(rgb(0x3c_3c3c))
+                .border_color(self.color("splits.messageSeperator"))
                 .child(
                     div()
                         .flex()
                         .justify_between()
-                        .text_color(rgb(0x99_9999))
+                        .text_color(self.color("messages.textColors.system"))
                         .child(title)
                         .child(
                             div()
                                 .id("dismiss-pin")
                                 .cursor_pointer()
-                                .text_color(rgb(0x4a_a3ff))
+                                .text_color(self.color("messages.textColors.link"))
                                 .child("Dismiss")
                                 .on_click(cx.listener(Self::dismiss_pin)),
                         ),
@@ -756,7 +765,11 @@ impl ChatWindow {
                         .relative()
                         .mt(px(2.0))
                         .border_1()
-                        .border_color(if mine { rgb(0x4a_a3ff) } else { rgb(0x33_3333) })
+                        .border_color(self.color(if mine {
+                            "accent"
+                        } else {
+                            "splits.messageSeperator"
+                        }))
                         .when(!poll.ended && poll.can_vote, |row| row.cursor_pointer())
                         .child(
                             div()
@@ -765,10 +778,10 @@ impl ChatWindow {
                                 .left_0()
                                 .h_full()
                                 .w(relative(width.clamp(0.0, 1.0)))
-                                .bg(if leads {
-                                    rgb(0x2b_6cb0)
-                                } else {
-                                    rgb(0x1f_456e)
+                                // See-through, so the text stays readable on a light theme.
+                                .bg(gpui::Rgba {
+                                    a: if leads { 0.55 } else { 0.3 },
+                                    ..self.color("accent")
                                 }),
                         )
                         .child(
@@ -799,19 +812,19 @@ impl ChatWindow {
                 .px_2()
                 .py(px(4.0))
                 .border_b_1()
-                .border_color(rgb(0x3c_3c3c))
+                .border_color(self.color("splits.messageSeperator"))
                 .child(
                     div()
                         .flex()
                         .justify_between()
-                        .text_color(rgb(0x99_9999))
+                        .text_color(self.color("messages.textColors.system"))
                         .child(format!("{kind} by {}", poll.nick))
                         .child(status)
                         .child(
                             div()
                                 .id("toggle-poll")
                                 .cursor_pointer()
-                                .text_color(rgb(0x4a_a3ff))
+                                .text_color(self.color("messages.textColors.link"))
                                 .child(if self.poll.collapsed { "Show" } else { "Hide" })
                                 .on_click(cx.listener(Self::toggle_poll)),
                         ),
@@ -824,7 +837,7 @@ impl ChatWindow {
                             .mt(px(3.0))
                             .h(px(3.0))
                             .w(relative(self.poll.remaining()))
-                            .bg(rgb(0x4a_a3ff)),
+                            .bg(self.color("accent")),
                     )
                 }),
         )
@@ -855,10 +868,11 @@ impl Render for ChatWindow {
             .size_full()
             .flex()
             .flex_col()
-            .bg(rgb(0x19_1919))
-            .text_color(rgb(0xdd_dddd))
-            .text_size(px(14.0))
-            .line_height(px(18.0))
+            .bg(self.color("splits.background"))
+            .text_color(self.color("messages.textColors.regular"))
+            .font_family(self.appearance.fonts.family.clone())
+            .text_size(px(14.0 * self.appearance.scale))
+            .line_height(px(18.0 * self.appearance.scale))
             .on_modifiers_changed(cx.listener(Self::modifiers_changed))
             .children(self.status_bar(cx))
             .children(self.pin_banner(cx))
@@ -869,7 +883,7 @@ impl Render for ChatWindow {
                     .px_2()
                     .py(px(4.0))
                     .border_t_1()
-                    .border_color(rgb(0x3c_3c3c))
+                    .border_color(self.color("splits.messageSeperator"))
                     .on_key_down(cx.listener(Self::key_down))
                     .child(self.input.clone()),
             )
@@ -877,9 +891,14 @@ impl Render for ChatWindow {
 }
 
 /// Opens the chat window, connects to destiny.gg and returns when the application quits.
-pub fn run_chat() {
-    gpui_platform::application().run(|cx: &mut App| {
+pub fn run_chat(saved: Option<Saved>) {
+    gpui_platform::application().run(move |cx: &mut App| {
         input::bind(cx);
+        let dark_system = matches!(
+            cx.window_appearance(),
+            WindowAppearance::Dark | WindowAppearance::VibrantDark
+        );
+        let appearance = Appearance::load(saved.as_ref(), dark_system);
         // Before the chat connects, so that no image is asked for without a loader.
         let dirty = Arc::new(AtomicBool::new(false));
         let clock = emotes::start(dirty.clone());
@@ -893,16 +912,28 @@ pub fn run_chat() {
             ..Default::default()
         };
         let opened = cx.open_window(options, |window, cx| {
-            let input = input::new("", "Send a message", "Chat message", cx);
+            let style = input::InputStyle {
+                text: color(appearance.theme.color("splits.input.text")),
+                background: color(appearance.theme.color("splits.input.background")),
+                caret: color(appearance.theme.color("messages.textColors.caret")),
+                placeholder: color(
+                    appearance
+                        .theme
+                        .color("messages.textColors.chatPlaceholder"),
+                ),
+                scale: appearance.scale,
+            };
+            let input = input::new("", "Send a message", "Chat message", style, cx);
             let focus = input.read(cx).focus_handle.clone();
             window.focus(&focus, cx);
             cx.new(|cx| {
                 let view = cx.new(|_| {
                     let mut view = ChannelView::<ImagePtr, ImageSet>::new(
                         SCROLLBACK,
-                        Theme::built_in("Dark"),
+                        appearance.theme.clone(),
                         Box::new(ImageSetSource),
                     );
+                    view.set_fonts(appearance.fonts.clone(), appearance.scale);
                     view.set_flags(
                         Flags::TIMESTAMP
                             | Flags::USERNAME
@@ -916,7 +947,7 @@ pub fn run_chat() {
                     view.set_pause(on_hover, modifiers);
                     view
                 });
-                let pin_view = cx.new(banner_view);
+                let pin_view = cx.new(|_| banner_view(&appearance));
                 cx.subscribe_in(
                     &view,
                     window,
@@ -952,6 +983,7 @@ pub fn run_chat() {
                 })
                 .detach();
                 ChatWindow {
+                    appearance,
                     view,
                     input,
                     typed,

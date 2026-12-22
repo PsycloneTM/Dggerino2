@@ -3,6 +3,7 @@
 //!
 //! Replaces C++ paths under `src/` (unless noted): see README.md. Owner: WP-202, WP-203, WP-301, WP-302, WP-303, WP-307, WP-410, WP-501, WP-503.
 
+mod appearance;
 pub mod channel_view;
 mod emotes;
 pub mod fonts;
@@ -13,4 +14,5 @@ mod poll_banner;
 pub mod scrollbar;
 pub mod theme;
 
+pub use appearance::Saved;
 pub use live::run_chat;

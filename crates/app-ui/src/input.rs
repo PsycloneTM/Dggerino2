@@ -8,9 +8,9 @@ use gpui::{
     A11ySubtreeBuilder, App, Bounds, ClipboardItem, Context, CursorStyle, ElementId,
     ElementInputHandler, Entity, EntityInputHandler, FocusHandle, Focusable, GlobalElementId,
     KeyBinding, Keystroke, LayoutId, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent,
-    PaintQuad, Pixels, Point, Role, ShapedLine, SharedString, Style, TextRun, UTF16Selection,
-    UnderlineStyle, Window, WindowBounds, WindowOptions, actions, black, div, fill, hsla,
-    opaque_grey, point, prelude::*, px, relative, rgb, rgba, size, white, yellow,
+    PaintQuad, Pixels, Point, Rgba, Role, ShapedLine, SharedString, Style, TextRun, UTF16Selection,
+    UnderlineStyle, Window, WindowBounds, WindowOptions, actions, black, div, fill, opaque_grey,
+    point, prelude::*, px, relative, rgba, size, white, yellow,
 };
 use unicode_segmentation::*;
 
@@ -34,7 +34,19 @@ actions!(
     ]
 );
 
+/// The colours and the size of an input box.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct InputStyle {
+    pub text: Rgba,
+    pub background: Rgba,
+    pub caret: Rgba,
+    pub placeholder: Rgba,
+    /// The UI scale.
+    pub scale: f32,
+}
+
 pub(crate) struct TextInput {
+    style: InputStyle,
     pub(crate) focus_handle: FocusHandle,
     pub(crate) content: SharedString,
     placeholder: SharedString,
@@ -528,7 +540,7 @@ impl Element for TextElement {
         let style = window.text_style();
 
         let (display_text, text_color) = if content.is_empty() {
-            (input.placeholder.clone(), hsla(0., 0., 1., 0.25))
+            (input.placeholder.clone(), input.style.placeholder.into())
         } else {
             (content, style.color)
         };
@@ -582,7 +594,7 @@ impl Element for TextElement {
                         point(bounds.left() + cursor_pos, bounds.top()),
                         size(px(2.), bounds.bottom() - bounds.top()),
                     ),
-                    rgb(0xdddddd),
+                    input.style.caret,
                 )),
             )
         } else {
@@ -722,14 +734,14 @@ impl Render for TextInput {
             .on_mouse_up(MouseButton::Left, cx.listener(Self::on_mouse_up))
             .on_mouse_up_out(MouseButton::Left, cx.listener(Self::on_mouse_up))
             .on_mouse_move(cx.listener(Self::on_mouse_move))
-            .text_color(rgb(0xdddddd))
-            .line_height(px(18.))
-            .text_size(px(14.))
+            .text_color(self.style.text)
+            .line_height(px(18. * self.style.scale))
+            .text_size(px(14. * self.style.scale))
             .child(
                 div()
-                    .h(px(18.))
+                    .h(px(18. * self.style.scale))
                     .w_full()
-                    .bg(rgb(0x0a0a0a))
+                    .bg(self.style.background)
                     .child(TextElement { input: cx.entity() }),
             )
     }
@@ -790,10 +802,12 @@ pub(crate) fn new(
     text: &str,
     hint: &'static str,
     label: &'static str,
+    style: InputStyle,
     cx: &mut App,
 ) -> Entity<TextInput> {
     let content: SharedString = text.to_string().into();
     cx.new(|cx| TextInput {
+        style,
         focus_handle: cx.focus_handle().tab_stop(true),
         content,
         placeholder: hint.into(),

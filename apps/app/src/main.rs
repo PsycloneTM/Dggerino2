@@ -6,6 +6,41 @@
 // No console window beside the app in Windows release builds, as in the C++ application.
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 
+use app_core::{Args, Env, Modes, Paths, SettingsStore, logging, paths};
+
+/// The settings and themes of this installation, if they can be found and read.
+fn saved(args: &Args) -> Option<app_ui::Saved> {
+    let executable = std::env::current_exe().ok()?;
+    let executable_dir = executable.parent()?;
+    let modes = Modes::load(executable_dir, args.portable);
+    let root = paths::root(
+        modes.portable,
+        args.portable_directory.as_deref(),
+        executable_dir,
+        |name| std::env::var_os(name),
+    )?;
+    let paths = Paths::create(&root)
+        .map_err(|error| tracing::warn!(%error, "cannot create the data directories"))
+        .ok()?;
+    let settings = SettingsStore::load(&paths.settings_file())
+        .map_err(|error| tracing::warn!(%error, "using the default settings"))
+        .ok()?;
+    Some(app_ui::Saved {
+        settings,
+        themes: paths.themes,
+    })
+}
+
 fn main() {
-    app_ui::run_chat();
+    let args = Args::parse(
+        std::env::args_os()
+            .skip(1)
+            .map(|arg| arg.to_string_lossy().into_owned()),
+    );
+    let log_file = Env::from_process().log_to_file;
+    if logging::init(args.verbose, log_file.as_deref()).is_err() {
+        // The log file can't be opened: log without it. Fails only if logging is set up.
+        let _ = logging::init(args.verbose, None);
+    }
+    app_ui::run_chat(saved(&args));
 }

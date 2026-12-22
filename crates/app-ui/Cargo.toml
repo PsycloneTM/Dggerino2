@@ -15,6 +15,7 @@ gpui = "=0.3.0"
 gpui_platform = { version = "=0.3.0", features = ["wayland", "x11", "font-kit"] }
 unicode-segmentation = "1.12"
 image = { version = "0.25", default-features = false }
+app-core = { path = "../app-core" }
 chat-images = { path = "../chat-images" }
 chat-layout = { path = "../chat-layout" }
 chat-model = { path = "../chat-model" }

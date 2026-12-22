@@ -244,6 +244,8 @@ pub struct ChannelView<Img, Set> {
     images: Box<dyn ImageSource<Img, Set>>,
     theme: Theme,
     fonts: FontSettings,
+    /// The UI scale.
+    scale: f32,
     settings: ElementSettings,
     bounds: Bounds<Pixels>,
     rendered: RenderCache,
@@ -289,7 +291,7 @@ fn is_web_url(url: &str) -> bool {
     url.starts_with("https://") || url.starts_with("http://")
 }
 
-fn color(c: Rgba) -> gpui::Rgba {
+pub(crate) fn color(c: Rgba) -> gpui::Rgba {
     gpui::rgba(u32::from_be_bytes([c.r, c.g, c.b, c.a]))
 }
 
@@ -337,6 +339,7 @@ impl<Img: Clone + PaintImage + 'static, Set: ImageLinks + 'static> ChannelView<I
             images,
             theme,
             fonts: FontSettings::default(),
+            scale: 1.0,
             settings: ElementSettings::default(),
             bounds: Bounds::default(),
             rendered: RenderCache::default(),
@@ -367,6 +370,12 @@ impl<Img: Clone + PaintImage + 'static, Set: ImageLinks + 'static> ChannelView<I
             content_height: 0.0,
             resized: false,
         }
+    }
+
+    /// Sets the chat font and the UI scale. Call it before adding messages.
+    pub fn set_fonts(&mut self, fonts: FontSettings, scale: f32) {
+        self.fonts = fonts;
+        self.scale = scale;
     }
 
     /// Chooses the kinds of element shown.
@@ -554,7 +563,7 @@ impl<Img: Clone + PaintImage + 'static, Set: ImageLinks + 'static> ChannelView<I
 
     /// Lays out message `index` if needed and returns its height.
     fn layout(&mut self, index: usize, window: &Window) -> f64 {
-        let scale = 1.0;
+        let scale = self.scale;
         let measurer = GpuiMeasurer::new(window.text_system().clone(), self.fonts.clone());
         let context = LayoutContext {
             flags: self.flags,
@@ -679,11 +688,15 @@ impl<Img: Clone + PaintImage + 'static, Set: ImageLinks + 'static> ChannelView<I
         self.bounds.contains(&position) && position.x >= self.bounds.right() - px(SCROLLBAR_WIDTH)
     }
 
+    fn jump_height(&self) -> Pixels {
+        px(JUMP_HEIGHT * self.scale)
+    }
+
     /// Whether `position` is on the button back to the newest message.
     fn over_jump(&self, position: gpui::Point<Pixels>) -> bool {
         !self.scrollbar.is_at_bottom()
             && self.bounds.contains(&position)
-            && position.y >= self.bounds.bottom() - px(JUMP_HEIGHT)
+            && position.y >= self.bounds.bottom() - self.jump_height()
             && !self.over_scrollbar(position)
     }
 
@@ -1201,7 +1214,7 @@ impl<Img: Clone + PaintImage + 'static, Set: ImageLinks + 'static> ChannelView<I
 
     /// One line of interface text, not part of a message.
     fn label(&self, text: &'static str, window: &Window) -> gpui::ShapedLine {
-        let (font, font_size) = self.fonts.resolve(FontStyle::ChatMedium, 1.0);
+        let (font, font_size) = self.fonts.resolve(FontStyle::ChatMedium, self.scale);
         let run = TextRun {
             len: text.len(),
             font,
@@ -1219,7 +1232,7 @@ impl<Img: Clone + PaintImage + 'static, Set: ImageLinks + 'static> ChannelView<I
         if self.scrollbar.is_at_bottom() {
             return;
         }
-        let height = px(JUMP_HEIGHT);
+        let height = self.jump_height();
         let origin = point(self.bounds.left(), self.bounds.bottom() - height);
         let width = self.bounds.size.width - px(SCROLLBAR_WIDTH);
         window.paint_quad(fill(
@@ -1238,7 +1251,7 @@ impl<Img: Clone + PaintImage + 'static, Set: ImageLinks + 'static> ChannelView<I
             return;
         }
         let line = self.label("Paused", window);
-        let size = size(line.width() + px(MENU_PADDING * 2.0), px(JUMP_HEIGHT));
+        let size = size(line.width() + px(MENU_PADDING * 2.0), self.jump_height());
         let origin = self.bounds.origin;
         window.paint_quad(fill(
             Bounds::new(origin, size),
@@ -1260,7 +1273,7 @@ impl<Img: Clone + PaintImage + 'static, Set: ImageLinks + 'static> ChannelView<I
             .iter()
             .map(|(label, _)| self.label(label, window))
             .collect();
-        let (_, font_size) = self.fonts.resolve(FontStyle::ChatMedium, 1.0);
+        let (_, font_size) = self.fonts.resolve(FontStyle::ChatMedium, self.scale);
         let row = px(font_size * 1.8);
         let widest = lines
             .iter()
