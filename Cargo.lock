@@ -879,6 +879,11 @@ dependencies = [
 [[package]]
 name = "chat-layout"
 version = "0.0.0"
+dependencies = [
+ "bitflags",
+ "chat-model",
+ "chat-util",
+]
 
 [[package]]
 name = "chat-model"
