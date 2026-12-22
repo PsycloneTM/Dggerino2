@@ -29,6 +29,8 @@ use std::{
     time::{Duration, Instant},
 };
 
+mod chrome;
+
 use chat_images::{
     AnimationClock, FRAME_LENGTH_MS, ImagePtr, ImageSet,
     image::{IMAGE_POOL_CLEANUP_INTERVAL, advance_animations, free_old_images},
@@ -45,7 +47,8 @@ use chat_model::{
 };
 use chat_net::NetworkClient;
 use dgg::{
-    DggAccount, DggChatHost, DggChatServer, DggPin, DggPoll, DggStreamInfo, VERIFY_TIMEOUT,
+    AccountManager, DggAccount, DggAccountData, DggChatHost, DggChatServer, DggPin, DggPoll,
+    DggStreamInfo, VERIFY_TIMEOUT,
     builder::chat::{ChatHost, Highlight, HighlightArgs},
     channel::DggChannelEvent,
     site::{bigscreen_url, site_url},
@@ -55,8 +58,8 @@ use dgg::{
 use gpui::prelude::*;
 use gpui::{
     App, Bounds, ClickEvent, Context, Div, Entity, KeyDownEvent, Modifiers, ModifiersChangedEvent,
-    Stateful, Subscription, TitlebarOptions, Window, WindowAppearance, WindowBounds, WindowOptions,
-    div, img, px, relative, rgb, size, svg,
+    Stateful, Subscription, Task, TitlebarOptions, Window, WindowAppearance, WindowBounds,
+    WindowOptions, div, img, px, relative, rgb, size, svg,
 };
 use tokio::sync::{
     broadcast::error::RecvError,
@@ -164,6 +167,9 @@ enum Update {
     /// The question and the numbered options of a new poll, ready to draw.
     PollTexts(Vec<ChatMessage>),
     Stream(DggStreamInfo),
+    /// The name the chat is connected as.
+    Account(String),
+    LoggedIn(DggAccountData),
     List(PanelKind, Vec<ChatMessage>),
     Quit,
 }
@@ -224,6 +230,8 @@ enum Command {
     /// A line from the input box, or a vote.
     Say(String),
     Reconnect,
+    /// Check a login key with the site.
+    Login(String),
     /// Send back the rows of this list.
     List(PanelKind),
 }
@@ -392,7 +400,10 @@ fn notice(updates: &UnboundedSender<Update>, text: &str) {
 async fn account(updates: &UnboundedSender<Update>) -> DggAccount {
     let key = std::env::var("DGG_LOGIN_KEY").unwrap_or_default();
     if key.trim().is_empty() {
-        notice(updates, "Reading as a guest. Set DGG_LOGIN_KEY to send.");
+        notice(
+            updates,
+            "Reading as a guest. Add an account from the name menu to send.",
+        );
         return DggAccount::anonymous();
     }
     match verify_login_key(DggWebSocketConfig::default(), &key, VERIFY_TIMEOUT).await {
@@ -409,6 +420,7 @@ async fn serve(
     mut typed: UnboundedReceiver<Command>,
     updates: UnboundedSender<Update>,
     emoji_set: String,
+    chosen: Option<DggAccountData>,
 ) {
     let network = match NetworkClient::new() {
         Ok(network) => network,
@@ -417,10 +429,20 @@ async fn serve(
             return;
         }
     };
+    let account = match chosen {
+        Some(data) => DggAccount::new(&data),
+        None => account(&updates).await,
+    };
+    let name = if account.is_anonymous() {
+        "anonymous".to_owned()
+    } else {
+        account.display_name().to_owned()
+    };
+    let _ = updates.send(Update::Account(name));
     let server = DggChatServer::new(
         SCROLLBACK,
         Arc::new(Messages),
-        Arc::new(account(&updates).await),
+        Arc::new(account),
         network,
         Arc::new(Factory::new(&emoji_set)),
         Arc::new(Host {
@@ -461,6 +483,15 @@ async fn serve(
                         server.channel().reconnect();
                     }
                     Some(Command::Say(line)) => server.channel().send_message(&line),
+                    Some(Command::Login(key)) => {
+                        let config = DggWebSocketConfig::default();
+                        match verify_login_key(config, &key, VERIFY_TIMEOUT).await {
+                            Ok(data) => {
+                                let _ = updates.send(Update::LoggedIn(data));
+                            }
+                            Err(error) => notice(&updates, &error),
+                        }
+                    }
                     Some(Command::List(kind)) => {
                         let mut rows = match kind {
                             PanelKind::Emotes => emote_rows(server.emote_menu()),
@@ -554,13 +585,18 @@ async fn serve(
     live_socket.stop();
 }
 
-fn connect(typed: UnboundedReceiver<Command>, updates: UnboundedSender<Update>, emoji_set: String) {
+fn connect(
+    typed: UnboundedReceiver<Command>,
+    updates: UnboundedSender<Update>,
+    emoji_set: String,
+    account: Option<DggAccountData>,
+) {
     std::thread::spawn(move || {
         match tokio::runtime::Builder::new_current_thread()
             .enable_all()
             .build()
         {
-            Ok(runtime) => runtime.block_on(serve(typed, updates, emoji_set)),
+            Ok(runtime) => runtime.block_on(serve(typed, updates, emoji_set, account)),
             Err(error) => notice(&updates, &format!("Could not start the chat: {error}")),
         }
     });
@@ -593,6 +629,14 @@ struct ChatWindow {
     typed: UnboundedSender<Command>,
     stream: DggStreamInfo,
     panel: Option<Panel>,
+    accounts: AccountManager,
+    /// Who the chat is connected as, for the title bar.
+    user_name: String,
+    theme_name: String,
+    menu: Option<chrome::Menu>,
+    _view_events: Subscription,
+    /// Applies what the chat thread sends. Dropped with the connection it belongs to.
+    _updates: Task<()>,
     clock: Arc<AnimationClock>,
     /// Set by the image runtime when an image arrived.
     dirty: Arc<AtomicBool>,
@@ -616,6 +660,11 @@ impl ChatWindow {
         if !self.appearance.follow_system(is_dark(window.appearance())) {
             return;
         }
+        self.apply_theme(cx);
+    }
+
+    /// Gives every part of the window the current theme.
+    fn apply_theme(&mut self, cx: &mut Context<Self>) {
         let banners = std::iter::once(&self.pin_view).chain(&self.poll_views);
         for view in std::iter::once(&self.view).chain(banners) {
             let theme = self.appearance.theme.clone();
@@ -631,6 +680,47 @@ impl ChatWindow {
         cx.notify();
     }
 
+    /// Gives every part of the window the current UI scale.
+    fn apply_scale(&mut self, cx: &mut Context<Self>) {
+        let fonts = self.appearance.fonts.clone();
+        let scale = self.appearance.scale;
+        let factor = self.appearance.poll_size.metrics().text_factor;
+        let panel = self.panel.as_ref().map(|panel| &panel.view);
+        let views = [Some(&self.view), Some(&self.pin_view), panel];
+        let polls = self.poll_views.iter().map(|view| (view, scale * factor));
+        for (view, scale) in views
+            .into_iter()
+            .flatten()
+            .map(|view| (view, scale))
+            .chain(polls)
+        {
+            view.update(cx, |view, cx| {
+                view.set_fonts(fonts.clone(), scale);
+                view.relayout(cx);
+            });
+        }
+        let style = input_style(&self.appearance);
+        self.input
+            .update(cx, |input, cx| input.set_style(style, cx));
+        cx.notify();
+    }
+
+    /// Drops the connection and starts again as `account`, with an empty chat.
+    fn restart(&mut self, account: DggAccountData, window: &mut Window, cx: &mut Context<Self>) {
+        let (view, view_events) = chat_view(&self.appearance, window, cx);
+        self.view = view;
+        self._view_events = view_events;
+        // Dropping the old sender ends the old chat thread.
+        let emoji_set = self.appearance.emoji_set.clone();
+        (self.typed, self._updates) = session(emoji_set, Some(account), window, cx);
+        self.connection = Connection::Connecting;
+        self.pin = None;
+        self.poll = PollState::default();
+        self.poll_views.clear();
+        self.panel = None;
+        cx.notify();
+    }
+
     /// `value` pixels at the UI scale.
     fn scaled(&self, value: f32) -> gpui::Pixels {
         px(value * self.appearance.scale)
@@ -641,7 +731,7 @@ impl ChatWindow {
         color(self.appearance.theme.color(path))
     }
 
-    fn apply(&mut self, update: Update, cx: &mut Context<Self>) {
+    fn apply(&mut self, update: Update, window: &mut Window, cx: &mut Context<Self>) {
         match update {
             Update::Add(message) => {
                 if let Some(perf) = &mut self.perf {
@@ -719,6 +809,11 @@ impl ChatWindow {
                     });
                 }
             }
+            Update::Account(name) => {
+                self.user_name = name;
+                cx.notify();
+            }
+            Update::LoggedIn(data) => self.logged_in(&data, window, cx),
             Update::Quit => cx.quit(),
         }
     }
@@ -901,6 +996,12 @@ impl ChatWindow {
             self.dismissed_pin.clear();
         }
         cx.notify();
+    }
+
+    /// A line in the chat from the window itself.
+    fn notice(&mut self, text: &str, cx: &mut Context<Self>) {
+        let message = Arc::new(Messages.system_message(text));
+        self.view.update(cx, |view, cx| view.push(message, cx));
     }
 
     /// The colour of a button's icon.
@@ -1320,9 +1421,70 @@ impl ChatWindow {
     }
 }
 
+/// The chat's own view, and the window's ear on it.
+fn chat_view(
+    appearance: &Appearance,
+    window: &Window,
+    cx: &mut Context<ChatWindow>,
+) -> (Entity<BannerView>, Subscription) {
+    let view = cx.new(|_| {
+        let mut view = BannerView::new(
+            SCROLLBACK,
+            appearance.theme.clone(),
+            Box::new(ImageSetSource),
+        );
+        view.set_fonts(appearance.fonts.clone(), appearance.scale);
+        view.set_scrolling(appearance.scrolling);
+        view.set_flags(
+            Flags::TIMESTAMP
+                | Flags::USERNAME
+                | Flags::TEXT
+                | Flags::EMOTE_IMAGE
+                | Flags::BADGE_VANITY
+                | Flags::EMOJI_TEXT
+                | Flags::ALWAYS_SHOW,
+        );
+        let (on_hover, modifiers) = pause_settings();
+        view.set_pause(on_hover, modifiers);
+        view
+    });
+    let events = cx.subscribe_in(
+        &view,
+        window,
+        |this: &mut ChatWindow, _, event, window, cx| {
+            this.view_event(event, window, cx);
+        },
+    );
+    (view, events)
+}
+
+/// Starts the chat thread and applies what it sends to the window.
+fn session(
+    emoji_set: String,
+    account: Option<DggAccountData>,
+    window: &Window,
+    cx: &mut Context<ChatWindow>,
+) -> (UnboundedSender<Command>, Task<()>) {
+    let (typed, typed_lines) = unbounded_channel();
+    let (updates, mut received) = unbounded_channel();
+    connect(typed_lines, updates, emoji_set, account);
+    let task = cx.spawn_in(window, async move |this, cx| {
+        while let Some(update) = received.recv().await {
+            let applied = this.update_in(cx, |this: &mut ChatWindow, window, cx| {
+                this.apply(update, window, cx);
+            });
+            if applied.is_err() {
+                break;
+            }
+        }
+    });
+    (typed, task)
+}
+
 impl Render for ChatWindow {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         div()
+            .relative()
             .size_full()
             .flex()
             .flex_col()
@@ -1332,6 +1494,7 @@ impl Render for ChatWindow {
             .text_size(px(14.0 * self.appearance.scale))
             .line_height(px(18.0 * self.appearance.scale))
             .on_modifiers_changed(cx.listener(Self::modifiers_changed))
+            .child(self.title_bar(window, cx))
             .child(self.header(cx))
             .children(self.status_bar(cx))
             .children(self.pin_banner(cx))
@@ -1347,6 +1510,7 @@ impl Render for ChatWindow {
                     .child(panel.view.clone())
             }))
             .child(self.input_row(cx))
+            .children(self.menu_layer(cx))
     }
 }
 
@@ -1358,6 +1522,20 @@ pub fn run_chat(saved: Option<Saved>) {
         let dark_system = is_dark(cx.window_appearance());
         let appearance = Appearance::load(saved.as_ref(), dark_system);
         let dismissed = saved.as_ref().map(dismissed_pin).unwrap_or_default();
+        let accounts = saved.as_ref().map_or_else(AccountManager::new, |saved| {
+            app_core::accounts::load(&saved.settings)
+        });
+        let theme_name = match saved
+            .as_ref()
+            .and_then(|saved| saved.settings.value("/appearance/theme/name"))
+        {
+            Some(serde_json::Value::String(name)) => name,
+            _ => "Dark".to_owned(),
+        };
+        // `DGG_LOGIN_KEY` goes before the saved account.
+        let start_account = (std::env::var_os("DGG_LOGIN_KEY").is_none()
+            && accounts.is_logged_in())
+        .then(|| accounts.current().to_data());
         let settings_file = saved.and_then(|saved| saved.file);
         // Before the chat connects, so that no image is asked for without a loader.
         let dirty = Arc::new(AtomicBool::new(false));
@@ -1366,6 +1544,8 @@ pub fn run_chat(saved: Option<Saved>) {
         let options = WindowOptions {
             titlebar: Some(TitlebarOptions {
                 title: Some("Dggerino".into()),
+                // The window draws its own title bar (Windows and macOS).
+                appears_transparent: true,
                 ..Default::default()
             }),
             window_bounds: Some(WindowBounds::Windowed(bounds)),
@@ -1382,52 +1562,12 @@ pub fn run_chat(saved: Option<Saved>) {
             let focus = input.read(cx).focus_handle.clone();
             window.focus(&focus, cx);
             cx.new(|cx| {
-                let view = cx.new(|_| {
-                    let mut view = ChannelView::<ImagePtr, ImageSet>::new(
-                        SCROLLBACK,
-                        appearance.theme.clone(),
-                        Box::new(ImageSetSource),
-                    );
-                    view.set_fonts(appearance.fonts.clone(), appearance.scale);
-                    view.set_scrolling(appearance.scrolling);
-                    view.set_flags(
-                        Flags::TIMESTAMP
-                            | Flags::USERNAME
-                            | Flags::TEXT
-                            | Flags::EMOTE_IMAGE
-                            | Flags::BADGE_VANITY
-                            | Flags::EMOJI_TEXT
-                            | Flags::ALWAYS_SHOW,
-                    );
-                    let (on_hover, modifiers) = pause_settings();
-                    view.set_pause(on_hover, modifiers);
-                    view
-                });
+                let (view, view_events) = chat_view(&appearance, window, cx);
                 let pin_view = cx.new(|_| banner_view(&appearance, 1.0));
-                cx.subscribe_in(
-                    &view,
-                    window,
-                    |this: &mut ChatWindow, _, event, window, cx| {
-                        this.view_event(event, window, cx);
-                    },
-                )
-                .detach();
                 cx.observe_window_appearance(window, ChatWindow::system_appearance_changed)
                     .detach();
-                let (typed, typed_lines) = unbounded_channel();
-                let (updates, mut received) = unbounded_channel();
-                connect(typed_lines, updates, appearance.emoji_set.clone());
-                cx.spawn(async move |this, cx| {
-                    while let Some(update) = received.recv().await {
-                        let applied = this.update(cx, |this: &mut ChatWindow, cx| {
-                            this.apply(update, cx);
-                        });
-                        if applied.is_err() {
-                            break;
-                        }
-                    }
-                })
-                .detach();
+                let emoji_set = appearance.emoji_set.clone();
+                let (typed, updates) = session(emoji_set, start_account, window, cx);
                 cx.spawn(async move |this, cx| {
                     loop {
                         cx.background_executor()
@@ -1448,6 +1588,12 @@ pub fn run_chat(saved: Option<Saved>) {
                     typed,
                     stream: DggStreamInfo::default(),
                     panel: None,
+                    accounts,
+                    user_name: "anonymous".to_owned(),
+                    theme_name,
+                    menu: None,
+                    _view_events: view_events,
+                    _updates: updates,
                     clock,
                     dirty,
                     cleaned: Instant::now(),

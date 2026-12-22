@@ -3,7 +3,8 @@
 
 use std::path::Path;
 
-use app_core::SettingsStore;
+use app_core::{SettingsStore, accounts};
+use dgg::AccountManager;
 use serde_json::Value;
 
 use crate::appearance::Saved;
@@ -28,6 +29,28 @@ pub(crate) fn save_dismissed_pin(file: &Path, uuid: &str) {
     });
     if let Err(error) = result {
         tracing::warn!(%error, "could not remember the dismissed pin");
+    }
+}
+
+/// Changes one setting, keeping what else is in the file.
+pub(crate) fn save_value(file: &Path, path: &str, value: Value) {
+    let result = SettingsStore::load(file).and_then(|settings| {
+        settings.set_value(path, value)?;
+        settings.save()
+    });
+    if let Err(error) = result {
+        tracing::warn!(%error, path, "could not save a setting");
+    }
+}
+
+/// Writes the accounts where the C++ keeps them.
+pub(crate) fn save_accounts(file: &Path, manager: &AccountManager) {
+    let result = SettingsStore::load(file).and_then(|settings| {
+        accounts::store(&settings, manager)?;
+        settings.save()
+    });
+    if let Err(error) = result {
+        tracing::warn!(%error, "could not save the accounts");
     }
 }
 
