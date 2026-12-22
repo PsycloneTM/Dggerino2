@@ -4,7 +4,7 @@ SPDX-License-Identifier: MIT
 -->
 # WP-004: GPUI validation record
 
-**Status: PASSED (owner sign-off, 2026-12-21).** Run it with `cargo run --release -p app`. Uses `gpui` 0.3.0 (ADR-014).
+**Status: PASSED (owner sign-off, 2026-12-21).** Run it with `cargo run --release -p app -- --spike`. Uses `gpui` 0.3.0 (ADR-014).
 
 Prototype limits: messages are single-line, emotes are animated placeholders. The attached and embedded windows are Windows only, and Wayland has no always-on-top. The plan for screen-reader access to chat is in [`WP-004-CHAT-ACCESSIBILITY.md`](WP-004-CHAT-ACCESSIBILITY.md).
 
