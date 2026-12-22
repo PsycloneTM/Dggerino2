@@ -3,7 +3,7 @@
 
 use chat_model::color::{MessageColors, Rgba};
 use serde_json::Value;
-use std::collections::HashMap;
+use std::{collections::HashMap, path::Path};
 
 /// The themes shipped with the application, by key.
 pub const BUILT_IN: [(&str, &str); 4] = [
@@ -51,6 +51,44 @@ impl Theme {
             .find(|(name, _)| *name == key)
             .and_then(|(_, json)| Self::parse(json).ok())
             .unwrap_or_else(Self::fallback)
+    }
+
+    /// The theme `key` names: a built-in one, or a `.json` file of that name in `themes`.
+    /// The Dark one if there is no such theme.
+    pub fn load(key: &str, themes: &Path) -> Self {
+        if BUILT_IN.iter().any(|(name, _)| *name == key) {
+            return Self::built_in(key);
+        }
+        // A file name, not a path that leads elsewhere.
+        if key.ends_with(".json") && Path::new(key).file_name() == Some(key.as_ref()) {
+            match std::fs::read_to_string(themes.join(key))
+                .map_err(|error| error.to_string())
+                .and_then(|json| Self::custom(&json).map_err(|error| error.to_string()))
+            {
+                Ok(theme) => return theme,
+                Err(error) => tracing::warn!(%error, key, "could not load the theme"),
+            }
+        } else {
+            tracing::warn!(key, "theme not found");
+        }
+        Self::fallback()
+    }
+
+    /// A custom theme. Colours it lacks come from the built-in theme named by
+    /// `metadata.fallbackTheme`, else from the Dark one.
+    fn custom(json: &str) -> Result<Self, serde_json::Error> {
+        let value: Value = serde_json::from_str(json)?;
+        let base = value
+            .pointer("/metadata/fallbackTheme")
+            .and_then(Value::as_str)
+            .and_then(|wanted| {
+                BUILT_IN
+                    .iter()
+                    .find(|(name, _)| name.eq_ignore_ascii_case(wanted))
+            });
+        let mut theme = base.map_or_else(Self::fallback, |(name, _)| Self::built_in(name));
+        theme.read(&value);
+        Ok(theme)
     }
 
     fn fallback() -> Self {
@@ -136,6 +174,13 @@ mod tests {
         assert_eq!(parse_color("#4286f4"), Some(Rgba::new(66, 134, 244, 255)));
         assert_eq!(parse_color("#40ffffff"), Some(Rgba::new(255, 255, 255, 64)));
         assert_eq!(parse_color("nope"), None);
+    }
+
+    #[test]
+    fn custom_theme_falls_back_to_the_one_it_names() {
+        let custom = Theme::custom(r#"{"metadata":{"fallbackTheme":"light"},"colors":{}}"#);
+        let light = Theme::built_in("Light");
+        assert!(custom.is_ok_and(|t| t.message_colors() == light.message_colors()));
     }
 
     #[test]

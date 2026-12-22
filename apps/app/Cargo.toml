@@ -11,4 +11,6 @@ publish.workspace = true
 workspace = true
 
 [dependencies]
+app-core = { version = "0.0.0", path = "../../crates/app-core" }
 app-ui = { version = "0.0.0", path = "../../crates/app-ui" }
+tracing = "0.1"

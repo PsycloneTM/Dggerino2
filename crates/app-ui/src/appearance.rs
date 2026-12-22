@@ -1,0 +1,137 @@
+// SPDX-License-Identifier: MIT
+//! What the saved settings say about looks: the theme, the chat font and the UI scale.
+//!
+//! Read once when the window opens. Following changes belongs to the settings UI (WP-303).
+
+use std::path::PathBuf;
+
+use app_core::SettingsStore;
+use serde_json::Value;
+
+use crate::{fonts::FontSettings, theme::Theme};
+
+/// What was saved by this application or the C++ one.
+#[derive(Debug)]
+pub struct Saved {
+    /// `settings.json`. Only read here.
+    pub settings: SettingsStore,
+    /// The directory of the custom themes.
+    pub themes: PathBuf,
+}
+
+/// The looks of a window.
+#[derive(Debug, Clone)]
+pub(crate) struct Appearance {
+    pub theme: Theme,
+    pub fonts: FontSettings,
+    /// `/appearance/uiScale2`.
+    pub scale: f32,
+}
+
+impl Appearance {
+    /// The defaults for whatever isn't saved. `dark_system` picks the theme of `System`.
+    pub fn load(saved: Option<&Saved>, dark_system: bool) -> Self {
+        let Some(saved) = saved else {
+            return Self {
+                theme: Theme::built_in("Dark"),
+                fonts: FontSettings::default(),
+                scale: 1.0,
+            };
+        };
+        let settings = &saved.settings;
+        Self {
+            theme: Theme::load(&theme_key(settings, dark_system), &saved.themes),
+            fonts: fonts(settings),
+            scale: scale(settings),
+        }
+    }
+}
+
+fn text(settings: &SettingsStore, path: &str, default: &str) -> String {
+    match settings.value(path) {
+        Some(Value::String(value)) if !value.is_empty() => value,
+        _ => default.to_owned(),
+    }
+}
+
+fn number(settings: &SettingsStore, path: &str) -> Option<f64> {
+    settings.value(path)?.as_f64()
+}
+
+fn theme_key(settings: &SettingsStore, dark_system: bool) -> String {
+    let name = text(settings, "/appearance/theme/name", "Dark");
+    if name != "System" {
+        name
+    } else if dark_system {
+        text(settings, "/appearance/theme/darkSystem", "Dark")
+    } else {
+        text(settings, "/appearance/theme/lightSystem", "Light")
+    }
+}
+
+fn fonts(settings: &SettingsStore) -> FontSettings {
+    let default = FontSettings::default();
+    FontSettings {
+        family: text(settings, "/appearance/currentFontFamily", &default.family).into(),
+        // A size that can't be drawn would hide the chat.
+        size: number(settings, "/appearance/currentFontSize")
+            .filter(|size| (1.0..=200.0).contains(size))
+            .map_or(default.size, |size| size as i32),
+        weight: number(settings, "/appearance/currentFontWeight")
+            .filter(|weight| (1.0..=1000.0).contains(weight))
+            .map_or(default.weight, |weight| weight as i32),
+        bold_scale: number(settings, "/appearance/boldScale")
+            .map_or(default.bold_scale, |bold| bold as f32),
+    }
+}
+
+/// `getClampedUiScale`.
+fn scale(settings: &SettingsStore) -> f32 {
+    number(settings, "/appearance/uiScale2").map_or(1.0, |scale| (scale as f32).clamp(0.2, 10.0))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    fn empty() -> SettingsStore {
+        let file = std::env::temp_dir().join("dggerino-appearance-none/settings.json");
+        SettingsStore::load(&file).unwrap()
+    }
+
+    #[test]
+    fn missing_settings_give_the_defaults() {
+        let settings = empty();
+        assert_eq!(theme_key(&settings, false), "Dark");
+        assert_eq!(fonts(&settings), FontSettings::default());
+        assert!((scale(&settings) - 1.0).abs() < f32::EPSILON);
+    }
+
+    #[test]
+    fn system_theme_follows_the_system() {
+        let settings = empty();
+        settings
+            .set_value("/appearance/theme/name", json!("System"))
+            .unwrap();
+        assert_eq!(theme_key(&settings, true), "Dark");
+        assert_eq!(theme_key(&settings, false), "Light");
+    }
+
+    #[test]
+    fn saved_values_are_read_and_bounded() {
+        let settings = empty();
+        settings
+            .set_value("/appearance/currentFontSize", json!(14))
+            .unwrap();
+        settings
+            .set_value("/appearance/currentFontWeight", json!("bold"))
+            .unwrap();
+        settings
+            .set_value("/appearance/uiScale2", json!(50))
+            .unwrap();
+        let fonts = fonts(&settings);
+        assert_eq!((fonts.size, fonts.weight), (14, 400));
+        assert!((scale(&settings) - 10.0).abs() < f32::EPSILON);
+    }
+}
