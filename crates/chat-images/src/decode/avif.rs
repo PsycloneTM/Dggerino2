@@ -29,7 +29,8 @@ pub(super) fn is_avif(data: &[u8]) -> bool {
         return false;
     }
     // major brand, minor version, then compatible brands
-    let brands = std::iter::once(&body[0..4]).chain(body[8..].chunks_exact(4));
+    let brands = std::iter::once(&body[0..4])
+        .chain(body[8..].as_chunks::<4>().0.iter().map(<[u8; 4]>::as_slice));
     brands.into_iter().any(|b| b == b"avif" || b == b"avis")
 }
 
@@ -753,7 +754,13 @@ pub(super) fn decode_avif(
                 if (alpha.width() as usize, alpha.height() as usize)
                     == (planes.width, planes.height) =>
             {
-                for (px, a) in planes.rgba.chunks_exact_mut(4).zip(alpha_values(&alpha)) {
+                for (px, a) in planes
+                    .rgba
+                    .as_chunks_mut::<4>()
+                    .0
+                    .iter_mut()
+                    .zip(alpha_values(&alpha))
+                {
                     px[3] = a;
                 }
             }
