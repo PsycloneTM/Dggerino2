@@ -15,6 +15,7 @@ gpui = "=0.3.0"
 gpui_platform = { version = "=0.3.0", features = ["wayland", "x11", "font-kit"] }
 unicode-segmentation = "1.12"
 raw-window-handle = "0.6"
+chat-layout = { path = "../chat-layout" }
 chat-model = { path = "../chat-model" }
 serde_json = "1"
 

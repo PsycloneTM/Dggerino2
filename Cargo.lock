@@ -194,6 +194,7 @@ dependencies = [
 name = "app-ui"
 version = "0.0.0"
 dependencies = [
+ "chat-layout",
  "chat-model",
  "gpui",
  "gpui_platform",

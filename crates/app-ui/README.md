@@ -6,8 +6,8 @@ The only crate that depends on the UI toolkit (GPUI): windows, tabs, splits, dia
 - **Owning WP:** WP-202, WP-203, WP-301, WP-302, WP-303, WP-307, WP-410, WP-501, WP-503 (do not start before WP-004's gates pass)
 - **Tests to port:** `Scrollbar`, `NotebookTab`, `SplitInput`, `InputHighlighter` (UI level)
 - **Planned dependencies (plan section 4.2):** chat-layout, app-core
-- **Status:** GPUI WP-004 spike; WP-202 started with `theme` (loading and fallback). Next: fonts and
-  the `TextMeasurer` implementation, then resources, scaling and tooltips.
+- **Status:** GPUI WP-004 spike; WP-202 started with `theme` (loading and fallback). `fonts` (font table and
+  GPUI `TextMeasurer`) written; WP-203 started with `scrollbar` (state only). Next: resources, scaling and tooltips.
 
 Core crates must not depend on any UI toolkit (plan section 3.5).
 

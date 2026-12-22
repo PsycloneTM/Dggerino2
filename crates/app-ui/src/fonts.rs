@@ -1,0 +1,196 @@
+// SPDX-License-Identifier: MIT
+//! Fonts for each [`FontStyle`] and the GPUI [`TextMeasurer`].
+//!
+//! Ported from `src/singletons/Fonts.cpp`; defaults from `src/singletons/Settings.hpp`.
+
+use std::sync::Arc;
+
+use chat_layout::TextMeasurer;
+use chat_model::font_style::FontStyle;
+use gpui::{Font, FontFeatures, FontWeight, SharedString, TextRun, WindowTextSystem, font, px};
+
+/// `DEFAULT_FONT_FAMILY`.
+pub const DEFAULT_FAMILY: &str = if cfg!(windows) {
+    "Segoe UI"
+} else if cfg!(target_os = "macos") {
+    "Helvetica Neue"
+} else {
+    "Arial"
+};
+
+/// `DEFAULT_FONT_SIZE`, in points.
+pub const DEFAULT_SIZE: i32 = if cfg!(windows) {
+    10
+} else if cfg!(target_os = "macos") {
+    16
+} else {
+    11
+};
+
+/// Stands in for Qt's `Monospace` alias, which GPUI does not resolve.
+const MONOSPACE: &str = if cfg!(windows) {
+    "Consolas"
+} else if cfg!(target_os = "macos") {
+    "Menlo"
+} else {
+    "DejaVu Sans Mono"
+};
+
+/// Qt sizes fonts in points; GPUI takes logical pixels (72 per inch on macOS, 96 elsewhere).
+const PX_PER_POINT: f32 = if cfg!(target_os = "macos") {
+    1.0
+} else {
+    96.0 / 72.0
+};
+
+/// The font settings (`/appearance/currentFont*` and `/appearance/boldScale`).
+#[derive(Debug, Clone, PartialEq)]
+pub struct FontSettings {
+    /// Chat font family.
+    pub family: SharedString,
+    /// Chat font size in points.
+    pub size: i32,
+    /// Chat font weight (100 to 900).
+    pub weight: i32,
+    /// Username boldness on Qt 5's 0 to 99 scale.
+    pub bold_scale: f32,
+}
+
+impl Default for FontSettings {
+    fn default() -> Self {
+        Self {
+            family: DEFAULT_FAMILY.into(),
+            size: DEFAULT_SIZE,
+            weight: 400,
+            bold_scale: 63.0,
+        }
+    }
+}
+
+/// `getUsernameBoldness`: the closest legacy weight, as an OpenType weight.
+fn username_weight(bold_scale: f32) -> i32 {
+    const MAP: [(i32, i32); 9] = [
+        (0, 100),
+        (12, 200),
+        (25, 300),
+        (50, 400),
+        (57, 500),
+        (63, 600),
+        (75, 700),
+        (81, 800),
+        (87, 900),
+    ];
+    // C++ reads the float setting into an `int`.
+    let target = bold_scale as i32;
+    MAP.iter()
+        .min_by_key(|(old, _)| old.abs_diff(target))
+        .map_or(500, |&(_, weight)| weight)
+}
+
+impl FontSettings {
+    /// The font of `style` and its size in logical pixels at `scale`.
+    pub fn resolve(&self, style: FontStyle, scale: f32) -> (Font, f32) {
+        use FontStyle as S;
+
+        let chat = self.size as f32;
+        let points = match style {
+            S::ChatSmall => 0.6 * chat,
+            S::ChatMediumSmall => 0.8 * chat,
+            S::ChatMedium | S::ChatMediumBold | S::ChatMediumItalic | S::TimestampMedium => chat,
+            S::ChatLarge => 1.2 * chat,
+            S::ChatVeryLarge => 1.4 * chat,
+            S::Tiny => 8.0,
+            S::UiMedium | S::UiMediumBold | S::UiTabs => 9.0,
+        };
+        let family: SharedString = match style {
+            S::Tiny => MONOSPACE.into(),
+            S::UiMedium | S::UiMediumBold | S::UiTabs => DEFAULT_FAMILY.into(),
+            _ => self.family.clone(),
+        };
+        let weight = match style {
+            S::ChatMediumBold => username_weight(self.bold_scale),
+            S::Tiny | S::UiMedium | S::UiTabs => 400,
+            S::UiMediumBold => 700,
+            _ => self.weight,
+        };
+
+        let mut resolved = font(family);
+        resolved.weight = FontWeight(weight as f32);
+        if style == S::ChatMediumItalic {
+            resolved.style = gpui::FontStyle::Italic;
+        }
+        if style == S::TimestampMedium {
+            resolved.features = FontFeatures(Arc::new(vec![("tnum".to_owned(), 1)]));
+        }
+        // C++ truncates the scaled point size to an `int`.
+        (resolved, (points * scale).trunc() * PX_PER_POINT)
+    }
+}
+
+/// Measures text with the window's text system, so layout and painting agree.
+pub struct GpuiMeasurer {
+    system: Arc<WindowTextSystem>,
+    settings: FontSettings,
+}
+
+impl GpuiMeasurer {
+    /// Pass `window.text_system().clone()`; its line cache is trimmed every frame.
+    pub fn new(system: Arc<WindowTextSystem>, settings: FontSettings) -> Self {
+        Self { system, settings }
+    }
+
+    /// Width and line height of `text`.
+    fn measure(&self, style: FontStyle, scale: f32, text: &str) -> (f64, f64) {
+        let (font, size) = self.settings.resolve(style, scale);
+        let run = TextRun {
+            len: text.len(),
+            font,
+            color: Default::default(),
+            background_color: None,
+            underline: None,
+            strikethrough: None,
+        };
+        let line = self.system.layout_line(
+            SharedString::from(text.to_owned()),
+            px(size),
+            &[run],
+            None,
+        );
+        (
+            f64::from(f32::from(line.width)),
+            f64::from(f32::from(line.ascent) + f32::from(line.descent)),
+        )
+    }
+}
+
+impl TextMeasurer for GpuiMeasurer {
+    fn height(&self, style: FontStyle, scale: f32) -> f64 {
+        self.measure(style, scale, " ").1
+    }
+
+    fn advance(&self, style: FontStyle, scale: f32, text: &str) -> f64 {
+        self.measure(style, scale, text).0
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn username_boldness_takes_the_closest_legacy_weight() {
+        assert_eq!(username_weight(63.0), 600);
+        assert_eq!(username_weight(50.0), 400);
+        assert_eq!(username_weight(100.0), 900);
+    }
+
+    #[test]
+    fn scaled_point_size_is_truncated_before_conversion() {
+        let settings = FontSettings {
+            size: 11,
+            ..FontSettings::default()
+        };
+        let (_, size) = settings.resolve(FontStyle::ChatSmall, 1.0);
+        assert!((size - 6.0 * PX_PER_POINT).abs() < f32::EPSILON);
+    }
+}
