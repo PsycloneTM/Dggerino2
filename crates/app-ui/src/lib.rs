@@ -7,6 +7,7 @@ mod appearance;
 pub mod channel_view;
 mod emotes;
 pub mod fonts;
+mod icons;
 pub mod images;
 mod input;
 mod live;

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 //! Keeping a window above the others (`/appearance/windowAlwaysOnTop`). GPUI has no option for
-//! it, so it is asked of Windows directly. Other systems are not done yet.
+//! it on a normal window, so each system is asked directly. Wayland offers applications no way
+//! to ask.
 
 use gpui::{App, Window};
 
@@ -45,7 +46,109 @@ pub(crate) fn keep_on_top(window: &Window, cx: &mut App) {
 }
 
 /// Puts `window` above all windows that aren't kept on top themselves.
-#[cfg(not(windows))]
+#[cfg(target_os = "macos")]
+#[allow(unsafe_code)]
+pub(crate) fn keep_on_top(window: &Window, _cx: &mut App) {
+    use objc2::{msg_send, runtime::AnyObject};
+    use raw_window_handle::{HasWindowHandle, RawWindowHandle};
+
+    /// `NSFloatingWindowLevel`.
+    const FLOATING: isize = 3;
+
+    let Ok(handle) = HasWindowHandle::window_handle(window) else {
+        tracing::warn!("no native window to keep on top");
+        return;
+    };
+    let RawWindowHandle::AppKit(handle) = handle.as_raw() else {
+        return;
+    };
+    let view = handle.ns_view.as_ptr().cast::<AnyObject>();
+    // SAFETY: the handle holds the live `NSView` of `window`, which is borrowed here, and
+    // GPUI calls this on the main thread. `window` returns an `NSWindow` or nil, and a
+    // message to nil does nothing. `setLevel:` takes an `NSInteger`.
+    unsafe {
+        let native: *mut AnyObject = msg_send![view, window];
+        let _: () = msg_send![native, setLevel: FLOATING];
+    }
+}
+
+/// Puts `window` above all windows that aren't kept on top themselves. Only X11 windows,
+/// including those under `XWayland`, can be.
+#[cfg(any(target_os = "linux", target_os = "freebsd"))]
+pub(crate) fn keep_on_top(window: &Window, cx: &mut App) {
+    use raw_window_handle::{HasWindowHandle, RawWindowHandle};
+
+    let Ok(handle) = HasWindowHandle::window_handle(window) else {
+        tracing::warn!("no native window to keep on top");
+        return;
+    };
+    let RawWindowHandle::Xcb(handle) = handle.as_raw() else {
+        tracing::warn!("this window system can't keep a window on top");
+        return;
+    };
+    let id = handle.window.get();
+    // The window manager only listens for a window that is shown, which this one is not yet.
+    let shown = cx.background_executor().timer(MAP_DELAY);
+    cx.background_executor()
+        .spawn(async move {
+            shown.await;
+            if let Err(error) = ask_for_above(id) {
+                tracing::warn!(%error, "could not keep the window on top");
+            }
+        })
+        .detach();
+}
+
+/// How long the new window gets to appear.
+#[cfg(any(target_os = "linux", target_os = "freebsd"))]
+const MAP_DELAY: std::time::Duration = std::time::Duration::from_millis(500);
+
+/// Asks the window manager to add `_NET_WM_STATE_ABOVE` to the window.
+#[cfg(any(target_os = "linux", target_os = "freebsd"))]
+fn ask_for_above(window: u32) -> Result<(), Box<dyn std::error::Error>> {
+    use x11rb::connection::Connection as _;
+    use x11rb::protocol::xproto::{ClientMessageEvent, ConnectionExt as _, EventMask};
+
+    /// `_NET_WM_STATE_ADD`.
+    const ADD: u32 = 1;
+    /// The request comes from a normal application.
+    const APPLICATION: u32 = 1;
+
+    let (connection, screen) = x11rb::connect(None)?;
+    let root = connection
+        .setup()
+        .roots
+        .get(screen)
+        .ok_or("the X server has no such screen")?
+        .root;
+    let atom = |name: &[u8]| -> Result<u32, Box<dyn std::error::Error>> {
+        Ok(connection.intern_atom(false, name)?.reply()?.atom)
+    };
+    let event = ClientMessageEvent::new(
+        32,
+        window,
+        atom(b"_NET_WM_STATE")?,
+        [ADD, atom(b"_NET_WM_STATE_ABOVE")?, 0, APPLICATION, 0],
+    );
+    connection
+        .send_event(
+            false,
+            root,
+            EventMask::SUBSTRUCTURE_REDIRECT | EventMask::SUBSTRUCTURE_NOTIFY,
+            event,
+        )?
+        .check()?;
+    connection.flush()?;
+    Ok(())
+}
+
+/// Puts `window` above all windows that aren't kept on top themselves.
+#[cfg(not(any(
+    windows,
+    target_os = "macos",
+    target_os = "linux",
+    target_os = "freebsd"
+)))]
 pub(crate) fn keep_on_top(_window: &Window, _cx: &mut App) {
-    tracing::warn!("always on top is only done on Windows so far");
+    tracing::warn!("always on top is not done on this system");
 }

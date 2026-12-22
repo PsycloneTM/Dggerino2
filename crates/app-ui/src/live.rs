@@ -62,6 +62,7 @@ use crate::{
     channel_view::{ChannelView, ViewEvent, color},
     emotes::{self, Factory},
     fonts::PX_PER_POINT,
+    icons::Icons,
     images::ImageSetSource,
     input,
     poll_banner::{PollState, all_votes},
@@ -951,7 +952,8 @@ impl Render for ChatWindow {
 
 /// Opens the chat window, connects to destiny.gg and returns when the application quits.
 pub fn run_chat(saved: Option<Saved>) {
-    gpui_platform::application().run(move |cx: &mut App| {
+    let application = gpui_platform::application().with_assets(Icons);
+    application.run(move |cx: &mut App| {
         input::bind(cx);
         let dark_system = is_dark(cx.window_appearance());
         let appearance = Appearance::load(saved.as_ref(), dark_system);
@@ -1008,7 +1010,7 @@ pub fn run_chat(saved: Option<Saved>) {
                     },
                 )
                 .detach();
-                cx.observe_window_appearance(window, Self::system_appearance_changed)
+                cx.observe_window_appearance(window, ChatWindow::system_appearance_changed)
                     .detach();
                 let (typed, typed_lines) = unbounded_channel();
                 let (updates, mut received) = unbounded_channel();
