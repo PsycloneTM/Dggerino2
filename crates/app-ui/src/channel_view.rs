@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 //! The message list: lays out only what is visible and paints it.
 //!
-//! Ported from `src/widgets/helper/ChannelView.cpp`. So far text, static images, scrolling,
+//! Ported from `src/widgets/helper/ChannelView.cpp`. So far text, images (animated too), scrolling,
 //! selection with copying, and clicking web links.
 
 use std::{collections::VecDeque, sync::Arc};
@@ -72,6 +72,10 @@ pub struct ChannelView<Img, Set> {
     /// The link under the pointer when the button went down: message and element.
     pressed_link: Option<(usize, usize)>,
     over_link: bool,
+    /// Raised to lay every message out again.
+    generation: u64,
+    /// An animated image was on screen at the last paint.
+    animating: bool,
     focus: Option<FocusHandle>,
 }
 
@@ -141,6 +145,8 @@ impl<Img: Clone + PaintImage + 'static, Set: 'static> ChannelView<Img, Set> {
             selecting: false,
             pressed_link: None,
             over_link: false,
+            generation: 0,
+            animating: false,
             focus: None,
         }
     }
@@ -148,6 +154,17 @@ impl<Img: Clone + PaintImage + 'static, Set: 'static> ChannelView<Img, Set> {
     /// Chooses the kinds of element shown.
     pub fn set_flags(&mut self, flags: Flags) {
         self.flags = flags;
+    }
+
+    /// Lays the messages out again, after an image arrived with its real size.
+    pub fn relayout(&mut self, cx: &mut Context<Self>) {
+        self.generation += 1;
+        cx.notify();
+    }
+
+    /// Whether an animated image was on screen at the last paint.
+    pub fn is_animating(&self) -> bool {
+        self.animating
     }
 
     /// Puts `replacement` where `previous` is, if the view still holds it.
@@ -213,7 +230,7 @@ impl<Img: Clone + PaintImage + 'static, Set: 'static> ChannelView<Img, Set> {
             width: (f32::from(self.bounds.size.width) - SCROLLBAR_WIDTH).max(0.0) as i32,
             scale,
             image_scale: scale,
-            generation: 0,
+            generation: self.generation,
             selected_platform: None,
             fixed_emote_height: None,
             config: LayoutConfig {
@@ -416,6 +433,7 @@ impl<Img: Clone + PaintImage + 'static, Set: 'static> ChannelView<Img, Set> {
         let mut y = -(self.layout(index, window) * position.fract());
         let height = f64::from(f32::from(bounds.size.height));
         self.rows.clear();
+        self.animating = false;
         while index < self.layouts.len() && y < height {
             self.rows.push((index, y));
             let row = self.layout(index, window);
@@ -424,6 +442,8 @@ impl<Img: Clone + PaintImage + 'static, Set: 'static> ChannelView<Img, Set> {
             y += row;
             index += 1;
         }
+
+        self.rendered.sweep(window);
 
         let track = f32::from(bounds.size.height) as i32;
         let (top, thumb) = self.scrollbar.thumb(track);
@@ -468,17 +488,31 @@ impl<Img: Clone + PaintImage + 'static, Set: 'static> ChannelView<Img, Set> {
         for element in container.elements() {
             let at = origin + point(px(element.rect.x as f32), px(element.rect.y as f32));
             if let Paint::Image(image) = &element.paint {
+                self.animating |= image.animated();
                 let Some(data) = image
                     .current_bitmap()
                     .and_then(|bitmap| self.rendered.get(bitmap))
                 else {
                     continue;
                 };
+                // The margins are scaled as the layout scaled the image.
+                let margins = image.margins();
+                let (width, height) = image.layout_size();
+                let kx = if width > 0.0 {
+                    element.rect.width / width
+                } else {
+                    1.0
+                };
+                let ky = if height > 0.0 {
+                    element.rect.height / height
+                } else {
+                    1.0
+                };
                 let area = Bounds::new(
-                    at,
+                    at - point(px((margins.left * kx) as f32), px((margins.top * ky) as f32)),
                     size(
-                        px(element.rect.width as f32),
-                        px(element.rect.height as f32),
+                        px((element.rect.width + (margins.left + margins.right) * kx) as f32),
+                        px((element.rect.height + (margins.top + margins.bottom) * ky) as f32),
                     ),
                 );
                 if let Err(error) =
