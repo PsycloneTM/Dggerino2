@@ -59,7 +59,7 @@ use gpui::prelude::*;
 use gpui::{
     App, Bounds, ClickEvent, Context, Div, Entity, KeyDownEvent, Modifiers, ModifiersChangedEvent,
     Stateful, Subscription, Task, TitlebarOptions, Window, WindowAppearance, WindowBounds,
-    WindowOptions, div, img, px, relative, rgb, size, svg,
+    WindowOptions, div, px, relative, rgb, size, svg,
 };
 use tokio::sync::{
     broadcast::error::RecvError,
@@ -67,7 +67,7 @@ use tokio::sync::{
 };
 
 use crate::{
-    appearance::{Appearance, Saved},
+    appearance::{Appearance, HeaderParts, Saved},
     channel_view::{ChannelView, ViewEvent, color},
     emotes::{self, Factory},
     fonts::PX_PER_POINT,
@@ -1089,26 +1089,7 @@ impl ChatWindow {
     fn header(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let tint = self.icon_tint();
         let open = self.panel.as_ref().map(|panel| panel.kind);
-        let title = if self.stream.is_live {
-            format!(
-                "LIVE · {} · {} · {}",
-                self.stream.viewers,
-                self.stream.uptime(),
-                self.stream.title
-            )
-        } else {
-            "destiny.gg".to_owned()
-        };
-        let platforms = self
-            .stream
-            .platforms
-            .iter()
-            .filter_map(|platform| match platform.as_str() {
-                "kick" => Some("badges/platform-kick.svg"),
-                "twitch" => Some("badges/platform-twitch.svg"),
-                _ => None,
-            })
-            .map(|path| img(path).flex_none().size(self.scaled(14.0)));
+        let title = header_title(&self.stream, self.appearance.header);
         let pin = self.pin.as_ref().map(|_| {
             let tint = if self.pin_closed {
                 tint
@@ -1159,8 +1140,14 @@ impl ChatWindow {
             .py(self.scaled(2.0))
             .border_b_1()
             .border_color(self.color("splits.messageSeperator"))
-            .children(platforms)
-            .child(div().flex_1().min_w_0().truncate().child(title))
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .truncate()
+                    .text_center()
+                    .child(title),
+            )
             .children(pin)
             .child(viewers)
             .child(bigscreen)
@@ -1419,6 +1406,40 @@ impl ChatWindow {
             self.input.update(cx, |input, cx| input.reset(window, cx));
         }
     }
+}
+
+/// `formatTitle`: the channel, and for a live stream the parts chosen in the settings.
+fn header_title(stream: &DggStreamInfo, parts: HeaderParts) -> String {
+    let mut title = "destiny.gg".to_owned();
+    if !stream.is_live {
+        return title;
+    }
+    title.push_str(" (live)");
+    let words = |text: &str| text.split_whitespace().collect::<Vec<_>>().join(" ");
+    let chosen = [
+        parts.uptime.then(|| stream.uptime()),
+        parts.viewers.then(|| grouped(stream.viewers)),
+        parts.game.then(|| stream.game.clone()),
+        parts.title.then(|| words(&stream.title)),
+    ];
+    for part in chosen.into_iter().flatten() {
+        title.push_str(" - ");
+        title.push_str(&part);
+    }
+    title
+}
+
+/// `4995` as `4,995`.
+fn grouped(number: u64) -> String {
+    let digits = number.to_string();
+    let mut out = String::new();
+    for (index, digit) in digits.chars().enumerate() {
+        if index > 0 && (digits.len() - index) % 3 == 0 {
+            out.push(',');
+        }
+        out.push(digit);
+    }
+    out
 }
 
 /// The chat's own view, and the window's ear on it.
