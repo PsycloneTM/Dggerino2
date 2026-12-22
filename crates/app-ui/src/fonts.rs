@@ -150,12 +150,9 @@ impl GpuiMeasurer {
             underline: None,
             strikethrough: None,
         };
-        let line = self.system.layout_line(
-            SharedString::from(text.to_owned()),
-            px(size),
-            &[run],
-            None,
-        );
+        let line =
+            self.system
+                .layout_line(SharedString::from(text.to_owned()), px(size), &[run], None);
         (
             f64::from(f32::from(line.width)),
             f64::from(f32::from(line.ascent) + f32::from(line.descent)),

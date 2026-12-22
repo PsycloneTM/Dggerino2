@@ -140,9 +140,7 @@ impl<H: Clone> Scrollbar<H> {
 
     /// Index into the message buffer, unaffected by shifts of both bounds.
     pub fn relative_current_value(&self) -> f64 {
-        (self.current - self.minimum)
-            .min(self.current)
-            .max(0.0)
+        (self.current - self.minimum).min(self.current).max(0.0)
     }
 
     /// True when the desired position is the bottom.
