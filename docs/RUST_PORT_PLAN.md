@@ -21,7 +21,7 @@
 
 ## 0. TL;DR for agents
 
-1. **Goal:** replace the C++/Qt 6 application with a Rust application, with **full feature parity** — *except* the Lua plugin system, which is out of scope.
+1. **Goal:** replace the C++/Qt 6 application with a Rust application, with **full feature parity and pixel parity** (§8.5) — *except* the Lua plugin system, which is out of scope.
 2. **The C++ code is the specification.** When unsure what something should do, read the C++ and its tests. Do not invent behaviour.
 3. **Work in vertical slices called Work Packages (WPs)** from §7. Pick a WP whose dependencies are `DONE`, set it to `IN PROGRESS`, finish it, set it to `DONE`.
 4. **Port tests with the code.** A WP is not done until the C++ tests that cover its code have Rust equivalents that pass (§8, §9).
@@ -62,7 +62,7 @@
 
 ### 1.3 Non-goals
 
-- Pixel-identical rendering. Behavioural parity is required; small font/antialiasing differences are acceptable.
+- Identical glyph antialiasing and hinting between the Qt and GPUI text renderers. Everything else is covered by pixel parity (§8.5).
 - Refactoring behaviour "while we're here". Port first; improve later via a recorded deviation (§3.4).
 
 ---
@@ -372,6 +372,7 @@ Build the same `ChannelView` slice in each (hundreds of animated emotes, cross-e
 | WP-202 | `app-ui` skeleton | L | WP-004, WP-108 | Window, event loop, theme (colours/themes JSON, `docs/ChatterinoTheme.schema.json`), fonts, scaling/DPI, resources (icons, emoji, badges), tooltip widget. | DONE (builds. Always-on-top can't be asked for on Wayland. Applying settings changes while running moved to WP-303) |
 | WP-203 | `ChannelView` | XL | WP-201, WP-202 | Virtualised list, scrollbar (+highlights on the bar), selection across elements, link/emote/user hit-testing, hover tooltips, animated-image repaint scheduling, “scroll lock”, message limits/overflow, context menus. Port `Scrollbar`, `Selection` UI tests. | DONE (compiles; owner sign-off. Expanding collapsed messages moved to WP-303, the user card to WP-307, `SearchPopup` to WP-301) |
 | WP-204 | DGG split alpha | L | WP-107, WP-203 | One split bound to the DGG channel: input box + send, connection state, reconnect button, basic banners. Performance check at high message rate with many animated emotes. | IN PROGRESS (live chat, input box, connection bar, reconnect button, performance counters, pinned message banner with emotes and links, and poll banner. PageUp/PageDown, poll emotes and countdown bar. The poll size setting and remembering a dismissed pin. The pin button closes and reopens the banner (not compiled). Missing: the performance check itself) |
+| WP-205 | Pixel parity harness and audit | L | WP-006, WP-203 | §8.5: capture reference images from the C++ build, render the same scenes in Rust, compare them in CI, and audit the UI that already exists (title bar, header, chat, banners, input, lists, menus). | TODO |
 
 ### M3 — App shell, cross-cutting features, DGG beta
 
@@ -419,7 +420,7 @@ Build the same `ChannelView` slice in each (hundreds of animated emotes, cross-e
 
 | WP | Title | Size | Deps | Scope | Status |
 |---|---|---|---|---|---|
-| WP-601 | Parity audit | M | all | Appendix G checker is green against the frozen C++ tree, **and** every row in §13/Appendices B–F is `DONE` or has an accepted deviation. | TODO |
+| WP-601 | Parity audit | M | all | Appendix G checker is green against the frozen C++ tree, **and** every row in §13/Appendices B–F is `DONE` or has an accepted deviation, **and** the pixel comparisons of §8.5 pass. | TODO |
 | WP-602 | RC channel + docs | M | WP-601 | Release candidate, migration guide (call out that plugins no longer work), updated README/BUILDING docs. | TODO |
 | WP-603 | Retire C++ | S | WP-602 | Archive or remove the C++ tree; keep a tag for reference. | TODO |
 
@@ -439,7 +440,7 @@ Build the same `ChannelView` slice in each (hundreds of animated emotes, cross-e
 3. **Differential tests** — for logic-heavy modules (`emote-css`, message builders, filter language, link parser, layout with a deterministic measurer), run identical inputs through the C++ build and the Rust crate and diff the normalised output. Requires the baseline C++ build (WP-006).
 4. **Property tests** (`proptest`) — parsers (DGG frames, IRC tags, CSS numbers/`calc()`, link parser) must never panic and must round-trip where applicable.
 5. **Recorded-payload tests** — for areas without C++ tests (Kick, FFZ): capture real payloads (sanitised) and assert on resulting `Message`s.
-6. **UI screenshot tests** (M2+) — fixed font/theme/scale, tolerance-based comparison for `ChannelView` and key widgets.
+6. **UI screenshot tests** (M2+) — fixed font/theme/scale, compared with C++ captures as §8.5 describes.
 7. **Soak/perf tests** — message flood with many animated emotes; memory-cap behaviour of the image cache; reconnect storms.
 8. **Coverage check** — the Appendix G script runs in CI; it fails if any C++ file, setting, command, hotkey action, DGG event or test case has no owner row (§13).
 
@@ -453,6 +454,27 @@ The C++ build needs Qt 6, Boost, OpenSSL, etc. (see `BUILDING_ON_*.md`, `conanfi
 
 ### 8.4 Coverage expectation
 Ported modules should match or exceed C++ test coverage. Areas with **no** C++ tests (Kick, FFZ, most dialogs) need new tests as part of their WP.
+
+### 8.5 Pixel parity
+The Rust UI must look like the C++ application, pixel for pixel. The C++ build is the reference.
+
+**What must match**
+
+| Item | Tolerance |
+|---|---|
+| Position and size of every element (frame, tabs, headers, banners, messages, input, scrollbar, menus, dialogs) | 0 px |
+| Line breaks, and the placement of badges, emotes and emoji | 0 px |
+| Theme colours, borders and icon choice | exact |
+| Images and emotes (same animation time) | exact, apart from differences from resampling |
+| Glyph edges | antialiasing and hinting may differ; advance widths and baselines may not |
+
+**How it is checked**
+- Both applications render the same recorded messages with the same settings, theme, font, window size and animation time.
+- Reference captures are taken on Windows first, at 100%, 125%, 150% and 200% scaling. Each is stored with its OS, font and commit.
+- The comparison masks glyph edges only, and writes a difference image for every failure.
+- A difference that can't be removed is recorded in `DEVIATIONS.md` with both captures, and the owner accepts or rejects it.
+
+**Existing UI.** UI work marked `DONE` or built before this rule is not yet verified for pixel parity. WP-205 audits it.
 
 ---
 
@@ -468,6 +490,7 @@ A WP may be marked `DONE` only if **all** hold:
 - [ ] Public API documented; crate README updated (what it owns, which C++ paths it replaces, owner).
 - [ ] Every ported item cites its C++ source path.
 - [ ] Deviations recorded in `DEVIATIONS.md`; parity rows updated in `PARITY.md`.
+- [ ] For UI work: the pixel comparison of §8.5 passes, or each difference has an accepted deviation.
 - [ ] No UI-toolkit types in core-crate public APIs.
 - [ ] WP status updated in §7.
 - [ ] Rows owned by the WP in §13 / Appendices B–F are marked `DONE` (or listed as gaps); the Appendix G checker passes.
@@ -488,6 +511,7 @@ Follow-ups / blockers: …
 
 | # | Risk | Impact | Mitigation |
 |---|---|---|---|
+| 0 | **Pixel parity** across two UI toolkits (Qt and GPUI differ in text shaping, rounding and image scaling) | High | Build the WP-205 harness before more UI is ported; compare advance widths early; record what can't match as a deviation. |
 | 1 | **Text rendering quality** (colour emoji, font fallback, IME, selection) differs by toolkit/OS | High | WP-004 validation gates test exactly these (egui + cosmic-text); keep `chat-layout` behind `TextMeasurer`; screenshot tests. Fallback: iced via a new ADR, never Qt. |
 | 2 | **Animated-emote performance** (hundreds of animated images, CSS-baked frames, memory cap) | High | Shared animation clock; frame cache with byte cap (mirror `Image::maxBytesRam`); soak tests in WP-204. |
 | 3 | **CSS emote engine fidelity** (≈8k lines written against browser behaviour) | High | Port as isolated crate; 51 existing tests + differential tests; keep the “unsupported” reporting. |
@@ -648,7 +672,7 @@ Files and C++ lines (`.cpp/.hpp/.mm/.inc`) owned per work package (`-` = out of 
 | WP-507 | 50 | 0 | ASSET 30, BUILD 1, CI 17, DOCS 2 |
 | WP-602 | 12 | 0 | DOCS 12 |
 
-WPs in §7 with **no** file rows (work that is not tied to a C++ file): WP-004, WP-005, WP-006, WP-007, WP-109, WP-204, WP-309, WP-601, WP-603.
+WPs in §7 with **no** file rows (work that is not tied to a C++ file): WP-004, WP-005, WP-006, WP-007, WP-109, WP-204, WP-205, WP-309, WP-601, WP-603.
 
 ### 13.4 Gaps found in the original crate map (§4.3) — now resolved
 
