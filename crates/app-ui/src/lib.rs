@@ -44,8 +44,8 @@ struct Spike {
     current: usize,
     /// Pointer position while a chat selection is being dragged.
     drag: Option<Point<Pixels>>,
-    /// Whether the second window is a child of the main one.
-    embedded: bool,
+    /// Started to live inside another application's window: no toolbar.
+    is_embed: bool,
     focus: FocusHandle,
     emotes: usize,
     /// Pixels scrolled up from the bottom.
@@ -244,23 +244,6 @@ impl Spike {
         }
     }
 
-    fn toggle_embed(&mut self, window: &Window, cx: &mut Context<Self>) {
-        let child = self.second.as_ref().and_then(|second| {
-            second
-                .update(cx, |_, w, _| platform::own_handle(w))
-                .ok()
-                .flatten()
-        });
-        let parent = platform::own_handle(window);
-        match platform::embed(child, parent, !self.embedded, cx) {
-            Ok(()) => {
-                self.embedded = !self.embedded;
-                self.status = "".into();
-            }
-            Err(why) => self.status = why.into(),
-        }
-    }
-
     /// Value and maximum of a slider.
     fn value(&self, slider: usize) -> (u32, u32) {
         if slider == 0 {
@@ -373,7 +356,16 @@ impl Spike {
             }))
     }
 
+    /// "Always on top" covers every window, as the C++ `windowTopMost` setting does.
+    fn apply_second(&self, cx: &mut Context<Self>) {
+        if let Some(second) = self.second {
+            let on_top = self.on_top;
+            let _ = second.update(cx, |_, w, cx| platform::apply(w, on_top, false, cx));
+        }
+    }
+
     fn apply_window(&mut self, window: &Window, cx: &mut Context<Self>) {
+        self.apply_second(cx);
         self.status = platform::apply(window, self.on_top, self.frameless, cx)
             .err()
             .unwrap_or_default()
@@ -577,7 +569,6 @@ fn title(text: &'static str) -> Option<TitlebarOptions> {
 
 impl Spike {
     fn toggle_second(&mut self, cx: &mut Context<Self>) {
-        self.embedded = false;
         if let Some(open) = self.second.take() {
             let _ = open.update(cx, |_, w, _| w.remove_window());
             return;
@@ -595,7 +586,6 @@ impl Spike {
             cx.observe_release(&second, move |_, cx| {
                 spike.update(cx, |s, cx| {
                     s.second = None;
-                    s.embedded = false;
                     cx.notify();
                 })
             })
@@ -604,7 +594,12 @@ impl Spike {
         });
         cx.spawn(async move |this, cx| {
             let window = task.await.ok();
-            let _ = this.update(cx, |s, _| s.second = window);
+            let _ = this.update(cx, |s, cx| {
+                s.second = window;
+                if s.on_top {
+                    s.apply_second(cx);
+                }
+            });
         })
         .detach();
     }
@@ -702,6 +697,9 @@ impl Render for Spike {
         )
         .size_full();
         self.drag_select(window);
+        if let Some(name) = platform::take_channel() {
+            self.messages.push(format!("channel set to {name}").into());
+        }
         // Row nodes for screen readers, built only while one is listening.
         let rows = window.is_a11y_active().then(|| {
             let top = self.top();
@@ -766,12 +764,6 @@ impl Render for Spike {
                 "Second window",
                 self.second.is_some(),
                 |s, _, cx| s.toggle_second(cx),
-                cx,
-            ))
-            .child(check(
-                "Embed second window",
-                self.embedded,
-                |s, w, cx| s.toggle_embed(w, cx),
                 cx,
             ))
             .child(check(
@@ -864,7 +856,7 @@ impl Render for Spike {
             .font_weight(FontWeight::LIGHT)
             .text_size(px(14.))
             .line_height(px(18.))
-            .child(bar)
+            .children((!self.is_embed).then_some(bar))
             .child(
                 div()
                     .flex()
@@ -896,6 +888,20 @@ impl Render for Spike {
     }
 }
 
+/// The window to embed into, from C++ `Args`: `--x-attach-split-to-window=<id>`.
+fn parent_window(mut args: impl Iterator<Item = String>) -> Option<u64> {
+    const FLAG: &str = "--x-attach-split-to-window";
+    while let Some(arg) = args.next() {
+        if arg == FLAG {
+            return args.next()?.parse().ok();
+        }
+        if let Some(id) = arg.strip_prefix(FLAG).and_then(|a| a.strip_prefix('=')) {
+            return id.parse().ok();
+        }
+    }
+    None
+}
+
 /// Opens the WP-004 spike window and returns when the application quits.
 #[allow(clippy::expect_used)] // the font is compiled in, and a failed window open is fatal
 pub fn run_spike() {
@@ -921,14 +927,24 @@ pub fn run_spike() {
         let input = input::new("", "Type a message (test IME here)", "Chat message", cx);
         let hex = input::new("", "#rrggbb, then Enter", "Hex colour", cx);
         let rows = vec![(input::new("Cyclone", "", "Phrase", cx), 0xff8080)];
-        let bounds = Bounds::centered(None, size(px(800.), px(600.)), cx);
+        let parent = parent_window(std::env::args());
+        let mut bounds = Bounds::centered(None, size(px(800.), px(600.)), cx);
+        if parent.is_some() {
+            bounds.origin = point(px(0.), px(0.));
+        }
         let options = WindowOptions {
-            titlebar: title("Dggerino WP-004 spike"),
+            titlebar: parent
+                .is_none()
+                .then(|| title("Dggerino WP-004 spike"))
+                .flatten(),
             inactive_frame_interval: None,
             window_bounds: Some(WindowBounds::Windowed(bounds)),
             ..Default::default()
         };
         cx.open_window(options, |window, cx| {
+            if let Some(parent) = parent {
+                platform::embed_in(window, parent, cx);
+            }
             platform::keep_animating_on_title_bar_press(window);
             let focus = cx.focus_handle().tab_stop(true);
             window.focus(&focus, cx);
@@ -947,7 +963,7 @@ pub fn run_spike() {
                 tracks: [Bounds::default(); 4],
                 attach: None,
                 drag: None,
-                embedded: false,
+                is_embed: parent.is_some(),
                 status: SharedString::default(),
                 start: Instant::now(),
                 last: Instant::now(),

@@ -17,5 +17,5 @@ All of it is in `src/platform.rs`:
 - `apply` (Windows): Win32 calls for always-on-top and frameless.
 - `apply` (macOS): AppKit messages for the window level and title bar.
 - `attachment` and `follow` (Windows): Win32 calls that keep the window on another window's edge.
-- `embed` (Windows): reparents the second window.
+- `embed_in` and `receive` (Windows): embed in a host window and read its `WM_COPYDATA` messages.
 - `keep_animating_on_title_bar_press` (Windows): subclasses the main window.
