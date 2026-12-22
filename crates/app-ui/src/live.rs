@@ -3,9 +3,13 @@
 //!
 //! First part of WP-204. The chat server runs on its own thread with a Tokio runtime and
 //! talks to the window over two queues. A timer drives the animations and redoes the layout when
-//! images arrive.
+//! images arrive. A bar above the chat shows a lost connection, with a button to reconnect.
+//!
+//! For the performance check, `DGG_PERF=1` shows paint times in that bar, and `DGG_STRESS=200`
+//! also repeats recent messages 200 times a second.
 
 use std::{
+    collections::VecDeque,
     sync::{
         Arc,
         atomic::{AtomicBool, Ordering},
@@ -35,7 +39,7 @@ use dgg::{
 };
 use gpui::prelude::*;
 use gpui::{
-    App, Bounds, Context, Entity, KeyDownEvent, TitlebarOptions, Window, WindowBounds,
+    App, Bounds, ClickEvent, Context, Entity, KeyDownEvent, TitlebarOptions, Window, WindowBounds,
     WindowOptions, div, px, rgb, size,
 };
 use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel};
@@ -53,6 +57,74 @@ const SCROLLBACK: usize = 1000;
 
 type ChatMessage = Arc<Message<ImagePtr, ImageSet>>;
 
+/// How often the chat thread looks at the connection.
+const CONNECTION_CHECK: Duration = Duration::from_millis(500);
+/// Messages kept to be repeated by the stress mode.
+const STRESS_SAMPLE: usize = 200;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Connection {
+    Connecting,
+    Connected,
+    Lost,
+    /// Refused for good: only an explicit reconnect tries again.
+    Refused,
+}
+
+/// The performance check, on if `DGG_PERF` or `DGG_STRESS` is set.
+struct Perf {
+    /// Messages repeated a second.
+    stress: f64,
+    /// Messages still to repeat, fractions included.
+    due: f64,
+    recent: VecDeque<ChatMessage>,
+    next: usize,
+    received: u32,
+    since: Instant,
+    ticked: Instant,
+    report: String,
+}
+
+impl Perf {
+    fn from_env() -> Option<Self> {
+        let stress = std::env::var("DGG_STRESS")
+            .ok()
+            .and_then(|rate| rate.parse::<f64>().ok())
+            .filter(|rate| *rate > 0.0);
+        if stress.is_none() && std::env::var_os("DGG_PERF").is_none() {
+            return None;
+        }
+        Some(Self {
+            stress: stress.unwrap_or(0.0).min(5000.0),
+            due: 0.0,
+            recent: VecDeque::new(),
+            next: 0,
+            received: 0,
+            since: Instant::now(),
+            ticked: Instant::now(),
+            report: "Measuring...".to_owned(),
+        })
+    }
+
+    /// The messages to repeat now.
+    fn repeats(&mut self, now: Instant) -> Vec<ChatMessage> {
+        // A stalled window must not answer with a flood.
+        let passed = now.duration_since(self.ticked).as_secs_f64().min(0.1);
+        self.ticked = now;
+        if self.recent.is_empty() {
+            return Vec::new();
+        }
+        self.due += self.stress * passed;
+        let mut out = Vec::new();
+        while self.due >= 1.0 {
+            self.due -= 1.0;
+            self.next = (self.next + 1) % self.recent.len();
+            out.extend(self.recent.get(self.next).cloned());
+        }
+        out
+    }
+}
+
 /// What the chat thread tells the window.
 enum Update {
     Add(ChatMessage),
@@ -61,6 +133,7 @@ enum Update {
         replacement: ChatMessage,
     },
     OpenUrl(String),
+    Connection(Connection),
     Quit,
 }
 
@@ -199,11 +272,35 @@ async fn serve(mut typed: UnboundedReceiver<String>, updates: UnboundedSender<Up
         let _ = added.send(update);
     });
     let (socket, live_socket) = server.start();
-    while let Some(line) = typed.recv().await {
-        if line.trim() == "/reconnect" {
-            server.channel().reconnect();
-        } else {
-            server.channel().send_message(&line);
+    let mut check = tokio::time::interval(CONNECTION_CHECK);
+    let mut connection = Connection::Connecting;
+    loop {
+        tokio::select! {
+            line = typed.recv() => {
+                let Some(line) = line else {
+                    break;
+                };
+                if line.trim() == "/reconnect" {
+                    server.channel().reconnect();
+                } else {
+                    server.channel().send_message(&line);
+                }
+            }
+            _ = check.tick() => {
+                let now = if socket.is_open() {
+                    Connection::Connected
+                } else if socket.has_given_up() {
+                    Connection::Refused
+                } else if connection == Connection::Connecting {
+                    Connection::Connecting
+                } else {
+                    Connection::Lost
+                };
+                if now != connection {
+                    connection = now;
+                    let _ = updates.send(Update::Connection(now));
+                }
+            }
         }
     }
     socket.stop();
@@ -230,12 +327,25 @@ struct ChatWindow {
     /// Set by the image runtime when an image arrived.
     dirty: Arc<AtomicBool>,
     cleaned: Instant,
+    connection: Connection,
+    perf: Option<Perf>,
 }
 
 impl ChatWindow {
     fn apply(&mut self, update: Update, cx: &mut Context<Self>) {
         match update {
-            Update::Add(message) => self.view.update(cx, |view, cx| view.push(message, cx)),
+            Update::Add(message) => {
+                if let Some(perf) = &mut self.perf {
+                    perf.received += 1;
+                    if perf.stress > 0.0 {
+                        if perf.recent.len() == STRESS_SAMPLE {
+                            perf.recent.pop_front();
+                        }
+                        perf.recent.push_back(message.clone());
+                    }
+                }
+                self.view.update(cx, |view, cx| view.push(message, cx));
+            }
             Update::Replace {
                 previous,
                 replacement,
@@ -246,6 +356,10 @@ impl ChatWindow {
                 if url.starts_with("https://") {
                     cx.open_url(&url);
                 }
+            }
+            Update::Connection(connection) => {
+                self.connection = connection;
+                cx.notify();
             }
             Update::Quit => cx.quit(),
         }
@@ -264,6 +378,79 @@ impl ChatWindow {
             self.cleaned = now;
             free_old_images();
         }
+        self.measure(now, cx);
+    }
+
+    /// The stress messages and, once a second, the report of the performance check.
+    fn measure(&mut self, now: Instant, cx: &mut Context<Self>) {
+        let Some(perf) = &mut self.perf else {
+            return;
+        };
+        let repeats = perf.repeats(now);
+        perf.received += u32::try_from(repeats.len()).unwrap_or(u32::MAX);
+        self.view.update(cx, |view, cx| {
+            for message in repeats {
+                view.push(message, cx);
+            }
+        });
+        let seconds = now.duration_since(perf.since).as_secs_f64();
+        if seconds < 1.0 {
+            return;
+        }
+        let stats = self.view.update(cx, |view, _| view.take_paint_stats());
+        let average = stats.total.as_secs_f64() * 1000.0 / f64::from(stats.frames.max(1));
+        perf.report = format!(
+            "{:.0} msg/s · {:.0} paints/s · {average:.1} ms average · {:.1} ms slowest",
+            f64::from(perf.received) / seconds,
+            f64::from(stats.frames) / seconds,
+            stats.slowest.as_secs_f64() * 1000.0,
+        );
+        perf.received = 0;
+        perf.since = now;
+        cx.notify();
+    }
+
+    fn reconnect(&mut self, _: &ClickEvent, _: &mut Window, cx: &mut Context<Self>) {
+        // Fails only if the chat thread is gone.
+        if self.typed.send("/reconnect".to_owned()).is_ok() {
+            self.connection = Connection::Connecting;
+            cx.notify();
+        }
+    }
+
+    /// The bar above the chat, if there is something to say.
+    fn status_bar(&self, cx: &mut Context<Self>) -> Option<impl IntoElement + use<>> {
+        let state = match self.connection {
+            Connection::Connecting => Some("Connecting..."),
+            Connection::Connected => None,
+            Connection::Lost => Some("Disconnected, retrying..."),
+            Connection::Refused => Some("Disconnected"),
+        };
+        let report = self.perf.as_ref().map(|perf| perf.report.clone());
+        if state.is_none() && report.is_none() {
+            return None;
+        }
+        let offer = matches!(self.connection, Connection::Lost | Connection::Refused);
+        Some(
+            div()
+                .px_2()
+                .py(px(4.0))
+                .flex()
+                .justify_between()
+                .border_b_1()
+                .border_color(rgb(0x3c_3c3c))
+                .child(div().children(state).children(report))
+                .when(offer, |bar| {
+                    bar.child(
+                        div()
+                            .id("reconnect")
+                            .cursor_pointer()
+                            .text_color(rgb(0x4a_a3ff))
+                            .child("Reconnect")
+                            .on_click(cx.listener(Self::reconnect)),
+                    )
+                }),
+        )
     }
 
     fn key_down(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
@@ -288,6 +475,7 @@ impl Render for ChatWindow {
             .text_color(rgb(0xdd_dddd))
             .text_size(px(14.0))
             .line_height(px(18.0))
+            .children(self.status_bar(cx))
             .child(div().flex_1().overflow_hidden().child(self.view.clone()))
             .child(
                 div()
@@ -372,6 +560,8 @@ pub fn run_chat() {
                     clock,
                     dirty,
                     cleaned: Instant::now(),
+                    connection: Connection::Connecting,
+                    perf: Perf::from_env(),
                 }
             })
         });

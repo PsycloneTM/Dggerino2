@@ -2,9 +2,13 @@
 //! The message list: lays out only what is visible and paints it.
 //!
 //! Ported from `src/widgets/helper/ChannelView.cpp`. So far text, images (animated too), scrolling,
-//! selection with copying, and clicking web links.
+//! selection with copying, clicking web links, and tooltips on emotes and badges.
 
-use std::{collections::VecDeque, sync::Arc};
+use std::{
+    collections::VecDeque,
+    sync::Arc,
+    time::{Duration, Instant},
+};
 
 use chat_layout::{
     ElementSettings, ElementShape, ImageSource, LayoutConfig, LayoutContext, MessageLayout, Paint,
@@ -15,6 +19,7 @@ use chat_model::{
     common::CopyMode,
     element_flags::MessageElementFlags as Flags,
     flags::MessageFlags,
+    font_style::FontStyle,
     message::Message,
     selection::{Selection, SelectionItem},
 };
@@ -36,6 +41,72 @@ const SCROLLBAR_WIDTH: f32 = 16.0;
 const THUMB_WIDTH: f32 = 4.0;
 /// Pixels per wheel line.
 const WHEEL_LINE: f32 = 20.0;
+
+/// How long painting took since the last [`ChannelView::take_paint_stats`].
+#[derive(Debug, Clone, Copy, Default)]
+pub struct PaintStats {
+    /// Frames painted.
+    pub frames: u32,
+    /// The time spent on all of them.
+    pub total: Duration,
+    /// The slowest one.
+    pub slowest: Duration,
+}
+
+/// The text of a tooltip given as the small HTML subset of the emote manifests.
+fn tooltip_lines(tooltip: &str) -> Vec<String> {
+    tooltip
+        .replace("<br>", "\n")
+        .replace("&lt;", "<")
+        .replace("&gt;", ">")
+        .replace("&quot;", "\"")
+        // Last, so that an escaped entity stays text.
+        .replace("&amp;", "&")
+        .lines()
+        .filter(|line| !line.is_empty())
+        .map(str::to_owned)
+        .collect()
+}
+
+/// Paints `image` into `rect`, the room it takes in the layout. Its margins reach beyond that.
+fn paint_picture<Img: PaintImage>(
+    image: &Img,
+    rect: Bounds<Pixels>,
+    rendered: &mut RenderCache,
+    window: &mut Window,
+) {
+    let Some(data) = image
+        .current_bitmap()
+        .and_then(|bitmap| rendered.get(bitmap))
+    else {
+        return;
+    };
+    // The margins are scaled as the image is.
+    let margins = image.margins();
+    let (width, height) = image.layout_size();
+    let rect_width = f64::from(f32::from(rect.size.width));
+    let rect_height = f64::from(f32::from(rect.size.height));
+    let kx = if width > 0.0 { rect_width / width } else { 1.0 };
+    let ky = if height > 0.0 {
+        rect_height / height
+    } else {
+        1.0
+    };
+    let corner = point(
+        px((margins.left * kx) as f32),
+        px((margins.top * ky) as f32),
+    );
+    let area = Bounds::new(
+        rect.origin - corner,
+        size(
+            px((rect_width + (margins.left + margins.right) * kx) as f32),
+            px((rect_height + (margins.top + margins.bottom) * ky) as f32),
+        ),
+    );
+    if let Err(error) = window.paint_image(area, area, Default::default(), data, 0, false) {
+        tracing::warn!(%error, "could not paint an image");
+    }
+}
 
 /// An image source for a view that draws no images yet.
 #[derive(Debug, Clone, Copy, Default)]
@@ -76,6 +147,11 @@ pub struct ChannelView<Img, Set> {
     generation: u64,
     /// An animated image was on screen at the last paint.
     animating: bool,
+    /// The pointer, while it is over the view.
+    pointer: Option<gpui::Point<Pixels>>,
+    /// The emote or badge the tooltip was last painted for: message and element.
+    hovered: Option<(usize, usize)>,
+    stats: PaintStats,
     focus: Option<FocusHandle>,
 }
 
@@ -147,6 +223,9 @@ impl<Img: Clone + PaintImage + 'static, Set: 'static> ChannelView<Img, Set> {
             over_link: false,
             generation: 0,
             animating: false,
+            pointer: None,
+            hovered: None,
+            stats: PaintStats::default(),
             focus: None,
         }
     }
@@ -165,6 +244,11 @@ impl<Img: Clone + PaintImage + 'static, Set: 'static> ChannelView<Img, Set> {
     /// Whether an animated image was on screen at the last paint.
     pub fn is_animating(&self) -> bool {
         self.animating
+    }
+
+    /// The paint times since the last call.
+    pub fn take_paint_stats(&mut self) -> PaintStats {
+        std::mem::take(&mut self.stats)
     }
 
     /// Puts `replacement` where `previous` is, if the view still holds it.
@@ -325,6 +409,119 @@ impl<Img: Clone + PaintImage + 'static, Set: 'static> ChannelView<Img, Set> {
         (link.is_url() && is_web_url(&link.value)).then_some((index, element))
     }
 
+    /// The emote or badge with a tooltip under `position`: message and element.
+    fn emote_at(&self, position: gpui::Point<Pixels>) -> Option<(usize, usize)> {
+        if !self.bounds.contains(&position) {
+            return None;
+        }
+        let p = self.local(position);
+        let &(index, top) = self.rows.iter().rev().find(|(_, top)| p.y >= *top)?;
+        let layout = self.layouts.get(index)?;
+        let container = layout.container()?;
+        let element = container.element_index_at(LayoutPoint {
+            x: p.x,
+            y: p.y - top,
+        })?;
+        let hit = container.elements().get(element)?;
+        let source = layout.message().elements.get(hit.source?)?;
+        (matches!(hit.paint, Paint::Image(_)) && !source.tooltip.is_empty())
+            .then_some((index, element))
+    }
+
+    /// The hovered emote, enlarged, with its description.
+    fn paint_tooltip(&mut self, window: &mut Window, cx: &mut App) {
+        self.hovered = self
+            .pointer
+            .filter(|_| !self.selecting)
+            .and_then(|position| self.emote_at(position));
+        let Some((index, element)) = self.hovered else {
+            return;
+        };
+        let Some(&(_, top)) = self.rows.iter().find(|(row, _)| *row == index) else {
+            return;
+        };
+        let Some(layout) = self.layouts.get(index) else {
+            return;
+        };
+        let Some(container) = layout.container() else {
+            return;
+        };
+        let Some(hit) = container.elements().get(element) else {
+            return;
+        };
+        let Paint::Image(image) = &hit.paint else {
+            return;
+        };
+        let Some(source) = hit.source.and_then(|i| layout.message().elements.get(i)) else {
+            return;
+        };
+
+        let (font, font_size) = self.fonts.resolve(FontStyle::ChatMedium, container.scale());
+        let text_color = color(Rgba::new(0xEE, 0xEE, 0xEE, 0xFF));
+        let lines: Vec<_> = tooltip_lines(&source.tooltip)
+            .into_iter()
+            .map(|line| {
+                let run = TextRun {
+                    len: line.len(),
+                    font: font.clone(),
+                    color: text_color.into(),
+                    background_color: None,
+                    underline: None,
+                    strikethrough: None,
+                };
+                window
+                    .text_system()
+                    .shape_line(line.into(), px(font_size), &[run], None)
+            })
+            .collect();
+
+        let padding = px(6.0);
+        let line_height = px(font_size * 1.4);
+        // Twice the size in the chat.
+        let picture = size(
+            px(hit.rect.width as f32 * 2.0),
+            px(hit.rect.height as f32 * 2.0),
+        );
+        let inner = lines
+            .iter()
+            .fold(picture.width, |widest, line| widest.max(line.width()));
+        let text_height = line_height * lines.len() as f32;
+        let box_size = size(
+            inner + padding * 2.0,
+            picture.height + text_height + padding * 2.0,
+        );
+
+        // Above the emote if there is room, else below it, and inside the view sideways.
+        let emote_top = self.bounds.origin.y + px((top + hit.rect.y) as f32);
+        let above = emote_top - box_size.height;
+        let y = if above >= self.bounds.top() {
+            above
+        } else {
+            emote_top + px(hit.rect.height as f32)
+        };
+        let x = (self.bounds.origin.x + px(hit.rect.x as f32))
+            .min(self.bounds.right() - box_size.width)
+            .max(self.bounds.left());
+        let origin = point(x, y);
+        window.paint_quad(fill(
+            Bounds::new(origin, box_size),
+            color(Rgba::new(0x10, 0x10, 0x10, 0xF2)),
+        ));
+
+        self.animating |= image.animated();
+        let at = origin + point((box_size.width - picture.width) * 0.5, padding);
+        paint_picture(image, Bounds::new(at, picture), &mut self.rendered, window);
+
+        let mut line_top = origin.y + padding + picture.height;
+        for line in lines {
+            let at = point(origin.x + (box_size.width - line.width()) * 0.5, line_top);
+            if let Err(error) = line.paint(at, line_height, TextAlign::Left, None, window, cx) {
+                tracing::warn!(%error, "could not paint text");
+            }
+            line_top += line_height;
+        }
+    }
+
     fn url(&self, (index, element): (usize, usize)) -> Option<String> {
         let container = self.layouts.get(index)?.container()?;
         Some(container.elements().get(element)?.link.value.clone())
@@ -348,6 +545,11 @@ impl<Img: Clone + PaintImage + 'static, Set: 'static> ChannelView<Img, Set> {
     }
 
     fn mouse_moved(&mut self, event: &MouseMoveEvent, window: &Window, cx: &mut Context<Self>) {
+        self.pointer = Some(event.position).filter(|p| self.bounds.contains(p));
+        let hovered = self.pointer.and_then(|position| self.emote_at(position));
+        if hovered != self.hovered {
+            cx.notify();
+        }
         if self.selecting && event.dragging() {
             if let Some(item) = self.selection_item(event.position, window) {
                 self.selection = Selection::new(self.selection.start, item);
@@ -416,7 +618,16 @@ impl<Img: Clone + PaintImage + 'static, Set: 'static> ChannelView<Img, Set> {
         }
     }
 
+    /// The pointer left the view, maybe out of the window.
+    fn hover_changed(&mut self, inside: &bool, _: &mut Window, cx: &mut Context<Self>) {
+        if !*inside {
+            self.pointer = None;
+            cx.notify();
+        }
+    }
+
     fn paint(&mut self, bounds: Bounds<Pixels>, window: &mut Window, cx: &mut App) {
+        let started = Instant::now();
         self.bounds = bounds;
         let follow = self.scrollbar.is_at_bottom();
         let page = self.page_size(window);
@@ -443,8 +654,6 @@ impl<Img: Clone + PaintImage + 'static, Set: 'static> ChannelView<Img, Set> {
             index += 1;
         }
 
-        self.rendered.sweep(window);
-
         let track = f32::from(bounds.size.height) as i32;
         let (top, thumb) = self.scrollbar.thumb(track);
         let at = bounds.origin + point(bounds.size.width - px(THUMB_WIDTH), px(top as f32));
@@ -452,6 +661,14 @@ impl<Img: Clone + PaintImage + 'static, Set: 'static> ChannelView<Img, Set> {
             Bounds::new(at, size(px(THUMB_WIDTH), px(thumb as f32))),
             color(self.theme.color("scrollbars.thumb")),
         ));
+
+        self.paint_tooltip(window, cx);
+        self.rendered.sweep(window);
+
+        let took = started.elapsed();
+        self.stats.frames += 1;
+        self.stats.total += took;
+        self.stats.slowest = self.stats.slowest.max(took);
     }
 
     fn paint_message(
@@ -489,40 +706,11 @@ impl<Img: Clone + PaintImage + 'static, Set: 'static> ChannelView<Img, Set> {
             let at = origin + point(px(element.rect.x as f32), px(element.rect.y as f32));
             if let Paint::Image(image) = &element.paint {
                 self.animating |= image.animated();
-                let Some(data) = image
-                    .current_bitmap()
-                    .and_then(|bitmap| self.rendered.get(bitmap))
-                else {
-                    continue;
-                };
-                // The margins are scaled as the layout scaled the image.
-                let margins = image.margins();
-                let (width, height) = image.layout_size();
-                let kx = if width > 0.0 {
-                    element.rect.width / width
-                } else {
-                    1.0
-                };
-                let ky = if height > 0.0 {
-                    element.rect.height / height
-                } else {
-                    1.0
-                };
-                let area = Bounds::new(
-                    at - point(
-                        px((margins.left * kx) as f32),
-                        px((margins.top * ky) as f32),
-                    ),
-                    size(
-                        px((element.rect.width + (margins.left + margins.right) * kx) as f32),
-                        px((element.rect.height + (margins.top + margins.bottom) * ky) as f32),
-                    ),
+                let area = size(
+                    px(element.rect.width as f32),
+                    px(element.rect.height as f32),
                 );
-                if let Err(error) =
-                    window.paint_image(area, area, Default::default(), data, 0, false)
-                {
-                    tracing::warn!(%error, "could not paint an image");
-                }
+                paint_picture(image, Bounds::new(at, area), &mut self.rendered, window);
                 continue;
             }
             let (text, style, text_color) = match (&element.paint, element.shape) {
@@ -594,6 +782,7 @@ impl<Img: Clone + PaintImage + 'static, Set: 'static> Render for ChannelView<Img
             .size_full()
             .when(self.over_link, |view| view.cursor_pointer())
             .track_focus(&focus)
+            .on_hover(cx.listener(Self::hover_changed))
             .on_key_down(cx.listener(Self::key_down))
             .on_mouse_down(MouseButton::Left, cx.listener(Self::mouse_down))
             .on_scroll(cx.listener(Self::wheel))
@@ -603,7 +792,7 @@ impl<Img: Clone + PaintImage + 'static, Set: 'static> Render for ChannelView<Img
 
 #[cfg(test)]
 mod tests {
-    use super::{is_web_url, scrolled};
+    use super::{is_web_url, scrolled, tooltip_lines};
 
     #[test]
     fn only_web_addresses_open() {
@@ -611,6 +800,14 @@ mod tests {
         assert!(is_web_url("HTTP://example.com"));
         assert!(!is_web_url("file:///etc/passwd"));
         assert!(!is_web_url("javascript:alert(1)"));
+    }
+
+    #[test]
+    fn tooltip_markup_becomes_lines() {
+        assert_eq!(
+            tooltip_lines("A&amp;lt;<br>By: &lt;x&gt;"),
+            ["A&lt;", "By: <x>"]
+        );
     }
 
     #[test]
