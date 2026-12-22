@@ -2,7 +2,8 @@
 //! The message list: lays out only what is visible and paints it.
 //!
 //! Ported from `src/widgets/helper/ChannelView.cpp`. So far text, images (animated too), scrolling,
-//! selection with copying, clicking web links, and tooltips on emotes and badges.
+//! selection with copying, double click to select a word, links, tooltips on emotes and badges, a
+//! context menu, the scrollbar with its highlights, and a button back to the newest message.
 
 use std::{
     collections::VecDeque,
@@ -20,13 +21,14 @@ use chat_model::{
     element_flags::MessageElementFlags as Flags,
     flags::MessageFlags,
     font_style::FontStyle,
+    link::{Link, LinkType},
     message::Message,
     selection::{Selection, SelectionItem},
 };
 use gpui::prelude::*;
 use gpui::{
-    App, Bounds, ClipboardItem, Context, DispatchPhase, FocusHandle, KeyDownEvent, MouseButton,
-    MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, ScrollEvent, SharedString, TextAlign,
+    App, Bounds, ClipboardItem, Context, DispatchPhase, EventEmitter, FocusHandle, KeyDownEvent,
+    MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, ScrollEvent, SharedString, TextAlign,
     TextRun, Window, canvas, div, fill, point, px, size,
 };
 
@@ -41,6 +43,53 @@ const SCROLLBAR_WIDTH: f32 = 16.0;
 const THUMB_WIDTH: f32 = 4.0;
 /// Pixels per wheel line.
 const WHEEL_LINE: f32 = 20.0;
+/// Height of the button back to the newest message.
+const JUMP_HEIGHT: f32 = 26.0;
+const MENU_PADDING: f32 = 8.0;
+
+/// What the view asks of its owner.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ViewEvent {
+    /// Put this text into the input box.
+    Insert(String),
+    /// Connect again.
+    Reconnect,
+}
+
+/// What a context menu entry does. It holds its own text, so new messages don't matter.
+#[derive(Debug, Clone)]
+enum Action {
+    Open(String),
+    Copy(String),
+}
+
+struct Menu {
+    /// Where it was asked for, in the window.
+    at: gpui::Point<Pixels>,
+    items: Vec<(&'static str, Action)>,
+    /// Where it was last painted, and the height of one entry.
+    area: Bounds<Pixels>,
+    row: Pixels,
+}
+
+impl Menu {
+    fn item_at(&self, position: gpui::Point<Pixels>) -> Option<usize> {
+        if !self.area.contains(&position) || self.row <= px(0.0) {
+            return None;
+        }
+        let item = (f32::from(position.y - self.area.origin.y) / f32::from(self.row)) as usize;
+        (item < self.items.len()).then_some(item)
+    }
+}
+
+/// Whether a left click on `link` does anything. User links need the user card (WP-307).
+fn is_clickable(link: &Link) -> bool {
+    match link.kind {
+        LinkType::Url => is_web_url(&link.value),
+        LinkType::Reconnect | LinkType::CopyToClipboard | LinkType::InsertText => true,
+        _ => false,
+    }
+}
 
 /// How long painting took since the last [`ChannelView::take_paint_stats`].
 #[derive(Debug, Clone, Copy, Default)]
@@ -126,7 +175,13 @@ impl<Img, Set> ImageSource<Img, Set> for NoImages {
 pub struct ChannelView<Img, Set> {
     layouts: VecDeque<MessageLayout<Img, Set>>,
     limit: usize,
-    scrollbar: Scrollbar<()>,
+    /// Also holds one highlight colour, or none, for every message.
+    scrollbar: Scrollbar<Option<Rgba>>,
+    /// The scrollbar is held.
+    dragging_bar: bool,
+    /// When the last frame of a scroll animation was painted.
+    scroll_frame: Option<Instant>,
+    menu: Option<Menu>,
     images: Box<dyn ImageSource<Img, Set>>,
     theme: Theme,
     fonts: FontSettings,
@@ -202,7 +257,10 @@ impl<Img: Clone + PaintImage + 'static, Set: 'static> ChannelView<Img, Set> {
         Self {
             layouts: VecDeque::new(),
             limit: limit.max(1),
-            scrollbar: Scrollbar::new(limit),
+            scrollbar: Scrollbar::new(limit.max(1)),
+            dragging_bar: false,
+            scroll_frame: None,
+            menu: None,
             images,
             theme,
             fonts: FontSettings::default(),
@@ -241,9 +299,9 @@ impl<Img: Clone + PaintImage + 'static, Set: 'static> ChannelView<Img, Set> {
         cx.notify();
     }
 
-    /// Whether an animated image was on screen at the last paint.
+    /// Whether an animated image was on screen at the last paint, or the view is scrolling.
     pub fn is_animating(&self) -> bool {
-        self.animating
+        self.animating || self.scrollbar.is_animating()
     }
 
     /// The paint times since the last call.
@@ -265,6 +323,8 @@ impl<Img: Clone + PaintImage + 'static, Set: 'static> ChannelView<Img, Set> {
         let Some(index) = found else {
             return;
         };
+        self.scrollbar
+            .replace_highlight(index, replacement.scroll_bar_highlight());
         if let Some(layout) = self.layouts.get_mut(index) {
             *layout = MessageLayout::new(replacement);
         }
@@ -294,6 +354,8 @@ impl<Img: Clone + PaintImage + 'static, Set: 'static> ChannelView<Img, Set> {
                 .pressed_link
                 .and_then(|(index, element)| Some((index.checked_sub(1)?, element)));
         }
+        self.scrollbar
+            .add_highlight(message.scroll_bar_highlight());
         self.layouts.push_back(MessageLayout::new(message));
         if full {
             self.scrollbar.offset_maximum(1.0);
@@ -349,6 +411,7 @@ impl<Img: Clone + PaintImage + 'static, Set: 'static> ChannelView<Img, Set> {
     }
 
     fn wheel(&mut self, event: &ScrollEvent, window: &mut Window, cx: &mut Context<Self>) {
+        self.menu = None;
         let delta = f64::from(f32::from(event.delta.pixel_delta(px(WHEEL_LINE)).y));
         let len = self.layouts.len();
         let target = scrolled(self.scrollbar.desired_value(), -delta, len, |i| {
@@ -393,8 +456,16 @@ impl<Img: Clone + PaintImage + 'static, Set: 'static> ChannelView<Img, Set> {
         Some(SelectionItem::new(index, char_index))
     }
 
-    /// The web link under `position`: message and element.
-    fn link_at(&self, position: gpui::Point<Pixels>) -> Option<(usize, usize)> {
+    /// The link of any kind under `position`: message and element.
+    fn link_hit(&self, position: gpui::Point<Pixels>) -> Option<(usize, usize)> {
+        let (index, element) = self.element_at(position)?;
+        let container = self.layouts.get(index)?.container()?;
+        let link = &container.elements().get(element)?.link;
+        link.is_valid().then_some((index, element))
+    }
+
+    /// The element under `position`: message and element.
+    fn element_at(&self, position: gpui::Point<Pixels>) -> Option<(usize, usize)> {
         if !self.bounds.contains(&position) {
             return None;
         }
@@ -405,8 +476,39 @@ impl<Img: Clone + PaintImage + 'static, Set: 'static> ChannelView<Img, Set> {
             x: p.x,
             y: p.y - top,
         })?;
-        let link = &container.elements().get(element)?.link;
-        (link.is_url() && is_web_url(&link.value)).then_some((index, element))
+        Some((index, element))
+    }
+
+    fn link(&self, (index, element): (usize, usize)) -> Option<&Link> {
+        let container = self.layouts.get(index)?.container()?;
+        Some(&container.elements().get(element)?.link)
+    }
+
+    /// The link a left click at `position` would follow.
+    fn link_at(&self, position: gpui::Point<Pixels>) -> Option<(usize, usize)> {
+        self.link_hit(position)
+            .filter(|&hit| self.link(hit).is_some_and(is_clickable))
+    }
+
+    fn over_scrollbar(&self, position: gpui::Point<Pixels>) -> bool {
+        self.bounds.contains(&position)
+            && position.x >= self.bounds.right() - px(SCROLLBAR_WIDTH)
+    }
+
+    /// Whether `position` is on the button back to the newest message.
+    fn over_jump(&self, position: gpui::Point<Pixels>) -> bool {
+        !self.scrollbar.is_at_bottom()
+            && self.bounds.contains(&position)
+            && position.y >= self.bounds.bottom() - px(JUMP_HEIGHT)
+            && !self.over_scrollbar(position)
+    }
+
+    /// `position` in the scrollbar's terms, and the height of its track.
+    fn bar_position(&self, position: gpui::Point<Pixels>) -> (i32, i32) {
+        (
+            self.local(position).y as i32,
+            f32::from(self.bounds.size.height) as i32,
+        )
     }
 
     /// The emote or badge with a tooltip under `position`: message and element.
@@ -432,7 +534,7 @@ impl<Img: Clone + PaintImage + 'static, Set: 'static> ChannelView<Img, Set> {
     fn paint_tooltip(&mut self, window: &mut Window, cx: &mut App) {
         self.hovered = self
             .pointer
-            .filter(|_| !self.selecting)
+            .filter(|_| !self.selecting && !self.dragging_bar && self.menu.is_none())
             .and_then(|position| self.emote_at(position));
         let Some((index, element)) = self.hovered else {
             return;
@@ -522,30 +624,152 @@ impl<Img: Clone + PaintImage + 'static, Set: 'static> ChannelView<Img, Set> {
         }
     }
 
-    fn url(&self, (index, element): (usize, usize)) -> Option<String> {
-        let container = self.layouts.get(index)?.container()?;
-        Some(container.elements().get(element)?.link.value.clone())
-    }
-
     fn mouse_down(&mut self, event: &MouseDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(focus) = &self.focus {
             window.focus(focus, cx);
         }
-        // The scrollbar's strip is not part of the text.
-        if event.position.x >= self.bounds.right() - px(SCROLLBAR_WIDTH) {
+        // A click with the menu open chooses an entry or closes it, nothing else.
+        if let Some(menu) = self.menu.take() {
+            if let Some(item) = menu.item_at(event.position)
+                && let Some((_, action)) = menu.items.into_iter().nth(item)
+            {
+                match action {
+                    Action::Open(url) => cx.open_url(&url),
+                    Action::Copy(text) => cx.write_to_clipboard(ClipboardItem::new_string(text)),
+                }
+            }
+            cx.notify();
+            return;
+        }
+        if self.over_scrollbar(event.position) {
+            let (y, height) = self.bar_position(event.position);
+            self.scrollbar.press(y, height);
+            self.dragging_bar = true;
+            return;
+        }
+        if self.over_jump(event.position) {
+            self.scrollbar.scroll_to_bottom(true);
+            cx.notify();
             return;
         }
         let Some(item) = self.selection_item(event.position, window) else {
             return;
         };
-        self.selection = Selection::new(item, item);
-        self.selecting = true;
-        self.pressed_link = self.link_at(event.position);
+        if event.click_count == 2
+            && let Some((start, end)) = self.word_at(event.position, window)
+        {
+            self.selection = Selection::new(start, end);
+            self.selecting = false;
+            self.pressed_link = None;
+        } else {
+            self.selection = Selection::new(item, item);
+            self.selecting = true;
+            self.pressed_link = self.link_at(event.position);
+        }
         cx.notify();
+    }
+
+    fn word_at(
+        &self,
+        position: gpui::Point<Pixels>,
+        window: &Window,
+    ) -> Option<(SelectionItem, SelectionItem)> {
+        let (index, element) = self.element_at(position)?;
+        let &(_, top) = self.rows.iter().find(|(row, _)| *row == index)?;
+        let p = self.local(position);
+        let (from, to) = self.layouts.get(index)?.word_bounds(
+            element,
+            LayoutPoint {
+                x: p.x,
+                y: p.y - top,
+            },
+            &self.measurer(window),
+        );
+        Some((
+            SelectionItem::new(index, from),
+            SelectionItem::new(index, to),
+        ))
+    }
+
+    /// A right click mentions the user under it, or else opens the context menu.
+    fn right_mouse_down(
+        &mut self,
+        event: &MouseDownEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.menu = None;
+        cx.notify();
+        if self.over_scrollbar(event.position) {
+            return;
+        }
+        let link = self
+            .link_hit(event.position)
+            .and_then(|hit| self.link(hit))
+            .cloned();
+        if let Some(link) = &link
+            && link.kind == LinkType::UserInfo
+        {
+            // destiny.gg has no `@`: the bare name, as in the C++.
+            if !link.value.starts_with("id:") {
+                cx.emit(ViewEvent::Insert(format!("{} ", link.value)));
+            }
+            return;
+        }
+
+        let mut items = Vec::new();
+        if let Some(link) = link
+            && link.is_url()
+        {
+            if is_web_url(&link.value) {
+                items.push(("Open link", Action::Open(link.value.clone())));
+            }
+            items.push(("Copy link", Action::Copy(link.value)));
+        }
+        if !self.selection.is_empty() {
+            let text = self.selected_text(window);
+            items.push(("Copy selection", Action::Copy(text)));
+        }
+        let p = self.local(event.position);
+        let row = self.rows.iter().rev().find(|(_, top)| p.y >= *top);
+        if let Some(&(index, _)) = row
+            && let Some(container) = self.layouts.get(index).and_then(MessageLayout::container)
+        {
+            for (label, mode) in [
+                ("Copy message", CopyMode::OnlyTextAndEmotes),
+                ("Copy full message", CopyMode::Everything),
+            ] {
+                let mut text = String::new();
+                container.add_selection_text(&mut text, 0, container.last_character_index(), mode);
+                items.push((label, Action::Copy(text)));
+            }
+        }
+        if !items.is_empty() {
+            self.menu = Some(Menu {
+                at: event.position,
+                items,
+                area: Bounds::default(),
+                row: px(0.0),
+            });
+        }
     }
 
     fn mouse_moved(&mut self, event: &MouseMoveEvent, window: &Window, cx: &mut Context<Self>) {
         self.pointer = Some(event.position).filter(|p| self.bounds.contains(p));
+        if self.dragging_bar {
+            if event.dragging() {
+                let (y, height) = self.bar_position(event.position);
+                self.scrollbar.drag(y, height);
+                cx.notify();
+                return;
+            }
+            // The release never reached the window.
+            self.dragging_bar = false;
+        }
+        if self.menu.is_some() {
+            // For the entry under the pointer.
+            cx.notify();
+        }
         let hovered = self.pointer.and_then(|position| self.emote_at(position));
         if hovered != self.hovered {
             cx.notify();
@@ -559,27 +783,47 @@ impl<Img: Clone + PaintImage + 'static, Set: 'static> ChannelView<Img, Set> {
         }
         // Also covers a release that never reached the window.
         self.selecting = false;
-        let over_link = self.link_at(event.position).is_some();
+        let over_link =
+            self.link_at(event.position).is_some() || self.over_jump(event.position);
         if over_link != self.over_link {
             self.over_link = over_link;
             cx.notify();
         }
     }
 
-    /// A press and release on one link, without selecting anything, opens it.
+    /// A press and release on one link, without selecting anything, follows it.
     fn mouse_up(&mut self, event: &MouseUpEvent, cx: &mut Context<Self>) {
-        if event.button != MouseButton::Left || !self.selecting {
+        if event.button != MouseButton::Left {
+            return;
+        }
+        if self.dragging_bar {
+            self.dragging_bar = false;
+            let (y, height) = self.bar_position(event.position);
+            self.scrollbar.release(y, height);
+            cx.notify();
+            return;
+        }
+        if !self.selecting {
             return;
         }
         self.selecting = false;
         let Some(pressed) = self.pressed_link.take() else {
             return;
         };
-        if self.selection.is_empty()
-            && self.link_at(event.position) == Some(pressed)
-            && let Some(url) = self.url(pressed)
-        {
-            cx.open_url(&url);
+        if !self.selection.is_empty() || self.link_at(event.position) != Some(pressed) {
+            return;
+        }
+        let Some(link) = self.link(pressed).cloned() else {
+            return;
+        };
+        match link.kind {
+            LinkType::Url => cx.open_url(&link.value),
+            LinkType::Reconnect => cx.emit(ViewEvent::Reconnect),
+            LinkType::CopyToClipboard => {
+                cx.write_to_clipboard(ClipboardItem::new_string(link.value));
+            }
+            LinkType::InsertText => cx.emit(ViewEvent::Insert(link.value)),
+            _ => {}
         }
     }
 
@@ -612,6 +856,10 @@ impl<Img: Clone + PaintImage + 'static, Set: 'static> ChannelView<Img, Set> {
 
     fn key_down(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         let keystroke = &event.keystroke;
+        if keystroke.key == "escape" && self.menu.take().is_some() {
+            cx.notify();
+            return;
+        }
         if keystroke.key == "c" && keystroke.modifiers.secondary(cx) && !self.selection.is_empty() {
             let text = self.selected_text(window);
             cx.write_to_clipboard(ClipboardItem::new_string(text));
@@ -629,6 +877,13 @@ impl<Img: Clone + PaintImage + 'static, Set: 'static> ChannelView<Img, Set> {
     fn paint(&mut self, bounds: Bounds<Pixels>, window: &mut Window, cx: &mut App) {
         let started = Instant::now();
         self.bounds = bounds;
+        if self.scrollbar.is_animating() {
+            let last = self.scroll_frame.replace(started);
+            self.scrollbar
+                .advance(last.map_or(Duration::ZERO, |last| started - last));
+        } else {
+            self.scroll_frame = None;
+        }
         let follow = self.scrollbar.is_at_bottom();
         let page = self.page_size(window);
         self.scrollbar.set_page_size(page);
@@ -654,6 +909,40 @@ impl<Img: Clone + PaintImage + 'static, Set: 'static> ChannelView<Img, Set> {
             index += 1;
         }
 
+        self.paint_scrollbar(window);
+        self.paint_jump_button(window, cx);
+        self.paint_tooltip(window, cx);
+        self.paint_menu(window, cx);
+        self.rendered.sweep(window);
+
+        let took = started.elapsed();
+        self.stats.frames += 1;
+        self.stats.total += took;
+        self.stats.slowest = self.stats.slowest.max(took);
+    }
+
+    /// The highlights of all messages, and the thumb over them.
+    fn paint_scrollbar(&self, window: &mut Window) {
+        let bounds = self.bounds;
+        let highlights = self.scrollbar.highlights();
+        let step = f32::from(bounds.size.height) / highlights.len().max(1) as f32;
+        let mark = step.max(2.0).ceil();
+        for (i, highlight) in highlights.iter().enumerate() {
+            let Some(mut highlight) = *highlight else {
+                continue;
+            };
+            highlight.a = 0xFF;
+            let at = bounds.origin
+                + point(
+                    bounds.size.width - px(SCROLLBAR_WIDTH * 0.625),
+                    px((step * i as f32).floor()),
+                );
+            window.paint_quad(fill(
+                Bounds::new(at, size(px(SCROLLBAR_WIDTH * 0.25), px(mark))),
+                color(highlight),
+            ));
+        }
+
         let track = f32::from(bounds.size.height) as i32;
         let (top, thumb) = self.scrollbar.thumb(track);
         let at = bounds.origin + point(bounds.size.width - px(THUMB_WIDTH), px(top as f32));
@@ -661,14 +950,83 @@ impl<Img: Clone + PaintImage + 'static, Set: 'static> ChannelView<Img, Set> {
             Bounds::new(at, size(px(THUMB_WIDTH), px(thumb as f32))),
             color(self.theme.color("scrollbars.thumb")),
         ));
+    }
 
-        self.paint_tooltip(window, cx);
-        self.rendered.sweep(window);
+    /// One line of interface text, not part of a message.
+    fn label(&self, text: &'static str, window: &Window) -> gpui::ShapedLine {
+        let (font, font_size) = self.fonts.resolve(FontStyle::ChatMedium, 1.0);
+        let run = TextRun {
+            len: text.len(),
+            font,
+            color: color(Rgba::new(0xEE, 0xEE, 0xEE, 0xFF)).into(),
+            background_color: None,
+            underline: None,
+            strikethrough: None,
+        };
+        window
+            .text_system()
+            .shape_line(text.into(), px(font_size), &[run], None)
+    }
 
-        let took = started.elapsed();
-        self.stats.frames += 1;
-        self.stats.total += took;
-        self.stats.slowest = self.stats.slowest.max(took);
+    fn paint_jump_button(&self, window: &mut Window, cx: &mut App) {
+        if self.scrollbar.is_at_bottom() {
+            return;
+        }
+        let height = px(JUMP_HEIGHT);
+        let origin = point(self.bounds.left(), self.bounds.bottom() - height);
+        let width = self.bounds.size.width - px(SCROLLBAR_WIDTH);
+        window.paint_quad(fill(
+            Bounds::new(origin, size(width, height)),
+            color(Rgba::new(0x10, 0x10, 0x10, 0xD0)),
+        ));
+        let line = self.label("More messages below", window);
+        let at = origin + point((width - line.width()) * 0.5, px(0.0));
+        if let Err(error) = line.paint(at, height, TextAlign::Left, None, window, cx) {
+            tracing::warn!(%error, "could not paint text");
+        }
+    }
+
+    fn paint_menu(&mut self, window: &mut Window, cx: &mut App) {
+        let Some(menu) = &self.menu else {
+            return;
+        };
+        let at = menu.at;
+        let lines: Vec<_> = menu
+            .items
+            .iter()
+            .map(|(label, _)| self.label(label, window))
+            .collect();
+        let (_, font_size) = self.fonts.resolve(FontStyle::ChatMedium, 1.0);
+        let row = px(font_size * 1.8);
+        let widest = lines
+            .iter()
+            .fold(px(0.0), |widest, line| widest.max(line.width()));
+        let box_size = size(widest + px(MENU_PADDING * 2.0), row * lines.len() as f32);
+        // Inside the view, as far as it fits.
+        let origin = point(
+            at.x.min(self.bounds.right() - box_size.width)
+                .max(self.bounds.left()),
+            at.y.min(self.bounds.bottom() - box_size.height)
+                .max(self.bounds.top()),
+        );
+        let area = Bounds::new(origin, box_size);
+        window.paint_quad(fill(area, color(Rgba::new(0x10, 0x10, 0x10, 0xF8))));
+        let mut top = origin.y;
+        for line in lines {
+            let entry = Bounds::new(point(origin.x, top), size(box_size.width, row));
+            if self.pointer.is_some_and(|p| entry.contains(&p)) {
+                window.paint_quad(fill(entry, color(Rgba::new(0xFF, 0xFF, 0xFF, 0x30))));
+            }
+            let at = point(origin.x + px(MENU_PADDING), top);
+            if let Err(error) = line.paint(at, row, TextAlign::Left, None, window, cx) {
+                tracing::warn!(%error, "could not paint text");
+            }
+            top += row;
+        }
+        if let Some(menu) = &mut self.menu {
+            menu.area = area;
+            menu.row = row;
+        }
     }
 
     fn paint_message(
@@ -751,6 +1109,8 @@ impl<Img: Clone + PaintImage + 'static, Set: 'static> ChannelView<Img, Set> {
     }
 }
 
+impl<Img: 'static, Set: 'static> EventEmitter<ViewEvent> for ChannelView<Img, Set> {}
+
 impl<Img: Clone + PaintImage + 'static, Set: 'static> Render for ChannelView<Img, Set> {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let focus = self.focus.get_or_insert_with(|| cx.focus_handle()).clone();
@@ -785,6 +1145,7 @@ impl<Img: Clone + PaintImage + 'static, Set: 'static> Render for ChannelView<Img
             .on_hover(cx.listener(Self::hover_changed))
             .on_key_down(cx.listener(Self::key_down))
             .on_mouse_down(MouseButton::Left, cx.listener(Self::mouse_down))
+            .on_mouse_down(MouseButton::Right, cx.listener(Self::right_mouse_down))
             .on_scroll(cx.listener(Self::wheel))
             .child(chat)
     }
