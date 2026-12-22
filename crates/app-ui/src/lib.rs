@@ -14,6 +14,7 @@ mod poll_banner;
 mod saved;
 pub mod scrollbar;
 pub mod theme;
+mod topmost;
 
 pub use appearance::Saved;
 pub use live::run_chat;

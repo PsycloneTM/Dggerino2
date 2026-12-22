@@ -413,6 +413,12 @@ impl<Img: Clone + PaintImage + 'static, Set: ImageLinks + 'static> ChannelView<I
         self.scrolling = scrolling;
     }
 
+    /// Changes the colours.
+    pub fn set_theme(&mut self, theme: Theme, cx: &mut Context<Self>) {
+        self.theme = theme;
+        cx.notify();
+    }
+
     /// Chooses the kinds of element shown.
     pub fn set_flags(&mut self, flags: Flags) {
         self.flags = flags;
@@ -602,7 +608,7 @@ impl<Img: Clone + PaintImage + 'static, Set: ImageLinks + 'static> ChannelView<I
         let measurer = GpuiMeasurer::new(window.text_system().clone(), self.fonts.clone());
         let context = LayoutContext {
             flags: self.flags,
-            width: (f32::from(self.bounds.size.width) - SCROLLBAR_WIDTH).max(0.0) as i32,
+            width: (f32::from(self.bounds.size.width) - self.scrollbar_width()).max(0.0) as i32,
             scale,
             image_scale: scale,
             generation: self.generation,
@@ -721,7 +727,12 @@ impl<Img: Clone + PaintImage + 'static, Set: ImageLinks + 'static> ChannelView<I
     }
 
     fn over_scrollbar(&self, position: gpui::Point<Pixels>) -> bool {
-        self.bounds.contains(&position) && position.x >= self.bounds.right() - px(SCROLLBAR_WIDTH)
+        self.bounds.contains(&position)
+            && position.x >= self.bounds.right() - px(self.scrollbar_width())
+    }
+
+    fn scrollbar_width(&self) -> f32 {
+        SCROLLBAR_WIDTH * self.scale
     }
 
     fn jump_height(&self) -> Pixels {
@@ -1238,11 +1249,11 @@ impl<Img: Clone + PaintImage + 'static, Set: ImageLinks + 'static> ChannelView<I
             highlight.a = 0xFF;
             let at = bounds.origin
                 + point(
-                    bounds.size.width - px(SCROLLBAR_WIDTH * 0.625),
+                    bounds.size.width - px(self.scrollbar_width() * 0.625),
                     px((step * i as f32).floor()),
                 );
             window.paint_quad(fill(
-                Bounds::new(at, size(px(SCROLLBAR_WIDTH * 0.25), px(mark))),
+                Bounds::new(at, size(px(self.scrollbar_width() * 0.25), px(mark))),
                 color(highlight),
             ));
         }
@@ -1252,9 +1263,13 @@ impl<Img: Clone + PaintImage + 'static, Set: ImageLinks + 'static> ChannelView<I
         }
         let track = f32::from(bounds.size.height) as i32;
         let (top, thumb) = self.scrollbar.thumb(track);
-        let at = bounds.origin + point(bounds.size.width - px(THUMB_WIDTH), px(top as f32));
+        let at = bounds.origin
+            + point(
+                bounds.size.width - px(THUMB_WIDTH * self.scale),
+                px(top as f32),
+            );
         window.paint_quad(fill(
-            Bounds::new(at, size(px(THUMB_WIDTH), px(thumb as f32))),
+            Bounds::new(at, size(px(THUMB_WIDTH * self.scale), px(thumb as f32))),
             color(self.theme.color("scrollbars.thumb")),
         ));
     }
@@ -1281,7 +1296,7 @@ impl<Img: Clone + PaintImage + 'static, Set: ImageLinks + 'static> ChannelView<I
         }
         let height = self.jump_height();
         let origin = point(self.bounds.left(), self.bounds.bottom() - height);
-        let width = self.bounds.size.width - px(SCROLLBAR_WIDTH);
+        let width = self.bounds.size.width - px(self.scrollbar_width());
         window.paint_quad(fill(
             Bounds::new(origin, size(width, height)),
             color(Rgba::new(0x10, 0x10, 0x10, 0xD0)),

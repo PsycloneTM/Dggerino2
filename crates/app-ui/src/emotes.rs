@@ -8,7 +8,9 @@ use std::sync::{
 };
 
 use chat_images::{
-    AnimationClock, Bitmap, Image, ImageLoader, ImagePtr, ImageRuntime, ImageSet, install_runtime,
+    AnimationClock, Bitmap, Image, ImageLoader, ImagePtr, ImageRuntime, ImageSet,
+    emoji::{EmojiPart, Emojis},
+    install_runtime,
 };
 use chat_model::emote::{Emote, EmotePtr};
 use chat_net::NetworkClient;
@@ -128,8 +130,25 @@ fn emote(name: &str, tooltip: &str, source: &EmoteImage) -> EmotePtr<ImageSet> {
     Arc::new(emote)
 }
 
-/// Makes the real images of the DGG builders. Emoji stay text.
-pub(crate) struct Factory;
+/// Makes the real images of the DGG builders.
+pub(crate) struct Factory {
+    /// `None` leaves emoji as text.
+    emojis: Option<Emojis>,
+}
+
+impl Factory {
+    /// With the emoji images of the set called `emoji_set`.
+    pub(crate) fn new(emoji_set: &str) -> Self {
+        let emojis = Emojis::embedded()
+            .map(|mut emojis| {
+                emojis.set_emoji_set(emoji_set);
+                emojis
+            })
+            .map_err(|error| tracing::warn!(%error, "could not load the emoji"))
+            .ok();
+        Self { emojis }
+    }
+}
 
 impl EmoteFactory<ImageSet> for Factory {
     fn emote(&self, asset: &Arc<EmoteAsset>) -> EmotePtr<ImageSet> {
@@ -141,11 +160,17 @@ impl EmoteFactory<ImageSet> for Factory {
     }
 
     fn split_emoji<'a>(&self, text: &'a str) -> Vec<WordPart<'a, ImageSet>> {
-        if text.is_empty() {
-            Vec::new()
-        } else {
-            vec![WordPart::Text(text)]
-        }
+        let Some(emojis) = &self.emojis else {
+            return vec![WordPart::Text(text)];
+        };
+        emojis
+            .parse(text)
+            .into_iter()
+            .map(|part| match part {
+                EmojiPart::Emote(emote) => WordPart::Emoji(emote),
+                EmojiPart::Text(text) => WordPart::Text(text),
+            })
+            .collect()
     }
 }
 

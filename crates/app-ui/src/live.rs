@@ -66,6 +66,7 @@ use crate::{
     input,
     poll_banner::{PollState, all_votes},
     saved::{dismissed_pin, save_dismissed_pin},
+    topmost,
 };
 
 /// Messages kept in the channel and in the view.
@@ -307,7 +308,11 @@ async fn account(updates: &UnboundedSender<Update>) -> DggAccount {
 }
 
 /// Runs the chat server until the window drops its end of `typed`.
-async fn serve(mut typed: UnboundedReceiver<String>, updates: UnboundedSender<Update>) {
+async fn serve(
+    mut typed: UnboundedReceiver<String>,
+    updates: UnboundedSender<Update>,
+    emoji_set: String,
+) {
     let network = match NetworkClient::new() {
         Ok(network) => network,
         Err(error) => {
@@ -320,7 +325,7 @@ async fn serve(mut typed: UnboundedReceiver<String>, updates: UnboundedSender<Up
         Arc::new(Messages),
         Arc::new(account(&updates).await),
         network,
-        Arc::new(Factory),
+        Arc::new(Factory::new(&emoji_set)),
         Arc::new(Host {
             updates: updates.clone(),
         }),
@@ -423,16 +428,34 @@ async fn serve(mut typed: UnboundedReceiver<String>, updates: UnboundedSender<Up
     live_socket.stop();
 }
 
-fn connect(typed: UnboundedReceiver<String>, updates: UnboundedSender<Update>) {
+fn connect(typed: UnboundedReceiver<String>, updates: UnboundedSender<Update>, emoji_set: String) {
     std::thread::spawn(move || {
         match tokio::runtime::Builder::new_current_thread()
             .enable_all()
             .build()
         {
-            Ok(runtime) => runtime.block_on(serve(typed, updates)),
+            Ok(runtime) => runtime.block_on(serve(typed, updates, emoji_set)),
             Err(error) => notice(&updates, &format!("Could not start the chat: {error}")),
         }
     });
+}
+
+fn input_style(appearance: &Appearance) -> input::InputStyle {
+    let themed = |path| color(appearance.theme.color(path));
+    input::InputStyle {
+        text: themed("splits.input.text"),
+        background: themed("splits.input.background"),
+        caret: themed("messages.textColors.caret"),
+        placeholder: themed("messages.textColors.chatPlaceholder"),
+        scale: appearance.scale,
+    }
+}
+
+fn is_dark(appearance: WindowAppearance) -> bool {
+    matches!(
+        appearance,
+        WindowAppearance::Dark | WindowAppearance::VibrantDark
+    )
 }
 
 struct ChatWindow {
@@ -458,6 +481,27 @@ struct ChatWindow {
 }
 
 impl ChatWindow {
+    /// The system switched between light and dark.
+    fn system_appearance_changed(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.appearance.follow_system(is_dark(window.appearance())) {
+            return;
+        }
+        let banners = std::iter::once(&self.pin_view).chain(&self.poll_views);
+        for view in std::iter::once(&self.view).chain(banners) {
+            let theme = self.appearance.theme.clone();
+            view.update(cx, |view, cx| view.set_theme(theme, cx));
+        }
+        let style = input_style(&self.appearance);
+        self.input
+            .update(cx, |input, cx| input.set_style(style, cx));
+        cx.notify();
+    }
+
+    /// `value` pixels at the UI scale.
+    fn scaled(&self, value: f32) -> gpui::Pixels {
+        px(value * self.appearance.scale)
+    }
+
     /// The theme's colour at `path`.
     fn color(&self, path: &str) -> gpui::Rgba {
         color(self.appearance.theme.color(path))
@@ -628,8 +672,8 @@ impl ChatWindow {
         let offer = matches!(self.connection, Connection::Lost | Connection::Refused);
         Some(
             div()
-                .px_2()
-                .py(px(4.0))
+                .px(self.scaled(8.0))
+                .py(self.scaled(4.0))
                 .flex()
                 .justify_between()
                 .border_b_1()
@@ -683,8 +727,8 @@ impl ChatWindow {
         };
         Some(
             div()
-                .px_2()
-                .py(px(4.0))
+                .px(self.scaled(8.0))
+                .py(self.scaled(4.0))
                 .border_b_1()
                 .border_color(self.color("splits.messageSeperator"))
                 .child(
@@ -823,8 +867,8 @@ impl ChatWindow {
         };
         Some(
             div()
-                .px_2()
-                .py(px(4.0))
+                .px(self.scaled(8.0))
+                .py(self.scaled(4.0))
                 .border_b_1()
                 .border_color(self.color("splits.messageSeperator"))
                 .child(
@@ -849,8 +893,8 @@ impl ChatWindow {
                 .when(!poll.ended, |banner| {
                     banner.child(
                         div()
-                            .mt(px(3.0))
-                            .h(px(3.0))
+                            .mt(self.scaled(3.0))
+                            .h(self.scaled(3.0))
                             .w(relative(self.poll.remaining()))
                             .bg(self.color("accent")),
                     )
@@ -895,8 +939,8 @@ impl Render for ChatWindow {
             .child(div().flex_1().overflow_hidden().child(self.view.clone()))
             .child(
                 div()
-                    .px_2()
-                    .py(px(4.0))
+                    .px(self.scaled(8.0))
+                    .py(self.scaled(4.0))
                     .border_t_1()
                     .border_color(self.color("splits.messageSeperator"))
                     .on_key_down(cx.listener(Self::key_down))
@@ -909,10 +953,7 @@ impl Render for ChatWindow {
 pub fn run_chat(saved: Option<Saved>) {
     gpui_platform::application().run(move |cx: &mut App| {
         input::bind(cx);
-        let dark_system = matches!(
-            cx.window_appearance(),
-            WindowAppearance::Dark | WindowAppearance::VibrantDark
-        );
+        let dark_system = is_dark(cx.window_appearance());
         let appearance = Appearance::load(saved.as_ref(), dark_system);
         let dismissed = saved.as_ref().map(dismissed_pin).unwrap_or_default();
         let settings_file = saved.and_then(|saved| saved.file);
@@ -929,17 +970,10 @@ pub fn run_chat(saved: Option<Saved>) {
             ..Default::default()
         };
         let opened = cx.open_window(options, |window, cx| {
-            let style = input::InputStyle {
-                text: color(appearance.theme.color("splits.input.text")),
-                background: color(appearance.theme.color("splits.input.background")),
-                caret: color(appearance.theme.color("messages.textColors.caret")),
-                placeholder: color(
-                    appearance
-                        .theme
-                        .color("messages.textColors.chatPlaceholder"),
-                ),
-                scale: appearance.scale,
-            };
+            if appearance.always_on_top {
+                topmost::keep_on_top(window, cx);
+            }
+            let style = input_style(&appearance);
             let input = input::new("", "Send a message", "Chat message", style, cx);
             let focus = input.read(cx).focus_handle.clone();
             window.focus(&focus, cx);
@@ -974,9 +1008,11 @@ pub fn run_chat(saved: Option<Saved>) {
                     },
                 )
                 .detach();
+                cx.observe_window_appearance(window, Self::system_appearance_changed)
+                    .detach();
                 let (typed, typed_lines) = unbounded_channel();
                 let (updates, mut received) = unbounded_channel();
-                connect(typed_lines, updates);
+                connect(typed_lines, updates, appearance.emoji_set.clone());
                 cx.spawn(async move |this, cx| {
                     while let Some(update) = received.recv().await {
                         let applied = this.update(cx, |this: &mut ChatWindow, cx| {

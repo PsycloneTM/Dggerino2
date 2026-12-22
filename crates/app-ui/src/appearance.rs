@@ -30,6 +30,12 @@ pub(crate) struct Appearance {
     pub scale: f32,
     pub scrolling: Scrolling,
     pub poll_size: PollSize,
+    /// `/emotes/emojiSet`.
+    pub emoji_set: String,
+    /// `/appearance/windowAlwaysOnTop`.
+    pub always_on_top: bool,
+    /// The light and the dark theme, if the theme follows the system.
+    system_themes: Option<(Theme, Theme)>,
 }
 
 impl Appearance {
@@ -42,16 +48,33 @@ impl Appearance {
                 scale: 1.0,
                 scrolling: Scrolling::default(),
                 poll_size: PollSize::default(),
+                emoji_set: "Twitter".to_owned(),
+                always_on_top: false,
+                system_themes: None,
             };
         };
         let settings = &saved.settings;
+        let theme = |dark| Theme::load(&theme_key(settings, dark), &saved.themes);
+        let follows = text(settings, "/appearance/theme/name", "Dark") == "System";
         Self {
-            theme: Theme::load(&theme_key(settings, dark_system), &saved.themes),
+            theme: theme(dark_system),
+            emoji_set: text(settings, "/emotes/emojiSet", "Twitter"),
+            always_on_top: flag(settings, "/appearance/windowAlwaysOnTop", false),
+            system_themes: follows.then(|| (theme(false), theme(true))),
             fonts: fonts(settings),
             scale: scale(settings),
             scrolling: scrolling(settings),
             poll_size: PollSize::from_name(&text(settings, "/x-dggerino/poll-size", "Large")),
         }
+    }
+
+    /// Takes the theme for the system's appearance. False if the theme doesn't follow it.
+    pub fn follow_system(&mut self, dark: bool) -> bool {
+        let Some((light_theme, dark_theme)) = &self.system_themes else {
+            return false;
+        };
+        self.theme = if dark { dark_theme } else { light_theme }.clone();
+        true
     }
 }
 

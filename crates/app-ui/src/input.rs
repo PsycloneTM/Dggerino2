@@ -716,6 +716,12 @@ impl TextInput {
 }
 
 impl TextInput {
+    /// Changes the colours and the size.
+    pub(crate) fn set_style(&mut self, style: InputStyle, cx: &mut Context<Self>) {
+        self.style = style;
+        cx.notify();
+    }
+
     /// Blinks while the box has the focus in the active window. Typing or moving the cursor
     /// starts over with the cursor shown.
     fn update_blink(&mut self, window: &Window, cx: &mut Context<Self>) {
