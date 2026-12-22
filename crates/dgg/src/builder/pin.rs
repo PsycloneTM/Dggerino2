@@ -13,6 +13,27 @@ use super::system::{LineTime, mark_backlog, system_builder};
 use crate::message::DggPin;
 use crate::user::DggUser;
 
+/// The text of the pinned message banner: emotes, emoji and links, without a prefix.
+#[must_use]
+pub fn make_pin_banner_message<Img, Set>(
+    pin: &DggPin,
+    ctx: &ChatContext<'_, Img, Set>,
+) -> Message<Img, Set> {
+    let mut builder = system_builder(LineTime {
+        timestamp_ms: pin.timestamp_ms,
+        time_of_day: ctx.host.time_of_day(pin.timestamp_ms),
+    });
+    let look = TextLook {
+        is_action: false,
+        backlog: false,
+        greentext: false,
+        style: FontStyle::ChatMedium,
+    };
+    let shown = append_text(&mut builder, &pin.text, &pin.user, look, ctx);
+    builder.message_mut().message_text = shown;
+    builder.release()
+}
+
 /// A pinned message, or its removal.
 ///
 /// Flagged as [`MessageFlags::SYSTEM`] and [`MessageFlags::MODERATION_ACTION`].
