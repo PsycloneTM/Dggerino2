@@ -10,9 +10,9 @@ pub mod geometry;
 pub mod measure;
 pub mod message_layout;
 pub mod paint;
+mod select;
 pub mod source;
 pub mod time_format;
-mod select;
 
 pub use container::{LayoutConfig, LayoutParams, MessageLayoutContainer};
 pub use element::{ElementShape, LayoutElement};

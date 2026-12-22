@@ -294,13 +294,20 @@ impl<P> MessageLayoutContainer<P> {
 
         // in a right-to-left pass the cursor is the top right corner
         let x_offset = if rtl_adjusting { -width } else { 0.0 };
-        let (x, y) = (self.current_x + x_offset, self.current_y - height + y_offset);
+        let (x, y) = (
+            self.current_x + x_offset,
+            self.current_y - height + y_offset,
+        );
         let line = self.line;
         let element = &mut self.elements[index];
         element.set_position(x, y);
         element.line = line;
 
-        let space = if trailing_space { self.space_width } else { 0.0 };
+        let space = if trailing_space {
+            self.space_width
+        } else {
+            0.0
+        };
         if rtl_adjusting {
             self.current_x -= width + space;
         } else {

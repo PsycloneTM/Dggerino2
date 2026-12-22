@@ -176,10 +176,7 @@ impl<Img: Clone, Set> Builder<'_, '_, Img, Set> {
                 if shown {
                     let (w, h) = self.ctx.images.size(image);
                     // `QSize * float` rounds
-                    let image_size = (
-                        (w.trunc() * scale).round(),
-                        (h.trunc() * scale).round(),
-                    );
+                    let image_size = ((w.trunc() * scale).round(), (h.trunc() * scale).round());
                     let pad = f64::from(*padding) * 2.0;
                     self.image(
                         &creator,
@@ -278,8 +275,7 @@ impl<Img: Clone, Set> Builder<'_, '_, Img, Set> {
             ElementKind::TwitchGif { images, copy_text } => {
                 let gif = settings.twitch_gif_scale;
                 if shown && let Some(image) = self.ctx.images.pick(images, image_scale * gif) {
-                    let mut size =
-                        scaled(self.ctx.images.size(&image), scale * f64::from(gif));
+                    let mut size = scaled(self.ctx.images.size(&image), scale * f64::from(gif));
                     let room = self.container.remaining_width();
                     if size.0 > room {
                         size = scaled(size, room / size.0);
@@ -408,7 +404,15 @@ impl<Img: Clone, Set> Builder<'_, '_, Img, Set> {
                     width += char_width;
                     continue;
                 }
-                self.push_word(creator, &word[start..i], width, style, color, word_id, false);
+                self.push_word(
+                    creator,
+                    &word[start..i],
+                    width,
+                    style,
+                    color,
+                    word_id,
+                    false,
+                );
                 self.container.break_line();
                 start = i;
                 width = char_width;
@@ -437,14 +441,18 @@ impl<Img: Clone, Set> Builder<'_, '_, Img, Set> {
 
     // The platform badge in front of a channel name.
     fn platform_badge(&mut self, creator: &Creator) {
-        let wanted = self.ctx.flags & (Flags::PLATFORM_BADGE_ALWAYS | Flags::PLATFORM_BADGE_IF_UNSELECTED);
+        let wanted =
+            self.ctx.flags & (Flags::PLATFORM_BADGE_ALWAYS | Flags::PLATFORM_BADGE_IF_UNSELECTED);
         if !creator.flags.intersects(Flags::CHANNEL_NAME) || wanted.is_empty() {
             return;
         }
         let Some(selected) = self.ctx.selected_platform else {
             return;
         };
-        if self.ctx.flags.intersects(Flags::PLATFORM_BADGE_IF_UNSELECTED)
+        if self
+            .ctx
+            .flags
+            .intersects(Flags::PLATFORM_BADGE_IF_UNSELECTED)
             && self.ctx.message_platform == selected
         {
             return;
