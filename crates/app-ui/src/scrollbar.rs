@@ -49,7 +49,7 @@ pub struct Scrollbar<H> {
     animation: Option<Animation>,
     pressed: MouseLocation,
     last_y: i32,
-    /// `/behaviour/enableSmoothScrolling`; the owner sets it.
+    /// `/appearance/smoothScrolling`; the owner sets it.
     pub smooth_scrolling: bool,
 }
 
@@ -187,6 +187,11 @@ impl<H: Clone> Scrollbar<H> {
             self.maximum -= self.minimum;
             self.desired -= self.minimum;
             self.current -= self.minimum;
+            // A running animation moves with the content.
+            if let Some(animation) = &mut self.animation {
+                animation.from -= self.minimum;
+                animation.to -= self.minimum;
+            }
             self.minimum = 0.0;
         }
     }

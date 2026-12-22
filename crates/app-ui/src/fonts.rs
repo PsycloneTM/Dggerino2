@@ -37,7 +37,7 @@ const MONOSPACE: &str = if cfg!(windows) {
 };
 
 /// Qt sizes fonts in points; GPUI takes logical pixels (72 per inch on macOS, 96 elsewhere).
-const PX_PER_POINT: f32 = if cfg!(target_os = "macos") {
+pub(crate) const PX_PER_POINT: f32 = if cfg!(target_os = "macos") {
     1.0
 } else {
     96.0 / 72.0

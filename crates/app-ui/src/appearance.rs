@@ -8,13 +8,15 @@ use std::path::PathBuf;
 use app_core::SettingsStore;
 use serde_json::Value;
 
-use crate::{fonts::FontSettings, theme::Theme};
+use crate::{channel_view::Scrolling, fonts::FontSettings, poll_banner::PollSize, theme::Theme};
 
 /// What was saved by this application or the C++ one.
 #[derive(Debug)]
 pub struct Saved {
-    /// `settings.json`. Only read here.
+    /// `settings.json` as it was at start.
     pub settings: SettingsStore,
+    /// Where to keep changes; `None` if this run must not save.
+    pub file: Option<PathBuf>,
     /// The directory of the custom themes.
     pub themes: PathBuf,
 }
@@ -26,6 +28,8 @@ pub(crate) struct Appearance {
     pub fonts: FontSettings,
     /// `/appearance/uiScale2`.
     pub scale: f32,
+    pub scrolling: Scrolling,
+    pub poll_size: PollSize,
 }
 
 impl Appearance {
@@ -36,6 +40,8 @@ impl Appearance {
                 theme: Theme::built_in("Dark"),
                 fonts: FontSettings::default(),
                 scale: 1.0,
+                scrolling: Scrolling::default(),
+                poll_size: PollSize::default(),
             };
         };
         let settings = &saved.settings;
@@ -43,6 +49,8 @@ impl Appearance {
             theme: Theme::load(&theme_key(settings, dark_system), &saved.themes),
             fonts: fonts(settings),
             scale: scale(settings),
+            scrolling: scrolling(settings),
+            poll_size: PollSize::from_name(&text(settings, "/x-dggerino/poll-size", "Large")),
         }
     }
 }
@@ -85,6 +93,38 @@ fn fonts(settings: &SettingsStore) -> FontSettings {
     }
 }
 
+fn flag(settings: &SettingsStore, path: &str, default: bool) -> bool {
+    settings
+        .value(path)
+        .and_then(|value| value.as_bool())
+        .unwrap_or(default)
+}
+
+fn scrolling(settings: &SettingsStore) -> Scrolling {
+    let default = Scrolling::default();
+    Scrolling {
+        smooth: flag(settings, "/appearance/smoothScrolling", default.smooth),
+        smooth_new_messages: flag(
+            settings,
+            "/appearance/smoothScrollingNewMessages",
+            default.smooth_new_messages,
+        ),
+        multiplier: number(settings, "/behaviour/mouseScrollMultiplier")
+            .filter(|multiplier| multiplier.is_finite())
+            .unwrap_or(default.multiplier),
+        hide_thumb: flag(
+            settings,
+            "/appearance/scrollbar/hideThumb",
+            default.hide_thumb,
+        ),
+        hide_highlights: flag(
+            settings,
+            "/appearance/scrollbar/hideHighlights",
+            default.hide_highlights,
+        ),
+    }
+}
+
 /// `getClampedUiScale`.
 fn scale(settings: &SettingsStore) -> f32 {
     number(settings, "/appearance/uiScale2").map_or(1.0, |scale| (scale as f32).clamp(0.2, 10.0))
@@ -116,6 +156,18 @@ mod tests {
             .unwrap();
         assert_eq!(theme_key(&settings, true), "Dark");
         assert_eq!(theme_key(&settings, false), "Light");
+    }
+
+    #[test]
+    fn scroll_settings_and_poll_size_are_read() {
+        let settings = empty();
+        assert_eq!(scrolling(&settings), Scrolling::default());
+        settings
+            .set_value("/appearance/scrollbar/hideThumb", json!(true))
+            .unwrap();
+        assert!(scrolling(&settings).hide_thumb);
+        assert_eq!(PollSize::from_name("small"), PollSize::Small);
+        assert_eq!(PollSize::from_name("huge"), PollSize::Large);
     }
 
     #[test]
