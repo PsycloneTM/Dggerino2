@@ -5,6 +5,63 @@ use std::time::{Duration, Instant};
 
 use dgg::DggPoll;
 
+/// "Destiny.gg poll size" (`/x-dggerino/poll-size`).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub(crate) enum PollSize {
+    Small,
+    Medium,
+    #[default]
+    Large,
+}
+
+/// What depends on the size, before the UI scale.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct PollMetrics {
+    /// Scale of the text of the question and the options.
+    pub text_factor: f32,
+    /// Gap between two rows.
+    pub gap: f32,
+    /// Padding above and below the text of a row.
+    pub row_padding: f32,
+    /// Padding left and right of it.
+    pub text_padding: f32,
+    /// Font size of the header in points.
+    pub header_points: f32,
+    /// Font size of the options in points.
+    pub option_points: f32,
+}
+
+impl PollSize {
+    /// The saved name, in any case. Large for anything else.
+    pub fn from_name(name: &str) -> Self {
+        if name.eq_ignore_ascii_case("Small") {
+            Self::Small
+        } else if name.eq_ignore_ascii_case("Medium") {
+            Self::Medium
+        } else {
+            Self::Large
+        }
+    }
+
+    /// `metricsFor`.
+    pub fn metrics(self) -> PollMetrics {
+        let (text_factor, gap, row_padding, text_padding, header_points, option_points) = match self
+        {
+            Self::Small => (0.8, 1.0, 4.0, 4.0, 8.0, 8.5),
+            Self::Medium => (0.9, 2.0, 6.0, 5.0, 8.75, 9.25),
+            Self::Large => (1.0, 2.0, 8.0, 6.0, 9.5, 10.0),
+        };
+        PollMetrics {
+            text_factor,
+            gap,
+            row_padding,
+            text_padding,
+            header_points,
+            option_points,
+        }
+    }
+}
+
 /// How long an ended poll stays on screen.
 const END_VISIBLE: Duration = Duration::from_secs(7);
 

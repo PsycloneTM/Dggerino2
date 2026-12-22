@@ -22,11 +22,13 @@ fn saved(args: &Args) -> Option<app_ui::Saved> {
     let paths = Paths::create(&root)
         .map_err(|error| tracing::warn!(%error, "cannot create the data directories"))
         .ok()?;
-    let settings = SettingsStore::load(&paths.settings_file())
+    let file = paths.settings_file();
+    let settings = SettingsStore::load(&file)
         .map_err(|error| tracing::warn!(%error, "using the default settings"))
         .ok()?;
     Some(app_ui::Saved {
         settings,
+        file: (!args.dont_save_settings).then_some(file),
         themes: paths.themes,
     })
 }

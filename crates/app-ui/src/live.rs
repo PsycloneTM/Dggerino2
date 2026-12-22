@@ -17,6 +17,7 @@
 
 use std::{
     collections::VecDeque,
+    path::PathBuf,
     sync::{
         Arc,
         atomic::{AtomicBool, Ordering},
@@ -60,9 +61,11 @@ use crate::{
     appearance::{Appearance, Saved},
     channel_view::{ChannelView, ViewEvent, color},
     emotes::{self, Factory},
+    fonts::PX_PER_POINT,
     images::ImageSetSource,
     input,
     poll_banner::{PollState, all_votes},
+    saved::{dismissed_pin, save_dismissed_pin},
 };
 
 /// Messages kept in the channel and in the view.
@@ -188,10 +191,10 @@ fn pause_settings() -> (f32, Option<Modifiers>) {
 type BannerView = ChannelView<ImagePtr, ImageSet>;
 
 /// A view for one line of banner text.
-fn banner_view(appearance: &Appearance) -> BannerView {
+fn banner_view(appearance: &Appearance, text_factor: f32) -> BannerView {
     let theme = appearance.theme.clone();
     let mut view = BannerView::new(1, theme, Box::new(ImageSetSource));
-    view.set_fonts(appearance.fonts.clone(), appearance.scale);
+    view.set_fonts(appearance.fonts.clone(), appearance.scale * text_factor);
     view.set_flags(Flags::TEXT | Flags::EMOTE_IMAGE | Flags::EMOJI_TEXT | Flags::ALWAYS_SHOW);
     view.set_banner();
     view
@@ -434,6 +437,8 @@ fn connect(typed: UnboundedReceiver<String>, updates: UnboundedSender<Update>) {
 
 struct ChatWindow {
     appearance: Appearance,
+    /// Where a dismissed pin is remembered.
+    settings_file: Option<PathBuf>,
     view: Entity<ChannelView<ImagePtr, ImageSet>>,
     input: Entity<input::TextInput>,
     typed: UnboundedSender<String>,
@@ -501,7 +506,8 @@ impl ChatWindow {
                     .into_iter()
                     .enumerate()
                     .map(|(index, message)| {
-                        let view = cx.new(|_| banner_view(&self.appearance));
+                        let factor = self.appearance.poll_size.metrics().text_factor;
+                        let view = cx.new(|_| banner_view(&self.appearance, factor));
                         view.update(cx, |view, cx| {
                             // A click on an option is a vote.
                             if index > 0 {
@@ -654,6 +660,10 @@ impl ChatWindow {
 
     fn dismiss_pin(&mut self, _: &ClickEvent, _: &mut Window, cx: &mut Context<Self>) {
         if let Some(pin) = self.pin.take() {
+            // A pin without an id is shown again anyway.
+            if let Some(file) = self.settings_file.as_ref().filter(|_| !pin.uuid.is_empty()) {
+                save_dismissed_pin(file, &pin.uuid);
+            }
             self.dismissed_pin = pin.uuid;
             cx.notify();
         }
@@ -716,6 +726,9 @@ impl ChatWindow {
     /// The running poll, or the result of the one that just ended.
     fn poll_banner(&self, cx: &mut Context<Self>) -> Option<impl IntoElement + use<>> {
         let poll = self.poll.shown()?;
+        let metrics = self.appearance.poll_size.metrics();
+        let scale = self.appearance.scale;
+        let header = px(metrics.header_points * PX_PER_POINT * scale);
         let all = all_votes(poll);
         let best = poll.totals.iter().copied().max().unwrap_or(0);
         let mut kind = if poll.weighted {
@@ -763,7 +776,7 @@ impl ChatWindow {
                     div()
                         .id(("poll-option", index))
                         .relative()
-                        .mt(px(2.0))
+                        .mt(px(metrics.gap * scale))
                         .border_1()
                         .border_color(self.color(if mine {
                             "accent"
@@ -787,8 +800,9 @@ impl ChatWindow {
                         .child(
                             div()
                                 .relative()
-                                .px_2()
-                                .py(px(2.0))
+                                .px(px(metrics.text_padding * scale))
+                                .py(px(metrics.row_padding * scale))
+                                .text_size(px(metrics.option_points * PX_PER_POINT * scale))
                                 .flex()
                                 .justify_between()
                                 .gap_2()
@@ -818,6 +832,7 @@ impl ChatWindow {
                         .flex()
                         .justify_between()
                         .text_color(self.color("messages.textColors.system"))
+                        .text_size(header)
                         .child(format!("{kind} by {}", poll.nick))
                         .child(status)
                         .child(
@@ -899,6 +914,8 @@ pub fn run_chat(saved: Option<Saved>) {
             WindowAppearance::Dark | WindowAppearance::VibrantDark
         );
         let appearance = Appearance::load(saved.as_ref(), dark_system);
+        let dismissed = saved.as_ref().map(dismissed_pin).unwrap_or_default();
+        let settings_file = saved.and_then(|saved| saved.file);
         // Before the chat connects, so that no image is asked for without a loader.
         let dirty = Arc::new(AtomicBool::new(false));
         let clock = emotes::start(dirty.clone());
@@ -934,6 +951,7 @@ pub fn run_chat(saved: Option<Saved>) {
                         Box::new(ImageSetSource),
                     );
                     view.set_fonts(appearance.fonts.clone(), appearance.scale);
+                    view.set_scrolling(appearance.scrolling);
                     view.set_flags(
                         Flags::TIMESTAMP
                             | Flags::USERNAME
@@ -947,7 +965,7 @@ pub fn run_chat(saved: Option<Saved>) {
                     view.set_pause(on_hover, modifiers);
                     view
                 });
-                let pin_view = cx.new(|_| banner_view(&appearance));
+                let pin_view = cx.new(|_| banner_view(&appearance, 1.0));
                 cx.subscribe_in(
                     &view,
                     window,
@@ -984,6 +1002,7 @@ pub fn run_chat(saved: Option<Saved>) {
                 .detach();
                 ChatWindow {
                     appearance,
+                    settings_file,
                     view,
                     input,
                     typed,
@@ -993,7 +1012,7 @@ pub fn run_chat(saved: Option<Saved>) {
                     connection: Connection::Connecting,
                     perf: Perf::from_env(),
                     pin: None,
-                    dismissed_pin: String::new(),
+                    dismissed_pin: dismissed,
                     pin_view,
                     poll: PollState::default(),
                     poll_views: Vec::new(),

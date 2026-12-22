@@ -92,6 +92,33 @@ impl Pauses {
     }
 }
 
+/// The scroll and scrollbar settings.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Scrolling {
+    /// `/appearance/smoothScrolling`.
+    pub smooth: bool,
+    /// `/appearance/smoothScrollingNewMessages`.
+    pub smooth_new_messages: bool,
+    /// `/behaviour/mouseScrollMultiplier`.
+    pub multiplier: f64,
+    /// `/appearance/scrollbar/hideThumb`.
+    pub hide_thumb: bool,
+    /// `/appearance/scrollbar/hideHighlights`.
+    pub hide_highlights: bool,
+}
+
+impl Default for Scrolling {
+    fn default() -> Self {
+        Self {
+            smooth: true,
+            smooth_new_messages: false,
+            multiplier: 1.0,
+            hide_thumb: false,
+            hide_highlights: false,
+        }
+    }
+}
+
 /// What the view asks of its owner.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ViewEvent {
@@ -246,6 +273,7 @@ pub struct ChannelView<Img, Set> {
     fonts: FontSettings,
     /// The UI scale.
     scale: f32,
+    scrolling: Scrolling,
     settings: ElementSettings,
     bounds: Bounds<Pixels>,
     rendered: RenderCache,
@@ -340,6 +368,7 @@ impl<Img: Clone + PaintImage + 'static, Set: ImageLinks + 'static> ChannelView<I
             theme,
             fonts: FontSettings::default(),
             scale: 1.0,
+            scrolling: Scrolling::default(),
             settings: ElementSettings::default(),
             bounds: Bounds::default(),
             rendered: RenderCache::default(),
@@ -376,6 +405,12 @@ impl<Img: Clone + PaintImage + 'static, Set: ImageLinks + 'static> ChannelView<I
     pub fn set_fonts(&mut self, fonts: FontSettings, scale: f32) {
         self.fonts = fonts;
         self.scale = scale;
+    }
+
+    /// Sets how the view scrolls and what its scrollbar shows.
+    pub fn set_scrolling(&mut self, scrolling: Scrolling) {
+        self.scrollbar.smooth_scrolling = scrolling.smooth;
+        self.scrolling = scrolling;
     }
 
     /// Chooses the kinds of element shown.
@@ -606,12 +641,13 @@ impl<Img: Clone + PaintImage + 'static, Set: ImageLinks + 'static> ChannelView<I
 
     fn wheel(&mut self, event: &ScrollEvent, window: &mut Window, cx: &mut Context<Self>) {
         self.menu = None;
-        let delta = f64::from(f32::from(event.delta.pixel_delta(px(WHEEL_LINE)).y));
+        let delta = f64::from(f32::from(event.delta.pixel_delta(px(WHEEL_LINE)).y))
+            * self.scrolling.multiplier;
         let len = self.layouts.len();
         let target = scrolled(self.scrollbar.desired_value(), -delta, len, |i| {
             self.layout(i, window)
         });
-        self.scrollbar.set_desired_value(target, false);
+        self.scrollbar.set_desired_value(target, true);
         cx.notify();
     }
 
@@ -1130,7 +1166,10 @@ impl<Img: Clone + PaintImage + 'static, Set: ImageLinks + 'static> ChannelView<I
         let page = self.page_size(window);
         self.scrollbar.set_page_size(page);
         if follow {
-            self.scrollbar.scroll_to_bottom(false);
+            // Animated once for new content, not again at every paint on the way there.
+            let moved = self.scrollbar.desired_value() != self.scrollbar.bottom();
+            self.scrollbar
+                .scroll_to_bottom(moved && self.scrolling.smooth_new_messages);
         }
 
         let regular = self.theme.color("messages.backgrounds.regular");
@@ -1187,7 +1226,12 @@ impl<Img: Clone + PaintImage + 'static, Set: ImageLinks + 'static> ChannelView<I
         let highlights = self.scrollbar.highlights();
         let step = f32::from(bounds.size.height) / highlights.len().max(1) as f32;
         let mark = step.max(2.0).ceil();
-        for (i, highlight) in highlights.iter().enumerate() {
+        let shown = if self.scrolling.hide_highlights {
+            0
+        } else {
+            highlights.len()
+        };
+        for (i, highlight) in highlights.iter().take(shown).enumerate() {
             let Some(mut highlight) = *highlight else {
                 continue;
             };
@@ -1203,6 +1247,9 @@ impl<Img: Clone + PaintImage + 'static, Set: ImageLinks + 'static> ChannelView<I
             ));
         }
 
+        if self.scrolling.hide_thumb {
+            return;
+        }
         let track = f32::from(bounds.size.height) as i32;
         let (top, thumb) = self.scrollbar.thumb(track);
         let at = bounds.origin + point(bounds.size.width - px(THUMB_WIDTH), px(top as f32));
