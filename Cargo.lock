@@ -207,10 +207,12 @@ dependencies = [
  "gpui_platform",
  "image",
  "jiff",
+ "raw-window-handle",
  "serde_json",
  "tokio",
  "tracing",
  "unicode-segmentation",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
