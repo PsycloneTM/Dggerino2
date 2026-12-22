@@ -265,6 +265,14 @@ impl<H: Clone> Scrollbar<H> {
         self.set_desired_value(self.minimum, animate);
     }
 
+    /// Stays at the first message instead of following new ones, if there is more than a page.
+    pub fn hold_top(&mut self) {
+        self.desired = self.minimum;
+        self.current = self.minimum;
+        self.animation = None;
+        self.at_bottom = self.bottom() <= self.minimum;
+    }
+
     fn track_height(height: i32) -> f64 {
         f64::from(height - MIN_THUMB_HEIGHT - 1)
     }

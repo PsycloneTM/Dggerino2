@@ -18,6 +18,9 @@ macro_rules! icon {
 }
 
 const ICONS: &[(&str, &[u8])] = &[
+    icon!("badges/platform-dgg.svg"),
+    icon!("badges/platform-kick.svg"),
+    icon!("badges/platform-twitch.svg"),
     icon!("buttons/account-darkMode.svg"),
     icon!("buttons/account-expired.svg"),
     icon!("buttons/account-lightMode.svg"),

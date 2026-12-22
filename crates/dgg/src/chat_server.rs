@@ -590,6 +590,17 @@ impl<Img: 'static + Send + Sync, Set: 'static + Send + Sync> DggChatServer<Img, 
         run(&context)
     }
 
+    /// Every emote of the emote menu by name, with its image. Empty while the assets load.
+    #[must_use]
+    pub fn emote_menu(&self) -> Vec<(String, chat_model::emote::EmotePtr<Set>)> {
+        let assets = self.assets.lock().unwrap_or_else(|e| e.into_inner());
+        assets
+            .menu_emotes()
+            .iter()
+            .map(|menu| (menu.emote.name.clone(), self.renderer.emote(&menu.emote)))
+            .collect()
+    }
+
     /// The pinned message as the banner shows it. Never added to the channel.
     #[must_use]
     pub fn pin_banner_message(&self, pin: &DggPin) -> Message<Img, Set> {
