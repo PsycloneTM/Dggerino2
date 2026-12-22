@@ -8,6 +8,10 @@
 //! an option votes. A bar counts its time down.
 //! PageUp and PageDown scroll the chat.
 //!
+//! The header shows the stream and has buttons for the pin, the viewer list, the bigscreen and
+//! reconnecting. Beside the input box are the emote list and send buttons. A click in either list
+//! puts the name into the input box. Escape closes the list.
+//!
 //! Pausing is off by default, as in the C++. Until there are settings, `DGG_PAUSE_HOVER=2`
 //! pauses for 2 seconds after a mouse move (`-1`: while the pointer is over the chat) and
 //! `DGG_PAUSE_KEY=ctrl` (or `shift`, `alt`) pauses while that key is held.
@@ -35,22 +39,24 @@ use chat_model::{
     element::{MessageElement, TimeOfDay},
     element_flags::MessageElementFlags as Flags,
     font_style::FontStyle,
+    link::{Link, LinkType},
     message::Message,
     message_sink::{ModerationMessages, TimeoutStackStyle},
 };
 use chat_net::NetworkClient;
 use dgg::{
-    DggAccount, DggChatHost, DggChatServer, DggPin, DggPoll, VERIFY_TIMEOUT,
+    DggAccount, DggChatHost, DggChatServer, DggPin, DggPoll, DggStreamInfo, VERIFY_TIMEOUT,
     builder::chat::{ChatHost, Highlight, HighlightArgs},
     channel::DggChannelEvent,
+    site::{bigscreen_url, site_url},
     socket::DggWebSocketConfig,
     verify_login_key,
 };
 use gpui::prelude::*;
 use gpui::{
-    App, Bounds, ClickEvent, Context, Entity, KeyDownEvent, Modifiers, ModifiersChangedEvent,
-    TitlebarOptions, Window, WindowAppearance, WindowBounds, WindowOptions, div, px, relative, rgb,
-    size, svg,
+    App, Bounds, ClickEvent, Context, Div, Entity, KeyDownEvent, Modifiers, ModifiersChangedEvent,
+    Stateful, Subscription, TitlebarOptions, Window, WindowAppearance, WindowBounds, WindowOptions,
+    div, img, px, relative, rgb, size, svg,
 };
 use tokio::sync::{
     broadcast::error::RecvError,
@@ -157,6 +163,8 @@ enum Update {
     Poll(Option<DggPoll>),
     /// The question and the numbered options of a new poll, ready to draw.
     PollTexts(Vec<ChatMessage>),
+    Stream(DggStreamInfo),
+    List(PanelKind, Vec<ChatMessage>),
     Quit,
 }
 
@@ -209,6 +217,95 @@ fn banner_text(view: &Entity<BannerView>, cx: &App) -> impl IntoElement + use<> 
     // Room for the first paint, which finds the real height.
     let height = (view.read(cx).content_height() as f32).max(20.0);
     div().h(px(height)).overflow_hidden().child(view.clone())
+}
+
+/// What the window asks of the chat thread.
+enum Command {
+    /// A line from the input box, or a vote.
+    Say(String),
+    Reconnect,
+    /// Send back the rows of this list.
+    List(PanelKind),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum PanelKind {
+    Emotes,
+    Viewers,
+}
+
+/// The open emote or viewer list.
+struct Panel {
+    kind: PanelKind,
+    view: Entity<BannerView>,
+    _events: Subscription,
+}
+
+/// Emotes in one row of the emote list, which wraps if they don't fit.
+const EMOTES_PER_ROW: usize = 6;
+/// Rows a list can hold.
+const PANEL_ROWS: usize = 20_000;
+
+/// The text shown when the pointer rests on a button.
+struct Tip {
+    text: &'static str,
+    background: gpui::Rgba,
+    foreground: gpui::Rgba,
+}
+
+impl Render for Tip {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        div()
+            .px_2()
+            .py_1()
+            .border_1()
+            .border_color(self.foreground)
+            .bg(self.background)
+            .text_color(self.foreground)
+            .text_size(px(12.0))
+            .child(self.text)
+    }
+}
+
+/// The rows of the emote list: images that insert their name.
+fn emote_rows(emotes: Vec<(String, chat_model::emote::EmotePtr<ImageSet>)>) -> Vec<ChatMessage> {
+    emotes
+        .chunks(EMOTES_PER_ROW)
+        .map(|chunk| {
+            let mut message = Message::new();
+            for (name, emote) in chunk {
+                let mut element = MessageElement::emote(
+                    emote.clone(),
+                    Flags::EMOTE_IMAGE,
+                    MessageColor::Text,
+                );
+                element.set_link(Link::new(LinkType::InsertText, format!("{name} ")));
+                message.elements.push(element);
+            }
+            Arc::new(message)
+        })
+        .collect()
+}
+
+/// The rows of the viewer list: nicks that insert themselves.
+fn viewer_rows(mut nicks: Vec<String>) -> Vec<ChatMessage> {
+    nicks.sort_by_cached_key(|nick| nick.to_lowercase());
+    nicks
+        .into_iter()
+        .map(|nick| {
+            let mut element = MessageElement::text(
+                &nick,
+                Flags::TEXT,
+                MessageColor::Text,
+                FontStyle::ChatMedium,
+            );
+            element.set_link(Link::new(LinkType::InsertText, format!("{nick} ")));
+            let mut message = Message::new();
+            message.message_text = nick;
+            message.elements.push(element);
+            Arc::new(message)
+        })
+        .collect()
 }
 
 struct Messages;
@@ -312,7 +409,7 @@ async fn account(updates: &UnboundedSender<Update>) -> DggAccount {
 
 /// Runs the chat server until the window drops its end of `typed`.
 async fn serve(
-    mut typed: UnboundedReceiver<String>,
+    mut typed: UnboundedReceiver<Command>,
     updates: UnboundedSender<Update>,
     emoji_set: String,
 ) {
@@ -359,17 +456,41 @@ async fn serve(
     let mut connection = Connection::Connecting;
     loop {
         tokio::select! {
-            line = typed.recv() => {
-                let Some(line) = line else {
-                    break;
-                };
-                if line.trim() == "/reconnect" {
-                    server.channel().reconnect();
-                } else {
-                    server.channel().send_message(&line);
+            command = typed.recv() => {
+                match command {
+                    None => break,
+                    Some(Command::Reconnect) => server.channel().reconnect(),
+                    Some(Command::Say(line)) if line.trim() == "/reconnect" => {
+                        server.channel().reconnect();
+                    }
+                    Some(Command::Say(line)) => server.channel().send_message(&line),
+                    Some(Command::List(kind)) => {
+                        let mut rows = match kind {
+                            PanelKind::Emotes => emote_rows(server.emote_menu()),
+                            PanelKind::Viewers => viewer_rows(
+                                server
+                                    .channel()
+                                    .online_users()
+                                    .into_iter()
+                                    .map(|user| user.nick)
+                                    .collect(),
+                            ),
+                        };
+                        if rows.is_empty() {
+                            let text = "Nothing to show yet. Close and open the list again.";
+                            rows.push(Arc::new(Messages.system_message(text)));
+                        }
+                        let _ = updates.send(Update::List(kind, rows));
+                    }
                 }
             }
             event = events.recv(), if watching => {
+                if matches!(
+                    &event,
+                    Ok(DggChannelEvent::StreamDataChanged) | Err(RecvError::Lagged(_))
+                ) {
+                    let _ = updates.send(Update::Stream(server.channel().stream_info()));
+                }
                 // After missing events both may have changed.
                 let (pin_changed, poll_changed) = match event {
                     Ok(DggChannelEvent::PinnedMessageChanged) => (true, false),
@@ -436,7 +557,7 @@ async fn serve(
     live_socket.stop();
 }
 
-fn connect(typed: UnboundedReceiver<String>, updates: UnboundedSender<Update>, emoji_set: String) {
+fn connect(typed: UnboundedReceiver<Command>, updates: UnboundedSender<Update>, emoji_set: String) {
     std::thread::spawn(move || {
         match tokio::runtime::Builder::new_current_thread()
             .enable_all()
@@ -472,7 +593,9 @@ struct ChatWindow {
     settings_file: Option<PathBuf>,
     view: Entity<ChannelView<ImagePtr, ImageSet>>,
     input: Entity<input::TextInput>,
-    typed: UnboundedSender<String>,
+    typed: UnboundedSender<Command>,
+    stream: DggStreamInfo,
+    panel: Option<Panel>,
     clock: Arc<AnimationClock>,
     /// Set by the image runtime when an image arrived.
     dirty: Arc<AtomicBool>,
@@ -500,6 +623,10 @@ impl ChatWindow {
         for view in std::iter::once(&self.view).chain(banners) {
             let theme = self.appearance.theme.clone();
             view.update(cx, |view, cx| view.set_theme(theme, cx));
+        }
+        if let Some(panel) = &self.panel {
+            let theme = self.appearance.theme.clone();
+            panel.view.update(cx, |view, cx| view.set_theme(theme, cx));
         }
         let style = input_style(&self.appearance);
         self.input
@@ -581,6 +708,20 @@ impl ChatWindow {
                 self.poll.set(poll, Instant::now());
                 cx.notify();
             }
+            Update::Stream(stream) => {
+                self.stream = stream;
+                cx.notify();
+            }
+            Update::List(kind, rows) => {
+                // The list may have been closed or switched since it was asked for.
+                if let Some(panel) = self.panel.as_ref().filter(|panel| panel.kind == kind) {
+                    panel.view.update(cx, |view, cx| {
+                        for row in rows {
+                            view.push(row, cx);
+                        }
+                    });
+                }
+            }
             Update::Quit => cx.quit(),
         }
     }
@@ -590,7 +731,17 @@ impl ChatWindow {
         let now = Instant::now();
         advance_animations(self.clock.tick(now));
         self.view.update(cx, |view, cx| view.expire_pauses(now, cx));
-        if self.dirty.swap(false, Ordering::Relaxed) {
+        let dirty = self.dirty.swap(false, Ordering::Relaxed);
+        if let Some(panel) = &self.panel {
+            panel.view.update(cx, |view, cx| {
+                if dirty {
+                    view.relayout(cx);
+                } else if view.is_animating() {
+                    cx.notify();
+                }
+            });
+        }
+        if dirty {
             self.view.update(cx, |view, cx| view.relayout(cx));
             for view in std::iter::once(&self.pin_view).chain(&self.poll_views) {
                 view.update(cx, |view, cx| view.relayout(cx));
@@ -665,7 +816,7 @@ impl ChatWindow {
 
     fn request_reconnect(&mut self, cx: &mut Context<Self>) {
         // Fails only if the chat thread is gone.
-        if self.typed.send("/reconnect".to_owned()).is_ok() {
+        if self.typed.send(Command::Reconnect).is_ok() {
             self.connection = Connection::Connecting;
             cx.notify();
         }
@@ -755,35 +906,209 @@ impl ChatWindow {
         cx.notify();
     }
 
-    /// The header's pin button, there while something is pinned (`updatePinButton`).
-    fn pin_button(&self, cx: &mut Context<Self>) -> Option<impl IntoElement + use<>> {
-        self.pin.as_ref()?;
-        let tint = if !self.pin_closed {
-            self.color("accent")
-        } else if self.appearance.theme.is_light() {
+    /// The colour of a button's icon.
+    fn icon_tint(&self) -> gpui::Rgba {
+        if self.appearance.theme.is_light() {
             rgb(0x42_42_42)
         } else {
             rgb(0xc0_c0_c0)
+        }
+    }
+
+    /// The path of the icon that suits the theme.
+    fn themed_icon(&self, dark: &'static str, light: &'static str) -> &'static str {
+        if self.appearance.theme.is_light() {
+            light
+        } else {
+            dark
+        }
+    }
+
+    /// An icon with a tooltip. The caller adds what a click does.
+    fn icon_button(
+        &self,
+        id: &'static str,
+        path: &'static str,
+        tip: &'static str,
+        tint: gpui::Rgba,
+    ) -> Stateful<Div> {
+        let background = self.color("splits.background");
+        let foreground = self.color("messages.textColors.regular");
+        div()
+            .id(id)
+            .flex_none()
+            .cursor_pointer()
+            .p(self.scaled(3.0))
+            .child(svg().path(path).size(self.scaled(16.0)).text_color(tint))
+            .tooltip(move |_, cx| {
+                cx.new(|_| Tip {
+                    text: tip,
+                    background,
+                    foreground,
+                })
+                .into()
+            })
+    }
+
+    /// Opens the list, or closes it if it is the one open.
+    fn toggle_panel(&mut self, kind: PanelKind, window: &mut Window, cx: &mut Context<Self>) {
+        if self.panel.take().is_some_and(|panel| panel.kind == kind) {
+            cx.notify();
+            return;
+        }
+        let theme = self.appearance.theme.clone();
+        let view = cx.new(|_| {
+            let mut view = BannerView::new(PANEL_ROWS, theme, Box::new(ImageSetSource));
+            view.set_fonts(self.appearance.fonts.clone(), self.appearance.scale);
+            view.set_scrolling(self.appearance.scrolling);
+            view.set_flags(Flags::TEXT | Flags::EMOTE_IMAGE | Flags::ALWAYS_SHOW);
+            view.open_at_top();
+            view
+        });
+        let events = cx.subscribe_in(&view, window, |this: &mut Self, _, event, window, cx| {
+            this.view_event(event, window, cx);
+        });
+        self.panel = Some(Panel {
+            kind,
+            view,
+            _events: events,
+        });
+        // Fails only if the chat thread is gone.
+        let _ = self.typed.send(Command::List(kind));
+        cx.notify();
+    }
+
+    /// The stream on the bigscreen, or the bigscreen itself while offline.
+    fn open_bigscreen(&mut self, _: &ClickEvent, _: &mut Window, cx: &mut Context<Self>) {
+        let url = match self.stream.streams.first() {
+            Some(stream) if self.stream.is_live => bigscreen_url(&stream.platform, &stream.id),
+            _ => site_url("/bigscreen"),
         };
-        Some(
-            div()
-                .flex()
-                .justify_end()
-                .px(self.scaled(8.0))
-                .py(self.scaled(2.0))
-                .child(
-                    div()
-                        .id("toggle-pin")
-                        .cursor_pointer()
-                        .on_click(cx.listener(Self::toggle_pin))
-                        .child(
-                            svg()
-                                .path("buttons/pinnedMessage-chat.svg")
-                                .size(self.scaled(16.0))
-                                .text_color(tint),
-                        ),
+        cx.open_url(url.as_str());
+    }
+
+    /// The bar with the stream's state and the buttons.
+    fn header(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        let tint = self.icon_tint();
+        let open = self.panel.as_ref().map(|panel| panel.kind);
+        let title = if self.stream.is_live {
+            format!(
+                "LIVE · {} · {} · {}",
+                self.stream.viewers,
+                self.stream.uptime(),
+                self.stream.title
+            )
+        } else {
+            "destiny.gg".to_owned()
+        };
+        let platforms = self
+            .stream
+            .platforms
+            .iter()
+            .filter_map(|platform| match platform.as_str() {
+                "kick" => Some("badges/platform-kick.svg"),
+                "twitch" => Some("badges/platform-twitch.svg"),
+                _ => None,
+            })
+            .map(|path| img(path).flex_none().size(self.scaled(14.0)));
+        let pin = self.pin.as_ref().map(|_| {
+            let tint = if self.pin_closed {
+                tint
+            } else {
+                self.color("accent")
+            };
+            self.icon_button(
+                "toggle-pin",
+                "buttons/pinnedMessage-chat.svg",
+                "Pinned message",
+                tint,
+            )
+            .on_click(cx.listener(Self::toggle_pin))
+        });
+        let viewers = self
+            .icon_button(
+                "viewers",
+                self.themed_icon(
+                    "buttons/chatters-darkMode.svg",
+                    "buttons/chatters-lightMode.svg",
                 ),
-        )
+                "Viewer list",
+                if open == Some(PanelKind::Viewers) {
+                    self.color("accent")
+                } else {
+                    tint
+                },
+            )
+            .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
+                this.toggle_panel(PanelKind::Viewers, window, cx);
+            }));
+        let bigscreen = self
+            .icon_button("bigscreen", "switcher/popup.svg", "Open bigscreen", tint)
+            .on_click(cx.listener(Self::open_bigscreen));
+        let reload = self
+            .icon_button(
+                "reload",
+                self.themed_icon("buttons/reloadDark.svg", "buttons/reloadLight.svg"),
+                "Reconnect",
+                tint,
+            )
+            .on_click(cx.listener(Self::reconnect));
+        div()
+            .flex()
+            .items_center()
+            .gap(self.scaled(4.0))
+            .px(self.scaled(8.0))
+            .py(self.scaled(2.0))
+            .border_b_1()
+            .border_color(self.color("splits.messageSeperator"))
+            .children(platforms)
+            .child(div().flex_1().min_w_0().truncate().child(title))
+            .children(pin)
+            .child(viewers)
+            .child(bigscreen)
+            .child(reload)
+    }
+
+    /// The input box with the emote and send buttons.
+    fn input_row(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        let emote_tint = if self
+            .panel
+            .as_ref()
+            .is_some_and(|panel| panel.kind == PanelKind::Emotes)
+        {
+            self.color("accent")
+        } else {
+            self.icon_tint()
+        };
+        let emotes = self
+            .icon_button(
+                "emotes",
+                self.themed_icon("buttons/emote.svg", "buttons/emoteDark.svg"),
+                "Emotes",
+                emote_tint,
+            )
+            .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
+                this.toggle_panel(PanelKind::Emotes, window, cx);
+            }));
+        let send = div()
+            .id("send")
+            .flex_none()
+            .cursor_pointer()
+            .text_color(self.color("messages.textColors.link"))
+            .child("SEND")
+            .on_click(cx.listener(|this, _: &ClickEvent, window, cx| this.send(window, cx)));
+        div()
+            .flex()
+            .items_center()
+            .gap(self.scaled(6.0))
+            .px(self.scaled(8.0))
+            .py(self.scaled(4.0))
+            .border_t_1()
+            .border_color(self.color("splits.messageSeperator"))
+            .on_key_down(cx.listener(Self::key_down))
+            .child(div().flex_1().min_w_0().child(self.input.clone()))
+            .child(emotes)
+            .child(send)
     }
 
     /// The pinned message above the chat.
@@ -831,7 +1156,7 @@ impl ChatWindow {
             .shown()
             .is_some_and(|poll| !poll.ended && poll.can_vote);
         // Fails only if the chat thread is gone.
-        if open && self.typed.send(option.to_string()).is_ok() {
+        if open && self.typed.send(Command::Say(option.to_string())).is_ok() {
             cx.notify();
         }
     }
@@ -979,12 +1304,20 @@ impl ChatWindow {
                 .update(cx, |view, cx| view.scroll_page(key == "pageup", cx));
             return;
         }
-        if key != "enter" {
+        if key == "escape" && self.panel.take().is_some() {
+            cx.notify();
             return;
         }
+        if key == "enter" {
+            self.send(window, cx);
+        }
+    }
+
+    /// Sends what is in the input box.
+    fn send(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let text = self.input.read(cx).content.clone();
         // Kept in the box if the chat thread is gone.
-        if !text.is_empty() && self.typed.send(text.to_string()).is_ok() {
+        if !text.is_empty() && self.typed.send(Command::Say(text.to_string())).is_ok() {
             self.input.update(cx, |input, cx| input.reset(window, cx));
         }
     }
@@ -1002,20 +1335,21 @@ impl Render for ChatWindow {
             .text_size(px(14.0 * self.appearance.scale))
             .line_height(px(18.0 * self.appearance.scale))
             .on_modifiers_changed(cx.listener(Self::modifiers_changed))
+            .child(self.header(cx))
             .children(self.status_bar(cx))
-            .children(self.pin_button(cx))
             .children(self.pin_banner(cx))
             .children(self.poll_banner(cx))
             .child(div().flex_1().overflow_hidden().child(self.view.clone()))
-            .child(
+            .children(self.panel.as_ref().map(|panel| {
                 div()
-                    .px(self.scaled(8.0))
-                    .py(self.scaled(4.0))
+                    .h(self.scaled(220.0))
+                    .flex_none()
+                    .overflow_hidden()
                     .border_t_1()
                     .border_color(self.color("splits.messageSeperator"))
-                    .on_key_down(cx.listener(Self::key_down))
-                    .child(self.input.clone()),
-            )
+                    .child(panel.view.clone())
+            }))
+            .child(self.input_row(cx))
     }
 }
 
@@ -1113,6 +1447,8 @@ pub fn run_chat(saved: Option<Saved>) {
                     view,
                     input,
                     typed,
+                    stream: DggStreamInfo::default(),
+                    panel: None,
                     clock,
                     dirty,
                     cleaned: Instant::now(),

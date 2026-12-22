@@ -308,6 +308,8 @@ pub struct ChannelView<Img, Set> {
     banner: bool,
     /// Takes no mouse or key input, so that a click reaches what is around it.
     passive: bool,
+    /// Show the first message at the next paint, not the newest.
+    open_at_top: bool,
     /// The height of the messages painted last, for a banner.
     content_height: f64,
     resized: bool,
@@ -396,6 +398,7 @@ impl<Img: Clone + PaintImage + 'static, Set: ImageLinks + 'static> ChannelView<I
             pause_modifiers: None,
             banner: false,
             passive: false,
+            open_at_top: false,
             content_height: 0.0,
             resized: false,
         }
@@ -432,6 +435,11 @@ impl<Img: Clone + PaintImage + 'static, Set: ImageLinks + 'static> ChannelView<I
     /// How tall the messages were at the last paint.
     pub fn content_height(&self) -> f64 {
         self.content_height
+    }
+
+    /// Opens at the first message, as a list does.
+    pub fn open_at_top(&mut self) {
+        self.open_at_top = true;
     }
 
     /// Leaves all input to the owner.
@@ -1176,7 +1184,10 @@ impl<Img: Clone + PaintImage + 'static, Set: ImageLinks + 'static> ChannelView<I
         let follow = self.scrollbar.is_at_bottom();
         let page = self.page_size(window);
         self.scrollbar.set_page_size(page);
-        if follow {
+        // Kept until there are rows: a list is filled after it opens.
+        if !self.layouts.is_empty() && std::mem::take(&mut self.open_at_top) {
+            self.scrollbar.hold_top();
+        } else if follow {
             // Animated once for new content, not again at every paint on the way there.
             let moved = self.scrollbar.desired_value() != self.scrollbar.bottom();
             self.scrollbar
