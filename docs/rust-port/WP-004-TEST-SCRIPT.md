@@ -12,9 +12,8 @@ The spike opens with 500 messages and 16 animated placeholder emotes per row.
 
 ## Known limits
 
-- Attaching is Windows only, as in the C++ client. There is no embedded child window prototype.
+- Attaching and embedding are Windows only; attaching matches the C++ client.
 - Wayland does not let an application ask to be always on top; the toolbar says so.
-- On X11 without a compositor, GPUI keeps the title bar, so "Frameless" does nothing.
 
 ## Gate 1: rendering
 
@@ -31,7 +30,7 @@ The spike opens with 500 messages and 16 animated placeholder emotes per row.
 2. Press Ctrl+C (Cmd+C on macOS), paste into a text editor, and compare with the same selection rules
    in the C++ client: partial first and last lines, line breaks, emote names.
 3. Repeat upwards, and across the Arabic and emoji rows.
-4. Drag past the top and bottom edges. The spike does not auto-scroll; record that.
+4. Drag past the top and bottom edges and check the chat scrolls and the selection follows.
 
 ## Gate 3: IME
 
@@ -54,6 +53,8 @@ top" against another application, then "Frameless", on each platform. On Windows
 a browser within 3 seconds, then move, resize and close the browser; the spike should follow its right
 edge and stop when it closes. Repeat on a display with a different scale. Keep emotes animating while
 dragging the title bar.
+On Windows, tick "Second window" then "Embed second window": record whether it draws inside the main
+window, moves with it and takes input, then untick it.
 
 ## Gate 6: settings widgets
 

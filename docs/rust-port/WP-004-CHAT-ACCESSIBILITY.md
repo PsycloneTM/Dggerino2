@@ -25,4 +25,5 @@ Chat is painted on a canvas, so GPUI creates no accessibility nodes for it by it
 
 ## Also outstanding
 
-Text inputs report name, placeholder and value, but not the caret or selection to the screen reader.
+Text inputs report name, placeholder, value, caret and selection. A screen reader cannot yet move the
+caret or change the selection, and word boundaries are not reported.

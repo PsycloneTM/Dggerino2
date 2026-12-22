@@ -99,11 +99,29 @@ pub(crate) fn apply(window: &Window, on_top: bool, frameless: bool, _: &mut App)
     });
     match HasWindowHandle::window_handle(window).map(|h| h.as_raw()) {
         Ok(RawWindowHandle::Xcb(h)) => {
+            // GPUI keeps the title bar without a compositor, so ask the window manager directly.
+            x11_decorations(h.window.get(), !frameless)
+                .map_err(|_| "X11 decoration request failed")?;
             x11_above(h.window.get(), on_top).map_err(|_| "X11 always-on-top request failed")
         }
         _ if on_top => Err("always on top is not available on Wayland"),
         _ => Ok(()),
     }
+}
+
+#[cfg(any(target_os = "linux", target_os = "freebsd"))]
+fn x11_decorations(window: u32, show: bool) -> Result<(), Box<dyn std::error::Error>> {
+    use x11rb::connection::Connection;
+    use x11rb::protocol::xproto::{ConnectionExt, PropMode};
+    use x11rb::wrapper::ConnectionExt as _;
+
+    let (conn, _) = x11rb::connect(None)?;
+    let hints = conn.intern_atom(false, b"_MOTIF_WM_HINTS")?.reply()?.atom;
+    // Flag 2 says the decorations word is set.
+    let data = [2, 0, u32::from(show), 0, 0];
+    conn.change_property32(PropMode::REPLACE, window, hints, hints, &data)?;
+    conn.flush()?;
+    Ok(())
 }
 
 #[cfg(any(target_os = "linux", target_os = "freebsd"))]
@@ -209,6 +227,48 @@ pub(crate) fn follow(a: Attachment) -> bool {
 #[cfg(not(windows))]
 pub(crate) fn follow(_: Attachment) -> bool {
     false
+}
+
+/// Makes `child` a child window of `parent`, or a top-level window again.
+#[cfg(windows)]
+#[allow(unsafe_code)]
+pub(crate) fn embed(
+    child: Option<isize>,
+    parent: Option<isize>,
+    on: bool,
+    cx: &mut App,
+) -> Outcome {
+    use windows_sys::Win32::Foundation::HWND;
+    use windows_sys::Win32::UI::WindowsAndMessaging::*;
+    let child = child.ok_or("open the second window first")?;
+    let parent = parent.ok_or("no native window handle")?;
+    cx.spawn(async move |_| {
+        // SAFETY: every call accepts a stale handle and reports failure.
+        unsafe {
+            let child = child as HWND;
+            let frame = (WS_CAPTION | WS_THICKFRAME) as isize;
+            let style = GetWindowLongPtrW(child, GWL_STYLE);
+            let flags = SWP_FRAMECHANGED | SWP_SHOWWINDOW;
+            if on {
+                let style = (style & !(frame | WS_POPUP as isize)) | WS_CHILD as isize;
+                SetWindowLongPtrW(child, GWL_STYLE, style);
+                SetParent(child, parent as HWND);
+                SetWindowPos(child, HWND_TOP, 20, 60, 320, 200, flags);
+            } else {
+                SetParent(child, std::ptr::null_mut());
+                let style = (style & !(WS_CHILD as isize)) | frame;
+                SetWindowLongPtrW(child, GWL_STYLE, style);
+                SetWindowPos(child, HWND_TOP, 100, 100, 320, 200, flags);
+            }
+        }
+    })
+    .detach();
+    Ok(())
+}
+
+#[cfg(not(windows))]
+pub(crate) fn embed(_: Option<isize>, _: Option<isize>, _: bool, _: &mut App) -> Outcome {
+    Err("embedding is Windows only in this spike")
 }
 
 /// Keeps animations running while the title bar is held still. Windows stops dispatching messages
