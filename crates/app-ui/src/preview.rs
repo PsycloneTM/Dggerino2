@@ -74,6 +74,16 @@ pub fn run_channel_view() {
                         MessageColor::Text,
                         FontStyle::ChatMedium,
                     ));
+                    if i % 7 == 0 {
+                        message.elements.push(MessageElement::link_text(
+                            "destiny.gg",
+                            "destiny.gg",
+                            "https://www.destiny.gg",
+                            Flags::TEXT,
+                            MessageColor::Link,
+                            FontStyle::ChatMedium,
+                        ));
+                    }
                     if !emotes.is_empty() {
                         message.elements.push(MessageElement::emote(
                             emotes[i % emotes.len()].clone(),
