@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-//! The window's own title bar, in the theme's colours, with the account and settings menus.
+//! The window's own title bar, in the theme's colours, with the account menu and the settings button.
 //!
 //! Windows draws nothing of its frame, so the bar has the minimize, maximize and close buttons.
 //! macOS keeps its traffic lights. Linux keeps the frame of the desktop above this bar.
@@ -14,7 +14,7 @@ use gpui::{
     px,
 };
 
-use super::ChatWindow;
+use super::{ChatWindow, popup::PopupKind};
 use crate::{
     saved::{save_accounts, save_value},
     theme::Theme,
@@ -28,7 +28,6 @@ const THEMES: [&str; 4] = ["White", "Light", "Dark", "Black"];
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum Menu {
     Account,
-    Settings,
 }
 
 impl ChatWindow {
@@ -65,7 +64,9 @@ impl ChatWindow {
             )
             .occlude()
             .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
-                this.toggle_menu(Menu::Settings, cx);
+                this.menu = None;
+                this.open_popup(PopupKind::Settings, cx);
+                cx.notify();
             }));
         let maximize = if window.is_maximized() {
             "\u{e923}"
@@ -157,7 +158,6 @@ impl ChatWindow {
     pub(super) fn menu_layer(&self, cx: &mut Context<Self>) -> Option<impl IntoElement + use<>> {
         let items = match self.menu? {
             Menu::Account => self.account_items(cx),
-            Menu::Settings => self.settings_items(cx),
         };
         Some(
             div()
@@ -290,7 +290,7 @@ impl ChatWindow {
         self.restart(data, window, cx);
     }
 
-    fn settings_items(&self, cx: &mut Context<Self>) -> Vec<Stateful<Div>> {
+    pub(super) fn settings_items(&self, cx: &mut Context<Self>) -> Vec<Stateful<Div>> {
         let mut items: Vec<_> = THEMES
             .into_iter()
             .map(|name| {
