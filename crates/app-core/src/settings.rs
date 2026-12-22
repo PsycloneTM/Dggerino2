@@ -130,6 +130,25 @@ fn with_suffix(path: &Path, suffix: &str) -> PathBuf {
     PathBuf::from(name)
 }
 
+/// Replaces `path` atomically, keeping [`BACKUP_SLOTS`] backups of what was there.
+pub(crate) fn replace_with_backups(path: &Path, contents: &[u8]) -> io::Result<()> {
+    // write through a symlink instead of replacing it
+    let file = link_target(path)?;
+    let temporary = with_suffix(&file, ".tmp");
+    write_private(&temporary, contents)?;
+    if file.exists() {
+        for n in (1..BACKUP_SLOTS).rev() {
+            let from = with_suffix(path, &format!(".bkp-{n}"));
+            if from.exists() {
+                fs::rename(from, with_suffix(path, &format!(".bkp-{}", n + 1)))?;
+            }
+        }
+        // a copy, so the file never goes missing
+        write_private(&with_suffix(path, ".bkp-1"), &fs::read(&file)?)?;
+    }
+    fs::rename(&temporary, &file)
+}
+
 /// Writes a new file holding login keys. On Unix only the user can read it (mode 0600); on
 /// Windows it inherits the directory's ACL, which is not changed or checked here.
 fn write_private(path: &Path, contents: &[u8]) -> io::Result<()> {
@@ -343,21 +362,7 @@ impl SettingsStore {
         }
         let contents = serde_json::to_vec_pretty(&state.root)
             .map_err(|e| SettingsError::Invalid(e.to_string()))?;
-        // write through a symlink instead of replacing it
-        let file = link_target(&self.file)?;
-        let temporary = with_suffix(&file, ".tmp");
-        write_private(&temporary, &contents)?;
-        if file.exists() {
-            for n in (1..BACKUP_SLOTS).rev() {
-                let from = with_suffix(&self.file, &format!(".bkp-{n}"));
-                if from.exists() {
-                    fs::rename(from, with_suffix(&self.file, &format!(".bkp-{}", n + 1)))?;
-                }
-            }
-            // a copy, so the settings file never goes missing
-            write_private(&with_suffix(&self.file, ".bkp-1"), &fs::read(&file)?)?;
-        }
-        fs::rename(&temporary, &file)?;
+        replace_with_backups(&self.file, &contents)?;
         state.dirty = false;
         Ok(true)
     }

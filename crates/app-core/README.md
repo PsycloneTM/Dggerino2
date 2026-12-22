@@ -7,8 +7,8 @@ Settings, paths, accounts, app context, window descriptors, logging.
 - **Tests to port:** `Settings` (+26 snapshots), `Updates` (partly)
 - **Planned dependencies (plan section 4.2):** chat-model, chat-net, platform
 - **Status:** WP-108 minimal set: args, env, modes, version, paths, logging, settings (atomic save,
-  nine backups, change listeners) and DGG account storage.
-- **Not here yet:** settings migrations (WP-304/308), window descriptors (WP-301), Twitch and Kick accounts.
+  nine backups, change listeners), DGG account storage and `window_layout` (WP-301).
+- **Not here yet:** settings migrations (WP-304/308), Twitch and Kick accounts.
 - **Deferred from the C++ classes:**
   - `Paths`: `Plugins` (out of scope with the Lua plugins); `applicationFilePathHash`, only used by
     native messaging (`platform`, WP-505).

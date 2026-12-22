@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 //! Settings, paths, accounts, command line, environment and logging (WP-108).
 //!
-//! Window descriptors (WP-301) and channel logging (WP-306) are not here yet.
+//! Channel logging (WP-306) is not here yet.
 
 pub mod accounts;
 pub mod args;
@@ -11,6 +11,7 @@ pub mod modes;
 pub mod paths;
 pub mod settings;
 pub mod version;
+pub mod window_layout;
 
 pub use args::Args;
 pub use env::Env;

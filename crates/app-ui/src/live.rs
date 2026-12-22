@@ -49,8 +49,8 @@ use dgg::{
 use gpui::prelude::*;
 use gpui::{
     App, Bounds, ClickEvent, Context, Entity, KeyDownEvent, Modifiers, ModifiersChangedEvent,
-    TitlebarOptions, Window, WindowAppearance, WindowBounds, WindowOptions, div, px, relative,
-    size,
+    TitlebarOptions, Window, WindowAppearance, WindowBounds, WindowOptions, div, px, relative, rgb,
+    size, svg,
 };
 use tokio::sync::{
     broadcast::error::RecvError,
@@ -163,6 +163,8 @@ enum Update {
 /// What the pinned message banner shows.
 struct PinnedBanner {
     uuid: String,
+    /// Tells one pin from the next: the uuid, or the text of a pin without one.
+    id: String,
     nick: String,
     message: ChatMessage,
 }
@@ -382,6 +384,11 @@ async fn serve(
                 if pin_changed {
                     let pin = server.channel().pinned_message().map(|pin| PinnedBanner {
                         message: Arc::new(server.pin_banner_message(&pin)),
+                        id: if pin.uuid.is_empty() {
+                            pin.text.clone()
+                        } else {
+                            pin.uuid.clone()
+                        },
                         uuid: pin.uuid,
                         nick: pin.user.nick,
                     });
@@ -475,6 +482,8 @@ struct ChatWindow {
     pin: Option<PinnedBanner>,
     /// The pin that was dismissed, not shown again until another replaces it.
     dismissed_pin: String,
+    /// The banner of the current pin is closed; the pin button opens it again.
+    pin_closed: bool,
     pin_view: Entity<ChannelView<ImagePtr, ImageSet>>,
     poll: PollState,
     /// The question, then the options.
@@ -542,6 +551,10 @@ impl ChatWindow {
                     let message = pin.message.clone();
                     // The view holds one message.
                     self.pin_view.update(cx, |view, cx| view.push(message, cx));
+                    // Another pin: what was done with the last one doesn't apply.
+                    if self.pin.as_ref().is_none_or(|old| old.id != pin.id) {
+                        self.pin_closed = !pin.uuid.is_empty() && pin.uuid == self.dismissed_pin;
+                    }
                 }
                 self.pin = pin;
                 cx.notify();
@@ -704,23 +717,78 @@ impl ChatWindow {
     }
 
     fn dismiss_pin(&mut self, _: &ClickEvent, _: &mut Window, cx: &mut Context<Self>) {
-        if let Some(pin) = self.pin.take() {
-            // A pin without an id is shown again anyway.
-            if let Some(file) = self.settings_file.as_ref().filter(|_| !pin.uuid.is_empty()) {
-                save_dismissed_pin(file, &pin.uuid);
-            }
-            self.dismissed_pin = pin.uuid;
-            cx.notify();
+        self.close_pin(cx);
+    }
+
+    /// Closes the pin's banner, and remembers that for the next start.
+    fn close_pin(&mut self, cx: &mut Context<Self>) {
+        let Some(uuid) = self.pin.as_ref().map(|pin| pin.uuid.clone()) else {
+            return;
+        };
+        self.pin_closed = true;
+        // A pin without an id is shown again anyway.
+        if let Some(file) = self.settings_file.as_ref().filter(|_| !uuid.is_empty()) {
+            save_dismissed_pin(file, &uuid);
         }
+        self.dismissed_pin = uuid;
+        cx.notify();
+    }
+
+    /// `toggleUserPinned`.
+    fn toggle_pin(&mut self, _: &ClickEvent, _: &mut Window, cx: &mut Context<Self>) {
+        if !self.pin_closed {
+            self.close_pin(cx);
+            return;
+        }
+        self.pin_closed = false;
+        let dismissed = self
+            .pin
+            .as_ref()
+            .is_some_and(|pin| !pin.uuid.is_empty() && pin.uuid == self.dismissed_pin);
+        if dismissed {
+            // Opened again: it stays open after a restart too.
+            if let Some(file) = &self.settings_file {
+                save_dismissed_pin(file, "");
+            }
+            self.dismissed_pin.clear();
+        }
+        cx.notify();
+    }
+
+    /// The header's pin button, there while something is pinned (`updatePinButton`).
+    fn pin_button(&self, cx: &mut Context<Self>) -> Option<impl IntoElement + use<>> {
+        self.pin.as_ref()?;
+        let tint = if !self.pin_closed {
+            self.color("accent")
+        } else if self.appearance.theme.is_light() {
+            rgb(0x42_42_42)
+        } else {
+            rgb(0xc0_c0_c0)
+        };
+        Some(
+            div()
+                .flex()
+                .justify_end()
+                .px(self.scaled(8.0))
+                .py(self.scaled(2.0))
+                .child(
+                    div()
+                        .id("toggle-pin")
+                        .cursor_pointer()
+                        .on_click(cx.listener(Self::toggle_pin))
+                        .child(
+                            svg()
+                                .path("buttons/pinnedMessage-chat.svg")
+                                .size(self.scaled(16.0))
+                                .text_color(tint),
+                        ),
+                ),
+        )
     }
 
     /// The pinned message above the chat.
     fn pin_banner(&self, cx: &mut Context<Self>) -> Option<impl IntoElement + use<>> {
-        let pin = self
-            .pin
-            .as_ref()
-            // A pin without an id can't be told apart, so it is always shown.
-            .filter(|pin| pin.uuid.is_empty() || pin.uuid != self.dismissed_pin)?;
+        let pin = self.pin.as_ref().filter(|_| !self.pin_closed)?;
         let title = if pin.nick.is_empty() {
             "Pinned".to_owned()
         } else {
@@ -935,6 +1003,7 @@ impl Render for ChatWindow {
             .line_height(px(18.0 * self.appearance.scale))
             .on_modifiers_changed(cx.listener(Self::modifiers_changed))
             .children(self.status_bar(cx))
+            .children(self.pin_button(cx))
             .children(self.pin_banner(cx))
             .children(self.poll_banner(cx))
             .child(div().flex_1().overflow_hidden().child(self.view.clone()))
@@ -1051,6 +1120,7 @@ pub fn run_chat(saved: Option<Saved>) {
                     perf: Perf::from_env(),
                     pin: None,
                     dismissed_pin: dismissed,
+                    pin_closed: false,
                     pin_view,
                     poll: PollState::default(),
                     poll_views: Vec::new(),

@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: MIT
 //! The interface icons, built into the application (`singletons/Resources`).
 //!
-//! Draw one with `gpui::img` and its path below `resources/`, for example
-//! `img("buttons/cancel.svg")`. `img` keeps the icon's own colours.
+//! Draw one by its path below `resources/`: `gpui::svg` tints it with the text colour, as
+//! `SvgButton` does, and `gpui::img` keeps its own colours.
 
 use std::borrow::Cow;
 
