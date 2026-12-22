@@ -30,9 +30,13 @@ use std::{
 };
 
 mod chrome;
+mod lists;
 mod popup;
+mod settings;
 
+use lists::EmoteTab;
 use popup::PopupKind;
+use settings::{Page, Snapshot};
 
 use chat_images::{
     AnimationClock, FRAME_LENGTH_MS, ImagePtr, ImageSet,
@@ -44,14 +48,13 @@ use chat_model::{
     element::{MessageElement, TimeOfDay},
     element_flags::MessageElementFlags as Flags,
     font_style::FontStyle,
-    link::{Link, LinkType},
     message::Message,
     message_sink::{ModerationMessages, TimeoutStackStyle},
 };
 use chat_net::NetworkClient;
 use dgg::{
     AccountManager, DggAccount, DggAccountData, DggChatHost, DggChatServer, DggPin, DggPoll,
-    DggStreamInfo, VERIFY_TIMEOUT,
+    DggStreamInfo, DggUser, VERIFY_TIMEOUT,
     builder::chat::{ChatHost, Highlight, HighlightArgs},
     channel::DggChannelEvent,
     site::{bigscreen_url, site_url},
@@ -60,9 +63,9 @@ use dgg::{
 };
 use gpui::prelude::*;
 use gpui::{
-    App, Bounds, ClickEvent, Context, Div, Entity, KeyDownEvent, Modifiers, ModifiersChangedEvent,
-    Stateful, Subscription, Task, TitlebarOptions, Window, WindowAppearance, WindowBounds,
-    WindowHandle, WindowOptions, div, px, relative, rgb, size, svg,
+    AnyWindowHandle, App, Bounds, ClickEvent, Context, Div, Entity, KeyDownEvent, Modifiers,
+    ModifiersChangedEvent, Stateful, Subscription, Task, TitlebarOptions, Window, WindowAppearance,
+    WindowBounds, WindowHandle, WindowOptions, div, px, relative, rgb, size, svg,
 };
 use tokio::sync::{
     broadcast::error::RecvError,
@@ -173,7 +176,11 @@ enum Update {
     /// The name the chat is connected as.
     Account(String),
     LoggedIn(DggAccountData),
-    List(PanelKind, Vec<ChatMessage>),
+    Emotes(
+        Vec<(String, chat_model::emote::EmotePtr<ImageSet>)>,
+        Vec<String>,
+    ),
+    Users(Vec<DggUser>),
     Quit,
 }
 
@@ -245,15 +252,6 @@ enum PanelKind {
     Viewers,
 }
 
-/// The rows of the emote or viewer list.
-struct Panel {
-    kind: PanelKind,
-    view: Entity<BannerView>,
-    _events: Subscription,
-}
-
-/// Emotes in one row of the emote list, which wraps if they don't fit.
-const EMOTES_PER_ROW: usize = 6;
 /// Rows a list can hold.
 const PANEL_ROWS: usize = 20_000;
 
@@ -276,44 +274,6 @@ impl Render for Tip {
             .text_size(px(12.0))
             .child(self.text)
     }
-}
-
-/// The rows of the emote list: images that insert their name.
-fn emote_rows(emotes: Vec<(String, chat_model::emote::EmotePtr<ImageSet>)>) -> Vec<ChatMessage> {
-    emotes
-        .chunks(EMOTES_PER_ROW)
-        .map(|chunk| {
-            let mut message = Message::new();
-            for (name, emote) in chunk {
-                let mut element =
-                    MessageElement::emote(emote.clone(), Flags::EMOTE_IMAGE, MessageColor::Text);
-                element.set_link(Link::new(LinkType::InsertText, format!("{name} ")));
-                message.elements.push(element);
-            }
-            Arc::new(message)
-        })
-        .collect()
-}
-
-/// The rows of the viewer list: nicks that insert themselves.
-fn viewer_rows(mut nicks: Vec<String>) -> Vec<ChatMessage> {
-    nicks.sort_by_cached_key(|nick| nick.to_lowercase());
-    nicks
-        .into_iter()
-        .map(|nick| {
-            let mut element = MessageElement::text(
-                &nick,
-                Flags::TEXT,
-                MessageColor::Text,
-                FontStyle::ChatMedium,
-            );
-            element.set_link(Link::new(LinkType::InsertText, format!("{nick} ")));
-            let mut message = Message::new();
-            message.message_text = nick;
-            message.elements.push(element);
-            Arc::new(message)
-        })
-        .collect()
 }
 
 struct Messages;
@@ -496,22 +456,13 @@ async fn serve(
                         }
                     }
                     Some(Command::List(kind)) => {
-                        let mut rows = match kind {
-                            PanelKind::Emotes => emote_rows(server.emote_menu()),
-                            PanelKind::Viewers => viewer_rows(
-                                server
-                                    .channel()
-                                    .online_users()
-                                    .into_iter()
-                                    .map(|user| user.nick)
-                                    .collect(),
+                        let _ = updates.send(match kind {
+                            PanelKind::Emotes => Update::Emotes(
+                                server.emote_menu(),
+                                server.locked_menu_emotes(),
                             ),
-                        };
-                        if rows.is_empty() {
-                            let text = "Nothing to show yet. Close and open the list again.";
-                            rows.push(Arc::new(Messages.system_message(text)));
-                        }
-                        let _ = updates.send(Update::List(kind, rows));
+                            PanelKind::Viewers => Update::Users(server.channel().online_users()),
+                        });
                     }
                 }
             }
@@ -631,8 +582,27 @@ struct ChatWindow {
     input: Entity<input::TextInput>,
     typed: UnboundedSender<Command>,
     stream: DggStreamInfo,
-    /// The lists asked for so far, at most one of each kind.
-    panels: Vec<Panel>,
+    /// The chat's window, where account changes have to happen.
+    main: AnyWindowHandle,
+    emote_view: Entity<BannerView>,
+    user_view: Entity<BannerView>,
+    _list_events: [Subscription; 2],
+    /// Name, image and whether it is for subscribers only.
+    emotes: Vec<(String, chat_model::emote::EmotePtr<ImageSet>, bool)>,
+    /// Names and image, loaded when first shown.
+    emojis: Option<Vec<(String, String, chat_model::emote::EmotePtr<ImageSet>)>>,
+    users: Vec<DggUser>,
+    emote_tab: EmoteTab,
+    emote_search: Entity<input::TextInput>,
+    emote_query: String,
+    user_search: Entity<input::TextInput>,
+    user_query: String,
+    settings_search: Entity<input::TextInput>,
+    settings_query: String,
+    settings_page: Page,
+    dropdown: Option<&'static str>,
+    /// The settings as they were when their window opened, for Cancel.
+    before: Option<Snapshot>,
     /// The other windows. No handle yet while one is opening.
     popups: Vec<(PopupKind, Option<WindowHandle<popup::Popup>>)>,
     accounts: AccountManager,
@@ -676,13 +646,19 @@ impl ChatWindow {
             let theme = self.appearance.theme.clone();
             view.update(cx, |view, cx| view.set_theme(theme, cx));
         }
-        for panel in &self.panels {
+        for view in [&self.emote_view, &self.user_view] {
             let theme = self.appearance.theme.clone();
-            panel.view.update(cx, |view, cx| view.set_theme(theme, cx));
+            view.update(cx, |view, cx| view.set_theme(theme, cx));
         }
         let style = input_style(&self.appearance);
-        self.input
-            .update(cx, |input, cx| input.set_style(style, cx));
+        for input in [
+            &self.input,
+            &self.emote_search,
+            &self.user_search,
+            &self.settings_search,
+        ] {
+            input.update(cx, |input, cx| input.set_style(style, cx));
+        }
         cx.notify();
     }
 
@@ -691,23 +667,28 @@ impl ChatWindow {
         let fonts = self.appearance.fonts.clone();
         let scale = self.appearance.scale;
         let factor = self.appearance.poll_size.metrics().text_factor;
-        let panels = self.panels.iter().map(|panel| &panel.view);
-        let views = [&self.view, &self.pin_view];
+        let views = [
+            &self.view,
+            &self.pin_view,
+            &self.emote_view,
+            &self.user_view,
+        ];
         let polls = self.poll_views.iter().map(|view| (view, scale * factor));
-        for (view, scale) in views
-            .into_iter()
-            .chain(panels)
-            .map(|view| (view, scale))
-            .chain(polls)
-        {
+        for (view, scale) in views.into_iter().map(|view| (view, scale)).chain(polls) {
             view.update(cx, |view, cx| {
                 view.set_fonts(fonts.clone(), scale);
                 view.relayout(cx);
             });
         }
         let style = input_style(&self.appearance);
-        self.input
-            .update(cx, |input, cx| input.set_style(style, cx));
+        for input in [
+            &self.input,
+            &self.emote_search,
+            &self.user_search,
+            &self.settings_search,
+        ] {
+            input.update(cx, |input, cx| input.set_style(style, cx));
+        }
         cx.notify();
     }
 
@@ -724,6 +705,8 @@ impl ChatWindow {
         self.poll = PollState::default();
         self.poll_views.clear();
         self.close_lists(cx);
+        self.emotes.clear();
+        self.users.clear();
         cx.notify();
     }
 
@@ -805,15 +788,20 @@ impl ChatWindow {
                 self.stream = stream;
                 cx.notify();
             }
-            Update::List(kind, rows) => {
-                // The list may have been closed or switched since it was asked for.
-                if let Some(panel) = self.panels.iter().find(|panel| panel.kind == kind) {
-                    panel.view.update(cx, |view, cx| {
-                        for row in rows {
-                            view.push(row, cx);
-                        }
-                    });
-                }
+            Update::Emotes(emotes, locked) => {
+                let locked: std::collections::HashSet<_> = locked.into_iter().collect();
+                self.emotes = emotes
+                    .into_iter()
+                    .map(|(name, emote)| {
+                        let locked = locked.contains(&name);
+                        (name, emote, locked)
+                    })
+                    .collect();
+                self.fill_emotes(cx);
+            }
+            Update::Users(users) => {
+                self.users = users;
+                self.fill_users(cx);
             }
             Update::Account(name) => {
                 self.user_name = name;
@@ -830,8 +818,8 @@ impl ChatWindow {
         advance_animations(self.clock.tick(now));
         self.view.update(cx, |view, cx| view.expire_pauses(now, cx));
         let dirty = self.dirty.swap(false, Ordering::Relaxed);
-        for panel in &self.panels {
-            panel.view.update(cx, |view, cx| {
+        for view in [&self.emote_view, &self.user_view] {
+            view.update(cx, |view, cx| {
                 if dirty {
                     view.relayout(cx);
                 } else if view.is_animating() {
@@ -1054,30 +1042,11 @@ impl ChatWindow {
             })
     }
 
-    /// Opens the list's window with fresh rows.
-    fn open_list(&mut self, kind: PanelKind, window: &mut Window, cx: &mut Context<Self>) {
-        let theme = self.appearance.theme.clone();
-        let view = cx.new(|_| {
-            let mut view = BannerView::new(PANEL_ROWS, theme, Box::new(ImageSetSource));
-            view.set_fonts(self.appearance.fonts.clone(), self.appearance.scale);
-            view.set_scrolling(self.appearance.scrolling);
-            view.set_flags(Flags::TEXT | Flags::EMOTE_IMAGE | Flags::ALWAYS_SHOW);
-            view.open_at_top();
-            view
-        });
-        let events = cx.subscribe_in(&view, window, |this: &mut Self, _, event, window, cx| {
-            this.view_event(event, window, cx);
-        });
-        self.panels.retain(|panel| panel.kind != kind);
-        self.panels.push(Panel {
-            kind,
-            view,
-            _events: events,
-        });
+    /// Opens the list's window and asks for fresh rows.
+    fn open_list(&mut self, kind: PanelKind, cx: &mut Context<Self>) {
         // Fails only if the chat thread is gone.
         let _ = self.typed.send(Command::List(kind));
         self.open_popup(PopupKind::List(kind), cx);
-        cx.notify();
     }
 
     /// The stream on the bigscreen, or the bigscreen itself while offline.
@@ -1117,8 +1086,8 @@ impl ChatWindow {
                 "Viewer list",
                 tint,
             )
-            .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
-                this.open_list(PanelKind::Viewers, window, cx);
+            .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
+                this.open_list(PanelKind::Viewers, cx);
             }));
         let bigscreen = self
             .icon_button("bigscreen", "switcher/popup.svg", "Open bigscreen", tint)
@@ -1162,8 +1131,8 @@ impl ChatWindow {
                 "Emotes",
                 self.icon_tint(),
             )
-            .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
-                this.open_list(PanelKind::Emotes, window, cx);
+            .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
+                this.open_list(PanelKind::Emotes, cx);
             }));
         let send = div()
             .id("send")
@@ -1583,6 +1552,39 @@ pub fn run_chat(saved: Option<Saved>) {
                     }
                 })
                 .detach();
+                let (emote_view, emote_events) = lists::list_view(&appearance, window, cx);
+                let (user_view, user_events) = lists::list_view(&appearance, window, cx);
+                let [emote_search, user_search, settings_search] = [
+                    "Search all emotes...",
+                    "Search User...",
+                    "Find in settings...",
+                ]
+                .map(|hint| input::new("", hint, hint, style, cx));
+                // The inputs also notify to blink, so compare the text.
+                cx.observe(&emote_search, |this: &mut ChatWindow, input, cx| {
+                    let text = input.read(cx).content.to_string();
+                    if text != this.emote_query {
+                        this.emote_query = text;
+                        this.fill_emotes(cx);
+                    }
+                })
+                .detach();
+                cx.observe(&user_search, |this: &mut ChatWindow, input, cx| {
+                    let text = input.read(cx).content.to_string();
+                    if text != this.user_query {
+                        this.user_query = text;
+                        this.fill_users(cx);
+                    }
+                })
+                .detach();
+                cx.observe(&settings_search, |this: &mut ChatWindow, input, cx| {
+                    let text = input.read(cx).content.to_string();
+                    if text != this.settings_query {
+                        this.settings_query = text;
+                        cx.notify();
+                    }
+                })
+                .detach();
                 ChatWindow {
                     appearance,
                     settings_file,
@@ -1590,7 +1592,23 @@ pub fn run_chat(saved: Option<Saved>) {
                     input,
                     typed,
                     stream: DggStreamInfo::default(),
-                    panels: Vec::new(),
+                    main: window.window_handle(),
+                    emote_view,
+                    user_view,
+                    _list_events: [emote_events, user_events],
+                    emotes: Vec::new(),
+                    emojis: None,
+                    users: Vec::new(),
+                    emote_tab: EmoteTab::Channel,
+                    emote_search,
+                    emote_query: String::new(),
+                    user_search,
+                    user_query: String::new(),
+                    settings_search,
+                    settings_query: String::new(),
+                    settings_page: Page::General,
+                    dropdown: None,
+                    before: None,
                     popups: Vec::new(),
                     accounts,
                     user_name: "anonymous".to_owned(),

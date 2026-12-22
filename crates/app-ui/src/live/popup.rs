@@ -22,17 +22,17 @@ pub(super) enum PopupKind {
 impl PopupKind {
     fn title(self) -> &'static str {
         match self {
-            Self::List(PanelKind::Emotes) => "Emotes",
-            Self::List(PanelKind::Viewers) => "Viewer list",
-            Self::Settings => "Settings",
+            Self::List(PanelKind::Emotes) => "Emotes in #destiny.gg",
+            Self::List(PanelKind::Viewers) => "Chatter List - destiny.gg",
+            Self::Settings => "Dggerino Settings",
         }
     }
 
     fn size(self) -> (f32, f32) {
         match self {
-            Self::List(PanelKind::Emotes) => (420.0, 500.0),
-            Self::List(PanelKind::Viewers) => (280.0, 600.0),
-            Self::Settings => (320.0, 320.0),
+            Self::List(PanelKind::Emotes) => (360.0, 500.0),
+            Self::List(PanelKind::Viewers) => (300.0, 700.0),
+            Self::Settings => (720.0, 520.0),
         }
     }
 }
@@ -59,10 +59,12 @@ impl Popup {
         let Some(chat) = self.chat.upgrade() else {
             return;
         };
-        let panel = chat.read(cx).panels.iter().find(|panel| panel.kind == kind);
-        if let Some(view) = panel.map(|panel| panel.view.clone()) {
-            view.update(cx, |view, cx| view.scroll_page(key == "pageup", cx));
-        }
+        let chat = chat.read(cx);
+        let view = match kind {
+            PanelKind::Emotes => chat.emote_view.clone(),
+            PanelKind::Viewers => chat.user_view.clone(),
+        };
+        view.update(cx, |view, cx| view.scroll_page(key == "pageup", cx));
     }
 }
 
@@ -93,13 +95,9 @@ impl ChatWindow {
             .text_size(px(14.0 * self.appearance.scale))
             .line_height(px(18.0 * self.appearance.scale));
         match kind {
-            PopupKind::List(kind) => body.children(
-                self.panels
-                    .iter()
-                    .find(|panel| panel.kind == kind)
-                    .map(|panel| panel.view.clone()),
-            ),
-            PopupKind::Settings => body.py(self.scaled(4.0)).children(self.settings_items(cx)),
+            PopupKind::List(PanelKind::Emotes) => body.child(self.emote_body(cx)),
+            PopupKind::List(PanelKind::Viewers) => body.child(self.user_body()),
+            PopupKind::Settings => body.child(self.settings_body(cx)),
         }
     }
 
@@ -118,6 +116,15 @@ impl ChatWindow {
             self.popups.remove(index);
         }
         self.popups.push((kind, None));
+        let search = match kind {
+            PopupKind::List(PanelKind::Emotes) => self.emote_search.clone(),
+            PopupKind::List(PanelKind::Viewers) => self.user_search.clone(),
+            PopupKind::Settings => {
+                self.before = Some(self.snapshot());
+                self.dropdown = None;
+                self.settings_search.clone()
+            }
+        };
         let (width, height) = kind.size();
         let options = WindowOptions {
             titlebar: Some(TitlebarOptions {
@@ -140,7 +147,10 @@ impl ChatWindow {
                 topmost::keep_on_top(window, cx);
             }
             let focus = cx.focus_handle();
-            window.focus(&focus, cx);
+            // A new window starts with an empty search.
+            search.update(cx, |input, cx| input.reset(window, cx));
+            let typing = search.read(cx).focus_handle.clone();
+            window.focus(&typing, cx);
             cx.new(|cx| {
                 cx.observe(&chat, |_, _, cx| cx.notify()).detach();
                 Popup {
@@ -180,6 +190,5 @@ impl ChatWindow {
             // One still opening stays: it shows the next list asked for.
             !list || handle.is_none()
         });
-        self.panels.clear();
     }
 }
