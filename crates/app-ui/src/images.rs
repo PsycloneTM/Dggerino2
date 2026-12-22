@@ -69,15 +69,13 @@ impl RenderCache {
 /// Premultiplied RGBA (ours) to straight-alpha BGRA (GPUI's).
 fn straight_bgra(data: &[u8]) -> Vec<u8> {
     let mut out = data.to_vec();
-    for pixel in out.chunks_exact_mut(4) {
-        if let [r, g, b, a] = pixel {
-            std::mem::swap(r, b);
-            if *a > 0 {
-                let alpha = u32::from(*a);
-                for channel in [r, g, b] {
-                    let value = (u32::from(*channel) * 255 + alpha / 2) / alpha;
-                    *channel = value.min(255) as u8;
-                }
+    for [r, g, b, a] in out.as_chunks_mut::<4>().0 {
+        std::mem::swap(r, b);
+        if *a > 0 {
+            let alpha = u32::from(*a);
+            for channel in [r, g, b] {
+                let value = (u32::from(*channel) * 255 + alpha / 2) / alpha;
+                *channel = value.min(255) as u8;
             }
         }
     }
