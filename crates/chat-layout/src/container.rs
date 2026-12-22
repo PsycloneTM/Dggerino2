@@ -408,8 +408,7 @@ impl<P> MessageLayoutContainer<P> {
         let mut order = Vec::new();
         let mut swapped = Vec::new();
         let mut reversing = false;
-        for i in start..=end {
-            let element = &mut self.elements[i];
+        for (i, element) in self.elements.iter_mut().enumerate().skip(start) {
             let neutral = is_neutral(&element.text);
             let neutral_or_name = neutral || element.flags.intersects(MessageElementFlags::MENTION);
             if neutral && ((rtl && !reversing) || (ltr && reversing)) {
