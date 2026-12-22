@@ -274,11 +274,8 @@ fn emote_rows(emotes: Vec<(String, chat_model::emote::EmotePtr<ImageSet>)>) -> V
         .map(|chunk| {
             let mut message = Message::new();
             for (name, emote) in chunk {
-                let mut element = MessageElement::emote(
-                    emote.clone(),
-                    Flags::EMOTE_IMAGE,
-                    MessageColor::Text,
-                );
+                let mut element =
+                    MessageElement::emote(emote.clone(), Flags::EMOTE_IMAGE, MessageColor::Text);
                 element.set_link(Link::new(LinkType::InsertText, format!("{name} ")));
                 message.elements.push(element);
             }
