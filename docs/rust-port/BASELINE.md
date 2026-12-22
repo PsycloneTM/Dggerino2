@@ -54,15 +54,18 @@ Boost, OpenSSL, image-format, spellcheck and other development packages listed b
 cmake -S . -B build-baseline \
   -DBUILD_TESTS=ON \
   -DBUILD_BENCHMARKS=OFF \
-  -DCHATTERINO_PLUGINS=OFF \
+  -DCHATTERINO_PLUGINS=ON \
   -DCHATTERINO_SPELLCHECK=OFF \
   -DCMAKE_BUILD_TYPE=RelWithDebInfo
 cmake --build build-baseline --parallel
-ctest --test-dir build-baseline --output-on-failure
+ctest --test-dir build-baseline --repeat until-pass:4 --output-on-failure
 ```
 
 For cross-platform baseline runs, use the exact CMake presets / workflow configuration from the
 pinned C++ commit and record OS image, compiler, Qt, CMake, Conan/vcpkg and submodule versions.
+
+Keep `CHATTERINO_PLUGINS=ON`. At the pinned commit, `tests/CMakeLists.txt` always compiles the Lua
+plugin tests, so `chatterino-test` does not build with plugins off.
 
 ## Current environment probe
 

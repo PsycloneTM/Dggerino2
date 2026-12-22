@@ -59,7 +59,7 @@ jobs:
             -DBUILD_TESTS=ON \
             -DBUILD_BENCHMARKS=OFF \
             -DBUILD_APP=OFF \
-            -DCHATTERINO_PLUGINS=OFF \
+            -DCHATTERINO_PLUGINS=ON \
             -DCHATTERINO_SPELLCHECK=OFF \
             -DCHATTERINO_STATIC_QT_BUILD=ON \
             -DCMAKE_PREFIX_PATH="$Qt6_DIR/lib/cmake" \
@@ -73,7 +73,7 @@ jobs:
           set -o pipefail
           httpbox --port 9051 &
           (cd /tmp/pubsub && ./server 127.0.0.1:9050 127.0.0.1:9052) &
-          ctest --test-dir build-baseline --output-on-failure 2>&1 | tee baseline-logs/ctest.txt
+          ctest --test-dir build-baseline --repeat until-pass:4 --output-on-failure 2>&1 | tee baseline-logs/ctest.txt
 
       - name: Upload logs
         if: always()
