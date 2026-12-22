@@ -1,16 +1,16 @@
 // SPDX-License-Identifier: Apache-2.0
 #![allow(unused, clippy::unwrap_used)] // upstream example code
 // Adapted from GPUI 0.3.0 examples/input.rs (Zed Industries): text input with IME.
-use std::ops::Range;
+use std::{ops::Range, time::Duration};
 
 use gpui::accesskit;
 use gpui::{
     A11ySubtreeBuilder, App, Bounds, ClipboardItem, Context, CursorStyle, ElementId,
     ElementInputHandler, Entity, EntityInputHandler, FocusHandle, Focusable, GlobalElementId,
     KeyBinding, Keystroke, LayoutId, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent,
-    PaintQuad, Pixels, Point, Rgba, Role, ShapedLine, SharedString, Style, TextRun, UTF16Selection,
-    UnderlineStyle, Window, WindowBounds, WindowOptions, actions, black, div, fill, opaque_grey,
-    point, prelude::*, px, relative, rgba, size, white, yellow,
+    PaintQuad, Pixels, Point, Rgba, Role, ShapedLine, SharedString, Style, Task, TextRun,
+    UTF16Selection, UnderlineStyle, Window, WindowBounds, WindowOptions, actions, black, div, fill,
+    opaque_grey, point, prelude::*, px, relative, rgba, size, white, yellow,
 };
 use unicode_segmentation::*;
 
@@ -34,6 +34,12 @@ actions!(
     ]
 );
 
+/// How long the cursor is shown, and hidden: the Windows default, which Qt follows there.
+const BLINK: Duration = Duration::from_millis(530);
+
+/// The text, the selection and whether the box blinks, as the running blink started with them.
+type BlinkState = (SharedString, Range<usize>, bool);
+
 /// The colours and the size of an input box.
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct InputStyle {
@@ -47,6 +53,10 @@ pub(crate) struct InputStyle {
 
 pub(crate) struct TextInput {
     style: InputStyle,
+    cursor_visible: bool,
+    blink_state: Option<BlinkState>,
+    /// Toggles the cursor. Dropping it stops the blinking.
+    blink: Option<Task<()>>,
     pub(crate) focus_handle: FocusHandle,
     pub(crate) content: SharedString,
     placeholder: SharedString,
@@ -653,6 +663,7 @@ impl Element for TextElement {
         .unwrap();
 
         if focus_handle.is_focused(window)
+            && self.input.read(cx).cursor_visible
             && let Some(cursor) = prepaint.cursor.take()
         {
             window.paint_quad(cursor);
@@ -704,8 +715,37 @@ impl TextInput {
     }
 }
 
+impl TextInput {
+    /// Blinks while the box has the focus in the active window. Typing or moving the cursor
+    /// starts over with the cursor shown.
+    fn update_blink(&mut self, window: &Window, cx: &mut Context<Self>) {
+        let blinking = self.focus_handle.is_focused(window) && window.is_window_active();
+        let state = (self.content.clone(), self.selected_range.clone(), blinking);
+        if self.blink_state.as_ref() == Some(&state) {
+            return;
+        }
+        self.blink_state = Some(state);
+        self.cursor_visible = true;
+        self.blink = blinking.then(|| {
+            cx.spawn(async move |this, cx| {
+                loop {
+                    cx.background_executor().timer(BLINK).await;
+                    let toggled = this.update(cx, |this, cx| {
+                        this.cursor_visible = !this.cursor_visible;
+                        cx.notify();
+                    });
+                    if toggled.is_err() {
+                        break;
+                    }
+                }
+            })
+        });
+    }
+}
+
 impl Render for TextInput {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.update_blink(window, cx);
         div()
             .id(("text-input", cx.entity_id().as_u64()))
             .role(Role::TextInput)
@@ -808,6 +848,9 @@ pub(crate) fn new(
     let content: SharedString = text.to_string().into();
     cx.new(|cx| TextInput {
         style,
+        cursor_visible: true,
+        blink_state: None,
+        blink: None,
         focus_handle: cx.focus_handle().tab_stop(true),
         content,
         placeholder: hint.into(),
