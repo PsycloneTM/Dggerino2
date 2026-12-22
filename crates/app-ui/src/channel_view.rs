@@ -509,7 +509,10 @@ impl<Img: Clone + PaintImage + 'static, Set: 'static> ChannelView<Img, Set> {
                     1.0
                 };
                 let area = Bounds::new(
-                    at - point(px((margins.left * kx) as f32), px((margins.top * ky) as f32)),
+                    at - point(
+                        px((margins.left * kx) as f32),
+                        px((margins.top * ky) as f32),
+                    ),
                     size(
                         px((element.rect.width + (margins.left + margins.right) * kx) as f32),
                         px((element.rect.height + (margins.top + margins.bottom) * ky) as f32),
