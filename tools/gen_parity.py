@@ -113,8 +113,9 @@ def summary(rows):
 
 1. Review low-confidence and `NEEDS-REVIEW` rows first.
 2. Confirm each candidate against the source change and the relevant row in `PARITY.md`.
-3. Change `review_status` to `REVIEWED`, `OUT-OF-SCOPE`, or `DUPLICATE` in this CSV; regeneration preserves decisions by source file and entry text. New or reworded rows start `UNREVIEWED`.
-4. A row is not considered ported merely because it has an owner. The owning WP must implement it and update its parity row.
+3. `AGENT-REVIEWED` means an agent chose the owner from the entry text alone; a person signs it off. Owner `NONE` means there is no behaviour to port.
+4. Change `review_status` to `REVIEWED`, `OUT-OF-SCOPE`, or `DUPLICATE` in this CSV; regeneration preserves decisions by source file and entry text. New or reworded rows start `UNREVIEWED`.
+5. A row is not considered ported merely because it has an owner. The owning WP must implement it and update its parity row.
 
 The CSV is the machine-readable review queue and preserves the source section and line for each entry. Re-check rows if their source summary or candidate owner changes.
 """

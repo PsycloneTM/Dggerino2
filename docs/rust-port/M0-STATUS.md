@@ -12,11 +12,11 @@ or Qt 6 development environment.
 | WP | Status | Evidence | Remaining gate |
 |---|---|---|---|
 | WP-001 — Workspace + CI | DONE | All eight workflows passed on `main` at `77e74a3`, including build and test on Linux/macOS/Windows | None |
-| WP-002 — Parity checklist | IN PROGRESS | `PARITY.md`; checker reports 2,000 files, 0 unmapped, 273 rules, 249 settings, 96 commands, 76 hotkeys and 549 test cases; 1,396 changelog entries + 9 DGG README claims indexed | Review all 1,405 candidate mappings against source changes and parity rows; all currently remain `UNREVIEWED` |
+| WP-002 — Parity checklist | IN PROGRESS | `PARITY.md`; all 1,405 traceability rows given an owner or disposition by agent review of the entry text (2026-12-21); 28 are `confidence=low` | Owner sign-off of `AGENT-REVIEWED` rows, especially the `NONE` owners; rows name a WP, not an individual parity row, and were not checked against the source changes |
 | WP-003 — Fixture extraction | IN PROGRESS | 244 snapshots, 8 APNG byte arrays, 5 DGG frame inputs, 70 link-parser cases; SHA-256 manifest; deterministic exporter and CI comparison | Export additional inline vectors as their owning port WPs identify them; current generated set matches the source archive |
-| WP-004 — egui validation | IN PROGRESS | Spike in `app-ui` (`cargo run -p app`); opens on Linux under Xvfb | Run the seven gates on real machines; gate 7 fails pending an ADR-010 licence decision |
+| WP-004 — GPUI validation | IN PROGRESS | Spike in `app-ui` (`cargo run --release -p app`); gate 7 passes locally on Linux; test script in `WP-004-TEST-SCRIPT.md` | Gates 1–6 on real machines; gates 4–6 also need spike work |
 | WP-005 — Settings spec | DONE | ADR-003 and `SETTINGS_COMPATIBILITY.md` specify paths, migrations, unknown-key preservation, backups and account fields | Implementation remains WP-108/WP-308, outside M0 |
-| WP-006 — C++ freeze + baseline | IN PROGRESS | `FREEZE.md` and `BASELINE.md` document allowed changes and reproducible build recipe | Run configure/build/CTest in a canonical checkout with Git submodules and Qt 6 installed |
+| WP-006 — C++ freeze + baseline | IN PROGRESS | `FREEZE.md`, `BASELINE.md`; pinned commit and submodules cloned, configured with Qt 6.12.1; build started and deferred by the owner | Finish the build, run CTest, record results |
 | WP-007 — Regex decision | DONE | ADR-004 selects PCRE2 semantics; 11-case compatibility corpus records UTF/UCP/case/backreference/lookaround behavior | Regex integration remains WP-304, outside M0 |
 
 ## Checks performed for the M0 update
