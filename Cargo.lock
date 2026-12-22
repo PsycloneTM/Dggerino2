@@ -196,9 +196,11 @@ version = "0.0.0"
 dependencies = [
  "gpui",
  "gpui_platform",
+ "objc2 0.6.5",
  "raw-window-handle",
  "unicode-segmentation",
  "windows-sys 0.61.2",
+ "x11rb",
 ]
 
 [[package]]

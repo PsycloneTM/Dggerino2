@@ -6,10 +6,16 @@
 //! So far this holds only the WP-004 validation spike.
 
 mod input;
+mod platform;
 
-use std::{borrow::Cow, time::Instant};
+use std::{
+    borrow::Cow,
+    time::{Duration, Instant},
+};
 
 use gpui::*;
+
+actions!(spike, [NextField, PreviousField]);
 
 const ROW: f32 = 22.0;
 const EMOTE_GAP: f32 = 6.0;
@@ -21,14 +27,23 @@ type Pos = (usize, usize);
 struct Spike {
     messages: Vec<SharedString>,
     input: Entity<input::TextInput>,
-    rows: Vec<(Entity<input::TextInput>, usize)>,
+    /// Highlight phrases and their colours.
+    rows: Vec<(Entity<input::TextInput>, u32)>,
+    /// The row whose colour is being picked.
+    picker: Option<usize>,
+    hex: Entity<input::TextInput>,
+    /// The message the keyboard and screen readers are on.
+    current: usize,
     focus: FocusHandle,
     emotes: usize,
     /// Pixels scrolled up from the bottom.
     scroll: f32,
     selection: Option<(Pos, Pos)>,
     bounds: Bounds<Pixels>,
-    slider: Bounds<Pixels>,
+    /// Slider tracks: emotes, red, green, blue.
+    tracks: [Bounds<Pixels>; 4],
+    attach: Option<Task<()>>,
+    status: SharedString,
     start: Instant,
     last: Instant,
     on_top: bool,
@@ -71,7 +86,14 @@ impl Spike {
     }
 
     fn copy(&self, cx: &mut Context<Self>) {
-        let Some((a, b)) = self.selection else { return };
+        let Some((a, b)) = self.selection.filter(|(a, b)| a != b) else {
+            let mut out = self.messages[self.current].to_string();
+            for e in 0..self.emotes {
+                out = out + " " + NAMES[e % 4];
+            }
+            cx.write_to_clipboard(ClipboardItem::new_string(out));
+            return;
+        };
         let (start, end) = (a.min(b), a.max(b));
         let lines: Vec<String> = (start.0..=end.0)
             .map(|i| {
@@ -102,6 +124,10 @@ impl Spike {
             let line = shape(self.messages[i].clone(), window);
             let len = self.messages[i].len();
             let emote_x = |e: usize| line.width() + px(EMOTE_GAP + e as f32 * STEP);
+            if i == self.current && self.focus.is_focused(window) {
+                let area = Bounds::new(origin, size(bounds.size.width, px(ROW)));
+                window.paint_quad(fill(area, rgb(0x2a2a2a)));
+            }
             if let Some((a, b)) = self.selection {
                 let (start, end) = (a.min(b), a.max(b));
                 if (start.0..=end.0).contains(&i) {
@@ -145,9 +171,242 @@ impl Spike {
         }
     }
 
-    fn slide(&mut self, x: Pixels) {
-        let t = f32::from(x - self.slider.left()) / f32::from(self.slider.size.width);
-        self.emotes = (t.clamp(0., 1.) * 16.).round() as usize;
+    /// Moves the current message and scrolls it into view.
+    fn step(&mut self, delta: isize) {
+        let last = self.messages.len() - 1;
+        self.current = self.current.saturating_add_signed(delta).min(last);
+        self.selection = None;
+        let h = f32::from(self.bounds.size.height);
+        let y = self.top() + self.current as f32 * ROW;
+        if y < 0.0 {
+            self.scroll -= y;
+        } else if y + ROW > h {
+            self.scroll -= y + ROW - h;
+        }
+        let max = (self.messages.len() as f32 * ROW - h).max(0.0);
+        self.scroll = self.scroll.clamp(0.0, max);
+    }
+
+    /// Value and maximum of a slider.
+    fn value(&self, slider: usize) -> (u32, u32) {
+        if slider == 0 {
+            return (self.emotes as u32, 16);
+        }
+        let colour = self
+            .picker
+            .and_then(|i| self.rows.get(i))
+            .map_or(0, |row| row.1);
+        ((colour >> (8 * (3 - slider))) & 0xff, 255)
+    }
+
+    fn set_value(&mut self, slider: usize, value: i64, cx: &mut Context<Self>) {
+        let (_, max) = self.value(slider);
+        let value = value.clamp(0, i64::from(max)) as u32;
+        if slider == 0 {
+            self.emotes = value as usize;
+        } else if let Some(row) = self.picker.and_then(|i| self.rows.get_mut(i)) {
+            let shift = 8 * (3 - slider);
+            row.1 = (row.1 & !(0xff << shift)) | (value << shift);
+        }
+        cx.notify();
+    }
+
+    fn slide(&mut self, slider: usize, x: Pixels, cx: &mut Context<Self>) {
+        let track = self.tracks[slider];
+        let t = f32::from(x - track.left()) / f32::from(track.size.width);
+        let (_, max) = self.value(slider);
+        self.set_value(slider, (t.clamp(0., 1.) * max as f32).round() as i64, cx);
+    }
+
+    fn slider(
+        &self,
+        n: usize,
+        label: &'static str,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement + use<> {
+        let (value, max) = self.value(n);
+        let big = i64::from((max / 16).max(1));
+        let (track, up, down) = (cx.entity(), cx.entity(), cx.entity());
+        div()
+            .id(("slider", n))
+            .role(Role::Slider)
+            .aria_label(label)
+            .aria_numeric_value(f64::from(value))
+            .aria_min_numeric_value(0.)
+            .aria_max_numeric_value(f64::from(max))
+            .focusable()
+            .tab_stop(true)
+            .w(px(100.))
+            .h(px(18.))
+            .relative()
+            .border_1()
+            .border_color(rgba(0x00000000))
+            .focus_visible(|s| s.border_color(rgb(0x80b0ff)))
+            .cursor_pointer()
+            .child(
+                canvas(
+                    move |b, _, cx| track.update(cx, |s, _| s.tracks[n] = b),
+                    |_, _, _, _| {},
+                )
+                .size_full(),
+            )
+            .child(
+                div()
+                    .absolute()
+                    .left_0()
+                    .top(px(4.))
+                    .w_full()
+                    .h(px(8.))
+                    .rounded_sm()
+                    .bg(rgb(0x3c3c3c)),
+            )
+            .child(
+                div()
+                    .absolute()
+                    .top_0()
+                    .left(px(value as f32 / max as f32 * 88.))
+                    .w(px(10.))
+                    .h(px(16.))
+                    .rounded_sm()
+                    .border_1()
+                    .border_color(rgb(0xb4b4b4))
+                    .bg(rgb(0x3c3c3c)),
+            )
+            .on_a11y_action(AccessibleAction::Increment, move |_, _, cx| {
+                up.update(cx, |s, cx| s.set_value(n, i64::from(s.value(n).0) + 1, cx));
+            })
+            .on_a11y_action(AccessibleAction::Decrement, move |_, _, cx| {
+                down.update(cx, |s, cx| s.set_value(n, i64::from(s.value(n).0) - 1, cx));
+            })
+            .on_key_down(cx.listener(move |s, e: &KeyDownEvent, _, cx| {
+                let delta = match e.keystroke.key.as_str() {
+                    "left" | "down" => -1,
+                    "right" | "up" => 1,
+                    "pagedown" => -big,
+                    "pageup" => big,
+                    _ => return,
+                };
+                s.set_value(n, i64::from(s.value(n).0) + delta, cx);
+            }))
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(move |s, e: &MouseDownEvent, _, cx| s.slide(n, e.position.x, cx)),
+            )
+            .on_mouse_move(cx.listener(move |s, e: &MouseMoveEvent, _, cx| {
+                if e.dragging() {
+                    s.slide(n, e.position.x, cx);
+                }
+            }))
+    }
+
+    fn apply_window(&mut self, window: &Window, cx: &mut Context<Self>) {
+        self.status = platform::apply(window, self.on_top, self.frameless, cx)
+            .err()
+            .unwrap_or_default()
+            .into();
+    }
+
+    fn toggle_attach(&mut self, window: &Window, cx: &mut Context<Self>) {
+        if self.attach.take().is_some() {
+            self.status = "".into();
+            return;
+        }
+        let own = platform::own_handle(window);
+        self.status = "focus the target window within 3 seconds".into();
+        self.attach = Some(cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(Duration::from_secs(3)).await;
+            let target = platform::attachment(own);
+            let _ = this.update(cx, |s, cx| {
+                s.status = target.err().unwrap_or("attached").into();
+                cx.notify();
+            });
+            if let Ok(target) = target {
+                while platform::follow(target) {
+                    cx.background_executor()
+                        .timer(Duration::from_millis(16))
+                        .await;
+                }
+            }
+            let _ = this.update(cx, |s, cx| {
+                s.attach = None;
+                if target.is_ok() {
+                    s.status = "target window closed".into();
+                }
+                cx.notify();
+            });
+        }));
+    }
+
+    fn pick(&mut self, row: usize, cx: &mut Context<Self>) {
+        self.picker = (self.picker != Some(row)).then_some(row);
+        self.hex.update(cx, |input, cx| {
+            input.content = "".into();
+            input.clear_cursor();
+            cx.notify();
+        });
+        cx.notify();
+    }
+
+    fn colour_picker(&self, row: usize, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        const PRESETS: [u32; 12] = [
+            0xff8080, 0xffb060, 0xffff00, 0x80ff80, 0x40e0d0, 0x80b0ff, 0xc080ff, 0xff80d0,
+            0xffffff, 0x808080, 0x7f3f3f, 0x284678,
+        ];
+        let colour = self.rows[row].1;
+        div()
+            .id("picker")
+            .role(Role::Group)
+            .aria_label("Colour picker")
+            .flex()
+            .flex_col()
+            .gap_1()
+            .pt_1()
+            .child(div().h(px(18.)).w_full().bg(rgb(colour)))
+            .child(format!("#{colour:06x}"))
+            .child(
+                div()
+                    .flex()
+                    .flex_wrap()
+                    .gap_1()
+                    .children(PRESETS.iter().enumerate().map(|(n, &preset)| {
+                        button(("preset", n), format!("Colour #{preset:06x}"))
+                            .size(px(18.))
+                            .bg(rgb(preset))
+                            .on_click(cx.listener(move |s, _, _, cx| {
+                                if let Some(r) = s.rows.get_mut(row) {
+                                    r.1 = preset;
+                                }
+                                cx.notify();
+                            }))
+                    })),
+            )
+            .child(self.slider(1, "Red", cx))
+            .child(self.slider(2, "Green", cx))
+            .child(self.slider(3, "Blue", cx))
+            .child(div().child(self.hex.clone()).on_key_down(cx.listener(
+                move |s, e: &KeyDownEvent, _, cx| {
+                    if e.keystroke.key != "enter" {
+                        return;
+                    }
+                    let text = s.hex.read(cx).content.clone();
+                    let digits = text.trim().trim_start_matches('#');
+                    match u32::from_str_radix(digits, 16) {
+                        Ok(value) if digits.len() == 6 => {
+                            if let Some(r) = s.rows.get_mut(row) {
+                                r.1 = value;
+                            }
+                            s.status = "".into();
+                        }
+                        _ => s.status = "enter six hex digits".into(),
+                    }
+                    cx.notify();
+                },
+            )))
+            .child(
+                button("close-picker", "Close colour picker")
+                    .child("Close")
+                    .on_click(cx.listener(move |s, _, _, cx| s.pick(row, cx))),
+            )
     }
 }
 
@@ -174,9 +433,17 @@ fn check(
 ) -> impl IntoElement {
     div()
         .id(label)
+        .role(Role::CheckBox)
+        .aria_label(label)
+        .aria_toggled(if on { Toggled::True } else { Toggled::False })
+        .focusable()
+        .tab_stop(true)
         .flex()
         .items_center()
         .gap_1()
+        .border_1()
+        .border_color(rgba(0x00000000))
+        .focus_visible(|s| s.border_color(rgb(0x80b0ff)))
         .cursor_pointer()
         .child(
             div()
@@ -196,98 +463,22 @@ fn check(
         }))
 }
 
-fn button(label: &'static str) -> Stateful<Div> {
+/// A focusable button; Enter and Space click it.
+fn button(id: impl Into<ElementId>, label: impl Into<SharedString>) -> Stateful<Div> {
     div()
-        .id(label)
+        .id(id)
+        .role(Role::Button)
+        .aria_label(label)
+        .focusable()
+        .tab_stop(true)
         .px_1()
         .rounded_sm()
         .bg(rgb(0x3c3c3c))
+        .border_1()
+        .border_color(rgba(0x00000000))
+        .focus_visible(|s| s.border_color(rgb(0x80b0ff)))
         .cursor_pointer()
-        .child(label)
 }
-
-#[cfg(windows)]
-fn hwnd(window: &Window) -> Option<isize> {
-    use raw_window_handle::{HasWindowHandle, RawWindowHandle};
-    match HasWindowHandle::window_handle(window).ok()?.as_raw() {
-        RawWindowHandle::Win32(h) => Some(h.hwnd.get()),
-        _ => None,
-    }
-}
-
-/// Applies "always on top" and "frameless" outside GPUI's update, as Win32 calls back into it.
-#[cfg(windows)]
-#[allow(unsafe_code)]
-fn apply_window(window: &Window, on_top: bool, frameless: bool, cx: &mut App) {
-    use windows_sys::Win32::UI::WindowsAndMessaging::*;
-    let Some(h) = hwnd(window) else { return };
-    cx.spawn(async move |_| {
-        // SAFETY: the handle belongs to the main window, which outlives this task.
-        unsafe {
-            let h = h as _;
-            let frame = (WS_CAPTION | WS_THICKFRAME) as isize;
-            let style = GetWindowLongPtrW(h, GWL_STYLE);
-            SetWindowLongPtrW(
-                h,
-                GWL_STYLE,
-                if frameless {
-                    style & !frame
-                } else {
-                    style | frame
-                },
-            );
-            let after = if on_top { HWND_TOPMOST } else { HWND_NOTOPMOST };
-            SetWindowPos(
-                h,
-                after,
-                0,
-                0,
-                0,
-                0,
-                SWP_NOMOVE | SWP_NOSIZE | SWP_FRAMECHANGED,
-            );
-        }
-    })
-    .detach();
-}
-#[cfg(not(windows))]
-fn apply_window(_: &Window, _: bool, _: bool, _: &mut App) {}
-
-/// Keeps animations running while the title bar is held still. Windows stops dispatching messages
-/// there until the mouse moves, so post a movement, as winit does.
-#[cfg(windows)]
-#[allow(unsafe_code)]
-fn keep_animating_on_title_bar_press(window: &Window) {
-    use windows_sys::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
-    use windows_sys::Win32::UI::Shell::{DefSubclassProc, SetWindowSubclass};
-    use windows_sys::Win32::UI::WindowsAndMessaging::{
-        HTCAPTION, PostMessageW, WM_MOUSEMOVE, WM_NCLBUTTONDOWN,
-    };
-
-    unsafe extern "system" fn proc(
-        h: HWND,
-        msg: u32,
-        wparam: WPARAM,
-        lparam: LPARAM,
-        _: usize,
-        _: usize,
-    ) -> LRESULT {
-        // SAFETY: Windows calls this with the live handle of the subclassed window.
-        unsafe {
-            if msg == WM_NCLBUTTONDOWN && wparam == HTCAPTION as WPARAM {
-                PostMessageW(h, WM_MOUSEMOVE, 0, 0);
-            }
-            DefSubclassProc(h, msg, wparam, lparam)
-        }
-    }
-
-    if let Some(h) = hwnd(window) {
-        // SAFETY: called on the window's own thread; `proc` is a plain function with no state.
-        unsafe { SetWindowSubclass(h as _, Some(proc), 1, 0) };
-    }
-}
-#[cfg(not(windows))]
-fn keep_animating_on_title_bar_press(_: &Window) {}
 
 struct Second;
 impl Render for Second {
@@ -342,10 +533,12 @@ impl Spike {
         .detach();
     }
 
-    fn table(&self, cx: &mut Context<Self>) -> impl IntoElement {
-        const SWATCHES: [u32; 4] = [0xff8080, 0xffff00, 0x80ff80, 0x80b0ff];
+    fn table(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         div()
-            .w(px(140.))
+            .id("settings")
+            .w(px(180.))
+            .h_full()
+            .overflow_y_scroll()
             .flex()
             .flex_col()
             .items_start()
@@ -355,34 +548,59 @@ impl Spike {
             .border_l_1()
             .border_color(rgb(0x3c3c3c))
             .child(
-                button("Sort by phrase").on_click(cx.listener(|s, _, _, cx| {
-                    s.rows
-                        .sort_by_key(|(input, _)| input.read(cx).content.to_string());
-                    cx.notify();
-                })),
+                button("sort", "Sort by phrase")
+                    .child("Sort by phrase")
+                    .on_click(cx.listener(|s, _, _, cx| {
+                        s.picker = None;
+                        s.rows
+                            .sort_by_key(|(input, _)| input.read(cx).content.to_string());
+                        cx.notify();
+                    })),
             )
-            .child(button("Add row").on_click(cx.listener(|s, _, _, cx| {
-                s.rows.push((input::new("", "", cx), 1));
-                cx.notify();
-            })))
-            .children(self.rows.iter().enumerate().map(|(i, (field, colour))| {
+            .child(
+                button("add", "Add row")
+                    .child("Add row")
+                    .on_click(cx.listener(|s, _, _, cx| {
+                        s.rows.push((input::new("", "", "Phrase", cx), 0xffff00));
+                        cx.notify();
+                    })),
+            )
+            .child(
                 div()
-                    .flex()
+                    .id("table")
+                    .role(Role::Table)
+                    .aria_label("Highlight phrases")
+                    .aria_row_count(self.rows.len())
                     .w_full()
-                    .gap_2()
-                    .child(div().flex_1().overflow_hidden().child(field.clone()))
-                    .child(
+                    .flex()
+                    .flex_col()
+                    .gap_1()
+                    .children(self.rows.iter().enumerate().map(|(i, (field, colour))| {
                         div()
-                            .id(("swatch", i))
-                            .w(px(40.))
-                            .h(px(18.))
-                            .bg(rgb(SWATCHES[*colour % 4]))
-                            .on_click(cx.listener(move |s, _, _, cx| {
-                                s.rows[i].1 += 1;
-                                cx.notify();
-                            })),
-                    )
-            }))
+                            .id(("table-row", i))
+                            .role(Role::Row)
+                            .aria_row_index(i + 1)
+                            .flex()
+                            .w_full()
+                            .gap_2()
+                            .child(div().flex_1().overflow_hidden().child(field.clone()))
+                            .child(
+                                button(
+                                    ("swatch", i),
+                                    format!("Colour for row {}: #{colour:06x}", i + 1),
+                                )
+                                .w(px(40.))
+                                .h(px(18.))
+                                .bg(rgb(*colour))
+                                .on_click(cx.listener(move |s, _, _, cx| s.pick(i, cx))),
+                            )
+                    })),
+            )
+            .children(
+                self.picker
+                    .filter(|&i| i < self.rows.len())
+                    .map(|i| self.colour_picker(i, cx)),
+            )
     }
 }
 
@@ -406,55 +624,38 @@ impl Render for Spike {
             },
         )
         .size_full();
-        let track = cx.entity();
-        let slider = div()
-            .id("slider")
-            .w(px(100.))
-            .h(px(18.))
-            .relative()
-            .cursor_pointer()
-            .child(
-                canvas(
-                    move |b, _, cx| track.update(cx, |s, _| s.slider = b),
-                    |_, _, _, _| {},
-                )
-                .size_full(),
-            )
-            .child(
-                div()
-                    .absolute()
-                    .left_0()
-                    .top(px(5.))
-                    .w_full()
-                    .h(px(8.))
-                    .rounded_sm()
-                    .bg(rgb(0x3c3c3c)),
-            )
-            .child(
-                div()
-                    .absolute()
-                    .top(px(1.))
-                    .left(px(self.emotes as f32 / 16. * 90.))
-                    .w(px(10.))
-                    .h(px(16.))
-                    .rounded_sm()
-                    .border_1()
-                    .border_color(rgb(0xb4b4b4))
-                    .bg(rgb(0x3c3c3c)),
-            )
-            .on_mouse_down(
-                MouseButton::Left,
-                cx.listener(|s, e: &MouseDownEvent, _, cx| {
-                    s.slide(e.position.x);
-                    cx.notify();
-                }),
-            )
-            .on_mouse_move(cx.listener(|s, e: &MouseMoveEvent, _, cx| {
-                if e.dragging() {
-                    s.slide(e.position.x);
-                    cx.notify();
-                }
-            }));
+        // Row nodes for screen readers, built only while one is listening.
+        let rows = window.is_a11y_active().then(|| {
+            let top = self.top();
+            let first = (-top / ROW).max(0.0) as usize;
+            let count = (f32::from(self.bounds.size.height) / ROW) as usize + 1;
+            let end = (first + count).min(self.messages.len());
+            (first..end)
+                .map(|i| {
+                    let mut label = self.messages[i].to_string();
+                    for e in 0..self.emotes {
+                        label = label + " " + NAMES[e % 4];
+                    }
+                    let row = div()
+                        .id(("message", i))
+                        .role(Role::ListItem)
+                        .aria_label(label)
+                        .aria_position_in_set(i + 1)
+                        .aria_size_of_set(self.messages.len())
+                        .aria_selected(i == self.current)
+                        .absolute()
+                        .left_0()
+                        .top(px(top + i as f32 * ROW))
+                        .w_full()
+                        .h(px(ROW));
+                    if i == self.current {
+                        row.aria_active_descendant()
+                    } else {
+                        row
+                    }
+                })
+                .collect::<Vec<_>>()
+        });
         let bar = div()
             .flex()
             .flex_wrap()
@@ -470,7 +671,7 @@ impl Render for Spike {
                 self.on_top,
                 |s, w, cx| {
                     s.on_top = !s.on_top;
-                    apply_window(w, s.on_top, s.frameless, cx);
+                    s.apply_window(w, cx);
                 },
                 cx,
             ))
@@ -479,7 +680,7 @@ impl Render for Spike {
                 self.frameless,
                 |s, w, cx| {
                     s.frameless = !s.frameless;
-                    apply_window(w, s.on_top, s.frameless, cx);
+                    s.apply_window(w, cx);
                 },
                 cx,
             ))
@@ -495,7 +696,13 @@ impl Render for Spike {
                 |s, _, _| s.settings = !s.settings,
                 cx,
             ))
-            .child(slider)
+            .child(check(
+                "Attach",
+                self.attach.is_some(),
+                |s, w, cx| s.toggle_attach(w, cx),
+                cx,
+            ))
+            .child(self.slider(0, "Emotes per row", cx))
             .child(
                 div()
                     .w(px(40.))
@@ -510,8 +717,12 @@ impl Render for Spike {
                 div()
                     .text_color(rgb(0x8c8c8c))
                     .child(format!("frame interval {ms:.1} ms")),
-            );
+            )
+            .child(div().text_color(rgb(0xffb060)).child(self.status.clone()));
         let area = div()
+            .id("chat")
+            .role(Role::List)
+            .aria_label("Chat messages")
             .flex_1()
             .h_full()
             .px_2()
@@ -519,9 +730,18 @@ impl Render for Spike {
             .pb_1()
             .track_focus(&self.focus)
             .on_key_down(cx.listener(|s, e: &KeyDownEvent, _, cx| {
-                if e.keystroke.modifiers.secondary(cx) && e.keystroke.key == "c" {
-                    s.copy(cx);
+                let page = (f32::from(s.bounds.size.height) / ROW) as isize;
+                match e.keystroke.key.as_str() {
+                    "c" if e.keystroke.modifiers.secondary(cx) => s.copy(cx),
+                    "up" => s.step(-1),
+                    "down" => s.step(1),
+                    "pageup" => s.step(-page),
+                    "pagedown" => s.step(page),
+                    "home" => s.step(isize::MIN),
+                    "end" => s.step(isize::MAX),
+                    _ => return,
                 }
+                cx.notify();
             }))
             .on_scroll(cx.listener(|s, e: &ScrollEvent, _, cx| {
                 let max =
@@ -535,6 +755,7 @@ impl Render for Spike {
                     w.focus(&s.focus, cx);
                     let at = s.hit(e.position, w);
                     s.selection = Some((at, at));
+                    s.current = at.0;
                     cx.notify();
                 }),
             )
@@ -547,8 +768,17 @@ impl Render for Spike {
                     cx.notify();
                 }
             }))
-            .child(chat);
+            .child(
+                div()
+                    .relative()
+                    .size_full()
+                    .overflow_hidden()
+                    .child(chat)
+                    .children(rows.into_iter().flatten()),
+            );
         div()
+            .on_action(|_: &NextField, w, cx| w.focus_next(cx))
+            .on_action(|_: &PreviousField, w, cx| w.focus_prev(cx))
             .size_full()
             .flex()
             .flex_col()
@@ -600,6 +830,10 @@ pub fn run_spike() {
             )])
             .expect("load font");
         input::bind(cx);
+        cx.bind_keys([
+            KeyBinding::new("tab", NextField, None),
+            KeyBinding::new("shift-tab", PreviousField, None),
+        ]);
         let samples = [
             "PepeLaugh he doesn't know",
             "mixed scripts: héllo 日本語 한국어 العربية",
@@ -607,9 +841,10 @@ pub fn run_spike() {
         ];
         let messages = (0..500)
             .map(|i| format!("user{}: {} #{i}", i % 37, samples[i % 3]).into())
-            .collect();
-        let input = input::new("", "Type a message (test IME here)", cx);
-        let rows = vec![(input::new("Cyclone", "", cx), 0)];
+            .collect::<Vec<SharedString>>();
+        let input = input::new("", "Type a message (test IME here)", "Chat message", cx);
+        let hex = input::new("", "#rrggbb, then Enter", "Hex colour", cx);
+        let rows = vec![(input::new("Cyclone", "", "Phrase", cx), 0xff8080)];
         let bounds = Bounds::centered(None, size(px(800.), px(600.)), cx);
         let options = WindowOptions {
             titlebar: title("Dggerino WP-004 spike"),
@@ -618,17 +853,24 @@ pub fn run_spike() {
             ..Default::default()
         };
         cx.open_window(options, |window, cx| {
-            keep_animating_on_title_bar_press(window);
-            cx.new(|cx| Spike {
+            platform::keep_animating_on_title_bar_press(window);
+            let focus = cx.focus_handle().tab_stop(true);
+            window.focus(&focus, cx);
+            cx.new(|_| Spike {
+                current: messages.len() - 1,
                 messages,
                 input,
                 rows,
-                focus: cx.focus_handle(),
+                picker: None,
+                hex,
+                focus,
                 emotes: 16,
                 scroll: 0.0,
                 selection: None,
                 bounds: Bounds::default(),
-                slider: Bounds::default(),
+                tracks: [Bounds::default(); 4],
+                attach: None,
+                status: SharedString::default(),
                 start: Instant::now(),
                 last: Instant::now(),
                 on_top: false,

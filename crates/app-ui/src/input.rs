@@ -6,7 +6,7 @@ use std::ops::Range;
 use gpui::{
     App, Bounds, ClipboardItem, Context, CursorStyle, ElementId, ElementInputHandler, Entity,
     EntityInputHandler, FocusHandle, Focusable, GlobalElementId, KeyBinding, Keystroke, LayoutId,
-    MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, PaintQuad, Pixels, Point,
+    MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, PaintQuad, Pixels, Point, Role,
     ShapedLine, SharedString, Style, TextRun, UTF16Selection, UnderlineStyle, Window, WindowBounds,
     WindowOptions, actions, black, div, fill, hsla, opaque_grey, point, prelude::*, px, relative,
     rgb, rgba, size, white, yellow,
@@ -37,6 +37,8 @@ pub(crate) struct TextInput {
     pub(crate) focus_handle: FocusHandle,
     pub(crate) content: SharedString,
     placeholder: SharedString,
+    /// Accessible name.
+    label: &'static str,
     selected_range: Range<usize>,
     selection_reversed: bool,
     marked_range: Option<Range<usize>>,
@@ -641,6 +643,11 @@ impl Element for TextElement {
 impl Render for TextInput {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         div()
+            .id(("text-input", cx.entity_id().as_u64()))
+            .role(Role::TextInput)
+            .aria_label(self.label)
+            .aria_placeholder(self.placeholder.clone())
+            .aria_value(self.content.clone())
             .flex()
             .key_context("Input")
             .track_focus(&self.focus_handle(cx))
@@ -726,12 +733,18 @@ pub(crate) fn bind(cx: &mut App) {
     ]);
 }
 
-pub(crate) fn new(text: &str, hint: &'static str, cx: &mut App) -> Entity<TextInput> {
+pub(crate) fn new(
+    text: &str,
+    hint: &'static str,
+    label: &'static str,
+    cx: &mut App,
+) -> Entity<TextInput> {
     let content: SharedString = text.to_string().into();
     cx.new(|cx| TextInput {
-        focus_handle: cx.focus_handle(),
+        focus_handle: cx.focus_handle().tab_stop(true),
         content,
         placeholder: hint.into(),
+        label,
         selected_range: 0..0,
         selection_reversed: false,
         marked_range: None,

@@ -6,7 +6,7 @@ SPDX-License-Identifier: MIT
 
 **Status: PROTOTYPE READY, gates open.** Run it with `cargo run --release -p app`. Uses `gpui` 0.3.0 (ADR-014).
 
-Prototype limits: messages are single-line, emotes are animated placeholders, drag selection does not auto-scroll, and there is no colour picker or screen-reader support for chat rows.
+Prototype limits: messages are single-line, emotes are animated placeholders and drag selection does not auto-scroll. The attached window is Windows only (as in C++), there is no embedded child window, and Wayland has no always-on-top. The plan for screen-reader access to chat is in [`WP-004-CHAT-ACCESSIBILITY.md`](WP-004-CHAT-ACCESSIBILITY.md).
 
 ## Test matrix
 
@@ -18,7 +18,9 @@ Prototype limits: messages are single-line, emotes are animated placeholders, dr
 | 4. Accessibility | Screen-reader navigation and names/roles/states for all non-chat widgets; written plan for custom chat content | Windows, macOS, Linux | NOT RUN | NVDA/VoiceOver/Orca results and remaining limitations |
 | 5. Window behavior | Multiple windows, always-on-top, frameless and attached/embedded behavior feasible through GPUI and Win32 | Windows, macOS, Linux | NOT RUN | prototype and per-platform result matrix |
 | 6. Settings widgets | Editable tables, sorting/editing and color picker supported with GPUI plus small custom widgets | Linux, Windows, macOS | NOT RUN | interactive prototype and test notes |
-| 7. Dependency licensing | `cargo deny check` passes for the prototype dependency graph | CI | NOT RUN (GPUI graph) | cargo-deny log |
+| 7. Dependency licensing | `cargo deny check` passes for the prototype dependency graph | CI | PASS locally on Linux (2026-12-21); CI run not checked | `cargo deny --locked check`, cargo-deny 0.22.3, cargo 1.100.1: advisories, bans, licenses, sources ok; duplicate-version warnings only; MPL-2.0 exceptions as listed in `deny.toml`. Source archive commit `c14ed3c09982d018fab1ebcb6a68ab64c3f25032`, `Cargo.lock` SHA-256 `1379a3eddfbf572ff3e22b79290e31ebc2e2ce867d084980f2a782eba4dd5098` |
+
+Step-by-step instructions for gates 1 to 6 are in [`WP-004-TEST-SCRIPT.md`](WP-004-TEST-SCRIPT.md).
 
 ## Prototype scope
 
