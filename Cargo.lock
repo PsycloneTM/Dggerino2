@@ -201,6 +201,7 @@ dependencies = [
  "objc2 0.6.5",
  "raw-window-handle",
  "serde_json",
+ "tracing",
  "unicode-segmentation",
  "windows-sys 0.61.2",
  "x11rb",

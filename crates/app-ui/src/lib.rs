@@ -5,9 +5,11 @@
 //!
 //! So far this holds the WP-004 validation spike and theme loading (WP-202).
 
+pub mod channel_view;
 pub mod fonts;
 mod input;
 mod platform;
+mod preview;
 pub mod scrollbar;
 pub mod theme;
 
@@ -17,6 +19,8 @@ use std::{
 };
 
 use gpui::*;
+
+pub use preview::run_channel_view;
 
 actions!(
     spike,

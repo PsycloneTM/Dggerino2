@@ -3,7 +3,7 @@
 //!
 //! Ported from `src/singletons/Fonts.cpp`; defaults from `src/singletons/Settings.hpp`.
 
-use std::sync::Arc;
+use std::{rc::Rc, sync::Arc};
 
 use chat_layout::TextMeasurer;
 use chat_model::font_style::FontStyle;
@@ -129,13 +129,13 @@ impl FontSettings {
 
 /// Measures text with the window's text system, so layout and painting agree.
 pub struct GpuiMeasurer {
-    system: Arc<WindowTextSystem>,
+    system: Rc<WindowTextSystem>,
     settings: FontSettings,
 }
 
 impl GpuiMeasurer {
     /// Pass `window.text_system().clone()`; its line cache is trimmed every frame.
-    pub fn new(system: Arc<WindowTextSystem>, settings: FontSettings) -> Self {
+    pub fn new(system: Rc<WindowTextSystem>, settings: FontSettings) -> Self {
         Self { system, settings }
     }
 

@@ -370,7 +370,7 @@ Build the same `ChannelView` slice in each (hundreds of animated emotes, cross-e
 |---|---|---|---|---|---|
 | WP-201 | `chat-layout` | XL | WP-103, WP-105 | Port `MessageLayout`, `MessageLayoutContainer` (word wrap, line breaking, element placement, overflow/“collapse”, badges, timestamps, last-read/separator lines), `MessageLayoutElement` hit regions, behind a `TextMeasurer` trait; `f64` geometry. Port `MessageLayout*` tests with a fake deterministic measurer. | IN PROGRESS |
 | WP-202 | `app-ui` skeleton | L | WP-004, WP-108 | Window, event loop, theme (colours/themes JSON, `docs/ChatterinoTheme.schema.json`), fonts, scaling/DPI, resources (icons, emoji, badges), tooltip widget. | IN PROGRESS |
-| WP-203 | `ChannelView` | XL | WP-201, WP-202 | Virtualised list, scrollbar (+highlights on the bar), selection across elements, link/emote/user hit-testing, hover tooltips, animated-image repaint scheduling, “scroll lock”, message limits/overflow, context menus. Port `Scrollbar`, `Selection` UI tests. | IN PROGRESS (scrollbar state ported; view not started) |
+| WP-203 | `ChannelView` | XL | WP-201, WP-202 | Virtualised list, scrollbar (+highlights on the bar), selection across elements, link/emote/user hit-testing, hover tooltips, animated-image repaint scheduling, “scroll lock”, message limits/overflow, context menus. Port `Scrollbar`, `Selection` UI tests. | IN PROGRESS (scrollbar state and a text-only view; no images, selection or hit-testing) |
 | WP-204 | DGG split alpha | L | WP-107, WP-203 | One split bound to the DGG channel: input box + send, connection state, reconnect button, basic banners. Performance check at high message rate with many animated emotes. | TODO |
 
 ### M3 — App shell, cross-cutting features, DGG beta
