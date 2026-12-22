@@ -7,6 +7,7 @@
 
 pub mod channel_view;
 pub mod fonts;
+pub mod images;
 mod input;
 mod platform;
 mod preview;
