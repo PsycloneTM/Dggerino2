@@ -49,6 +49,8 @@ const MAX_PENDING_FRAMES: usize = 5000;
 const MAX_MESSAGE_LENGTH: usize = 512;
 /// A request for the chat page or a stylesheet. History is held back until they are done.
 const SITE_TIMEOUT_MS: u64 = 10_000;
+/// How long the page and its stylesheets may take together. Chat waits for them.
+const SITE_DEADLINE: Duration = Duration::from_secs(15);
 /// Which links `/embed` and `/postembed` take.
 const EMBED_LINKS: &str = "(Valid links: Twitch streams, VODs, clips, Youtube, Rumble, Kick \
     streams, AngelThump streams, Linkers streams)";
@@ -353,7 +355,8 @@ impl<Img: 'static + Send + Sync, Set: 'static + Send + Sync> DggChatServer<Img, 
     /// Loads the image names declared by the embedded chat page and its linked stylesheets.
     /// The site keeps the `icons` and `emote-splat` filenames hashed, so parsing the page alone is
     /// insufficient: their names are normally declared in one of the CSS files.
-    async fn load_site_images(&self) -> SiteImages {
+    async fn load_site_images(self: &Arc<Self>) -> SiteImages {
+        let deadline = tokio::time::Instant::now() + SITE_DEADLINE;
         let page_url = crate::site::chat_page_url();
         let mut site = SiteImages::default();
         let page = match self.fetch_site(page_url.as_str()).await {
@@ -371,8 +374,25 @@ impl<Img: 'static + Send + Sync, Set: 'static + Send + Sync> DggChatServer<Img, 
         let count = site.learn(page.get_data(), &page_url);
         let stylesheets = SiteImages::stylesheet_urls(page.get_data(), &page_url);
         let mut learned = count;
-        for stylesheet_url in stylesheets {
-            match self.fetch_site(stylesheet_url.as_str()).await {
+        // Fetched side by side, but read in the page's order: a bare file name takes the path of
+        // the images read before it.
+        let fetches: Vec<_> = stylesheets
+            .into_iter()
+            .map(|url| {
+                let server = Arc::clone(self);
+                let fetch = tokio::spawn({
+                    let url = url.clone();
+                    async move { server.fetch_site(url.as_str()).await }
+                });
+                (url, fetch)
+            })
+            .collect();
+        for (stylesheet_url, fetch) in fetches {
+            let Ok(Ok(fetched)) = tokio::time::timeout_at(deadline, fetch).await else {
+                tracing::debug!(target: "dgg", "gave up on DGG stylesheet {stylesheet_url}");
+                continue;
+            };
+            match fetched {
                 Ok(result) if result.is_success() => {
                     learned += site.learn(result.get_data(), &stylesheet_url);
                     if site.get("icons").is_some() && site.get("emote-splat").is_some() {

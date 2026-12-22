@@ -23,6 +23,8 @@ on:
       - "rustfmt.toml"
       - "clippy.toml"
       - "deny.toml"
+      - "about.toml"
+      - "about.hbs"
       - "README.md"
       - "REUSE.toml"
       - ".github/workflows/**"
@@ -50,6 +52,8 @@ on:
       - "rustfmt.toml"
       - "clippy.toml"
       - "deny.toml"
+      - "about.toml"
+      - "about.hbs"
       - "README.md"
       - "REUSE.toml"
       - ".github/workflows/**"
@@ -104,6 +108,9 @@ jobs:
       - name: Build release binaries
         run: cargo build --release --locked -p app -p dgg-cli
 
+      - name: Install cargo-about
+        run: cargo install cargo-about --version 0.9.3 --locked --features cli
+
       - name: Collect files
         shell: bash
         run: |
@@ -111,6 +118,7 @@ jobs:
           ext=""
           if [[ "$RUNNER_OS" == "Windows" ]]; then ext=".exe"; fi
           cp "target/release/app$ext" "target/release/dgg-cli$ext" LICENSE dist/
+          cargo about generate --locked --fail -o dist/THIRD-PARTY-LICENSES.txt about.hbs
           # A tar keeps the executable bit, which the artifact zip would drop.
           if [[ "$RUNNER_OS" != "Windows" ]]; then
             tar -C dist -cf dggerino.tar .
