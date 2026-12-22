@@ -1,0 +1,185 @@
+// SPDX-License-Identifier: MIT
+//! The emote list, the viewer list and the settings, each in a window of its own.
+//!
+//! What they show belongs to the [`ChatWindow`]; a [`Popup`] only draws it, so theme, zoom and
+//! new rows reach it without being copied. Escape closes a popup.
+
+use gpui::prelude::*;
+use gpui::{
+    App, Bounds, Context, Div, FocusHandle, KeyDownEvent, TitlebarOptions, WeakEntity, Window,
+    WindowBounds, WindowHandle, WindowOptions, div, px, size,
+};
+
+use super::{ChatWindow, PanelKind};
+use crate::topmost;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum PopupKind {
+    List(PanelKind),
+    Settings,
+}
+
+impl PopupKind {
+    fn title(self) -> &'static str {
+        match self {
+            Self::List(PanelKind::Emotes) => "Emotes",
+            Self::List(PanelKind::Viewers) => "Viewer list",
+            Self::Settings => "Settings",
+        }
+    }
+
+    fn size(self) -> (f32, f32) {
+        match self {
+            Self::List(PanelKind::Emotes) => (420.0, 500.0),
+            Self::List(PanelKind::Viewers) => (280.0, 600.0),
+            Self::Settings => (320.0, 320.0),
+        }
+    }
+}
+
+pub(super) struct Popup {
+    chat: WeakEntity<ChatWindow>,
+    kind: PopupKind,
+    focus: FocusHandle,
+}
+
+impl Popup {
+    fn key_down(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        let key = event.keystroke.key.as_str();
+        if key == "escape" {
+            window.remove_window();
+            return;
+        }
+        let PopupKind::List(kind) = self.kind else {
+            return;
+        };
+        if key != "pageup" && key != "pagedown" {
+            return;
+        }
+        let Some(chat) = self.chat.upgrade() else {
+            return;
+        };
+        let panel = chat.read(cx).panels.iter().find(|panel| panel.kind == kind);
+        if let Some(view) = panel.map(|panel| panel.view.clone()) {
+            view.update(cx, |view, cx| view.scroll_page(key == "pageup", cx));
+        }
+    }
+}
+
+impl Render for Popup {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let kind = self.kind;
+        let body = self
+            .chat
+            .upgrade()
+            .map(|chat| chat.update(cx, |chat, cx| chat.popup_body(kind, cx)));
+        div()
+            .size_full()
+            .track_focus(&self.focus)
+            .on_key_down(cx.listener(Self::key_down))
+            .children(body)
+    }
+}
+
+impl ChatWindow {
+    /// What a popup shows, in the theme's colours and fonts.
+    fn popup_body(&self, kind: PopupKind, cx: &mut Context<Self>) -> Div {
+        let body = div()
+            .size_full()
+            .overflow_hidden()
+            .bg(self.color("splits.background"))
+            .text_color(self.color("messages.textColors.regular"))
+            .font_family(self.appearance.fonts.family.clone())
+            .text_size(px(14.0 * self.appearance.scale))
+            .line_height(px(18.0 * self.appearance.scale));
+        match kind {
+            PopupKind::List(kind) => body.children(
+                self.panels
+                    .iter()
+                    .find(|panel| panel.kind == kind)
+                    .map(|panel| panel.view.clone()),
+            ),
+            PopupKind::Settings => body.py(self.scaled(4.0)).children(self.settings_items(cx)),
+        }
+    }
+
+    /// Opens the window of `kind`, or brings it to the front if it is open.
+    pub(super) fn open_popup(&mut self, kind: PopupKind, cx: &mut Context<Self>) {
+        if let Some(index) = self.popups.iter().position(|(open, _)| *open == kind) {
+            let Some(handle) = self.popups[index].1 else {
+                // Still opening.
+                return;
+            };
+            let raised = handle.update(cx, |_, window, _| window.activate_window());
+            if raised.is_ok() {
+                return;
+            }
+            // The user closed it.
+            self.popups.remove(index);
+        }
+        self.popups.push((kind, None));
+        let (width, height) = kind.size();
+        let options = WindowOptions {
+            titlebar: Some(TitlebarOptions {
+                title: Some(kind.title().into()),
+                ..Default::default()
+            }),
+            window_bounds: Some(WindowBounds::Windowed(Bounds::centered(
+                None,
+                size(px(width), px(height)),
+                cx,
+            ))),
+            app_id: Some("com.chatterino.chatterino".to_owned()),
+            ..Default::default()
+        };
+        let chat = cx.entity();
+        let on_top = self.appearance.always_on_top;
+        let opened = cx.open_window(options, move |window: &mut Window, cx: &mut App| {
+            // Otherwise it would open behind the chat.
+            if on_top {
+                topmost::keep_on_top(window, cx);
+            }
+            let focus = cx.focus_handle();
+            window.focus(&focus, cx);
+            cx.new(|cx| {
+                cx.observe(&chat, |_, _, cx| cx.notify()).detach();
+                Popup {
+                    chat: chat.downgrade(),
+                    kind,
+                    focus,
+                }
+            })
+        });
+        cx.spawn(async move |this, cx| {
+            let handle: Option<WindowHandle<Popup>> = match opened.await {
+                Ok(handle) => Some(handle),
+                Err(error) => {
+                    tracing::error!(%error, "could not open a window");
+                    None
+                }
+            };
+            // Fails only while shutting down.
+            let _ = this.update(cx, |this: &mut Self, _| {
+                this.popups.retain(|(open, _)| *open != kind);
+                if handle.is_some() {
+                    this.popups.push((kind, handle));
+                }
+            });
+        })
+        .detach();
+    }
+
+    /// Closes the lists, which belong to the connection that is being dropped.
+    pub(super) fn close_lists(&mut self, cx: &mut Context<Self>) {
+        self.popups.retain(|(kind, handle)| {
+            let list = matches!(kind, PopupKind::List(_));
+            if let Some(handle) = handle.filter(|_| list) {
+                // Fails if the user closed it already.
+                let _ = handle.update(cx, |_, window, _| window.remove_window());
+            }
+            // One still opening stays: it shows the next list asked for.
+            !list || handle.is_none()
+        });
+        self.panels.clear();
+    }
+}

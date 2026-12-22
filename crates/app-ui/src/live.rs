@@ -10,7 +10,7 @@
 //!
 //! The header shows the stream and has buttons for the pin, the viewer list, the bigscreen and
 //! reconnecting. Beside the input box are the emote list and send buttons. A click in either list
-//! puts the name into the input box. Escape closes the list.
+//! puts the name into the input box. Both lists and the settings open in windows of their own.
 //!
 //! Pausing is off by default, as in the C++. Until there are settings, `DGG_PAUSE_HOVER=2`
 //! pauses for 2 seconds after a mouse move (`-1`: while the pointer is over the chat) and
@@ -30,6 +30,9 @@ use std::{
 };
 
 mod chrome;
+mod popup;
+
+use popup::PopupKind;
 
 use chat_images::{
     AnimationClock, FRAME_LENGTH_MS, ImagePtr, ImageSet,
@@ -59,7 +62,7 @@ use gpui::prelude::*;
 use gpui::{
     App, Bounds, ClickEvent, Context, Div, Entity, KeyDownEvent, Modifiers, ModifiersChangedEvent,
     Stateful, Subscription, Task, TitlebarOptions, Window, WindowAppearance, WindowBounds,
-    WindowOptions, div, px, relative, rgb, size, svg,
+    WindowHandle, WindowOptions, div, px, relative, rgb, size, svg,
 };
 use tokio::sync::{
     broadcast::error::RecvError,
@@ -242,7 +245,7 @@ enum PanelKind {
     Viewers,
 }
 
-/// The open emote or viewer list.
+/// The rows of the emote or viewer list.
 struct Panel {
     kind: PanelKind,
     view: Entity<BannerView>,
@@ -628,7 +631,10 @@ struct ChatWindow {
     input: Entity<input::TextInput>,
     typed: UnboundedSender<Command>,
     stream: DggStreamInfo,
-    panel: Option<Panel>,
+    /// The lists asked for so far, at most one of each kind.
+    panels: Vec<Panel>,
+    /// The other windows. No handle yet while one is opening.
+    popups: Vec<(PopupKind, Option<WindowHandle<popup::Popup>>)>,
     accounts: AccountManager,
     /// Who the chat is connected as, for the title bar.
     user_name: String,
@@ -670,7 +676,7 @@ impl ChatWindow {
             let theme = self.appearance.theme.clone();
             view.update(cx, |view, cx| view.set_theme(theme, cx));
         }
-        if let Some(panel) = &self.panel {
+        for panel in &self.panels {
             let theme = self.appearance.theme.clone();
             panel.view.update(cx, |view, cx| view.set_theme(theme, cx));
         }
@@ -685,12 +691,12 @@ impl ChatWindow {
         let fonts = self.appearance.fonts.clone();
         let scale = self.appearance.scale;
         let factor = self.appearance.poll_size.metrics().text_factor;
-        let panel = self.panel.as_ref().map(|panel| &panel.view);
-        let views = [Some(&self.view), Some(&self.pin_view), panel];
+        let panels = self.panels.iter().map(|panel| &panel.view);
+        let views = [&self.view, &self.pin_view];
         let polls = self.poll_views.iter().map(|view| (view, scale * factor));
         for (view, scale) in views
             .into_iter()
-            .flatten()
+            .chain(panels)
             .map(|view| (view, scale))
             .chain(polls)
         {
@@ -717,7 +723,7 @@ impl ChatWindow {
         self.pin = None;
         self.poll = PollState::default();
         self.poll_views.clear();
-        self.panel = None;
+        self.close_lists(cx);
         cx.notify();
     }
 
@@ -801,7 +807,7 @@ impl ChatWindow {
             }
             Update::List(kind, rows) => {
                 // The list may have been closed or switched since it was asked for.
-                if let Some(panel) = self.panel.as_ref().filter(|panel| panel.kind == kind) {
+                if let Some(panel) = self.panels.iter().find(|panel| panel.kind == kind) {
                     panel.view.update(cx, |view, cx| {
                         for row in rows {
                             view.push(row, cx);
@@ -824,7 +830,7 @@ impl ChatWindow {
         advance_animations(self.clock.tick(now));
         self.view.update(cx, |view, cx| view.expire_pauses(now, cx));
         let dirty = self.dirty.swap(false, Ordering::Relaxed);
-        if let Some(panel) = &self.panel {
+        for panel in &self.panels {
             panel.view.update(cx, |view, cx| {
                 if dirty {
                     view.relayout(cx);
@@ -1048,12 +1054,8 @@ impl ChatWindow {
             })
     }
 
-    /// Opens the list, or closes it if it is the one open.
-    fn toggle_panel(&mut self, kind: PanelKind, window: &mut Window, cx: &mut Context<Self>) {
-        if self.panel.take().is_some_and(|panel| panel.kind == kind) {
-            cx.notify();
-            return;
-        }
+    /// Opens the list's window with fresh rows.
+    fn open_list(&mut self, kind: PanelKind, window: &mut Window, cx: &mut Context<Self>) {
         let theme = self.appearance.theme.clone();
         let view = cx.new(|_| {
             let mut view = BannerView::new(PANEL_ROWS, theme, Box::new(ImageSetSource));
@@ -1066,13 +1068,15 @@ impl ChatWindow {
         let events = cx.subscribe_in(&view, window, |this: &mut Self, _, event, window, cx| {
             this.view_event(event, window, cx);
         });
-        self.panel = Some(Panel {
+        self.panels.retain(|panel| panel.kind != kind);
+        self.panels.push(Panel {
             kind,
             view,
             _events: events,
         });
         // Fails only if the chat thread is gone.
         let _ = self.typed.send(Command::List(kind));
+        self.open_popup(PopupKind::List(kind), cx);
         cx.notify();
     }
 
@@ -1088,7 +1092,6 @@ impl ChatWindow {
     /// The bar with the stream's state and the buttons.
     fn header(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let tint = self.icon_tint();
-        let open = self.panel.as_ref().map(|panel| panel.kind);
         let title = header_title(&self.stream, self.appearance.header);
         let pin = self.pin.as_ref().map(|_| {
             let tint = if self.pin_closed {
@@ -1112,14 +1115,10 @@ impl ChatWindow {
                     "buttons/chatters-lightMode.svg",
                 ),
                 "Viewer list",
-                if open == Some(PanelKind::Viewers) {
-                    self.color("accent")
-                } else {
-                    tint
-                },
+                tint,
             )
             .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
-                this.toggle_panel(PanelKind::Viewers, window, cx);
+                this.open_list(PanelKind::Viewers, window, cx);
             }));
         let bigscreen = self
             .icon_button("bigscreen", "switcher/popup.svg", "Open bigscreen", tint)
@@ -1156,24 +1155,15 @@ impl ChatWindow {
 
     /// The input box with the emote and send buttons.
     fn input_row(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
-        let emote_tint = if self
-            .panel
-            .as_ref()
-            .is_some_and(|panel| panel.kind == PanelKind::Emotes)
-        {
-            self.color("accent")
-        } else {
-            self.icon_tint()
-        };
         let emotes = self
             .icon_button(
                 "emotes",
                 self.themed_icon("buttons/emote.svg", "buttons/emoteDark.svg"),
                 "Emotes",
-                emote_tint,
+                self.icon_tint(),
             )
             .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
-                this.toggle_panel(PanelKind::Emotes, window, cx);
+                this.open_list(PanelKind::Emotes, window, cx);
             }));
         let send = div()
             .id("send")
@@ -1389,10 +1379,6 @@ impl ChatWindow {
                 .update(cx, |view, cx| view.scroll_page(key == "pageup", cx));
             return;
         }
-        if key == "escape" && self.panel.take().is_some() {
-            cx.notify();
-            return;
-        }
         if key == "enter" {
             self.send(window, cx);
         }
@@ -1434,7 +1420,7 @@ fn grouped(number: u64) -> String {
     let digits = number.to_string();
     let mut out = String::new();
     for (index, digit) in digits.chars().enumerate() {
-        if index > 0 && (digits.len() - index).is_multiple_of(3) {
+        if index > 0 && (digits.len() - index) % 3 == 0 {
             out.push(',');
         }
         out.push(digit);
@@ -1521,15 +1507,6 @@ impl Render for ChatWindow {
             .children(self.pin_banner(cx))
             .children(self.poll_banner(cx))
             .child(div().flex_1().overflow_hidden().child(self.view.clone()))
-            .children(self.panel.as_ref().map(|panel| {
-                div()
-                    .h(self.scaled(220.0))
-                    .flex_none()
-                    .overflow_hidden()
-                    .border_t_1()
-                    .border_color(self.color("splits.messageSeperator"))
-                    .child(panel.view.clone())
-            }))
             .child(self.input_row(cx))
             .children(self.menu_layer(cx))
     }
@@ -1582,6 +1559,11 @@ pub fn run_chat(saved: Option<Saved>) {
             let input = input::new("", "Send a message", "Chat message", style, cx);
             let focus = input.read(cx).focus_handle.clone();
             window.focus(&focus, cx);
+            // The other windows must not keep the application running.
+            window.on_window_should_close(cx, |_, cx| {
+                cx.quit();
+                true
+            });
             cx.new(|cx| {
                 let (view, view_events) = chat_view(&appearance, window, cx);
                 let pin_view = cx.new(|_| banner_view(&appearance, 1.0));
@@ -1608,7 +1590,8 @@ pub fn run_chat(saved: Option<Saved>) {
                     input,
                     typed,
                     stream: DggStreamInfo::default(),
-                    panel: None,
+                    panels: Vec::new(),
+                    popups: Vec::new(),
                     accounts,
                     user_name: "anonymous".to_owned(),
                     theme_name,
