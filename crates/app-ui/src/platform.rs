@@ -22,7 +22,7 @@ pub(crate) fn apply(window: &Window, on_top: bool, frameless: bool, cx: &mut App
     use windows_sys::Win32::UI::WindowsAndMessaging::*;
     let h = hwnd(window).ok_or("no native window handle")?;
     cx.spawn(async move |_| {
-        // SAFETY: the handle belongs to the main window, which outlives this task.
+        // SAFETY: a handle for a window that has since closed makes these calls fail harmlessly.
         unsafe {
             let h = h as _;
             let frame = (WS_CAPTION | WS_THICKFRAME) as isize;
@@ -34,7 +34,7 @@ pub(crate) fn apply(window: &Window, on_top: bool, frameless: bool, cx: &mut App
             };
             SetWindowLongPtrW(h, GWL_STYLE, style);
             let after = if on_top { HWND_TOPMOST } else { HWND_NOTOPMOST };
-            let flags = SWP_NOMOVE | SWP_NOSIZE | SWP_FRAMECHANGED;
+            let flags = SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_FRAMECHANGED;
             SetWindowPos(h, after, 0, 0, 0, 0, flags);
         }
     })
@@ -54,7 +54,7 @@ pub(crate) fn apply(window: &Window, on_top: bool, frameless: bool, cx: &mut App
         _ => return Err("no native window handle"),
     };
     cx.spawn(async move |_| {
-        // SAFETY: `view` is the main window's NSView, which outlives this task, and this
+        // SAFETY: `view` is the NSView of a window that was open a moment ago, and this
         // runs on the main thread. The selectors and argument types match AppKit's.
         unsafe {
             let ns_window: *mut AnyObject = msg_send![view, window];
@@ -64,6 +64,13 @@ pub(crate) fn apply(window: &Window, on_top: bool, frameless: bool, cx: &mut App
             // NSFloatingWindowLevel = 3, NSNormalWindowLevel = 0.
             let level: isize = if on_top { 3 } else { 0 };
             let _: () = msg_send![ns_window, setLevel: level];
+            if on_top {
+                // Keep it in Mission Control, as C++ `setMacOSWindowManaged` does.
+                // Managed = 1 << 2, Transient = 1 << 3, Stationary = 1 << 4.
+                let behaviour: usize = msg_send![ns_window, collectionBehavior];
+                let behaviour = (behaviour & !(1 << 3 | 1 << 4)) | 1 << 2;
+                let _: () = msg_send![ns_window, setCollectionBehavior: behaviour];
+            }
             // NSWindowStyleMaskFullSizeContentView = 1 << 15.
             let mask: usize = msg_send![ns_window, styleMask];
             let full = 1usize << 15;
@@ -229,47 +236,99 @@ pub(crate) fn follow(_: Attachment) -> bool {
     false
 }
 
-/// Makes `child` a child window of `parent`, or a top-level window again.
+/// The last channel the host window asked for.
+static CHANNEL: std::sync::Mutex<Option<String>> = std::sync::Mutex::new(None);
+
+pub(crate) fn take_channel() -> Option<String> {
+    CHANNEL.lock().ok()?.take()
+}
+
+/// As C++ `FramelessEmbedWindow`: become a child of `parent`, then tell it our window ID.
+/// Exits if the window cannot be embedded.
 #[cfg(windows)]
 #[allow(unsafe_code)]
-pub(crate) fn embed(
-    child: Option<isize>,
-    parent: Option<isize>,
-    on: bool,
-    cx: &mut App,
-) -> Outcome {
-    use windows_sys::Win32::Foundation::HWND;
+pub(crate) fn embed_in(window: &Window, parent: u64, cx: &mut App) {
+    use windows_sys::Win32::Foundation::{HWND, LPARAM, WPARAM};
+    use windows_sys::Win32::System::DataExchange::COPYDATASTRUCT;
+    use windows_sys::Win32::UI::Shell::SetWindowSubclass;
     use windows_sys::Win32::UI::WindowsAndMessaging::*;
-    let child = child.ok_or("open the second window first")?;
-    let parent = parent.ok_or("no native window handle")?;
+
+    let Some(own) = hwnd(window) else { return };
     cx.spawn(async move |_| {
-        // SAFETY: every call accepts a stale handle and reports failure.
+        // SAFETY: `own` is the main window, on its own thread. `parent` comes from the command
+        // line; the calls fail harmlessly if it is stale. `json` and `data` outlive the send.
         unsafe {
-            let child = child as HWND;
+            let (own, parent) = (own as HWND, parent as usize as HWND);
+            SetWindowSubclass(own, Some(receive), 2, 0);
+            let style = GetWindowLongPtrW(own, GWL_STYLE);
             let frame = (WS_CAPTION | WS_THICKFRAME) as isize;
-            let style = GetWindowLongPtrW(child, GWL_STYLE);
-            let flags = SWP_FRAMECHANGED | SWP_SHOWWINDOW;
-            if on {
-                let style = (style & !(frame | WS_POPUP as isize)) | WS_CHILD as isize;
-                SetWindowLongPtrW(child, GWL_STYLE, style);
-                SetParent(child, parent as HWND);
-                SetWindowPos(child, HWND_TOP, 20, 60, 320, 200, flags);
-            } else {
-                SetParent(child, std::ptr::null_mut());
-                let style = (style & !(WS_CHILD as isize)) | frame;
-                SetWindowLongPtrW(child, GWL_STYLE, style);
-                SetWindowPos(child, HWND_TOP, 100, 100, 320, 200, flags);
+            SetWindowLongPtrW(own, GWL_STYLE, style & !frame);
+            if SetParent(own, parent).is_null() {
+                std::process::exit(1);
             }
+            let id = own as usize;
+            let mut json = format!(r#"{{"type":"created-window","window-id":"{id}"}}"#);
+            json.push('\0');
+            let data = COPYDATASTRUCT {
+                dwData: 0,
+                cbData: json.len() as u32,
+                lpData: json.as_ptr() as *mut _,
+            };
+            let data = &raw const data;
+            SendMessageW(parent, WM_COPYDATA, own as WPARAM, data as LPARAM);
         }
     })
     .detach();
-    Ok(())
 }
 
-#[cfg(not(windows))]
-pub(crate) fn embed(_: Option<isize>, _: Option<isize>, _: bool, _: &mut App) -> Outcome {
-    Err("embedding is Windows only in this spike")
+/// Handles the host's `set-channel` message.
+#[cfg(windows)]
+#[allow(unsafe_code)]
+unsafe extern "system" fn receive(
+    h: windows_sys::Win32::Foundation::HWND,
+    msg: u32,
+    wparam: windows_sys::Win32::Foundation::WPARAM,
+    lparam: windows_sys::Win32::Foundation::LPARAM,
+    _: usize,
+    _: usize,
+) -> windows_sys::Win32::Foundation::LRESULT {
+    use windows_sys::Win32::System::DataExchange::COPYDATASTRUCT;
+    use windows_sys::Win32::UI::Shell::DefSubclassProc;
+    use windows_sys::Win32::UI::WindowsAndMessaging::WM_COPYDATA;
+
+    // SAFETY: for WM_COPYDATA, Windows guarantees `lparam` points to a COPYDATASTRUCT whose
+    // buffer is readable for `cbData` bytes until we return.
+    unsafe {
+        if msg == WM_COPYDATA {
+            let data = &*(lparam as *const COPYDATASTRUCT);
+            if !data.lpData.is_null() {
+                let bytes =
+                    std::slice::from_raw_parts(data.lpData as *const u8, data.cbData as usize);
+                set_channel(bytes);
+            }
+        }
+        DefSubclassProc(h, msg, wparam, lparam)
+    }
 }
+
+#[cfg(windows)]
+fn set_channel(bytes: &[u8]) {
+    let bytes = bytes.strip_suffix(&[0]).unwrap_or(bytes);
+    let Ok(root) = serde_json::from_slice::<serde_json::Value>(bytes) else {
+        return;
+    };
+    if root["type"] == "set-channel"
+        && root["provider"] == "twitch"
+        && let Some(name) = root["channel-name"].as_str()
+        && let Ok(mut channel) = CHANNEL.lock()
+    {
+        *channel = Some(name.to_owned());
+    }
+}
+
+/// C++ only reparents on Windows; elsewhere the window just opens without a frame.
+#[cfg(not(windows))]
+pub(crate) fn embed_in(_: &Window, _: u64, _: &mut App) {}
 
 /// Keeps animations running while the title bar is held still. Windows stops dispatching messages
 /// there until the mouse moves, so post a movement, as winit does.

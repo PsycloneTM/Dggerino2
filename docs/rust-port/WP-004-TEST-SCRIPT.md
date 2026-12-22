@@ -12,7 +12,7 @@ The spike opens with 500 messages and 16 animated placeholder emotes per row.
 
 ## Known limits
 
-- Attaching and embedding are Windows only; attaching matches the C++ client.
+- Attaching and embedding are Windows only, as in the C++ client.
 - Wayland does not let an application ask to be always on top; the toolbar says so.
 
 ## Gate 1: rendering
@@ -53,8 +53,12 @@ top" against another application, then "Frameless", on each platform. On Windows
 a browser within 3 seconds, then move, resize and close the browser; the spike should follow its right
 edge and stop when it closes. Repeat on a display with a different scale. Keep emotes animating while
 dragging the title bar.
-On Windows, tick "Second window" then "Embed second window": record whether it draws inside the main
-window, moves with it and takes input, then untick it.
+
+Embedding works as in C++. On Windows, open Notepad, get its window ID in PowerShell with
+`(Get-Process notepad).MainWindowHandle`, then run
+`cargo run --release -p app -- --x-attach-split-to-window=<id>`. Record whether the chat draws inside
+Notepad, moves with it, takes mouse and keyboard input and closes with it. The `created-window` reply
+and the `set-channel` message need a host that handles `WM_COPYDATA`, which Notepad does not.
 
 ## Gate 6: settings widgets
 
