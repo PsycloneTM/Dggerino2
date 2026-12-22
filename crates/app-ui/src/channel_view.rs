@@ -30,9 +30,8 @@ use chat_model::{
 use gpui::prelude::*;
 use gpui::{
     App, Bounds, ClipboardItem, Context, DispatchPhase, EventEmitter, FocusHandle, KeyDownEvent,
-    Modifiers,
-    MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, ScrollEvent, SharedString,
-    TextAlign, TextRun, Window, canvas, div, fill, point, px, size,
+    Modifiers, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, ScrollEvent,
+    SharedString, TextAlign, TextRun, Window, canvas, div, fill, point, px, size,
 };
 
 use crate::{
@@ -412,8 +411,10 @@ impl<Img: Clone + PaintImage + 'static, Set: ImageLinks + 'static> ChannelView<I
 
     fn pause(&mut self, reason: PauseReason, time: Option<Duration>, cx: &mut Context<Self>) {
         let was_paused = self.pauses.any();
-        self.pauses
-            .pause(reason, time.and_then(|time| Instant::now().checked_add(time)));
+        self.pauses.pause(
+            reason,
+            time.and_then(|time| Instant::now().checked_add(time)),
+        );
         if !was_paused {
             cx.notify();
         }
@@ -470,7 +471,11 @@ impl<Img: Clone + PaintImage + 'static, Set: ImageLinks + 'static> ChannelView<I
         replacement: Arc<Message<Img, Set>>,
         cx: &mut Context<Self>,
     ) {
-        if let Some(held) = self.held.iter_mut().find(|held| Arc::ptr_eq(held, previous)) {
+        if let Some(held) = self
+            .held
+            .iter_mut()
+            .find(|held| Arc::ptr_eq(held, previous))
+        {
             *held = replacement;
             return;
         }

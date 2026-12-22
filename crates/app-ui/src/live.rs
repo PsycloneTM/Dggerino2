@@ -39,8 +39,8 @@ use chat_model::{
 use chat_net::NetworkClient;
 use dgg::{
     DggAccount, DggChatHost, DggChatServer, DggPoll, VERIFY_TIMEOUT,
-    channel::DggChannelEvent,
     builder::chat::{ChatHost, Highlight, HighlightArgs},
+    channel::DggChannelEvent,
     socket::DggWebSocketConfig,
     verify_login_key,
 };
@@ -458,8 +458,7 @@ impl ChatWindow {
     fn tick(&mut self, cx: &mut Context<Self>) {
         let now = Instant::now();
         advance_animations(self.clock.tick(now));
-        self.view
-            .update(cx, |view, cx| view.expire_pauses(now, cx));
+        self.view.update(cx, |view, cx| view.expire_pauses(now, cx));
         if self.dirty.swap(false, Ordering::Relaxed) {
             self.view.update(cx, |view, cx| view.relayout(cx));
             self.pin_view.update(cx, |view, cx| view.relayout(cx));
@@ -621,7 +620,9 @@ impl ChatWindow {
                 .child(
                     div()
                         // Room for the first paint, which finds the real height.
-                        .h(px((self.pin_view.read(cx).content_height() as f32).max(20.0)))
+                        .h(px(
+                            (self.pin_view.read(cx).content_height() as f32).max(20.0)
+                        ))
                         .overflow_hidden()
                         .child(self.pin_view.clone()),
                 ),
@@ -706,7 +707,11 @@ impl ChatWindow {
                                 .left_0()
                                 .h_full()
                                 .w(relative(width.clamp(0.0, 1.0)))
-                                .bg(if leads { rgb(0x2b_6cb0) } else { rgb(0x1f_456e) }),
+                                .bg(if leads {
+                                    rgb(0x2b_6cb0)
+                                } else {
+                                    rgb(0x1f_456e)
+                                }),
                         )
                         .child(
                             div()
