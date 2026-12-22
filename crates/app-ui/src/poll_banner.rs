@@ -55,6 +55,17 @@ impl PollState {
         self.seconds
     }
 
+    /// How much of the running poll's time is left, from 1 down to 0.
+    pub fn remaining(&self) -> f32 {
+        let Some(poll) = self.shown().filter(|poll| !poll.ended) else {
+            return 0.0;
+        };
+        let left = poll
+            .ends_at_ms
+            .saturating_sub(jiff::Timestamp::now().as_millisecond());
+        (left as f32 / poll.duration_ms.max(1) as f32).clamp(0.0, 1.0)
+    }
+
     /// True if the banner has to be drawn again.
     pub fn tick(&mut self, now: Instant) -> bool {
         if let Some(ended) = self.ended_at {
@@ -68,10 +79,12 @@ impl PollState {
         let Some(poll) = self.shown() else {
             return false;
         };
-        let seconds = seconds_left(poll);
-        let changed = seconds != self.seconds;
-        self.seconds = seconds;
-        changed
+        if poll.ended {
+            return false;
+        }
+        // Every time, for the countdown bar.
+        self.seconds = seconds_left(poll);
+        true
     }
 }
 
