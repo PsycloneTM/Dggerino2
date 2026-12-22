@@ -19,6 +19,10 @@ raw-window-handle = "0.6"
 chat-images = { path = "../chat-images" }
 chat-layout = { path = "../chat-layout" }
 chat-model = { path = "../chat-model" }
+chat-net = { path = "../chat-net" }
+dgg = { path = "../dgg" }
+jiff = "0.2"
+tokio = { version = "1", features = ["rt", "macros", "sync", "time"] }
 serde_json = "1"
 tracing = "0.1"
 

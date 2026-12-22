@@ -9,6 +9,7 @@ pub mod channel_view;
 pub mod fonts;
 pub mod images;
 mod input;
+mod live;
 mod platform;
 mod preview;
 pub mod scrollbar;
@@ -21,6 +22,7 @@ use std::{
 
 use gpui::*;
 
+pub use live::run_chat;
 pub use preview::run_channel_view;
 
 actions!(
