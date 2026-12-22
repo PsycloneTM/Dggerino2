@@ -30,6 +30,7 @@ const FALLBACK: &str = include_str!("../../../resources/themes/Dark.json");
 #[derive(Debug, Clone, Default)]
 pub struct Theme {
     colors: HashMap<String, Rgba>,
+    light: bool,
 }
 
 impl Theme {
@@ -99,7 +100,13 @@ impl Theme {
         theme
     }
 
+    /// `isLightTheme`: a light theme asks for dark icons.
+    pub fn is_light(&self) -> bool {
+        self.light
+    }
+
     fn read(&mut self, root: &Value) {
+        self.light = root.pointer("/metadata/iconTheme").and_then(Value::as_str) == Some("dark");
         if let Some(colors) = root.get("colors") {
             self.read_object(colors, "");
         }
@@ -167,6 +174,12 @@ fn parse_color(text: &str) -> Option<Rgba> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn light_themes_are_the_ones_with_dark_icons() {
+        assert!(Theme::built_in("Light").is_light());
+        assert!(!Theme::built_in("Dark").is_light());
+    }
 
     #[test]
     fn parses_color_forms() {
