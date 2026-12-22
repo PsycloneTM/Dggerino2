@@ -4,6 +4,11 @@
 //! First part of WP-204. The chat server runs on its own thread with a Tokio runtime and
 //! talks to the window over two queues. A timer drives the animations and redoes the layout when
 //! images arrive. A bar above the chat shows a lost connection, with a button to reconnect.
+//! The pinned message is shown there too, until dismissed.
+//!
+//! Pausing is off by default, as in the C++. Until there are settings, `DGG_PAUSE_HOVER=2`
+//! pauses for 2 seconds after a mouse move (`-1`: while the pointer is over the chat) and
+//! `DGG_PAUSE_KEY=ctrl` (or `shift`, `alt`) pauses while that key is held.
 //!
 //! For the performance check, `DGG_PERF=1` shows paint times in that bar, and `DGG_STRESS=200`
 //! also repeats recent messages 200 times a second.
@@ -33,16 +38,20 @@ use chat_model::{
 use chat_net::NetworkClient;
 use dgg::{
     DggAccount, DggChatHost, DggChatServer, VERIFY_TIMEOUT,
+    channel::DggChannelEvent,
     builder::chat::{ChatHost, Highlight, HighlightArgs},
     socket::DggWebSocketConfig,
     verify_login_key,
 };
 use gpui::prelude::*;
 use gpui::{
-    App, Bounds, ClickEvent, Context, Entity, KeyDownEvent, TitlebarOptions, Window, WindowBounds,
-    WindowOptions, div, px, rgb, size,
+    App, Bounds, ClickEvent, Context, Entity, KeyDownEvent, Modifiers, ModifiersChangedEvent,
+    TitlebarOptions, Window, WindowBounds, WindowOptions, div, px, rgb, size,
 };
-use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel};
+use tokio::sync::{
+    broadcast::error::RecvError,
+    mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel},
+};
 
 use crate::{
     channel_view::{ChannelView, ViewEvent},
@@ -134,7 +143,39 @@ enum Update {
     },
     OpenUrl(String),
     Connection(Connection),
+    /// The pinned message changed.
+    Pinned(Option<Pin>),
     Quit,
+}
+
+/// What the pinned message banner shows.
+struct Pin {
+    uuid: String,
+    nick: String,
+    text: String,
+}
+
+/// The pause settings from the environment.
+fn pause_settings() -> (f32, Option<Modifiers>) {
+    let hover = std::env::var("DGG_PAUSE_HOVER")
+        .ok()
+        .and_then(|seconds| seconds.parse::<f32>().ok())
+        .filter(|seconds| seconds.is_finite())
+        .unwrap_or(0.0);
+    let none = Modifiers::default();
+    let key = match std::env::var("DGG_PAUSE_KEY").as_deref() {
+        Ok("ctrl") => Some(Modifiers {
+            control: true,
+            ..none
+        }),
+        Ok("shift") => Some(Modifiers {
+            shift: true,
+            ..none
+        }),
+        Ok("alt") => Some(Modifiers { alt: true, ..none }),
+        _ => None,
+    };
+    (hover, key)
 }
 
 struct Messages;
@@ -271,6 +312,9 @@ async fn serve(mut typed: UnboundedReceiver<String>, updates: UnboundedSender<Up
         };
         let _ = added.send(update);
     });
+    // Before the connection starts, so that the first pin isn't missed.
+    let mut events = server.channel().subscribe();
+    let mut watching = true;
     let (socket, live_socket) = server.start();
     let mut check = tokio::time::interval(CONNECTION_CHECK);
     let mut connection = Connection::Connecting;
@@ -284,6 +328,21 @@ async fn serve(mut typed: UnboundedReceiver<String>, updates: UnboundedSender<Up
                     server.channel().reconnect();
                 } else {
                     server.channel().send_message(&line);
+                }
+            }
+            event = events.recv(), if watching => {
+                match event {
+                    // After missing events the pin may have changed too.
+                    Ok(DggChannelEvent::PinnedMessageChanged) | Err(RecvError::Lagged(_)) => {
+                        let pin = server.channel().pinned_message().map(|pin| Pin {
+                            uuid: pin.uuid,
+                            nick: pin.user.nick,
+                            text: pin.text,
+                        });
+                        let _ = updates.send(Update::Pinned(pin));
+                    }
+                    Ok(_) => {}
+                    Err(RecvError::Closed) => watching = false,
                 }
             }
             _ = check.tick() => {
@@ -329,6 +388,9 @@ struct ChatWindow {
     cleaned: Instant,
     connection: Connection,
     perf: Option<Perf>,
+    pin: Option<Pin>,
+    /// The pin that was dismissed, not shown again until another replaces it.
+    dismissed_pin: String,
 }
 
 impl ChatWindow {
@@ -361,6 +423,10 @@ impl ChatWindow {
                 self.connection = connection;
                 cx.notify();
             }
+            Update::Pinned(pin) => {
+                self.pin = pin;
+                cx.notify();
+            }
             Update::Quit => cx.quit(),
         }
     }
@@ -369,6 +435,8 @@ impl ChatWindow {
     fn tick(&mut self, cx: &mut Context<Self>) {
         let now = Instant::now();
         advance_animations(self.clock.tick(now));
+        self.view
+            .update(cx, |view, cx| view.expire_pauses(now, cx));
         if self.dirty.swap(false, Ordering::Relaxed) {
             self.view.update(cx, |view, cx| view.relayout(cx));
         } else if self.view.read(cx).is_animating() {
@@ -469,6 +537,60 @@ impl ChatWindow {
         )
     }
 
+    fn modifiers_changed(
+        &mut self,
+        event: &ModifiersChangedEvent,
+        _: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.view
+            .update(cx, |view, cx| view.modifiers_changed(event.modifiers, cx));
+    }
+
+    fn dismiss_pin(&mut self, _: &ClickEvent, _: &mut Window, cx: &mut Context<Self>) {
+        if let Some(pin) = self.pin.take() {
+            self.dismissed_pin = pin.uuid;
+            cx.notify();
+        }
+    }
+
+    /// The pinned message above the chat.
+    fn pin_banner(&self, cx: &mut Context<Self>) -> Option<impl IntoElement + use<>> {
+        let pin = self
+            .pin
+            .as_ref()
+            // A pin without an id can't be told apart, so it is always shown.
+            .filter(|pin| pin.uuid.is_empty() || pin.uuid != self.dismissed_pin)?;
+        let title = if pin.nick.is_empty() {
+            "Pinned".to_owned()
+        } else {
+            format!("Pinned by {}", pin.nick)
+        };
+        Some(
+            div()
+                .px_2()
+                .py(px(4.0))
+                .border_b_1()
+                .border_color(rgb(0x3c_3c3c))
+                .child(
+                    div()
+                        .flex()
+                        .justify_between()
+                        .text_color(rgb(0x99_9999))
+                        .child(title)
+                        .child(
+                            div()
+                                .id("dismiss-pin")
+                                .cursor_pointer()
+                                .text_color(rgb(0x4a_a3ff))
+                                .child("Dismiss")
+                                .on_click(cx.listener(Self::dismiss_pin)),
+                        ),
+                )
+                .child(pin.text.clone()),
+        )
+    }
+
     fn key_down(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         if event.keystroke.key != "enter" {
             return;
@@ -491,7 +613,9 @@ impl Render for ChatWindow {
             .text_color(rgb(0xdd_dddd))
             .text_size(px(14.0))
             .line_height(px(18.0))
+            .on_modifiers_changed(cx.listener(Self::modifiers_changed))
             .children(self.status_bar(cx))
+            .children(self.pin_banner(cx))
             .child(div().flex_1().overflow_hidden().child(self.view.clone()))
             .child(
                 div()
@@ -541,6 +665,8 @@ pub fn run_chat() {
                             | Flags::EMOJI_TEXT
                             | Flags::ALWAYS_SHOW,
                     );
+                    let (on_hover, modifiers) = pause_settings();
+                    view.set_pause(on_hover, modifiers);
                     view
                 });
                 cx.subscribe_in(
@@ -586,6 +712,8 @@ pub fn run_chat() {
                     cleaned: Instant::now(),
                     connection: Connection::Connecting,
                     perf: Perf::from_env(),
+                    pin: None,
+                    dismissed_pin: String::new(),
                 }
             })
         });

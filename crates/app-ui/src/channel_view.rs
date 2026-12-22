@@ -3,7 +3,8 @@
 //!
 //! Ported from `src/widgets/helper/ChannelView.cpp`. So far text, images (animated too), scrolling,
 //! selection with copying, double click to select a word, links, tooltips on emotes and badges, a
-//! context menu, the scrollbar with its highlights, and a button back to the newest message.
+//! context menu, the scrollbar with its highlights, a button back to the newest message, and pausing
+//! on hover or while a key is held.
 
 use std::{
     collections::VecDeque,
@@ -29,6 +30,7 @@ use chat_model::{
 use gpui::prelude::*;
 use gpui::{
     App, Bounds, ClipboardItem, Context, DispatchPhase, EventEmitter, FocusHandle, KeyDownEvent,
+    Modifiers,
     MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, ScrollEvent, SharedString,
     TextAlign, TextRun, Window, canvas, div, fill, point, px, size,
 };
@@ -47,6 +49,49 @@ const WHEEL_LINE: f32 = 20.0;
 /// Height of the button back to the newest message.
 const JUMP_HEIGHT: f32 = 26.0;
 const MENU_PADDING: f32 = 8.0;
+/// How long a double click holds the chat still.
+const DOUBLE_CLICK_PAUSE: Duration = Duration::from_millis(200);
+
+/// Why the chat is held still.
+#[derive(Debug, Clone, Copy)]
+enum PauseReason {
+    Mouse,
+    KeyboardModifier,
+    DoubleClick,
+}
+
+/// For every [`PauseReason`]: not paused, paused until released, or paused until a time.
+#[derive(Debug, Default)]
+struct Pauses([Option<Option<Instant>>; 3]);
+
+impl Pauses {
+    fn any(&self) -> bool {
+        self.0.iter().any(Option::is_some)
+    }
+
+    /// A later end replaces an earlier one; a pause without an end stays so.
+    fn pause(&mut self, reason: PauseReason, until: Option<Instant>) {
+        let slot = &mut self.0[reason as usize];
+        *slot = Some(match (*slot, until) {
+            (Some(Some(old)), Some(new)) => Some(old.max(new)),
+            (Some(None), _) | (_, None) => None,
+            (None, until) => until,
+        });
+    }
+
+    fn unpause(&mut self, reason: PauseReason) {
+        self.0[reason as usize] = None;
+    }
+
+    /// Ends the pauses whose time is up.
+    fn expire(&mut self, now: Instant) {
+        for slot in &mut self.0 {
+            if matches!(slot, Some(Some(until)) if *until <= now) {
+                *slot = None;
+            }
+        }
+    }
+}
 
 /// What the view asks of its owner.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -223,6 +268,13 @@ pub struct ChannelView<Img, Set> {
     hovered: Option<(usize, usize)>,
     stats: PaintStats,
     focus: Option<FocusHandle>,
+    pauses: Pauses,
+    /// Messages that arrived while paused, the newest last.
+    held: VecDeque<Arc<Message<Img, Set>>>,
+    /// Seconds a mouse move pauses; negative for as long as the pointer stays; 0 never.
+    pause_on_hover: f32,
+    /// The keys that pause while held, if any.
+    pause_modifiers: Option<Modifiers>,
 }
 
 /// Chat is untrusted, so a click opens only web addresses.
@@ -300,12 +352,76 @@ impl<Img: Clone + PaintImage + 'static, Set: ImageLinks + 'static> ChannelView<I
             hovered: None,
             stats: PaintStats::default(),
             focus: None,
+            pauses: Pauses::default(),
+            held: VecDeque::new(),
+            pause_on_hover: 0.0,
+            pause_modifiers: None,
         }
     }
 
     /// Chooses the kinds of element shown.
     pub fn set_flags(&mut self, flags: Flags) {
         self.flags = flags;
+    }
+
+    /// `pauseOnHoverDuration` and `pauseChatModifier` of the settings.
+    pub fn set_pause(&mut self, on_hover: f32, modifiers: Option<Modifiers>) {
+        self.pause_on_hover = on_hover;
+        self.pause_modifiers = modifiers;
+    }
+
+    /// Pauses while exactly the chosen keys are held.
+    pub fn modifiers_changed(&mut self, modifiers: Modifiers, cx: &mut Context<Self>) {
+        if self.pause_modifiers == Some(modifiers) {
+            self.pause(PauseReason::KeyboardModifier, None, cx);
+        } else {
+            self.unpause(PauseReason::KeyboardModifier, cx);
+        }
+    }
+
+    /// Ends timed pauses. The owner calls this regularly.
+    pub fn expire_pauses(&mut self, now: Instant, cx: &mut Context<Self>) {
+        if self.pauses.any() {
+            self.pauses.expire(now);
+            self.resume_if_free(cx);
+        }
+    }
+
+    fn pause(&mut self, reason: PauseReason, time: Option<Duration>, cx: &mut Context<Self>) {
+        let was_paused = self.pauses.any();
+        self.pauses
+            .pause(reason, time.and_then(|time| Instant::now().checked_add(time)));
+        if !was_paused {
+            cx.notify();
+        }
+    }
+
+    fn unpause(&mut self, reason: PauseReason, cx: &mut Context<Self>) {
+        if self.pauses.any() {
+            self.pauses.unpause(reason);
+            self.resume_if_free(cx);
+        }
+    }
+
+    /// Shows what was held back, once nothing pauses anymore.
+    fn resume_if_free(&mut self, cx: &mut Context<Self>) {
+        if self.pauses.any() {
+            return;
+        }
+        for message in std::mem::take(&mut self.held) {
+            self.push(message, cx);
+        }
+        cx.notify();
+    }
+
+    fn pause_for_hover(&mut self, cx: &mut Context<Self>) {
+        if self.pause_on_hover < 0.0 {
+            self.pause(PauseReason::Mouse, None, cx);
+        } else if self.pause_on_hover > 0.0
+            && let Ok(time) = Duration::try_from_secs_f32(self.pause_on_hover)
+        {
+            self.pause(PauseReason::Mouse, Some(time), cx);
+        }
     }
 
     /// Lays the messages out again, after an image arrived with its real size.
@@ -331,6 +447,10 @@ impl<Img: Clone + PaintImage + 'static, Set: ImageLinks + 'static> ChannelView<I
         replacement: Arc<Message<Img, Set>>,
         cx: &mut Context<Self>,
     ) {
+        if let Some(held) = self.held.iter_mut().find(|held| Arc::ptr_eq(held, previous)) {
+            *held = replacement;
+            return;
+        }
         let found = self
             .layouts
             .iter()
@@ -355,6 +475,14 @@ impl<Img: Clone + PaintImage + 'static, Set: ImageLinks + 'static> ChannelView<I
 
     /// Appends a message. A view scrolled up stays on the same messages.
     pub fn push(&mut self, message: Arc<Message<Img, Set>>, cx: &mut Context<Self>) {
+        if self.pauses.any() {
+            // Older ones would scroll out of the limit anyway.
+            if self.held.len() == self.limit {
+                self.held.pop_front();
+            }
+            self.held.push_back(message);
+            return;
+        }
         let full = self.layouts.len() == self.limit;
         if full {
             self.layouts.pop_front();
@@ -711,6 +839,7 @@ impl<Img: Clone + PaintImage + 'static, Set: ImageLinks + 'static> ChannelView<I
             self.selection = Selection::new(start, end);
             self.selecting = false;
             self.pressed_link = None;
+            self.pause(PauseReason::DoubleClick, Some(DOUBLE_CLICK_PAUSE), cx);
         } else {
             self.selection = Selection::new(item, item);
             self.selecting = true;
@@ -806,6 +935,13 @@ impl<Img: Clone + PaintImage + 'static, Set: ImageLinks + 'static> ChannelView<I
 
     fn mouse_moved(&mut self, event: &MouseMoveEvent, window: &Window, cx: &mut Context<Self>) {
         self.pointer = Some(event.position).filter(|p| self.bounds.contains(p));
+        // Also catches a key released while the window had no focus.
+        self.modifiers_changed(event.modifiers, cx);
+        if self.pointer.is_some() {
+            self.pause_for_hover(cx);
+        } else {
+            self.unpause(PauseReason::Mouse, cx);
+        }
         if self.dragging_bar {
             if event.dragging() {
                 let (y, height) = self.bar_position(event.position);
@@ -919,6 +1055,7 @@ impl<Img: Clone + PaintImage + 'static, Set: ImageLinks + 'static> ChannelView<I
     fn hover_changed(&mut self, inside: &bool, _: &mut Window, cx: &mut Context<Self>) {
         if !*inside {
             self.pointer = None;
+            self.unpause(PauseReason::Mouse, cx);
             cx.notify();
         }
     }
@@ -960,6 +1097,7 @@ impl<Img: Clone + PaintImage + 'static, Set: ImageLinks + 'static> ChannelView<I
 
         self.paint_scrollbar(window);
         self.paint_jump_button(window, cx);
+        self.paint_paused(window, cx);
         self.paint_tooltip(window, cx);
         self.paint_menu(window, cx);
         self.rendered.sweep(window);
@@ -1031,6 +1169,23 @@ impl<Img: Clone + PaintImage + 'static, Set: ImageLinks + 'static> ChannelView<I
         let line = self.label("More messages below", window);
         let at = origin + point((width - line.width()) * 0.5, px(0.0));
         if let Err(error) = line.paint(at, height, TextAlign::Left, None, window, cx) {
+            tracing::warn!(%error, "could not paint text");
+        }
+    }
+
+    fn paint_paused(&self, window: &mut Window, cx: &mut App) {
+        if !self.pauses.any() {
+            return;
+        }
+        let line = self.label("Paused", window);
+        let size = size(line.width() + px(MENU_PADDING * 2.0), px(JUMP_HEIGHT));
+        let origin = self.bounds.origin;
+        window.paint_quad(fill(
+            Bounds::new(origin, size),
+            color(Rgba::new(0x10, 0x10, 0x10, 0xD0)),
+        ));
+        let at = origin + point(px(MENU_PADDING), px(0.0));
+        if let Err(error) = line.paint(at, size.height, TextAlign::Left, None, window, cx) {
             tracing::warn!(%error, "could not paint text");
         }
     }
