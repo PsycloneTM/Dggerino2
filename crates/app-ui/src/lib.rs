@@ -5,8 +5,10 @@
 //!
 //! So far this holds the WP-004 validation spike and theme loading (WP-202).
 
+pub mod fonts;
 mod input;
 mod platform;
+pub mod scrollbar;
 pub mod theme;
 
 use std::{

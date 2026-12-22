@@ -4,4 +4,4 @@
 
 - `app-ui` uses `gpui` and `gpui_platform` `=0.3.0`; text shaping is GPUI's own.
 - MSRV rises from 1.88 to 1.100.
-- The WP-004 gates still apply and are all open for GPUI, including accessibility and colour-picker widgets.
+- The WP-004 gates passed for GPUI (owner sign-off, 2026-12-21).
