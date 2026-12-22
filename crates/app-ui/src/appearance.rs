@@ -68,6 +68,12 @@ impl Appearance {
         }
     }
 
+    /// Takes a chosen theme, which no longer follows the system.
+    pub fn set_theme(&mut self, theme: Theme) {
+        self.theme = theme;
+        self.system_themes = None;
+    }
+
     /// Takes the theme for the system's appearance. False if the theme doesn't follow it.
     pub fn follow_system(&mut self, dark: bool) -> bool {
         let Some((light_theme, dark_theme)) = &self.system_themes else {
