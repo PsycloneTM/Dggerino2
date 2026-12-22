@@ -14,7 +14,7 @@ mod select;
 pub mod source;
 pub mod time_format;
 
-pub use container::{LayoutConfig, LayoutParams, MessageLayoutContainer};
+pub use container::{LayoutConfig, LayoutParams, MessageLayoutContainer, TextDirection};
 pub use element::{ElementShape, LayoutElement};
 pub use geometry::{Point, Rect};
 pub use measure::TextMeasurer;

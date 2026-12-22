@@ -42,10 +42,14 @@ pub struct LayoutParams {
     pub config: LayoutConfig,
 }
 
+/// The reading direction of a message.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Direction {
+pub enum TextDirection {
+    /// No word has decided it yet.
     Neutral,
+    /// Right to left.
     Rtl,
+    /// Left to right.
     Ltr,
 }
 
@@ -89,7 +93,7 @@ pub struct MessageLayoutContainer<P> {
     collapsed: bool,
     line_contains_rtl: bool,
     reordered: bool,
-    direction: Direction,
+    direction: TextDirection,
     background_layers: Vec<(P, f64)>,
     background_rect: Rect,
     pub(crate) elements: Vec<LayoutElement<P>>,
@@ -133,7 +137,7 @@ impl<P> MessageLayoutContainer<P> {
             collapsed: false,
             line_contains_rtl: false,
             reordered: false,
-            direction: Direction::Neutral,
+            direction: TextDirection::Neutral,
             background_layers: Vec::new(),
             background_rect: Rect::default(),
             elements: Vec::new(),
@@ -153,7 +157,7 @@ impl<P> MessageLayoutContainer<P> {
                 ellipsis(),
             );
             element.text = "...".to_owned();
-            if self.direction == Direction::Rtl
+            if self.direction == TextDirection::Rtl
                 && let Some(last) = self.lines.last()
             {
                 for e in &mut self.elements[last.start..] {
@@ -227,7 +231,7 @@ impl<P> MessageLayoutContainer<P> {
     /// Positions `self.elements[index]` at the cursor and advances it.
     fn place(&mut self, index: usize, prev: Prev) {
         let appending = matches!(prev, Prev::Appending);
-        let rtl_adjusting = self.direction == Direction::Rtl && !appending;
+        let rtl_adjusting = self.direction == TextDirection::Rtl && !appending;
         let scale = f64::from(self.params.scale);
 
         let element = &self.elements[index];
@@ -240,14 +244,14 @@ impl<P> MessageLayoutContainer<P> {
         }
         // the first non-neutral message word decides the direction
         if appending
-            && self.direction == Direction::Neutral
+            && self.direction == TextDirection::Neutral
             && flags.intersects(MessageElementFlags::TEXT)
             && !flags.intersects(MessageElementFlags::REPLIED_MESSAGE)
         {
             if rtl_element {
-                self.direction = Direction::Rtl;
+                self.direction = TextDirection::Rtl;
             } else if !is_neutral(&element.text) {
-                self.direction = Direction::Ltr;
+                self.direction = TextDirection::Ltr;
             }
         }
 
@@ -326,7 +330,7 @@ impl<P> MessageLayoutContainer<P> {
     /// Ends the current line.
     pub fn break_line(&mut self) {
         let scale = f64::from(self.params.scale);
-        if self.line_contains_rtl || self.direction == Direction::Rtl {
+        if self.line_contains_rtl || self.direction == TextDirection::Rtl {
             if let Some(i) = self
                 .elements
                 .iter()
@@ -402,8 +406,8 @@ impl<P> MessageLayoutContainer<P> {
             return;
         }
         let start = self.line_start.max(first_text);
-        let rtl = self.direction == Direction::Rtl;
-        let ltr = self.direction == Direction::Ltr;
+        let rtl = self.direction == TextDirection::Rtl;
+        let ltr = self.direction == TextDirection::Ltr;
 
         let mut order = Vec::new();
         let mut swapped = Vec::new();
@@ -516,6 +520,11 @@ impl<P> MessageLayoutContainer<P> {
     /// Image scale.
     pub fn image_scale(&self) -> f32 {
         self.params.image_scale
+    }
+
+    /// The reading direction.
+    pub fn text_direction(&self) -> TextDirection {
+        self.direction
     }
 
     /// Whether lines were cut off.

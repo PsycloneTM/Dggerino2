@@ -3,10 +3,11 @@
 //!
 //! Replaces C++ paths under `src/` (unless noted): see README.md. Owner: WP-202, WP-203, WP-301, WP-302, WP-303, WP-307, WP-410, WP-501, WP-503.
 //!
-//! So far this holds only the WP-004 validation spike.
+//! So far this holds the WP-004 validation spike and theme loading (WP-202).
 
 mod input;
 mod platform;
+pub mod theme;
 
 use std::{
     borrow::Cow,
