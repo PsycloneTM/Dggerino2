@@ -9,3 +9,8 @@ publish.workspace = true
 
 [lints]
 workspace = true
+
+[dependencies]
+chat-model = { path = "../chat-model" }
+chat-util = { path = "../chat-util" }
+bitflags = "2"
