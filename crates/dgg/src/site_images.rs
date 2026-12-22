@@ -97,7 +97,12 @@ impl SiteImages {
                 break;
             };
             if quote != b'\'' && quote != b'"' {
-                cursor = value_start + 1;
+                // Skip an unquoted value. It ends at an ASCII byte or the end of the page, so the
+                // cursor stays on a character boundary.
+                cursor = bytes[value_start..]
+                    .iter()
+                    .position(|&b| b.is_ascii_whitespace() || b == b'>')
+                    .map_or(bytes.len(), |end| value_start + end);
                 continue;
             }
             let content_start = value_start + 1;
@@ -197,6 +202,14 @@ mod tests {
             "https://www.destiny.gg/assets/app.css?v=1"
         );
         assert_eq!(urls[1].as_str(), "https://www.destiny.gg/embed/theme.css");
+    }
+
+    #[test]
+    fn skips_unquoted_non_ascii_values() {
+        let page_url = Url::parse("https://www.destiny.gg/embed/chat").unwrap();
+        let page = "<a href=é><link href='theme.css'><img src=ü".as_bytes();
+        let urls = SiteImages::stylesheet_urls(page, &page_url);
+        assert_eq!(urls.len(), 1);
     }
 
     #[test]

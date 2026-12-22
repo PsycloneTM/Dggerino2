@@ -1,0 +1,18 @@
+{{!-- SPDX-License-Identifier: MIT --}}
+Third-party software in Dggerino
+================================
+
+Each package below is used unmodified. Its source code is available at the address given, including
+that of the packages under the Mozilla Public License 2.0.
+{{#each licenses}}
+
+--------------------------------------------------------------------------------
+{{{name}}}
+
+Used by:
+{{#each used_by}}
+- {{{crate.name}}} {{{crate.version}}}: https://crates.io/crates/{{{crate.name}}}/{{{crate.version}}}
+{{/each}}
+
+{{{text}}}
+{{/each}}
