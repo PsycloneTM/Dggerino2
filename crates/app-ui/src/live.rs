@@ -1372,6 +1372,8 @@ pub fn run_chat(saved: Option<Saved>) {
                 ..Default::default()
             }),
             window_bounds: Some(WindowBounds::Windowed(bounds)),
+            // Linux finds the icon through the desktop file of this name.
+            app_id: Some("com.chatterino.chatterino".to_owned()),
             ..Default::default()
         };
         let opened = cx.open_window(options, |window, cx| {
