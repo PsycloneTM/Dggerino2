@@ -4,6 +4,8 @@ SPDX-License-Identifier: MIT
 -->
 # WP-004: GPUI validation record
 
+> The spike and its `--spike` flag have since been removed from the code. What follows is a record; to run it, check out a commit that still has `crates/app-ui/src/platform.rs`.
+
 **Status: PASSED (owner sign-off, 2026-12-21).** Run it with `cargo run --release -p app -- --spike`. Uses `gpui` 0.3.0 (ADR-014).
 
 Prototype limits: messages are single-line, emotes are animated placeholders. The attached and embedded windows are Windows only, and Wayland has no always-on-top. The plan for screen-reader access to chat is in [`WP-004-CHAT-ACCESSIBILITY.md`](WP-004-CHAT-ACCESSIBILITY.md).

@@ -15,7 +15,6 @@ gpui = "=0.3.0"
 gpui_platform = { version = "=0.3.0", features = ["wayland", "x11", "font-kit"] }
 unicode-segmentation = "1.12"
 image = { version = "0.25", default-features = false }
-raw-window-handle = "0.6"
 chat-images = { path = "../chat-images" }
 chat-layout = { path = "../chat-layout" }
 chat-model = { path = "../chat-model" }
@@ -25,12 +24,3 @@ jiff = "0.2"
 tokio = { version = "1", features = ["rt", "macros", "sync", "time"] }
 serde_json = "1"
 tracing = "0.1"
-
-[target.'cfg(windows)'.dependencies]
-windows-sys = { version = "0.61", features = ["Win32_UI_WindowsAndMessaging", "Win32_Foundation", "Win32_UI_Shell", "Win32_System_DataExchange"] }
-
-[target.'cfg(target_os = "macos")'.dependencies]
-objc2 = "0.6"
-
-[target.'cfg(any(target_os = "linux", target_os = "freebsd"))'.dependencies]
-x11rb = "0.13"

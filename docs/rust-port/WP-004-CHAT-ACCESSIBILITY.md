@@ -4,6 +4,8 @@ SPDX-License-Identifier: MIT
 -->
 # WP-004: screen-reader plan for chat content
 
+> The spike and its `--spike` flag have since been removed from the code. What follows is a record; to run it, check out a commit that still has `crates/app-ui/src/platform.rs`.
+
 Chat is painted on a canvas, so GPUI creates no accessibility nodes for it by itself.
 
 ## In the spike

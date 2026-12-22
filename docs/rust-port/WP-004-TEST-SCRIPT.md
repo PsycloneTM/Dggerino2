@@ -4,6 +4,8 @@ SPDX-License-Identifier: MIT
 -->
 # WP-004 test script (gates 1 to 6)
 
+> The spike and its `--spike` flag have since been removed from the code. What follows is a record; to run it, check out a commit that still has `crates/app-ui/src/platform.rs`.
+
 Run `cargo run --release -p app -- --spike`. For each run record the commit, OS and version, CPU, GPU, display
 refresh rate and scale, and on Linux the desktop and X11 or Wayland. Results go in
 `WP-004-UI-VALIDATION.md`. The pass rules there apply; this file only says how to check them.
