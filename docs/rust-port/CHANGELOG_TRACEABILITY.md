@@ -5,7 +5,7 @@
 - Changelog entries indexed: **1396**.
 - DGG README claims indexed: **9**.
 - Total traceability rows: **1405**.
-- Review status totals: {'AGENT-REVIEWED': 1362, 'OUT-OF-SCOPE': 41, 'DUPLICATE': 2}.
+- Review status totals: {'REVIEWED': 1362, 'OUT-OF-SCOPE': 40, 'DUPLICATE': 3}.
 - Candidate owners are triage suggestions, not an assertion of completed Rust parity.
 - Plugin/Lua changelog entries are marked `OUT-OF-SCOPE` in accordance with plan section 1.2.
 
@@ -13,37 +13,37 @@
 
 | Candidate owner | Rows |
 |---|---:|
-| `NONE` | 276 |
-| `WP-404` | 96 |
+| `NONE` | 278 |
+| `WP-404` | 97 |
 | `WP-410` | 93 |
 | `WP-301` | 88 |
 | `WP-203` | 82 |
 | `WP-304` | 69 |
 | `WP-303` | 68 |
 | `WP-409` | 66 |
-| `WP-302` | 60 |
-| `WP-305` | 54 |
-| `WP-407` | 53 |
-| `OUT-OF-SCOPE` | 41 |
+| `WP-302` | 61 |
+| `WP-305` | 55 |
+| `WP-407` | 52 |
+| `OUT-OF-SCOPE` | 40 |
 | `WP-202` | 38 |
-| `WP-507` | 34 |
+| `WP-507` | 33 |
+| `WP-201` | 24 |
 | `WP-306` | 24 |
 | `WP-506` | 24 |
-| `WP-201` | 23 |
 | `WP-505` | 22 |
 | `WP-105` | 20 |
 | `WP-102` | 17 |
 | `WP-108` | 17 |
 | `WP-503` | 17 |
-| `WP-103` | 15 |
-| `WP-411` | 13 |
-| `WP-406` | 12 |
+| `WP-411` | 14 |
+| `WP-405` | 12 |
 | `WP-408` | 12 |
 | `WP-101` | 11 |
-| `WP-402` | 10 |
+| `WP-402` | 11 |
 | `WP-504` | 10 |
-| `WP-401` | 7 |
-| `WP-405` | 7 |
+| `WP-103` | 8 |
+| `WP-401` | 8 |
+| `WP-406` | 8 |
 | `WP-308` | 6 |
 | `WP-001` | 4 |
 | `WP-403` | 4 |

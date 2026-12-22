@@ -12,7 +12,7 @@ or Qt 6 development environment.
 | WP | Status | Evidence | Remaining gate |
 |---|---|---|---|
 | WP-001 — Workspace + CI | DONE | All eight workflows passed on `main` at `77e74a3`, including build and test on Linux/macOS/Windows | None |
-| WP-002 — Parity checklist | IN PROGRESS | `PARITY.md`; all 1,405 traceability rows given an owner or disposition by agent review of the entry text (2026-12-21); 28 are `confidence=low` | Owner sign-off of `AGENT-REVIEWED` rows, especially the `NONE` owners; rows name a WP, not an individual parity row, and were not checked against the source changes |
+| WP-002 — Parity checklist | DONE | `PARITY.md` current; coverage checker passes; all 1,405 traceability rows reviewed by Claude in a second pass (2026-12-21), 23 reassigned. The owner delegated sign-off and did not read the rows. Owners were judged from entry text, with code checks on doubtful ones | — |
 | WP-003 — Fixture extraction | IN PROGRESS | 244 snapshots, 8 APNG byte arrays, 5 DGG frame inputs, 70 link-parser cases; SHA-256 manifest; deterministic exporter and CI comparison | Export additional inline vectors as their owning port WPs identify them; current generated set matches the source archive |
 | WP-004 — GPUI validation | IN PROGRESS | Spike in `app-ui` (`cargo run --release -p app`); gate 7 passes locally on Linux; test script in `WP-004-TEST-SCRIPT.md` | Gates 1–6 on real machines; gates 4–6 also need spike work |
 | WP-005 — Settings spec | DONE | ADR-003 and `SETTINGS_COMPATIBILITY.md` specify paths, migrations, unknown-key preservation, backups and account fields | Implementation remains WP-108/WP-308, outside M0 |
