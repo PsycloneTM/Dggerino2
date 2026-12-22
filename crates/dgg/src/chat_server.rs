@@ -601,6 +601,18 @@ impl<Img: 'static + Send + Sync, Set: 'static + Send + Sync> DggChatServer<Img, 
             .collect()
     }
 
+    /// The names of the menu emotes that only subscribers or Patreon members may use.
+    #[must_use]
+    pub fn locked_menu_emotes(&self) -> Vec<String> {
+        let assets = self.assets.lock().unwrap_or_else(|e| e.into_inner());
+        assets
+            .menu_emotes()
+            .into_iter()
+            .filter(|menu| menu.minimum_sub_tier > 0 || menu.patreon_only)
+            .map(|menu| menu.emote.name.clone())
+            .collect()
+    }
+
     /// The pinned message as the banner shows it. Never added to the channel.
     #[must_use]
     pub fn pin_banner_message(&self, pin: &DggPin) -> Message<Img, Set> {

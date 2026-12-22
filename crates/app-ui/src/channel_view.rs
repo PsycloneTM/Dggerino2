@@ -306,6 +306,8 @@ pub struct ChannelView<Img, Set> {
     pause_modifiers: Option<Modifiers>,
     /// Shows one message with no scrollbar, as tall as it is.
     banner: bool,
+    /// A list: there is no newest message to go back to.
+    list: bool,
     /// Takes no mouse or key input, so that a click reaches what is around it.
     passive: bool,
     /// Show the first message at the next paint, not the newest.
@@ -397,6 +399,7 @@ impl<Img: Clone + PaintImage + 'static, Set: ImageLinks + 'static> ChannelView<I
             pause_on_hover: 0.0,
             pause_modifiers: None,
             banner: false,
+            list: false,
             passive: false,
             open_at_top: false,
             content_height: 0.0,
@@ -430,6 +433,26 @@ impl<Img: Clone + PaintImage + 'static, Set: ImageLinks + 'static> ChannelView<I
     /// Makes this the text of a banner.
     pub fn set_banner(&mut self) {
         self.banner = true;
+    }
+
+    /// Shows no button back to the newest message.
+    pub fn set_list(&mut self) {
+        self.list = true;
+    }
+
+    /// Drops every message, and shows the first of the next ones.
+    pub fn clear(&mut self, cx: &mut Context<Self>) {
+        self.layouts.clear();
+        self.held.clear();
+        self.rows.clear();
+        self.selection = Selection::default();
+        self.selecting = false;
+        self.pressed_link = None;
+        self.hovered = None;
+        self.scrollbar = Scrollbar::new(self.limit);
+        self.dragging_bar = false;
+        self.open_at_top = true;
+        cx.notify();
     }
 
     /// How tall the messages were at the last paint.
@@ -749,7 +772,8 @@ impl<Img: Clone + PaintImage + 'static, Set: ImageLinks + 'static> ChannelView<I
 
     /// Whether `position` is on the button back to the newest message.
     fn over_jump(&self, position: gpui::Point<Pixels>) -> bool {
-        !self.scrollbar.is_at_bottom()
+        !self.list
+            && !self.scrollbar.is_at_bottom()
             && self.bounds.contains(&position)
             && position.y >= self.bounds.bottom() - self.jump_height()
             && !self.over_scrollbar(position)
@@ -1302,7 +1326,7 @@ impl<Img: Clone + PaintImage + 'static, Set: ImageLinks + 'static> ChannelView<I
     }
 
     fn paint_jump_button(&self, window: &mut Window, cx: &mut App) {
-        if self.scrollbar.is_at_bottom() {
+        if self.list || self.scrollbar.is_at_bottom() {
             return;
         }
         let height = self.jump_height();
