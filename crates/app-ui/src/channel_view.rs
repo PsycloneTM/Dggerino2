@@ -276,6 +276,8 @@ pub struct ChannelView<Img, Set> {
     pause_modifiers: Option<Modifiers>,
     /// Shows one message with no scrollbar, as tall as it is.
     banner: bool,
+    /// Takes no mouse or key input, so that a click reaches what is around it.
+    passive: bool,
     /// The height of the messages painted last, for a banner.
     content_height: f64,
     resized: bool,
@@ -361,6 +363,7 @@ impl<Img: Clone + PaintImage + 'static, Set: ImageLinks + 'static> ChannelView<I
             pause_on_hover: 0.0,
             pause_modifiers: None,
             banner: false,
+            passive: false,
             content_height: 0.0,
             resized: false,
         }
@@ -379,6 +382,18 @@ impl<Img: Clone + PaintImage + 'static, Set: ImageLinks + 'static> ChannelView<I
     /// How tall the messages were at the last paint.
     pub fn content_height(&self) -> f64 {
         self.content_height
+    }
+
+    /// Leaves all input to the owner.
+    pub fn set_passive(&mut self) {
+        self.passive = true;
+    }
+
+    /// Scrolls up or down by as many messages as fit, like the `scrollPage` hotkey.
+    pub fn scroll_page(&mut self, up: bool, cx: &mut Context<Self>) {
+        let page = self.scrollbar.page_size();
+        self.scrollbar.offset(if up { -page } else { page });
+        cx.notify();
     }
 
     /// Whether the height changed since the last call.
@@ -1106,7 +1121,10 @@ impl<Img: Clone + PaintImage + 'static, Set: ImageLinks + 'static> ChannelView<I
         }
 
         let regular = self.theme.color("messages.backgrounds.regular");
-        window.paint_quad(fill(bounds, color(regular)));
+        // A banner shows what its owner draws behind it.
+        if !self.banner {
+            window.paint_quad(fill(bounds, color(regular)));
+        }
 
         let position = self.scrollbar.relative_current_value();
         let mut index = position.floor() as usize;
@@ -1363,12 +1381,16 @@ impl<Img: Clone + PaintImage + 'static, Set: ImageLinks + 'static> Render
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let focus = self.focus.get_or_insert_with(|| cx.focus_handle()).clone();
         let view = cx.entity();
+        let passive = self.passive;
         let chat = canvas(
             |_, _, _| {},
             move |bounds, (), window, cx| {
                 window.with_content_mask(Some(gpui::ContentMask { bounds }), |window| {
                     view.update(cx, |this, cx| this.paint(bounds, window, cx));
                 });
+                if passive {
+                    return;
+                }
                 // Window-wide, so that a drag keeps going outside the view.
                 let moved = view.clone();
                 window.on_mouse_event(move |event: &MouseMoveEvent, phase, window, cx| {
@@ -1389,12 +1411,14 @@ impl<Img: Clone + PaintImage + 'static, Set: ImageLinks + 'static> Render
             .id("channel-view")
             .size_full()
             .when(self.over_link, |view| view.cursor_pointer())
-            .track_focus(&focus)
-            .on_hover(cx.listener(Self::hover_changed))
-            .on_key_down(cx.listener(Self::key_down))
-            .on_mouse_down(MouseButton::Left, cx.listener(Self::mouse_down))
-            .on_mouse_down(MouseButton::Right, cx.listener(Self::right_mouse_down))
-            .on_scroll(cx.listener(Self::wheel))
+            .when(!passive, |view| {
+                view.track_focus(&focus)
+                    .on_hover(cx.listener(Self::hover_changed))
+                    .on_key_down(cx.listener(Self::key_down))
+                    .on_mouse_down(MouseButton::Left, cx.listener(Self::mouse_down))
+                    .on_mouse_down(MouseButton::Right, cx.listener(Self::right_mouse_down))
+                    .on_scroll(cx.listener(Self::wheel))
+            })
             .child(chat)
     }
 }
