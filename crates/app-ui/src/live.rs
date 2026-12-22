@@ -146,13 +146,13 @@ enum Update {
     OpenUrl(String),
     Connection(Connection),
     /// The pinned message changed.
-    Pinned(Option<Pin>),
+    Pinned(Option<PinnedBanner>),
     Poll(Option<DggPoll>),
     Quit,
 }
 
 /// What the pinned message banner shows.
-struct Pin {
+struct PinnedBanner {
     uuid: String,
     nick: String,
     message: ChatMessage,
@@ -346,7 +346,7 @@ async fn serve(mut typed: UnboundedReceiver<String>, updates: UnboundedSender<Up
                     }
                 };
                 if pin_changed {
-                    let pin = server.channel().pinned_message().map(|pin| Pin {
+                    let pin = server.channel().pinned_message().map(|pin| PinnedBanner {
                         message: Arc::new(server.pin_banner_message(&pin)),
                         uuid: pin.uuid,
                         nick: pin.user.nick,
@@ -400,7 +400,7 @@ struct ChatWindow {
     cleaned: Instant,
     connection: Connection,
     perf: Option<Perf>,
-    pin: Option<Pin>,
+    pin: Option<PinnedBanner>,
     /// The pin that was dismissed, not shown again until another replaces it.
     dismissed_pin: String,
     pin_view: Entity<ChannelView<ImagePtr, ImageSet>>,
