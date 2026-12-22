@@ -20,7 +20,7 @@ jobs:
   baseline:
     name: "Build and test the C++ reference"
     runs-on: ubuntu-latest
-    container: ghcr.io/chatterino/chatterino2-build-ubuntu-26.04:latest
+    container: ghcr.io/chatterino/chatterino2-build-ubuntu-26.04@sha256:d016195d9be109539758aa4ce2a6c1813807e8d5d893586b46ef5da82444bf37
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:

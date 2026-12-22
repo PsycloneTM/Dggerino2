@@ -4,9 +4,8 @@ SPDX-License-Identifier: MIT
 -->
 # Reproducible C++ baseline (WP-006)
 
-**Status: recipe documented; baseline build started, NOT COMPLETED (see the last section).** The supplied C++ source archive has no
-Git metadata, and its `lib/` submodule directories are empty. This environment also lacks the
-Qt 6 development SDK. A successful build cannot be claimed from that archive.
+**Status: DONE. The pinned commit builds and passes CTest (970/970) in the `C++ baseline`
+workflow.** See "Completed baseline run" at the end.
 
 ## Current source pin
 
@@ -16,7 +15,7 @@ The `Dggerino-dgg_19_.zip` archive records that SHA, and its files are identical
 
 The `C++ baseline` workflow (Actions tab, run by hand) builds and tests the pinned commit and uploads
 the logs. It uses `-DBUILD_APP=OFF` and a static Qt, as the C++ repository's Ubuntu test job does.
-Copy the container image digest from the run's "Initialize containers" step into the record.
+The workflow pins the container image by digest.
 
 ## Pin the source before comparing
 
@@ -132,4 +131,33 @@ e5040b878718f5c004d0ecfe1747642c72ddcd39 tools/crash-handler/lib/crashpad
 fef58692c1d7bec94c4ed3d030a45a1832a9615d tools/crash-handler/lib/crashpad/third_party/zlib/zlib
 bd30c39d61a803def75d0b756f7cff3591655f91 tools/crash-handler/lib/googletest
 7d87efb4a3dddbbe8caa9ca14eff05ede1102ab8 tools/crash-handler/lib/magic_enum
+```
+
+## Completed baseline run, 2026-12-21 (GitHub Actions)
+
+| Item | Value |
+| --- | --- |
+| C++ commit | `5efc6db2397d7492a0987fe43e80ec2dcd89f17d` |
+| Submodules | Same SHAs as listed above |
+| Container image | `ghcr.io/chatterino/chatterino2-build-ubuntu-26.04:latest` |
+| Image digest | `sha256:d016195d9be109539758aa4ce2a6c1813807e8d5d893586b46ef5da82444bf37` |
+| OS | Ubuntu 26.04 LTS |
+| Compiler | GCC 15.2.0 |
+| Qt | 6.11.1 (static) |
+| CMake | 4.3.2 |
+| Build | Succeeded, `RelWithDebInfo` |
+| CTest | 970 of 970 passed, no retries, 48.08 s |
+
+Configure command:
+
+```sh
+cmake -S . -B build-baseline \
+  -DBUILD_TESTS=ON \
+  -DBUILD_BENCHMARKS=OFF \
+  -DBUILD_APP=OFF \
+  -DCHATTERINO_PLUGINS=ON \
+  -DCHATTERINO_SPELLCHECK=OFF \
+  -DCHATTERINO_STATIC_QT_BUILD=ON \
+  -DCMAKE_PREFIX_PATH="$Qt6_DIR/lib/cmake" \
+  -DCMAKE_BUILD_TYPE=RelWithDebInfo
 ```

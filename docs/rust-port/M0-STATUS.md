@@ -16,7 +16,7 @@ or Qt 6 development environment.
 | WP-003 — Fixture extraction | IN PROGRESS | 244 snapshots, 8 APNG byte arrays, 5 DGG frame inputs, 70 link-parser cases; SHA-256 manifest; deterministic exporter and CI comparison | Export additional inline vectors as their owning port WPs identify them; current generated set matches the source archive |
 | WP-004 — GPUI validation | IN PROGRESS | Spike in `app-ui` (`cargo run --release -p app`); gate 7 passes locally on Linux; test script in `WP-004-TEST-SCRIPT.md` | Gates 1–6 on real machines; gates 4–6 also need spike work |
 | WP-005 — Settings spec | DONE | ADR-003 and `SETTINGS_COMPATIBILITY.md` specify paths, migrations, unknown-key preservation, backups and account fields | Implementation remains WP-108/WP-308, outside M0 |
-| WP-006 — C++ freeze + baseline | IN PROGRESS | `FREEZE.md`, `BASELINE.md`; pinned commit and submodules cloned, configured with Qt 6.12.1; build started and deferred by the owner | Finish the build, run CTest, record results |
+| WP-006 — C++ freeze + baseline | DONE | `FREEZE.md`, `BASELINE.md`; pinned commit built in the `C++ baseline` workflow, CTest 970/970 passed, image digest recorded | — |
 | WP-007 — Regex decision | DONE | ADR-004 selects PCRE2 semantics; 11-case compatibility corpus records UTF/UCP/case/backreference/lookaround behavior | Regex integration remains WP-304, outside M0 |
 
 ## Checks performed for the M0 update
