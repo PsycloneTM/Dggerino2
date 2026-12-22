@@ -941,7 +941,7 @@ pub fn run_spike() {
             window_bounds: Some(WindowBounds::Windowed(bounds)),
             ..Default::default()
         };
-        cx.open_window(options, |window, cx| {
+        cx.open_window(options, move |window, cx| {
             if let Some(parent) = parent {
                 platform::embed_in(window, parent, cx);
             }
