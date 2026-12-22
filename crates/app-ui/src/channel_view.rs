@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 //! The message list: lays out only what is visible and paints it.
 //!
-//! Ported from `src/widgets/helper/ChannelView.cpp`. So far text and scrolling only.
+//! Ported from `src/widgets/helper/ChannelView.cpp`. So far text, static images and scrolling.
 
 use std::{collections::VecDeque, sync::Arc};
 
@@ -18,6 +18,7 @@ use gpui::{
 
 use crate::{
     fonts::{FontSettings, GpuiMeasurer},
+    images::{PaintImage, RenderCache},
     scrollbar::Scrollbar,
     theme::Theme,
 };
@@ -51,6 +52,7 @@ pub struct ChannelView<Img, Set> {
     fonts: FontSettings,
     settings: ElementSettings,
     bounds: Bounds<Pixels>,
+    rendered: RenderCache,
 }
 
 fn color(c: Rgba) -> gpui::Rgba {
@@ -88,7 +90,7 @@ fn scrolled(
     position.clamp(0.0, end)
 }
 
-impl<Img: Clone + 'static, Set: 'static> ChannelView<Img, Set> {
+impl<Img: Clone + PaintImage + 'static, Set: 'static> ChannelView<Img, Set> {
     /// An empty view keeping at most `limit` messages.
     pub fn new(limit: usize, theme: Theme, images: Box<dyn ImageSource<Img, Set>>) -> Self {
         Self {
@@ -100,6 +102,7 @@ impl<Img: Clone + 'static, Set: 'static> ChannelView<Img, Set> {
             fonts: FontSettings::default(),
             settings: ElementSettings::default(),
             bounds: Bounds::default(),
+            rendered: RenderCache::default(),
         }
     }
 
@@ -125,11 +128,11 @@ impl<Img: Clone + 'static, Set: 'static> ChannelView<Img, Set> {
         let scale = 1.0;
         let measurer = GpuiMeasurer::new(window.text_system().clone(), self.fonts.clone());
         let context = LayoutContext {
-            // Images are not painted yet, so emotes and emoji stay text and badges are off.
+            // Emoji stay text and badges are off until their image sources exist.
             flags: Flags::TIMESTAMP
                 | Flags::USERNAME
                 | Flags::TEXT
-                | Flags::EMOTE_TEXT
+                | Flags::EMOTE_IMAGE
                 | Flags::EMOJI_TEXT
                 | Flags::ALWAYS_SHOW,
             width: (f32::from(self.bounds.size.width) - SCROLLBAR_WIDTH).max(0.0) as i32,
@@ -213,7 +216,7 @@ impl<Img: Clone + 'static, Set: 'static> ChannelView<Img, Set> {
     }
 
     fn paint_message(
-        &self,
+        &mut self,
         index: usize,
         origin: gpui::Point<Pixels>,
         window: &mut Window,
@@ -234,6 +237,28 @@ impl<Img: Clone + 'static, Set: 'static> ChannelView<Img, Set> {
 
         let colors = self.theme.message_colors();
         for element in container.elements() {
+            let at = origin + point(px(element.rect.x as f32), px(element.rect.y as f32));
+            if let Paint::Image(image) = &element.paint {
+                let Some(data) = image
+                    .current_bitmap()
+                    .and_then(|bitmap| self.rendered.get(bitmap))
+                else {
+                    continue;
+                };
+                let area = Bounds::new(
+                    at,
+                    size(
+                        px(element.rect.width as f32),
+                        px(element.rect.height as f32),
+                    ),
+                );
+                if let Err(error) =
+                    window.paint_image(area, area, Default::default(), data, 0, false)
+                {
+                    tracing::warn!(%error, "could not paint an image");
+                }
+                continue;
+            }
             let (text, style, text_color) = match (&element.paint, element.shape) {
                 (Paint::Text { style, color }, _) => {
                     (element.text.as_str(), *style, color.resolve(&colors))
@@ -257,7 +282,6 @@ impl<Img: Clone + 'static, Set: 'static> ChannelView<Img, Set> {
             let line = window
                 .text_system()
                 .shape_line(text, px(font_size), &[run], None);
-            let at = origin + point(px(element.rect.x as f32), px(element.rect.y as f32));
             let line_height = px(element.rect.height as f32);
             if let Err(error) = line.paint(at, line_height, TextAlign::Left, None, window, cx) {
                 tracing::warn!(%error, "could not paint text");
@@ -266,7 +290,7 @@ impl<Img: Clone + 'static, Set: 'static> ChannelView<Img, Set> {
     }
 }
 
-impl<Img: Clone + 'static, Set: 'static> Render for ChannelView<Img, Set> {
+impl<Img: Clone + PaintImage + 'static, Set: 'static> Render for ChannelView<Img, Set> {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let view = cx.entity();
         let chat = canvas(
