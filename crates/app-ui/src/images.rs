@@ -57,6 +57,21 @@ pub trait PaintImage {
     }
 }
 
+/// The addresses of an emote's images.
+pub trait ImageLinks {
+    /// The largest image there is, or `None` without one.
+    fn largest_url(&self) -> Option<String>;
+}
+
+impl ImageLinks for ImageSet {
+    fn largest_url(&self) -> Option<String> {
+        [self.image3(), self.image2(), self.image1()]
+            .into_iter()
+            .find(|image| !image.is_empty())
+            .map(|image| image.url().as_str().to_owned())
+    }
+}
+
 impl PaintImage for ImagePtr {
     fn current_bitmap(&self) -> Option<Arc<Bitmap>> {
         self.bitmap_or_load()

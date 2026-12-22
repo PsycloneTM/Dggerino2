@@ -18,6 +18,7 @@ use chat_layout::{
 use chat_model::{
     color::Rgba,
     common::CopyMode,
+    element::ElementKind,
     element_flags::MessageElementFlags as Flags,
     flags::MessageFlags,
     font_style::FontStyle,
@@ -34,7 +35,7 @@ use gpui::{
 
 use crate::{
     fonts::{FontSettings, GpuiMeasurer},
-    images::{PaintImage, RenderCache},
+    images::{ImageLinks, PaintImage, RenderCache},
     scrollbar::Scrollbar,
     theme::Theme,
 };
@@ -62,6 +63,20 @@ enum Action {
     Open(String),
     Copy(String),
 }
+
+/// Open and copy the image, then open and copy the page.
+const EMOTE_LABELS: [&str; 4] = [
+    "Open emote image",
+    "Copy emote image link",
+    "Open emote page",
+    "Copy emote page link",
+];
+const BADGE_LABELS: [&str; 4] = [
+    "Open badge image",
+    "Copy badge image link",
+    "Open badge page",
+    "Copy badge page link",
+];
 
 struct Menu {
     /// Where it was asked for, in the window.
@@ -251,7 +266,7 @@ fn scrolled(
     position.clamp(0.0, end)
 }
 
-impl<Img: Clone + PaintImage + 'static, Set: 'static> ChannelView<Img, Set> {
+impl<Img: Clone + PaintImage + 'static, Set: ImageLinks + 'static> ChannelView<Img, Set> {
     /// An empty view keeping at most `limit` messages.
     pub fn new(limit: usize, theme: Theme, images: Box<dyn ImageSource<Img, Set>>) -> Self {
         Self {
@@ -528,6 +543,43 @@ impl<Img: Clone + PaintImage + 'static, Set: 'static> ChannelView<Img, Set> {
             .then_some((index, element))
     }
 
+    /// The context menu entries for the emote or badge under `position`.
+    fn emote_items(&self, position: gpui::Point<Pixels>) -> Vec<(&'static str, Action)> {
+        let mut items = Vec::new();
+        let Some((index, element)) = self.element_at(position) else {
+            return items;
+        };
+        let Some(layout) = self.layouts.get(index) else {
+            return items;
+        };
+        let source = layout
+            .container()
+            .and_then(|container| container.elements().get(element))
+            .filter(|hit| matches!(hit.paint, Paint::Image(_)))
+            .and_then(|hit| layout.message().elements.get(hit.source?));
+        let (emote, labels) = match source.map(|source| &source.kind) {
+            Some(ElementKind::Emote { emote, .. }) => (emote, EMOTE_LABELS),
+            Some(ElementKind::Badge { emote, .. }) => (emote, BADGE_LABELS),
+            // The bottom layer.
+            Some(ElementKind::LayeredEmote { emotes, .. }) => match emotes.first() {
+                Some(layer) => (&layer.ptr, EMOTE_LABELS),
+                None => return items,
+            },
+            _ => return items,
+        };
+        let [open_image, copy_image, open_page, copy_page] = labels;
+        if let Some(url) = emote.images.largest_url() {
+            items.push((open_image, Action::Open(url.clone())));
+            items.push((copy_image, Action::Copy(url)));
+        }
+        let page = emote.home_page.as_str();
+        if is_web_url(page) {
+            items.push((open_page, Action::Open(page.to_owned())));
+            items.push((copy_page, Action::Copy(page.to_owned())));
+        }
+        items
+    }
+
     /// The hovered emote, enlarged, with its description.
     fn paint_tooltip(&mut self, window: &mut Window, cx: &mut App) {
         self.hovered = self
@@ -715,7 +767,7 @@ impl<Img: Clone + PaintImage + 'static, Set: 'static> ChannelView<Img, Set> {
             return;
         }
 
-        let mut items = Vec::new();
+        let mut items = self.emote_items(event.position);
         if let Some(link) = link
             && link.is_url()
         {
@@ -1108,7 +1160,9 @@ impl<Img: Clone + PaintImage + 'static, Set: 'static> ChannelView<Img, Set> {
 
 impl<Img: 'static, Set: 'static> EventEmitter<ViewEvent> for ChannelView<Img, Set> {}
 
-impl<Img: Clone + PaintImage + 'static, Set: 'static> Render for ChannelView<Img, Set> {
+impl<Img: Clone + PaintImage + 'static, Set: ImageLinks + 'static> Render
+    for ChannelView<Img, Set>
+{
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let focus = self.focus.get_or_insert_with(|| cx.focus_handle()).clone();
         let view = cx.entity();
