@@ -21,6 +21,15 @@ pub struct Saved {
     pub themes: PathBuf,
 }
 
+/// What the header says about a live stream (`/appearance/splitheader/*`).
+#[derive(Debug, Clone, Copy, Default)]
+pub(crate) struct HeaderParts {
+    pub uptime: bool,
+    pub viewers: bool,
+    pub game: bool,
+    pub title: bool,
+}
+
 /// The looks of a window.
 #[derive(Debug, Clone)]
 pub(crate) struct Appearance {
@@ -30,6 +39,7 @@ pub(crate) struct Appearance {
     pub scale: f32,
     pub scrolling: Scrolling,
     pub poll_size: PollSize,
+    pub header: HeaderParts,
     /// `/emotes/emojiSet`.
     pub emoji_set: String,
     /// `/appearance/windowAlwaysOnTop`.
@@ -48,6 +58,7 @@ impl Appearance {
                 scale: 1.0,
                 scrolling: Scrolling::default(),
                 poll_size: PollSize::default(),
+                header: HeaderParts::default(),
                 emoji_set: "Twitter".to_owned(),
                 always_on_top: false,
                 system_themes: None,
@@ -64,6 +75,7 @@ impl Appearance {
             fonts: fonts(settings),
             scale: scale(settings),
             scrolling: scrolling(settings),
+            header: header_parts(settings),
             poll_size: PollSize::from_name(&text(settings, "/x-dggerino/poll-size", "Large")),
         }
     }
@@ -151,6 +163,16 @@ fn scrolling(settings: &SettingsStore) -> Scrolling {
             "/appearance/scrollbar/hideHighlights",
             default.hide_highlights,
         ),
+    }
+}
+
+fn header_parts(settings: &SettingsStore) -> HeaderParts {
+    let shown = |name| flag(settings, &format!("/appearance/splitheader/{name}"), false);
+    HeaderParts {
+        uptime: shown("showUptime"),
+        viewers: shown("showViewerCount"),
+        game: shown("showGame"),
+        title: shown("showTitle"),
     }
 }
 
