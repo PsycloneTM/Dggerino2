@@ -1,0 +1,166 @@
+// SPDX-License-Identifier: MIT
+//! Emote and badge images for the live chat: fetches them, and turns the DGG assets into
+//! `chat-images` images.
+
+use std::sync::{
+    Arc,
+    atomic::{AtomicBool, Ordering},
+};
+
+use chat_images::{
+    AnimationClock, Bitmap, Image, ImageLoader, ImagePtr, ImageRuntime, ImageSet, install_runtime,
+};
+use chat_model::emote::{Emote, EmotePtr};
+use chat_net::NetworkClient;
+use chat_util::aliases::Url;
+use dgg::{
+    assets::{BadgeAsset, EmoteAsset, EmoteImage},
+    builder::{
+        combo::{ImageFactory, LineImage},
+        words::{EmoteFactory, WordPart},
+    },
+};
+use tokio::sync::{
+    Semaphore,
+    mpsc::{UnboundedSender, unbounded_channel},
+};
+
+/// Images fetched and decoded at the same time.
+const PARALLEL_LOADS: usize = 8;
+
+type Done = Box<dyn FnOnce(Option<Vec<u8>>) + Send>;
+
+struct Loader {
+    requests: UnboundedSender<(String, Done)>,
+}
+
+impl ImageLoader for Loader {
+    fn load(&self, url: &Url, done: Done) {
+        if let Err(error) = self.requests.send((url.as_str().to_owned(), done)) {
+            let (_, done) = error.0;
+            done(None);
+        }
+    }
+}
+
+async fn fetch(network: &NetworkClient, url: &str) -> Option<Vec<u8>> {
+    match network.get(url).await {
+        Ok(result) if result.is_success() => Some(result.get_data().to_vec()),
+        Ok(result) => {
+            tracing::warn!(%url, error = %result.format_error(), "could not load an image");
+            None
+        }
+        Err(error) => {
+            tracing::warn!(%url, %error, "could not load an image");
+            None
+        }
+    }
+}
+
+/// Starts the image thread and installs the image runtime. Call once, before any image is used.
+///
+/// `dirty` is set whenever layouts have to be redone because an image arrived.
+pub(crate) fn start(dirty: Arc<AtomicBool>) -> Arc<AnimationClock> {
+    let (requests, mut received) = unbounded_channel::<(String, Done)>();
+    std::thread::spawn(move || {
+        let runtime = match tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+        {
+            Ok(runtime) => runtime,
+            Err(error) => {
+                tracing::error!(%error, "could not start loading images");
+                return;
+            }
+        };
+        runtime.block_on(async move {
+            let network = match NetworkClient::new() {
+                Ok(network) => network,
+                Err(error) => {
+                    tracing::error!(%error, "could not set up HTTP for images");
+                    return;
+                }
+            };
+            let slots = Arc::new(Semaphore::new(PARALLEL_LOADS));
+            while let Some((url, done)) = received.recv().await {
+                let network = network.clone();
+                let slots = slots.clone();
+                tokio::spawn(async move {
+                    // The semaphore is never closed.
+                    let _slot = slots.acquire_owned().await;
+                    let data = fetch(&network, &url).await;
+                    // `done` decodes, which must not hold up the other downloads.
+                    if let Err(error) = tokio::task::spawn_blocking(move || done(data)).await {
+                        tracing::warn!(%error, "decoding an image failed");
+                    }
+                });
+            }
+        });
+    });
+    let clock = Arc::new(AnimationClock::new());
+    install_runtime(Arc::new(ImageRuntime::new(
+        Arc::new(Loader { requests }),
+        clock.clone(),
+        Arc::new(move || dirty.store(true, Ordering::Relaxed)),
+    )));
+    clock
+}
+
+fn image(source: &EmoteImage) -> ImagePtr {
+    match source {
+        EmoteImage::Autoscaled { url, size } => {
+            Image::from_autoscaled_url(&Url::from(url.as_str()), *size)
+        }
+        EmoteImage::Whole { url, scale, size } => {
+            let expected =
+                (!size.is_empty()).then(|| (size.w.unsigned_abs(), size.h.unsigned_abs()));
+            Image::from_url(&Url::from(url.as_str()), *scale, expected)
+        }
+        EmoteImage::SpriteSheet { url, spec } => {
+            Image::from_sprite_sheet(&Url::from(url.as_str()), spec)
+        }
+    }
+}
+
+fn emote(name: &str, source: &EmoteImage) -> EmotePtr<ImageSet> {
+    Arc::new(Emote::new(name, ImageSet::from_image(image(source))))
+}
+
+/// Makes the real images of the DGG builders. Emoji stay text.
+pub(crate) struct Factory;
+
+impl EmoteFactory<ImageSet> for Factory {
+    fn emote(&self, asset: &Arc<EmoteAsset>) -> EmotePtr<ImageSet> {
+        emote(&asset.name, &asset.image)
+    }
+
+    fn badge(&self, asset: &Arc<BadgeAsset>) -> EmotePtr<ImageSet> {
+        emote(&asset.name, &asset.image)
+    }
+
+    fn split_emoji<'a>(&self, text: &'a str) -> Vec<WordPart<'a, ImageSet>> {
+        if text.is_empty() {
+            Vec::new()
+        } else {
+            vec![WordPart::Text(text)]
+        }
+    }
+}
+
+impl ImageFactory<ImagePtr> for Factory {
+    fn image(&self, line: &LineImage) -> ImagePtr {
+        match line {
+            LineImage::Whole { url } => Image::from_url(&Url::from(url.as_str()), 1.0, None),
+            LineImage::SpriteSheet { url, spec } => {
+                Image::from_sprite_sheet(&Url::from(url.as_str()), spec)
+            }
+            LineImage::Spacer { width } => {
+                let width = u32::from(*width).max(1);
+                Bitmap::new(width, 1, vec![0; width as usize * 4])
+                    .map_or_else(Image::empty, |bitmap| {
+                        Image::from_bitmap(Arc::new(bitmap), 1.0)
+                    })
+            }
+        }
+    }
+}

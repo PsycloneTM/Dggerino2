@@ -2,16 +2,26 @@
 //! The destiny.gg chat window: the live chat in a [`ChannelView`] above an input box.
 //!
 //! First part of WP-204. The chat server runs on its own thread with a Tokio runtime and
-//! talks to the window over two queues. Emotes are shown as their names until images load.
+//! talks to the window over two queues. A timer drives the animations and redoes the layout when
+//! images arrive.
 
-use std::sync::Arc;
+use std::{
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    },
+    time::{Duration, Instant},
+};
 
+use chat_images::{
+    AnimationClock, FRAME_LENGTH_MS, ImagePtr, ImageSet,
+    image::{IMAGE_POOL_CLEANUP_INTERVAL, advance_animations, free_old_images},
+};
 use chat_model::{
     channel::{ChannelEvent, ChannelMessages},
     color::MessageColor,
     element::{MessageElement, TimeOfDay},
     element_flags::MessageElementFlags as Flags,
-    emote::{Emote, EmotePtr},
     font_style::FontStyle,
     message::Message,
     message_sink::{ModerationMessages, TimeoutStackStyle},
@@ -19,12 +29,7 @@ use chat_model::{
 use chat_net::NetworkClient;
 use dgg::{
     DggAccount, DggChatHost, DggChatServer, VERIFY_TIMEOUT,
-    assets::{BadgeAsset, EmoteAsset},
-    builder::{
-        chat::{ChatHost, Highlight, HighlightArgs},
-        combo::{ImageFactory, LineImage},
-        words::{EmoteFactory, WordPart},
-    },
+    builder::chat::{ChatHost, Highlight, HighlightArgs},
     socket::DggWebSocketConfig,
     verify_login_key,
 };
@@ -36,7 +41,9 @@ use gpui::{
 use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel};
 
 use crate::{
-    channel_view::{ChannelView, NoImages},
+    channel_view::ChannelView,
+    emotes::{self, Factory},
+    images::ImageSetSource,
     input,
     theme::Theme,
 };
@@ -44,7 +51,7 @@ use crate::{
 /// Messages kept in the channel and in the view.
 const SCROLLBACK: usize = 1000;
 
-type ChatMessage = Arc<Message<(), ()>>;
+type ChatMessage = Arc<Message<ImagePtr, ImageSet>>;
 
 /// What the chat thread tells the window.
 enum Update {
@@ -59,22 +66,30 @@ enum Update {
 
 struct Messages;
 
-impl ModerationMessages<(), ()> for Messages {
+impl ModerationMessages<ImagePtr, ImageSet> for Messages {
     fn timeout_stack_style(&self) -> TimeoutStackStyle {
         TimeoutStackStyle::DontStackBeyondUserMessage
     }
 
-    fn timeout_message(&self, original: &Message<(), ()>, _count: u32) -> Message<(), ()> {
+    fn timeout_message(
+        &self,
+        original: &Message<ImagePtr, ImageSet>,
+        _count: u32,
+    ) -> Message<ImagePtr, ImageSet> {
         self.system_message(&original.message_text)
     }
 
-    fn clear_chat_message(&self, original: &Message<(), ()>, _count: u32) -> Message<(), ()> {
+    fn clear_chat_message(
+        &self,
+        original: &Message<ImagePtr, ImageSet>,
+        _count: u32,
+    ) -> Message<ImagePtr, ImageSet> {
         self.system_message(&original.message_text)
     }
 }
 
-impl ChannelMessages<(), ()> for Messages {
-    fn system_message(&self, contents: &str) -> Message<(), ()> {
+impl ChannelMessages<ImagePtr, ImageSet> for Messages {
+    fn system_message(&self, contents: &str) -> Message<ImagePtr, ImageSet> {
         let mut message = Message::new();
         message.message_text = contents.to_owned();
         message.elements.push(MessageElement::text(
@@ -87,36 +102,11 @@ impl ChannelMessages<(), ()> for Messages {
     }
 }
 
-/// Emotes and images are only their names for now.
-struct Names;
-
-impl EmoteFactory<()> for Names {
-    fn emote(&self, asset: &Arc<EmoteAsset>) -> EmotePtr<()> {
-        Arc::new(Emote::new(asset.name.clone(), ()))
-    }
-
-    fn badge(&self, asset: &Arc<BadgeAsset>) -> EmotePtr<()> {
-        Arc::new(Emote::new(asset.name.clone(), ()))
-    }
-
-    fn split_emoji<'a>(&self, text: &'a str) -> Vec<WordPart<'a, ()>> {
-        if text.is_empty() {
-            Vec::new()
-        } else {
-            vec![WordPart::Text(text)]
-        }
-    }
-}
-
-impl ImageFactory<()> for Names {
-    fn image(&self, _image: &LineImage) {}
-}
-
 struct Host {
     updates: UnboundedSender<Update>,
 }
 
-impl ChatHost<(), ()> for Host {
+impl ChatHost<ImagePtr, ImageSet> for Host {
     fn time_of_day(&self, timestamp_ms: i64) -> TimeOfDay {
         let Ok(timestamp) = jiff::Timestamp::from_millisecond(timestamp_ms) else {
             return TimeOfDay::default();
@@ -135,14 +125,14 @@ impl ChatHost<(), ()> for Host {
 
     fn check_highlights(
         &self,
-        _message: &Message<(), ()>,
+        _message: &Message<ImagePtr, ImageSet>,
         _args: HighlightArgs,
     ) -> Option<Highlight> {
         None
     }
 }
 
-impl DggChatHost<(), ()> for Host {
+impl DggChatHost<ImagePtr, ImageSet> for Host {
     fn open_url(&self, url: &str) {
         // The window is gone only while shutting down.
         let _ = self.updates.send(Update::OpenUrl(url.to_owned()));
@@ -187,7 +177,7 @@ async fn serve(mut typed: UnboundedReceiver<String>, updates: UnboundedSender<Up
         Arc::new(Messages),
         Arc::new(account(&updates).await),
         network,
-        Arc::new(Names),
+        Arc::new(Factory),
         Arc::new(Host {
             updates: updates.clone(),
         }),
@@ -233,9 +223,13 @@ fn connect(typed: UnboundedReceiver<String>, updates: UnboundedSender<Update>) {
 }
 
 struct ChatWindow {
-    view: Entity<ChannelView<(), ()>>,
+    view: Entity<ChannelView<ImagePtr, ImageSet>>,
     input: Entity<input::TextInput>,
     typed: UnboundedSender<String>,
+    clock: Arc<AnimationClock>,
+    /// Set by the image runtime when an image arrived.
+    dirty: Arc<AtomicBool>,
+    cleaned: Instant,
 }
 
 impl ChatWindow {
@@ -254,6 +248,21 @@ impl ChatWindow {
                 }
             }
             Update::Quit => cx.quit(),
+        }
+    }
+
+    /// One step of the animation clock.
+    fn tick(&mut self, cx: &mut Context<Self>) {
+        let now = Instant::now();
+        advance_animations(self.clock.tick(now));
+        if self.dirty.swap(false, Ordering::Relaxed) {
+            self.view.update(cx, |view, cx| view.relayout(cx));
+        } else if self.view.read(cx).is_animating() {
+            self.view.update(cx, |_, cx| cx.notify());
+        }
+        if now.duration_since(self.cleaned) >= IMAGE_POOL_CLEANUP_INTERVAL {
+            self.cleaned = now;
+            free_old_images();
         }
     }
 
@@ -296,6 +305,9 @@ impl Render for ChatWindow {
 pub fn run_chat() {
     gpui_platform::application().run(|cx: &mut App| {
         input::bind(cx);
+        // Before the chat connects, so that no image is asked for without a loader.
+        let dirty = Arc::new(AtomicBool::new(false));
+        let clock = emotes::start(dirty.clone());
         let bounds = Bounds::centered(None, size(px(500.0), px(700.0)), cx);
         let options = WindowOptions {
             titlebar: Some(TitlebarOptions {
@@ -311,16 +323,17 @@ pub fn run_chat() {
             window.focus(&focus, cx);
             cx.new(|cx| {
                 let view = cx.new(|_| {
-                    let mut view = ChannelView::<(), ()>::new(
+                    let mut view = ChannelView::<ImagePtr, ImageSet>::new(
                         SCROLLBACK,
                         Theme::built_in("Dark"),
-                        Box::new(NoImages),
+                        Box::new(ImageSetSource),
                     );
                     view.set_flags(
                         Flags::TIMESTAMP
                             | Flags::USERNAME
                             | Flags::TEXT
-                            | Flags::EMOTE_TEXT
+                            | Flags::EMOTE_IMAGE
+                            | Flags::BADGE_VANITY
                             | Flags::EMOJI_TEXT
                             | Flags::ALWAYS_SHOW,
                     );
@@ -340,7 +353,26 @@ pub fn run_chat() {
                     }
                 })
                 .detach();
-                ChatWindow { view, input, typed }
+                cx.spawn(async move |this, cx| {
+                    loop {
+                        cx.background_executor()
+                            .timer(Duration::from_millis(FRAME_LENGTH_MS))
+                            .await;
+                        let ticked = this.update(cx, |this: &mut ChatWindow, cx| this.tick(cx));
+                        if ticked.is_err() {
+                            break;
+                        }
+                    }
+                })
+                .detach();
+                ChatWindow {
+                    view,
+                    input,
+                    typed,
+                    clock,
+                    dirty,
+                    cleaned: Instant::now(),
+                }
             })
         });
         cx.spawn(async move |cx| {

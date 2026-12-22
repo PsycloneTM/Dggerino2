@@ -19,6 +19,7 @@ chat-images = { path = "../chat-images" }
 chat-layout = { path = "../chat-layout" }
 chat-model = { path = "../chat-model" }
 chat-net = { path = "../chat-net" }
+chat-util = { path = "../chat-util" }
 dgg = { path = "../dgg" }
 jiff = "0.2"
 tokio = { version = "1", features = ["rt", "macros", "sync", "time"] }
