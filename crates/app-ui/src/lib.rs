@@ -15,7 +15,15 @@ use std::{
 
 use gpui::*;
 
-actions!(spike, [NextField, PreviousField]);
+actions!(
+    spike,
+    [
+        /// Move focus to the next control.
+        NextField,
+        /// Move focus to the previous control.
+        PreviousField
+    ]
+);
 
 const ROW: f32 = 22.0;
 const EMOTE_GAP: f32 = 6.0;
