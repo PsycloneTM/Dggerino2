@@ -194,6 +194,7 @@ dependencies = [
 name = "app-ui"
 version = "0.0.0"
 dependencies = [
+ "chat-model",
  "gpui",
  "gpui_platform",
  "objc2 0.6.5",
