@@ -4,7 +4,7 @@ SPDX-License-Identifier: MIT
 -->
 # WP-004 test script (gates 1 to 6)
 
-Run `cargo run --release -p app`. For each run record the commit, OS and version, CPU, GPU, display
+Run `cargo run --release -p app -- --spike`. For each run record the commit, OS and version, CPU, GPU, display
 refresh rate and scale, and on Linux the desktop and X11 or Wayland. Results go in
 `WP-004-UI-VALIDATION.md`. The pass rules there apply; this file only says how to check them.
 
@@ -56,7 +56,7 @@ dragging the title bar.
 
 Embedding works as in C++. On Windows, open Notepad, get its window ID in PowerShell with
 `(Get-Process notepad).MainWindowHandle`, then run
-`cargo run --release -p app -- --x-attach-split-to-window=<id>`. Record whether the chat draws inside
+`cargo run --release -p app -- --spike --x-attach-split-to-window=<id>`. Record whether the chat draws inside
 Notepad, moves with it, takes mouse and keyboard input and closes with it. The `created-window` reply
 and the `set-channel` message need a host that handles `WM_COPYDATA`, which Notepad does not.
 
