@@ -1,0 +1,87 @@
+// SPDX-License-Identifier: MIT
+//! The state of the poll banner above the chat (`widgets/splits/DggPollBanner.cpp`).
+
+use std::time::{Duration, Instant};
+
+use dgg::DggPoll;
+
+/// How long an ended poll stays on screen.
+const END_VISIBLE: Duration = Duration::from_secs(7);
+
+/// Which poll is shown, and for how long.
+#[derive(Debug, Default)]
+pub(crate) struct PollState {
+    poll: Option<DggPoll>,
+    /// Only a poll that was seen running shows its result.
+    saw_running: bool,
+    ended_at: Option<Instant>,
+    /// The options are folded away.
+    pub collapsed: bool,
+    /// Seconds left as last shown.
+    seconds: i64,
+}
+
+impl PollState {
+    /// The poll of the channel changed.
+    pub fn set(&mut self, poll: Option<DggPoll>, now: Instant) {
+        if self.poll.as_ref().map(|old| &old.id) != poll.as_ref().map(|new| &new.id) {
+            self.saw_running = false;
+            self.ended_at = None;
+            self.collapsed = false;
+        }
+        match &poll {
+            Some(poll) if !poll.ended => {
+                self.saw_running = true;
+                self.ended_at = None;
+                self.seconds = seconds_left(poll);
+            }
+            Some(_) if self.saw_running => {
+                self.ended_at.get_or_insert(now);
+            }
+            _ => {}
+        }
+        self.poll = poll;
+    }
+
+    /// The poll to draw, if any.
+    pub fn shown(&self) -> Option<&DggPoll> {
+        self.poll
+            .as_ref()
+            .filter(|poll| self.saw_running && (!poll.ended || self.ended_at.is_some()))
+    }
+
+    /// Seconds left of a running poll.
+    pub fn seconds(&self) -> i64 {
+        self.seconds
+    }
+
+    /// True if the banner has to be drawn again.
+    pub fn tick(&mut self, now: Instant) -> bool {
+        if let Some(ended) = self.ended_at {
+            if now.duration_since(ended) < END_VISIBLE {
+                return false;
+            }
+            self.ended_at = None;
+            self.saw_running = false;
+            return true;
+        }
+        let Some(poll) = self.shown() else {
+            return false;
+        };
+        let seconds = seconds_left(poll);
+        let changed = seconds != self.seconds;
+        self.seconds = seconds;
+        changed
+    }
+}
+
+fn seconds_left(poll: &DggPoll) -> i64 {
+    let now = jiff::Timestamp::now().as_millisecond();
+    (poll.ends_at_ms.saturating_sub(now).max(0).saturating_add(999)) / 1000
+}
+
+/// All the votes: what the shares are a share of.
+pub(crate) fn all_votes(poll: &DggPoll) -> i64 {
+    let sum = poll.totals.iter().fold(0_i64, |sum, &t| sum.saturating_add(t));
+    poll.votes_cast.max(sum)
+}

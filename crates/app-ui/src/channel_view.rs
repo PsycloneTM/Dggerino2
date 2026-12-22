@@ -275,6 +275,11 @@ pub struct ChannelView<Img, Set> {
     pause_on_hover: f32,
     /// The keys that pause while held, if any.
     pause_modifiers: Option<Modifiers>,
+    /// Shows one message with no scrollbar, as tall as it is.
+    banner: bool,
+    /// The height of the messages painted last, for a banner.
+    content_height: f64,
+    resized: bool,
 }
 
 /// Chat is untrusted, so a click opens only web addresses.
@@ -356,12 +361,30 @@ impl<Img: Clone + PaintImage + 'static, Set: ImageLinks + 'static> ChannelView<I
             held: VecDeque::new(),
             pause_on_hover: 0.0,
             pause_modifiers: None,
+            banner: false,
+            content_height: 0.0,
+            resized: false,
         }
     }
 
     /// Chooses the kinds of element shown.
     pub fn set_flags(&mut self, flags: Flags) {
         self.flags = flags;
+    }
+
+    /// Makes this the text of a banner.
+    pub fn set_banner(&mut self) {
+        self.banner = true;
+    }
+
+    /// How tall the messages were at the last paint.
+    pub fn content_height(&self) -> f64 {
+        self.content_height
+    }
+
+    /// Whether the height changed since the last call.
+    pub fn take_resized(&mut self) -> bool {
+        std::mem::take(&mut self.resized)
     }
 
     /// `pauseOnHoverDuration` and `pauseChatModifier` of the settings.
@@ -1095,8 +1118,22 @@ impl<Img: Clone + PaintImage + 'static, Set: ImageLinks + 'static> ChannelView<I
             index += 1;
         }
 
-        self.paint_scrollbar(window);
-        self.paint_jump_button(window, cx);
+        if self.banner {
+            // The whole message, also while only part of it fits.
+            let total: f64 = self
+                .layouts
+                .iter()
+                .map(|layout| f64::from(layout.height()))
+                .sum();
+            if (total - self.content_height).abs() > 0.5 {
+                self.content_height = total;
+                // The owner sizes the banner from this, at its next tick.
+                self.resized = true;
+            }
+        } else {
+            self.paint_scrollbar(window);
+            self.paint_jump_button(window, cx);
+        }
         self.paint_paused(window, cx);
         self.paint_tooltip(window, cx);
         self.paint_menu(window, cx);

@@ -4,7 +4,8 @@
 //! First part of WP-204. The chat server runs on its own thread with a Tokio runtime and
 //! talks to the window over two queues. A timer drives the animations and redoes the layout when
 //! images arrive. A bar above the chat shows a lost connection, with a button to reconnect.
-//! The pinned message is shown there too, until dismissed.
+//! The pinned message is shown there too, until dismissed, and so is a running poll: a click on
+//! an option votes.
 //!
 //! Pausing is off by default, as in the C++. Until there are settings, `DGG_PAUSE_HOVER=2`
 //! pauses for 2 seconds after a mouse move (`-1`: while the pointer is over the chat) and
@@ -37,7 +38,7 @@ use chat_model::{
 };
 use chat_net::NetworkClient;
 use dgg::{
-    DggAccount, DggChatHost, DggChatServer, VERIFY_TIMEOUT,
+    DggAccount, DggChatHost, DggChatServer, DggPoll, VERIFY_TIMEOUT,
     channel::DggChannelEvent,
     builder::chat::{ChatHost, Highlight, HighlightArgs},
     socket::DggWebSocketConfig,
@@ -46,7 +47,7 @@ use dgg::{
 use gpui::prelude::*;
 use gpui::{
     App, Bounds, ClickEvent, Context, Entity, KeyDownEvent, Modifiers, ModifiersChangedEvent,
-    TitlebarOptions, Window, WindowBounds, WindowOptions, div, px, rgb, size,
+    TitlebarOptions, Window, WindowBounds, WindowOptions, div, px, relative, rgb, size,
 };
 use tokio::sync::{
     broadcast::error::RecvError,
@@ -58,6 +59,7 @@ use crate::{
     emotes::{self, Factory},
     images::ImageSetSource,
     input,
+    poll_banner::{PollState, all_votes},
     theme::Theme,
 };
 
@@ -145,6 +147,7 @@ enum Update {
     Connection(Connection),
     /// The pinned message changed.
     Pinned(Option<Pin>),
+    Poll(Option<DggPoll>),
     Quit,
 }
 
@@ -152,7 +155,7 @@ enum Update {
 struct Pin {
     uuid: String,
     nick: String,
-    text: String,
+    message: ChatMessage,
 }
 
 /// The pause settings from the environment.
@@ -331,18 +334,27 @@ async fn serve(mut typed: UnboundedReceiver<String>, updates: UnboundedSender<Up
                 }
             }
             event = events.recv(), if watching => {
-                match event {
-                    // After missing events the pin may have changed too.
-                    Ok(DggChannelEvent::PinnedMessageChanged) | Err(RecvError::Lagged(_)) => {
-                        let pin = server.channel().pinned_message().map(|pin| Pin {
-                            uuid: pin.uuid,
-                            nick: pin.user.nick,
-                            text: pin.text,
-                        });
-                        let _ = updates.send(Update::Pinned(pin));
+                // After missing events both may have changed.
+                let (pin_changed, poll_changed) = match event {
+                    Ok(DggChannelEvent::PinnedMessageChanged) => (true, false),
+                    Ok(DggChannelEvent::PollChanged) => (false, true),
+                    Err(RecvError::Lagged(_)) => (true, true),
+                    Ok(_) => (false, false),
+                    Err(RecvError::Closed) => {
+                        watching = false;
+                        (false, false)
                     }
-                    Ok(_) => {}
-                    Err(RecvError::Closed) => watching = false,
+                };
+                if pin_changed {
+                    let pin = server.channel().pinned_message().map(|pin| Pin {
+                        message: Arc::new(server.pin_banner_message(&pin)),
+                        uuid: pin.uuid,
+                        nick: pin.user.nick,
+                    });
+                    let _ = updates.send(Update::Pinned(pin));
+                }
+                if poll_changed {
+                    let _ = updates.send(Update::Poll(server.channel().poll()));
                 }
             }
             _ = check.tick() => {
@@ -391,6 +403,8 @@ struct ChatWindow {
     pin: Option<Pin>,
     /// The pin that was dismissed, not shown again until another replaces it.
     dismissed_pin: String,
+    pin_view: Entity<ChannelView<ImagePtr, ImageSet>>,
+    poll: PollState,
 }
 
 impl ChatWindow {
@@ -424,7 +438,16 @@ impl ChatWindow {
                 cx.notify();
             }
             Update::Pinned(pin) => {
+                if let Some(pin) = &pin {
+                    let message = pin.message.clone();
+                    // The view holds one message.
+                    self.pin_view.update(cx, |view, cx| view.push(message, cx));
+                }
                 self.pin = pin;
+                cx.notify();
+            }
+            Update::Poll(poll) => {
+                self.poll.set(poll, Instant::now());
                 cx.notify();
             }
             Update::Quit => cx.quit(),
@@ -439,8 +462,16 @@ impl ChatWindow {
             .update(cx, |view, cx| view.expire_pauses(now, cx));
         if self.dirty.swap(false, Ordering::Relaxed) {
             self.view.update(cx, |view, cx| view.relayout(cx));
-        } else if self.view.read(cx).is_animating() {
-            self.view.update(cx, |_, cx| cx.notify());
+            self.pin_view.update(cx, |view, cx| view.relayout(cx));
+        } else {
+            for view in [&self.view, &self.pin_view] {
+                if view.read(cx).is_animating() {
+                    view.update(cx, |_, cx| cx.notify());
+                }
+            }
+        }
+        if self.poll.tick(now) {
+            cx.notify();
         }
         if now.duration_since(self.cleaned) >= IMAGE_POOL_CLEANUP_INTERVAL {
             self.cleaned = now;
@@ -587,7 +618,137 @@ impl ChatWindow {
                                 .on_click(cx.listener(Self::dismiss_pin)),
                         ),
                 )
-                .child(pin.text.clone()),
+                .child(
+                    div()
+                        // Room for the first paint, which finds the real height.
+                        .h(px((self.pin_view.read(cx).content_height() as f32).max(20.0)))
+                        .overflow_hidden()
+                        .child(self.pin_view.clone()),
+                ),
+        )
+    }
+
+    fn toggle_poll(&mut self, _: &ClickEvent, _: &mut Window, cx: &mut Context<Self>) {
+        self.poll.collapsed = !self.poll.collapsed;
+        cx.notify();
+    }
+
+    /// Typing an option's number votes, so a click sends the same.
+    fn vote(&mut self, option: usize, cx: &mut Context<Self>) {
+        let open = self
+            .poll
+            .shown()
+            .is_some_and(|poll| !poll.ended && poll.can_vote);
+        // Fails only if the chat thread is gone.
+        if open && self.typed.send(option.to_string()).is_ok() {
+            cx.notify();
+        }
+    }
+
+    /// The running poll, or the result of the one that just ended.
+    fn poll_banner(&self, cx: &mut Context<Self>) -> Option<impl IntoElement + use<>> {
+        let poll = self.poll.shown()?;
+        let all = all_votes(poll);
+        let best = poll.totals.iter().copied().max().unwrap_or(0);
+        let mut kind = if poll.weighted {
+            "sub-weighted poll"
+        } else {
+            "poll"
+        }
+        .to_owned();
+        if poll.hidden {
+            kind = format!("hidden {kind}");
+        }
+        let status = if poll.ended {
+            format!("Poll ended · {} votes", poll.votes_cast)
+        } else {
+            let seconds = self.poll.seconds();
+            format!(
+                "{} votes · {}:{:02}",
+                poll.votes_cast,
+                seconds / 60,
+                seconds % 60
+            )
+        };
+        let rows: Vec<_> = if self.poll.collapsed {
+            Vec::new()
+        } else {
+            poll.options
+                .iter()
+                .enumerate()
+                .map(|(index, option)| {
+                    let number = index + 1;
+                    let votes = poll.totals.get(index).copied().unwrap_or(0);
+                    let share = if all > 0 {
+                        votes as f64 / all as f64
+                    } else {
+                        0.0
+                    };
+                    let shown = if poll.hidden {
+                        "?".to_owned()
+                    } else {
+                        format!("{:.0}% ({votes})", share * 100.0)
+                    };
+                    let leads = poll.ended && best > 0 && votes == best;
+                    let mine = usize::try_from(poll.my_vote).is_ok_and(|mine| mine == number);
+                    let width = if poll.hidden { 0.0 } else { share as f32 };
+                    div()
+                        .id(("poll-option", index))
+                        .relative()
+                        .mt(px(2.0))
+                        .border_1()
+                        .border_color(if mine { rgb(0x4a_a3ff) } else { rgb(0x33_3333) })
+                        .when(!poll.ended && poll.can_vote, |row| row.cursor_pointer())
+                        .child(
+                            div()
+                                .absolute()
+                                .top_0()
+                                .left_0()
+                                .h_full()
+                                .w(relative(width.clamp(0.0, 1.0)))
+                                .bg(if leads { rgb(0x2b_6cb0) } else { rgb(0x1f_456e) }),
+                        )
+                        .child(
+                            div()
+                                .relative()
+                                .px_2()
+                                .py(px(2.0))
+                                .flex()
+                                .justify_between()
+                                .gap_2()
+                                .child(div().flex_1().child(format!("{number} {option}")))
+                                .child(shown),
+                        )
+                        .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                            this.vote(number, cx);
+                        }))
+                })
+                .collect()
+        };
+        Some(
+            div()
+                .px_2()
+                .py(px(4.0))
+                .border_b_1()
+                .border_color(rgb(0x3c_3c3c))
+                .child(
+                    div()
+                        .flex()
+                        .justify_between()
+                        .text_color(rgb(0x99_9999))
+                        .child(format!("{kind} by {}", poll.nick))
+                        .child(status)
+                        .child(
+                            div()
+                                .id("toggle-poll")
+                                .cursor_pointer()
+                                .text_color(rgb(0x4a_a3ff))
+                                .child(if self.poll.collapsed { "Show" } else { "Hide" })
+                                .on_click(cx.listener(Self::toggle_poll)),
+                        ),
+                )
+                .child(poll.question.clone())
+                .children(rows),
         )
     }
 
@@ -616,6 +777,7 @@ impl Render for ChatWindow {
             .on_modifiers_changed(cx.listener(Self::modifiers_changed))
             .children(self.status_bar(cx))
             .children(self.pin_banner(cx))
+            .children(self.poll_banner(cx))
             .child(div().flex_1().overflow_hidden().child(self.view.clone()))
             .child(
                 div()
@@ -669,6 +831,18 @@ pub fn run_chat() {
                     view.set_pause(on_hover, modifiers);
                     view
                 });
+                let pin_view = cx.new(|_| {
+                    let mut view = ChannelView::<ImagePtr, ImageSet>::new(
+                        1,
+                        Theme::built_in("Dark"),
+                        Box::new(ImageSetSource),
+                    );
+                    view.set_flags(
+                        Flags::TEXT | Flags::EMOTE_IMAGE | Flags::EMOJI_TEXT | Flags::ALWAYS_SHOW,
+                    );
+                    view.set_banner();
+                    view
+                });
                 cx.subscribe_in(
                     &view,
                     window,
@@ -714,6 +888,8 @@ pub fn run_chat() {
                     perf: Perf::from_env(),
                     pin: None,
                     dismissed_pin: String::new(),
+                    pin_view,
+                    poll: PollState::default(),
                 }
             })
         });

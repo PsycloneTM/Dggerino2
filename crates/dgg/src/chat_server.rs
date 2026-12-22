@@ -34,6 +34,7 @@ use crate::frame::DggFrame;
 use crate::links::{convert_to_hash_link, hash_link_url};
 use crate::live::{DggLiveSocket, default_live_url};
 use crate::message::{
+    DggPin,
     DggChatMessage, DggSiteEvent, DggVestaboard, error_text, message_hash, moderation_text,
     parse_chat_message, parse_death, parse_pin, parse_poll_start, parse_poll_stop, parse_poll_vote,
     parse_site_event, parse_vestaboard, parse_whisper, parse_xpost, sub_only_text, timestamp_ms,
@@ -588,6 +589,12 @@ impl<Img: 'static + Send + Sync, Set: 'static + Send + Sync> DggChatServer<Img, 
             host: self.host.as_ref(),
         };
         run(&context)
+    }
+
+    /// The pinned message as the banner shows it. Never added to the channel.
+    #[must_use]
+    pub fn pin_banner_message(&self, pin: &DggPin) -> Message<Img, Set> {
+        self.with_chat_context(|ctx| crate::builder::make_pin_banner_message(pin, ctx))
     }
 
     fn add_system_line(&self, timestamp_ms: i64, text: &str, backlog: bool, moderation: bool) {
