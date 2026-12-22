@@ -34,8 +34,7 @@ use crate::frame::DggFrame;
 use crate::links::{convert_to_hash_link, hash_link_url};
 use crate::live::{DggLiveSocket, default_live_url};
 use crate::message::{
-    DggPin,
-    DggChatMessage, DggSiteEvent, DggVestaboard, error_text, message_hash, moderation_text,
+    DggChatMessage, DggPin, DggSiteEvent, DggVestaboard, error_text, message_hash, moderation_text,
     parse_chat_message, parse_death, parse_pin, parse_poll_start, parse_poll_stop, parse_poll_vote,
     parse_site_event, parse_vestaboard, parse_whisper, parse_xpost, sub_only_text, timestamp_ms,
 };

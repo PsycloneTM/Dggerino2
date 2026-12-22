@@ -77,11 +77,19 @@ impl PollState {
 
 fn seconds_left(poll: &DggPoll) -> i64 {
     let now = jiff::Timestamp::now().as_millisecond();
-    (poll.ends_at_ms.saturating_sub(now).max(0).saturating_add(999)) / 1000
+    (poll
+        .ends_at_ms
+        .saturating_sub(now)
+        .max(0)
+        .saturating_add(999))
+        / 1000
 }
 
 /// All the votes: what the shares are a share of.
 pub(crate) fn all_votes(poll: &DggPoll) -> i64 {
-    let sum = poll.totals.iter().fold(0_i64, |sum, &t| sum.saturating_add(t));
+    let sum = poll
+        .totals
+        .iter()
+        .fold(0_i64, |sum, &t| sum.saturating_add(t));
     poll.votes_cast.max(sum)
 }
