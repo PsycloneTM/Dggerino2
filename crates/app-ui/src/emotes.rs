@@ -12,7 +12,7 @@ use chat_images::{
 };
 use chat_model::emote::{Emote, EmotePtr};
 use chat_net::NetworkClient;
-use chat_util::aliases::Url;
+use chat_util::aliases::{Tooltip, Url};
 use dgg::{
     assets::{BadgeAsset, EmoteAsset, EmoteImage},
     builder::{
@@ -122,8 +122,10 @@ fn image(source: &EmoteImage) -> ImagePtr {
     }
 }
 
-fn emote(name: &str, source: &EmoteImage) -> EmotePtr<ImageSet> {
-    Arc::new(Emote::new(name, ImageSet::from_image(image(source))))
+fn emote(name: &str, tooltip: &str, source: &EmoteImage) -> EmotePtr<ImageSet> {
+    let mut emote = Emote::new(name, ImageSet::from_image(image(source)));
+    emote.tooltip = Tooltip::from(tooltip);
+    Arc::new(emote)
 }
 
 /// Makes the real images of the DGG builders. Emoji stay text.
@@ -131,11 +133,11 @@ pub(crate) struct Factory;
 
 impl EmoteFactory<ImageSet> for Factory {
     fn emote(&self, asset: &Arc<EmoteAsset>) -> EmotePtr<ImageSet> {
-        emote(&asset.name, &asset.image)
+        emote(&asset.name, &asset.tooltip, &asset.image)
     }
 
     fn badge(&self, asset: &Arc<BadgeAsset>) -> EmotePtr<ImageSet> {
-        emote(&asset.name, &asset.image)
+        emote(&asset.name, &asset.tooltip, &asset.image)
     }
 
     fn split_emoji<'a>(&self, text: &'a str) -> Vec<WordPart<'a, ImageSet>> {
