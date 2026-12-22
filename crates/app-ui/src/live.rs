@@ -343,10 +343,13 @@ pub fn run_chat() {
                 ChatWindow { view, input, typed }
             })
         });
-        if let Err(error) = opened {
-            tracing::error!(%error, "could not open the chat window");
-            cx.quit();
-        }
+        cx.spawn(async move |cx| {
+            if let Err(error) = opened.await {
+                tracing::error!(%error, "could not open the chat window");
+                cx.update(|cx| cx.quit());
+            }
+        })
+        .detach();
         cx.activate(true);
     });
 }
