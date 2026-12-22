@@ -14,6 +14,7 @@ use chat_model::{
     color::Rgba,
     common::CopyMode,
     element_flags::MessageElementFlags as Flags,
+    flags::MessageFlags,
     message::Message,
     selection::{Selection, SelectionItem},
 };
@@ -61,6 +62,8 @@ pub struct ChannelView<Img, Set> {
     settings: ElementSettings,
     bounds: Bounds<Pixels>,
     rendered: RenderCache,
+    /// The kinds of element shown.
+    flags: Flags,
     /// The painted messages: index and top edge, relative to the view.
     rows: Vec<(usize, f64)>,
     selection: Selection,
@@ -126,6 +129,13 @@ impl<Img: Clone + PaintImage + 'static, Set: 'static> ChannelView<Img, Set> {
             settings: ElementSettings::default(),
             bounds: Bounds::default(),
             rendered: RenderCache::default(),
+            // Emoji stay text and badges are off until their image sources exist.
+            flags: Flags::TIMESTAMP
+                | Flags::USERNAME
+                | Flags::TEXT
+                | Flags::EMOTE_IMAGE
+                | Flags::EMOJI_TEXT
+                | Flags::ALWAYS_SHOW,
             rows: Vec::new(),
             selection: Selection::default(),
             selecting: false,
@@ -133,6 +143,38 @@ impl<Img: Clone + PaintImage + 'static, Set: 'static> ChannelView<Img, Set> {
             over_link: false,
             focus: None,
         }
+    }
+
+    /// Chooses the kinds of element shown.
+    pub fn set_flags(&mut self, flags: Flags) {
+        self.flags = flags;
+    }
+
+    /// Puts `replacement` where `previous` is, if the view still holds it.
+    pub fn replace(
+        &mut self,
+        previous: &Arc<Message<Img, Set>>,
+        replacement: Arc<Message<Img, Set>>,
+        cx: &mut Context<Self>,
+    ) {
+        let found = self
+            .layouts
+            .iter()
+            .position(|layout| Arc::ptr_eq(layout.message(), previous));
+        let Some(index) = found else {
+            return;
+        };
+        if let Some(layout) = self.layouts.get_mut(index) {
+            *layout = MessageLayout::new(replacement);
+        }
+        // Character positions in the old text mean nothing in the new one.
+        let selected =
+            self.selection.selection_min.message_index..=self.selection.selection_max.message_index;
+        if selected.contains(&index) {
+            self.selection = Selection::default();
+            self.selecting = false;
+        }
+        cx.notify();
     }
 
     /// Appends a message. A view scrolled up stays on the same messages.
@@ -167,13 +209,7 @@ impl<Img: Clone + PaintImage + 'static, Set: 'static> ChannelView<Img, Set> {
         let scale = 1.0;
         let measurer = GpuiMeasurer::new(window.text_system().clone(), self.fonts.clone());
         let context = LayoutContext {
-            // Emoji stay text and badges are off until their image sources exist.
-            flags: Flags::TIMESTAMP
-                | Flags::USERNAME
-                | Flags::TEXT
-                | Flags::EMOTE_IMAGE
-                | Flags::EMOJI_TEXT
-                | Flags::ALWAYS_SHOW,
+            flags: self.flags,
             width: (f32::from(self.bounds.size.width) - SCROLLBAR_WIDTH).max(0.0) as i32,
             scale,
             image_scale: scale,
@@ -479,6 +515,13 @@ impl<Img: Clone + PaintImage + 'static, Set: 'static> ChannelView<Img, Set> {
             if let Err(error) = line.paint(at, line_height, TextAlign::Left, None, window, cx) {
                 tracing::warn!(%error, "could not paint text");
             }
+        }
+
+        // Deleted and timed-out messages are dimmed.
+        if layout.message().flags.contains(MessageFlags::DISABLED) {
+            let area = size(self.bounds.size.width, px(layout.height() as f32));
+            let dim = color(self.theme.color("messages.disabled"));
+            window.paint_quad(fill(Bounds::new(origin, area), dim));
         }
     }
 }
