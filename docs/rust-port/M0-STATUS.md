@@ -4,6 +4,8 @@ SPDX-License-Identifier: MIT
 -->
 # M0 status — Foundations
 
+> The spike and its `--spike` flag have since been removed from the code. What follows is a record; to run it, check out a commit that still has `crates/app-ui/src/platform.rs`.
+
 **M0 is not closed.** The repository-side preparation is in place, but the exit criteria require
 successful Rust CI on three operating systems and completion of the egui/cosmic-text validation.
 Those runs cannot be claimed from the current Linux editing environment, which has no Rust toolchain
