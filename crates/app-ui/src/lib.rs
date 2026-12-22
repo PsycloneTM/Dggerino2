@@ -42,6 +42,10 @@ struct Spike {
     hex: Entity<input::TextInput>,
     /// The message the keyboard and screen readers are on.
     current: usize,
+    /// Pointer position while a chat selection is being dragged.
+    drag: Option<Point<Pixels>>,
+    /// Whether the second window is a child of the main one.
+    embedded: bool,
     focus: FocusHandle,
     emotes: usize,
     /// Pixels scrolled up from the bottom.
@@ -193,6 +197,68 @@ impl Spike {
         }
         let max = (self.messages.len() as f32 * ROW - h).max(0.0);
         self.scroll = self.scroll.clamp(0.0, max);
+    }
+
+    /// Follows the pointer during a selection drag, including outside the chat area.
+    fn track_drag(view: Entity<Self>, window: &mut Window) {
+        let moved = view.clone();
+        window.on_mouse_event(move |e: &MouseMoveEvent, phase, _, cx| {
+            if phase == DispatchPhase::Bubble && e.dragging() {
+                moved.update(cx, |s, cx| {
+                    if s.drag.is_some() {
+                        s.drag = Some(e.position);
+                        cx.notify();
+                    }
+                });
+            }
+        });
+        window.on_mouse_event(move |e: &MouseUpEvent, phase, _, cx| {
+            if phase == DispatchPhase::Bubble && e.button == MouseButton::Left {
+                view.update(cx, |s, _| s.drag = None);
+            }
+        });
+    }
+
+    /// Extends the selection to the pointer, scrolling while it is above or below the view.
+    fn drag_select(&mut self, window: &mut Window) {
+        let Some(mut p) = self.drag else { return };
+        let (top, bottom) = (self.bounds.top(), self.bounds.bottom());
+        let past = if p.y < top {
+            f32::from(top - p.y)
+        } else if p.y > bottom {
+            f32::from(bottom - p.y)
+        } else {
+            0.0
+        };
+        if past != 0.0 {
+            let h = f32::from(self.bounds.size.height);
+            let max = (self.messages.len() as f32 * ROW - h).max(0.0);
+            self.scroll = (self.scroll + past * 0.2).clamp(0.0, max);
+            window.request_animation_frame();
+        }
+        p.y = p.y.max(top).min(bottom - px(1.));
+        let at = self.hit(p, window);
+        if let Some((_, head)) = &mut self.selection {
+            *head = at;
+            self.current = at.0;
+        }
+    }
+
+    fn toggle_embed(&mut self, window: &Window, cx: &mut Context<Self>) {
+        let child = self.second.as_ref().and_then(|second| {
+            second
+                .update(cx, |_, w, _| platform::own_handle(w))
+                .ok()
+                .flatten()
+        });
+        let parent = platform::own_handle(window);
+        match platform::embed(child, parent, !self.embedded, cx) {
+            Ok(()) => {
+                self.embedded = !self.embedded;
+                self.status = "".into();
+            }
+            Err(why) => self.status = why.into(),
+        }
     }
 
     /// Value and maximum of a slider.
@@ -511,6 +577,7 @@ fn title(text: &'static str) -> Option<TitlebarOptions> {
 
 impl Spike {
     fn toggle_second(&mut self, cx: &mut Context<Self>) {
+        self.embedded = false;
         if let Some(open) = self.second.take() {
             let _ = open.update(cx, |_, w, _| w.remove_window());
             return;
@@ -528,6 +595,7 @@ impl Spike {
             cx.observe_release(&second, move |_, cx| {
                 spike.update(cx, |s, cx| {
                     s.second = None;
+                    s.embedded = false;
                     cx.notify();
                 })
             })
@@ -626,12 +694,14 @@ impl Render for Spike {
                 let view = cx.entity();
                 move |bounds, _, window, cx| {
                     window.with_content_mask(Some(ContentMask { bounds }), |window| {
-                        view.clone().update(cx, |s, cx| s.paint(bounds, window, cx))
+                        view.clone().update(cx, |s, cx| s.paint(bounds, window, cx));
+                        Spike::track_drag(view.clone(), window);
                     })
                 }
             },
         )
         .size_full();
+        self.drag_select(window);
         // Row nodes for screen readers, built only while one is listening.
         let rows = window.is_a11y_active().then(|| {
             let top = self.top();
@@ -696,6 +766,12 @@ impl Render for Spike {
                 "Second window",
                 self.second.is_some(),
                 |s, _, cx| s.toggle_second(cx),
+                cx,
+            ))
+            .child(check(
+                "Embed second window",
+                self.embedded,
+                |s, w, cx| s.toggle_embed(w, cx),
                 cx,
             ))
             .child(check(
@@ -764,18 +840,10 @@ impl Render for Spike {
                     let at = s.hit(e.position, w);
                     s.selection = Some((at, at));
                     s.current = at.0;
+                    s.drag = Some(e.position);
                     cx.notify();
                 }),
             )
-            .on_mouse_move(cx.listener(|s, e: &MouseMoveEvent, w, cx| {
-                if e.dragging() {
-                    let at = s.hit(e.position, w);
-                    if let Some((_, head)) = &mut s.selection {
-                        *head = at;
-                    }
-                    cx.notify();
-                }
-            }))
             .child(
                 div()
                     .relative()
@@ -878,6 +946,8 @@ pub fn run_spike() {
                 bounds: Bounds::default(),
                 tracks: [Bounds::default(); 4],
                 attach: None,
+                drag: None,
+                embedded: false,
                 status: SharedString::default(),
                 start: Instant::now(),
                 last: Instant::now(),

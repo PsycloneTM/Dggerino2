@@ -6,7 +6,7 @@ SPDX-License-Identifier: MIT
 
 **Status: PROTOTYPE READY, gates open.** Run it with `cargo run --release -p app`. Uses `gpui` 0.3.0 (ADR-014).
 
-Prototype limits: messages are single-line, emotes are animated placeholders and drag selection does not auto-scroll. The attached window is Windows only (as in C++), there is no embedded child window, and Wayland has no always-on-top. The plan for screen-reader access to chat is in [`WP-004-CHAT-ACCESSIBILITY.md`](WP-004-CHAT-ACCESSIBILITY.md).
+Prototype limits: messages are single-line, emotes are animated placeholders. The attached and embedded windows are Windows only, and Wayland has no always-on-top. The plan for screen-reader access to chat is in [`WP-004-CHAT-ACCESSIBILITY.md`](WP-004-CHAT-ACCESSIBILITY.md).
 
 ## Test matrix
 

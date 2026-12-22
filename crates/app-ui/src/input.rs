@@ -3,13 +3,14 @@
 // Adapted from GPUI 0.3.0 examples/input.rs (Zed Industries): text input with IME.
 use std::ops::Range;
 
+use gpui::accesskit;
 use gpui::{
-    App, Bounds, ClipboardItem, Context, CursorStyle, ElementId, ElementInputHandler, Entity,
-    EntityInputHandler, FocusHandle, Focusable, GlobalElementId, KeyBinding, Keystroke, LayoutId,
-    MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, PaintQuad, Pixels, Point, Role,
-    ShapedLine, SharedString, Style, TextRun, UTF16Selection, UnderlineStyle, Window, WindowBounds,
-    WindowOptions, actions, black, div, fill, hsla, opaque_grey, point, prelude::*, px, relative,
-    rgb, rgba, size, white, yellow,
+    A11ySubtreeBuilder, App, Bounds, ClipboardItem, Context, CursorStyle, ElementId,
+    ElementInputHandler, Entity, EntityInputHandler, FocusHandle, Focusable, GlobalElementId,
+    KeyBinding, Keystroke, LayoutId, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent,
+    PaintQuad, Pixels, Point, Role, ShapedLine, SharedString, Style, TextRun, UTF16Selection,
+    UnderlineStyle, Window, WindowBounds, WindowOptions, actions, black, div, fill, hsla,
+    opaque_grey, point, prelude::*, px, relative, rgb, rgba, size, white, yellow,
 };
 use unicode_segmentation::*;
 
@@ -640,6 +641,45 @@ impl Element for TextElement {
     }
 }
 
+impl TextInput {
+    /// Describes the text, caret and selection to screen readers.
+    fn accessible_text(&self) -> impl FnOnce(&mut A11ySubtreeBuilder) + 'static + use<> {
+        let content = self.content.clone();
+        let index = |offset: usize| {
+            content
+                .get(..offset)
+                .map_or(0, |s| s.graphemes(true).count())
+        };
+        let (mut anchor, mut focus) = (self.selected_range.start, self.selected_range.end);
+        if self.selection_reversed {
+            std::mem::swap(&mut anchor, &mut focus);
+        }
+        let (anchor, focus) = (index(anchor), index(focus));
+        move |builder| {
+            let node = builder.synthetic_node_id("text");
+            let mut run = accesskit::Node::new(Role::TextRun);
+            let lengths: Vec<u8> = content
+                .graphemes(true)
+                .map(|g| u8::try_from(g.len()).unwrap_or(u8::MAX))
+                .collect();
+            run.set_value(content.to_string());
+            run.set_character_lengths(lengths);
+            run.set_text_direction(accesskit::TextDirection::LeftToRight);
+            builder.push_child(node, run);
+            let at = |character_index| accesskit::TextPosition {
+                node,
+                character_index,
+            };
+            builder
+                .parent_node()
+                .set_text_selection(accesskit::TextSelection {
+                    anchor: at(anchor),
+                    focus: at(focus),
+                });
+        }
+    }
+}
+
 impl Render for TextInput {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         div()
@@ -648,6 +688,7 @@ impl Render for TextInput {
             .aria_label(self.label)
             .aria_placeholder(self.placeholder.clone())
             .aria_value(self.content.clone())
+            .a11y_synthetic_children(self.accessible_text())
             .flex()
             .key_context("Input")
             .track_focus(&self.focus_handle(cx))

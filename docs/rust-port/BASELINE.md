@@ -14,6 +14,10 @@ The C++ reference is `PsycloneTM/dggerino` commit `5efc6db2397d7492a0987fe43e80e
 The `Dggerino-dgg_19_.zip` archive records that SHA, and its files are identical to the commit's
 `git archive` output. Submodule SHAs are recorded below; a completed baseline build is still outstanding.
 
+The `C++ baseline` workflow (Actions tab, run by hand) builds and tests the pinned commit and uploads
+the logs. It uses `-DBUILD_APP=OFF` and a static Qt, as the C++ repository's Ubuntu test job does.
+Copy the container image digest from the run's "Initialize containers" step into the record.
+
 ## Pin the source before comparing
 
 In the user's canonical C++ checkout, record:
