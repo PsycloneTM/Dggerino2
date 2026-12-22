@@ -45,7 +45,7 @@ use gpui::{
 use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel};
 
 use crate::{
-    channel_view::ChannelView,
+    channel_view::{ChannelView, ViewEvent},
     emotes::{self, Factory},
     images::ImageSetSource,
     input,
@@ -410,7 +410,23 @@ impl ChatWindow {
         cx.notify();
     }
 
+    fn view_event(&mut self, event: &ViewEvent, window: &mut Window, cx: &mut Context<Self>) {
+        match event {
+            ViewEvent::Insert(text) => {
+                let focus = self.input.read(cx).focus_handle.clone();
+                window.focus(&focus, cx);
+                self.input
+                    .update(cx, |input, cx| input.insert(text, window, cx));
+            }
+            ViewEvent::Reconnect => self.request_reconnect(cx),
+        }
+    }
+
     fn reconnect(&mut self, _: &ClickEvent, _: &mut Window, cx: &mut Context<Self>) {
+        self.request_reconnect(cx);
+    }
+
+    fn request_reconnect(&mut self, cx: &mut Context<Self>) {
         // Fails only if the chat thread is gone.
         if self.typed.send("/reconnect".to_owned()).is_ok() {
             self.connection = Connection::Connecting;
@@ -527,6 +543,10 @@ pub fn run_chat() {
                     );
                     view
                 });
+                cx.subscribe_in(&view, window, |this: &mut ChatWindow, _, event, window, cx| {
+                    this.view_event(event, window, cx);
+                })
+                .detach();
                 let (typed, typed_lines) = unbounded_channel();
                 let (updates, mut received) = unbounded_channel();
                 connect(typed_lines, updates);

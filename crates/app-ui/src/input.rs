@@ -277,6 +277,18 @@ impl TextInput {
         self.marked_range = None;
     }
 
+    /// Puts `text` at the cursor, a space apart from what is before it.
+    pub(crate) fn insert(&mut self, text: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let before = &self.content[..self.selected_range.start];
+        let space = if before.is_empty() || before.ends_with(' ') {
+            ""
+        } else {
+            " "
+        };
+        let text = format!("{space}{text}");
+        self.replace_text_in_range(None, &text, window, cx);
+    }
+
     pub(crate) fn reset(&mut self, window: &Window, cx: &mut Context<Self>) {
         self.content = "".into();
         self.selected_range = 0..0;
