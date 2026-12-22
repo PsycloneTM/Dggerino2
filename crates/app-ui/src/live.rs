@@ -543,9 +543,13 @@ pub fn run_chat() {
                     );
                     view
                 });
-                cx.subscribe_in(&view, window, |this: &mut ChatWindow, _, event, window, cx| {
-                    this.view_event(event, window, cx);
-                })
+                cx.subscribe_in(
+                    &view,
+                    window,
+                    |this: &mut ChatWindow, _, event, window, cx| {
+                        this.view_event(event, window, cx);
+                    },
+                )
                 .detach();
                 let (typed, typed_lines) = unbounded_channel();
                 let (updates, mut received) = unbounded_channel();

@@ -28,8 +28,8 @@ use chat_model::{
 use gpui::prelude::*;
 use gpui::{
     App, Bounds, ClipboardItem, Context, DispatchPhase, EventEmitter, FocusHandle, KeyDownEvent,
-    MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, ScrollEvent, SharedString, TextAlign,
-    TextRun, Window, canvas, div, fill, point, px, size,
+    MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, ScrollEvent, SharedString,
+    TextAlign, TextRun, Window, canvas, div, fill, point, px, size,
 };
 
 use crate::{
@@ -354,8 +354,7 @@ impl<Img: Clone + PaintImage + 'static, Set: 'static> ChannelView<Img, Set> {
                 .pressed_link
                 .and_then(|(index, element)| Some((index.checked_sub(1)?, element)));
         }
-        self.scrollbar
-            .add_highlight(message.scroll_bar_highlight());
+        self.scrollbar.add_highlight(message.scroll_bar_highlight());
         self.layouts.push_back(MessageLayout::new(message));
         if full {
             self.scrollbar.offset_maximum(1.0);
@@ -491,8 +490,7 @@ impl<Img: Clone + PaintImage + 'static, Set: 'static> ChannelView<Img, Set> {
     }
 
     fn over_scrollbar(&self, position: gpui::Point<Pixels>) -> bool {
-        self.bounds.contains(&position)
-            && position.x >= self.bounds.right() - px(SCROLLBAR_WIDTH)
+        self.bounds.contains(&position) && position.x >= self.bounds.right() - px(SCROLLBAR_WIDTH)
     }
 
     /// Whether `position` is on the button back to the newest message.
@@ -783,8 +781,7 @@ impl<Img: Clone + PaintImage + 'static, Set: 'static> ChannelView<Img, Set> {
         }
         // Also covers a release that never reached the window.
         self.selecting = false;
-        let over_link =
-            self.link_at(event.position).is_some() || self.over_jump(event.position);
+        let over_link = self.link_at(event.position).is_some() || self.over_jump(event.position);
         if over_link != self.over_link {
             self.over_link = over_link;
             cx.notify();
