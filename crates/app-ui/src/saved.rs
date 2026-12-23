@@ -135,7 +135,10 @@ mod tests {
         let saved = Saved::new(settings, file, dir.join("themes"), false);
         let rules = rules(&saved);
         assert_eq!(rules.nicknames.len(), 1);
-        assert_eq!(nickname_for(&rules.nicknames, "alice").as_deref(), Some("Al"));
+        assert_eq!(
+            nickname_for(&rules.nicknames, "alice").as_deref(),
+            Some("Al")
+        );
         assert_eq!(rules.username_highlight.enabled, Some(false));
         std::fs::remove_dir_all(&dir).unwrap();
     }
