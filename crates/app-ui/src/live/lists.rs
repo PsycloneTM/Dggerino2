@@ -64,6 +64,7 @@ pub(super) fn list_view(
             Box::new(ImageSetSource),
         );
         view.set_fonts(appearance.fonts.clone(), appearance.scale);
+        view.set_elements(appearance.elements.clone());
         view.set_scrolling(appearance.scrolling);
         view.set_flags(Flags::TEXT | Flags::EMOTE_IMAGE | Flags::ALWAYS_SHOW);
         view.set_list();

@@ -407,6 +407,12 @@ impl<Img: Clone + PaintImage + 'static, Set: ImageLinks + 'static> ChannelView<I
         }
     }
 
+    /// Takes how messages are built.
+    pub fn set_elements(&mut self, settings: ElementSettings) {
+        self.settings = settings;
+        self.generation += 1;
+    }
+
     /// Sets the chat font and the UI scale. Call it before adding messages.
     pub fn set_fonts(&mut self, fonts: FontSettings, scale: f32) {
         self.fonts = fonts;

@@ -254,6 +254,7 @@ fn banner_view(appearance: &Appearance, text_factor: f32) -> BannerView {
     let theme = appearance.theme.clone();
     let mut view = BannerView::new(1, theme, Box::new(ImageSetSource));
     view.set_fonts(appearance.fonts.clone(), appearance.scale * text_factor);
+    view.set_elements(appearance.elements.clone());
     view.set_flags(Flags::TEXT | Flags::EMOTE_IMAGE | Flags::EMOJI_TEXT | Flags::ALWAYS_SHOW);
     view.set_banner();
     view
@@ -674,6 +675,18 @@ fn input_style(appearance: &Appearance) -> input::InputStyle {
         caret: themed("messages.textColors.caret"),
         placeholder: themed("messages.textColors.chatPlaceholder"),
         scale: appearance.scale,
+        size: 14.0 * appearance.scale,
+    }
+}
+
+/// The message box is written in the chat font, as in C++.
+fn chat_input_style(appearance: &Appearance) -> input::InputStyle {
+    let (_, size) = appearance
+        .fonts
+        .resolve(chat_model::font_style::FontStyle::ChatMedium, appearance.scale);
+    input::InputStyle {
+        size,
+        ..input_style(appearance)
     }
 }
 
@@ -794,6 +807,9 @@ impl ChatWindow {
         ] {
             input.update(cx, |input, cx| input.set_style(style, cx));
         }
+        let chat_style = chat_input_style(&self.appearance);
+        self.input
+            .update(cx, |input, cx| input.set_style(chat_style, cx));
         cx.notify();
     }
 
@@ -824,6 +840,9 @@ impl ChatWindow {
         ] {
             input.update(cx, |input, cx| input.set_style(style, cx));
         }
+        let chat_style = chat_input_style(&self.appearance);
+        self.input
+            .update(cx, |input, cx| input.set_style(chat_style, cx));
         cx.notify();
     }
 
@@ -949,6 +968,13 @@ impl ChatWindow {
                 self.fill_users(cx);
             }
             Update::Account(name) => {
+                let hint = if name == "anonymous" {
+                    "Send a message".to_owned()
+                } else {
+                    format!("Send message as {name}...")
+                };
+                self.input
+                    .update(cx, |input, cx| input.set_placeholder(hint, cx));
                 self.user_name = name;
                 cx.notify();
             }
@@ -1318,8 +1344,8 @@ impl ChatWindow {
                 this.select_chat_split(cx);
             }))
             .child(div().flex_1().min_w_0().child(self.input.clone()))
-            .child(emotes)
             .child(send)
+            .child(div().flex_none().self_end().child(emotes))
     }
 
     /// The pinned message above the chat.
@@ -1684,6 +1710,7 @@ fn chat_view(
             Box::new(ImageSetSource),
         );
         view.set_fonts(appearance.fonts.clone(), appearance.scale);
+        view.set_elements(appearance.elements.clone());
         view.set_scrolling(appearance.scrolling);
         view.set_flags(
             Flags::TIMESTAMP
@@ -1746,7 +1773,11 @@ impl Render for ChatWindow {
             .bg(self.color("splits.background"))
             .text_color(self.color("messages.textColors.regular"))
             .font_family(self.appearance.fonts.family.clone())
-            .text_size(px(14.0 * self.appearance.scale))
+            .text_size(px(self
+                .appearance
+                .fonts
+                .resolve(chat_model::font_style::FontStyle::UiMedium, self.appearance.scale)
+                .1))
             .line_height(px(18.0 * self.appearance.scale))
             .on_modifiers_changed(cx.listener(Self::modifiers_changed))
             .child(self.title_bar(window, cx))
@@ -1831,7 +1862,13 @@ pub(crate) fn open_chat(saved: Option<Saved>, replaced: Option<AnyWindowHandle>,
             topmost::keep_on_top(window, cx);
         }
         let style = input_style(&appearance);
-        let input = input::new("", "Send a message", "Chat message", style, cx);
+        let input = input::new(
+            "",
+            "Send a message",
+            "Chat message",
+            chat_input_style(&appearance),
+            cx,
+        );
         let focus = input.read(cx).focus_handle.clone();
         window.focus(&focus, cx);
         // The other windows must not keep the application running.
