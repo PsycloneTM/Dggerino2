@@ -1,12 +1,16 @@
 // SPDX-License-Identifier: MIT
 //! The splits of the selected tab, laid out as saved. The chat can be drawn once so far: in the
-//! first destiny.gg split. The others only show their names.
+//! first destiny.gg split. The others only show their names. One split is selected, by a click
+//! or with Alt and an arrow.
 
-use app_core::window_layout::{LayoutNode, Node, SplitDescriptor};
+use app_core::{
+    split_tree::Direction,
+    window_layout::{LayoutNode, Node, SplitDescriptor},
+};
 use gpui::prelude::*;
-use gpui::{AnyElement, ClickEvent, Context, Div, div, px};
+use gpui::{AnyElement, ClickEvent, Context, Div, MouseDownEvent, div, px};
 
-use super::{ChatWindow, tabs};
+use super::{ChatWindow, header_color, tabs};
 
 fn has_chat(node: &LayoutNode) -> bool {
     match &node.node {
@@ -35,6 +39,48 @@ impl ChatWindow {
             .and_then(|tab| tab.content.root.as_ref())
     }
 
+    /// The place of the selected split among those of the open tab.
+    pub(super) fn selected_split(&self) -> usize {
+        self.tabs
+            .selected()
+            .and_then(|tab| self.selections.get(&tab))
+            .map_or(0, |selection| selection.current())
+    }
+
+    /// Selects a split of the open tab.
+    pub(super) fn select_split(&mut self, index: usize, cx: &mut Context<Self>) {
+        if let Some(tab) = self.tabs.selected() {
+            self.selections.entry(tab).or_default().select(index);
+            cx.notify();
+        }
+    }
+
+    /// Selects the split the chat is in, as typing belongs to it.
+    pub(super) fn select_chat_split(&mut self, cx: &mut Context<Self>) {
+        let (_, splits) = tabs::indexed(self.selected_root().cloned());
+        if let Some(index) = splits.iter().position(|split| split.kind == "dgg") {
+            self.select_split(index, cx);
+        }
+    }
+
+    /// Selects the split `direction` of the selected one, if there is one
+    /// (`SplitContainer::selectNextSplit`).
+    pub(super) fn focus_neighbour(&mut self, direction: Direction, cx: &mut Context<Self>) {
+        let (tree, _) = tabs::indexed(self.selected_root().cloned());
+        let current = self.selected_split();
+        let recent = self
+            .tabs
+            .selected()
+            .and_then(|tab| self.selections.get(&tab))
+            .map_or(&[][..], |selection| selection.recent());
+        let next = tree.neighbour(&current, direction, recent).copied();
+        if let Some(next) = next {
+            // so that coming back finds the split left
+            self.select_split(current, cx);
+            self.select_split(next, cx);
+        }
+    }
+
     /// Whether the open tab has a split the chat is drawn in.
     pub(super) fn shows_chat(&self) -> bool {
         self.selected_root().is_some_and(has_chat)
@@ -46,7 +92,7 @@ impl ChatWindow {
             return div().flex_1().into_any_element();
         }
         match self.selected_root() {
-            Some(root) => self.split_node(root, &mut false, cx),
+            Some(root) => self.split_node(root, &mut 0, &mut false, cx),
             None => self.empty_page(cx),
         }
     }
@@ -65,19 +111,43 @@ impl ChatWindow {
             .into_any_element()
     }
 
-    /// `node` and what is in it. `chat_placed` is set by the split that takes the chat.
+    /// A split's room. Pressing anywhere in it selects it.
+    fn split_cell(&self, index: usize, content: Div, cx: &mut Context<Self>) -> AnyElement {
+        div()
+            .flex()
+            .flex_col()
+            .flex_1()
+            .min_w_0()
+            .min_h_0()
+            .capture_any_mouse_down(cx.listener(move |this, _: &MouseDownEvent, _, cx| {
+                this.select_split(index, cx);
+            }))
+            .child(content)
+            .into_any_element()
+    }
+
+    /// `node` and what is in it. `next` counts the splits, and `chat_placed` is set by the one
+    /// that takes the chat.
     fn split_node(
         &self,
         node: &LayoutNode,
+        next: &mut usize,
         chat_placed: &mut bool,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         match &node.node {
-            Node::Split(split) if split.kind == "dgg" && !*chat_placed => {
-                *chat_placed = true;
-                self.chat_split(cx).into_any_element()
+            Node::Split(split) => {
+                let index = *next;
+                *next += 1;
+                let selected = index == self.selected_split();
+                let content = if split.kind == "dgg" && !*chat_placed {
+                    *chat_placed = true;
+                    self.chat_split(selected, cx)
+                } else {
+                    self.other_split(split, selected)
+                };
+                self.split_cell(index, content, cx)
             }
-            Node::Split(split) => self.other_split(split).into_any_element(),
             Node::Container { vertical, items } => {
                 let vertical = *vertical;
                 let total: f64 = items.iter().map(|item| weight(item, vertical)).sum();
@@ -95,7 +165,7 @@ impl ChatWindow {
                         .border_color(self.color("splits.messageSeperator"))
                         .when(index > 0 && vertical, |cell| cell.border_t_1())
                         .when(index > 0 && !vertical, |cell| cell.border_l_1())
-                        .child(self.split_node(item, chat_placed, cx));
+                        .child(self.split_node(item, next, chat_placed, cx));
                     cells.push(cell);
                 }
                 div()
@@ -111,14 +181,14 @@ impl ChatWindow {
     }
 
     /// The header, the banners and the messages.
-    fn chat_split(&self, cx: &mut Context<Self>) -> Div {
+    fn chat_split(&self, selected: bool, cx: &mut Context<Self>) -> Div {
         div()
             .flex()
             .flex_col()
             .flex_1()
             .min_w_0()
             .min_h_0()
-            .child(self.header(cx))
+            .child(self.header(selected, cx))
             .children(self.status_bar(cx))
             .children(self.pin_banner(cx))
             .children(self.poll_banner(cx))
@@ -133,7 +203,7 @@ impl ChatWindow {
     }
 
     /// A split the chat isn't drawn in.
-    fn other_split(&self, split: &SplitDescriptor) -> Div {
+    fn other_split(&self, split: &SplitDescriptor, selected: bool) -> Div {
         let reason = if split.kind == "dgg" {
             "The chat is already shown in another split."
         } else {
@@ -150,7 +220,9 @@ impl ChatWindow {
                     .px(self.scaled(8.0))
                     .py(self.scaled(2.0))
                     .border_b_1()
-                    .border_color(self.color("splits.messageSeperator"))
+                    .border_color(self.color(header_color(selected, "border")))
+                    .bg(self.color(header_color(selected, "background")))
+                    .text_color(self.color(header_color(selected, "text")))
                     .truncate()
                     .text_center()
                     .child(tabs::split_name(split).to_owned()),

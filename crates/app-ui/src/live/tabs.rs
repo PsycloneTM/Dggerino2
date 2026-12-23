@@ -119,13 +119,29 @@ fn save(settings_file: &Path, book: &Notebook<TabDescriptor>) {
     }
 }
 
-/// Puts `split` at the right of the tab `id`.
-fn insert_split(tabs: &mut Notebook<TabDescriptor>, id: TabId, split: SplitDescriptor) {
-    if let Some(tab) = tabs.content_mut(id) {
-        let mut tree = SplitTree::from_layout(tab.root.take(), |split| split);
-        tree.insert(split, Direction::Right);
-        tab.root = tree.to_layout(SplitDescriptor::clone);
-    }
+/// The splits of a saved layout, each named by its place, as two can be alike.
+pub(super) fn indexed(root: Option<LayoutNode>) -> (SplitTree<usize>, Vec<SplitDescriptor>) {
+    let mut splits = Vec::new();
+    let tree = SplitTree::from_layout(root, |split| {
+        splits.push(split);
+        splits.len() - 1
+    });
+    (tree, splits)
+}
+
+/// Puts `split` at the right of the tab `id`. Returns its place among the tab's splits.
+fn insert_split(
+    tabs: &mut Notebook<TabDescriptor>,
+    id: TabId,
+    split: SplitDescriptor,
+) -> Option<usize> {
+    let tab = tabs.content_mut(id)?;
+    let (mut tree, mut splits) = indexed(tab.root.take());
+    let index = splits.len();
+    splits.push(split);
+    tree.insert(index, Direction::Right);
+    tab.root = tree.to_layout(|&at| splits[at].clone());
+    Some(index)
 }
 
 /// The name of a split's channel; its kind where it has none.
@@ -243,8 +259,24 @@ impl ChatWindow {
         let modifiers = keystroke.modifiers;
         let key = keystroke.key.as_str();
         // C++ renames in a dialog, so nothing else happens meanwhile.
-        if modifiers.alt || self.renaming.is_some() {
+        if self.renaming.is_some() {
             return false;
+        }
+        if modifiers.alt {
+            // Alt and an arrow select the split that way. C++ has no default for this on macOS.
+            let only_alt = !modifiers.control && !modifiers.shift && !modifiers.platform;
+            if cfg!(target_os = "macos") || !only_alt {
+                return false;
+            }
+            let direction = match key {
+                "left" => Direction::Left,
+                "right" => Direction::Right,
+                "up" => Direction::Above,
+                "down" => Direction::Below,
+                _ => return false,
+            };
+            self.focus_neighbour(direction, cx);
+            return true;
         }
         if key == "tab" && modifiers.control && !modifiers.platform {
             let back = modifiers.shift;
@@ -262,7 +294,7 @@ impl ChatWindow {
         }
         match (key, modifiers.shift) {
             ("t", false) => self.add_split(window, cx),
-            ("w", false) => self.close_chat_split(cx),
+            ("w", false) => self.close_split(cx),
             ("g", false) => self.reopen_split(cx),
             ("t", true) => self.add_tab(cx),
             ("w", true) => {
@@ -297,6 +329,7 @@ impl ChatWindow {
         let Some(ClosedSplit { split, tab }) = self.closed_splits.pop() else {
             return;
         };
+        let mut added = None;
         self.change_tabs(cx, |tabs| {
             let id = if tabs.contains(tab) {
                 tab
@@ -306,9 +339,12 @@ impl ChatWindow {
                     None => tabs.add(empty_tab()),
                 }
             };
-            insert_split(tabs, id, split);
+            added = insert_split(tabs, id, split);
             tabs.select(id);
         });
+        if let Some(index) = added {
+            self.select_split(index, cx);
+        }
     }
 
     fn add_tab(&mut self, cx: &mut Context<Self>) {
@@ -321,6 +357,7 @@ impl ChatWindow {
     /// Adds a destiny.gg split at the right of the open tab, making a tab if there is none
     /// (`newSplit`, `SplitContainer::appendNewSplit`).
     pub(super) fn add_split(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let mut added = None;
         self.change_tabs(cx, |tabs| {
             let id = match tabs.selected() {
                 Some(id) => id,
@@ -330,34 +367,32 @@ impl ChatWindow {
                 kind: "dgg".to_owned(),
                 ..SplitDescriptor::default()
             };
-            insert_split(tabs, id, split);
+            added = insert_split(tabs, id, split);
         });
+        if let Some(index) = added {
+            self.select_split(index, cx);
+        }
         let focus = self.input.focus_handle(cx);
         window.focus(&focus, cx);
     }
 
-    /// Closes the split the chat is in (`delete`, `SplitContainer::deleteSplit`).
-    pub(super) fn close_chat_split(&mut self, cx: &mut Context<Self>) {
+    /// Closes the selected split (`delete`, `SplitContainer::deleteSplit`).
+    pub(super) fn close_split(&mut self, cx: &mut Context<Self>) {
+        let index = self.selected_split();
         let mut closed = None;
         self.change_tabs(cx, |tabs| {
             let Some(id) = tabs.selected() else {
                 return;
             };
             if let Some(tab) = tabs.content_mut(id) {
-                let mut tree = SplitTree::from_layout(tab.root.take(), |split| split);
-                let chat = tree
-                    .splits()
-                    .into_iter()
-                    .find(|split| split.kind == "dgg")
-                    .cloned();
-                closed = chat
-                    .and_then(|chat| tree.remove(&chat))
-                    .map(|split| (split, id));
-                tab.root = tree.to_layout(SplitDescriptor::clone);
+                let (mut tree, splits) = indexed(tab.root.take());
+                closed = tree.remove(&index).map(|_| (splits[index].clone(), id));
+                tab.root = tree.to_layout(|&at| splits[at].clone());
             }
         });
         if let Some((split, tab)) = closed {
             self.closed_splits.push(&split, tab);
+            self.selections.entry(tab).or_default().removed(index);
         }
     }
 

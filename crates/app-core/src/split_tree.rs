@@ -171,6 +171,43 @@ impl<S: PartialEq> Branch<S> {
         }
     }
 
+    /// The split to select on entering this node: the one selected latest, else the first.
+    fn preferred(&self, recent: &[S]) -> Option<&S> {
+        let mut splits = Vec::new();
+        self.collect(&mut splits);
+        recent
+            .iter()
+            .find_map(|wanted| splits.iter().copied().find(|split| *split == wanted))
+            .or_else(|| splits.first().copied())
+    }
+
+    /// `None` if `from` isn't in this node, `Some(None)` if nothing here is that way from it.
+    fn neighbour(&self, from: &S, direction: Direction, recent: &[S]) -> Option<Option<&S>> {
+        match &self.kind {
+            Kind::Split(split) => (split == from).then_some(None),
+            Kind::Container { vertical, items } => {
+                for (at, item) in items.iter().enumerate() {
+                    let Some(found) = item.neighbour(from, direction, recent) else {
+                        continue;
+                    };
+                    if found.is_some() || *vertical != direction.vertical() {
+                        return Some(found);
+                    }
+                    let next = if direction.before() {
+                        at.checked_sub(1)
+                    } else {
+                        Some(at + 1)
+                    };
+                    return Some(
+                        next.and_then(|next| items.get(next))
+                            .and_then(|next| next.preferred(recent)),
+                    );
+                }
+                None
+            }
+        }
+    }
+
     fn load(node: LayoutNode, open: &mut impl FnMut(SplitDescriptor) -> S) -> Option<Self> {
         let kind = match node.node {
             Node::Split(descriptor) => Kind::Split(open(descriptor)),
@@ -284,6 +321,17 @@ impl<S: PartialEq> SplitTree<S> {
         self.root.as_mut()?.remove(split)
     }
 
+    /// The split to select when moving `direction` from `from`; `None` at the edge. `recent`
+    /// lists the splits selected before, the latest first, and decides where a row or column
+    /// is entered (`SplitContainer::selectSplitRecursive` and `focusSplitRecursive`).
+    #[must_use]
+    pub fn neighbour(&self, from: &S, direction: Direction, recent: &[S]) -> Option<&S> {
+        self.root
+            .as_ref()?
+            .neighbour(from, direction, recent)
+            .flatten()
+    }
+
     /// Where each split goes within `area`.
     #[must_use]
     pub fn layout(&self, area: Area) -> Vec<(&S, Area)> {
@@ -292,6 +340,43 @@ impl<S: PartialEq> SplitTree<S> {
             root.layout(area, &mut out);
         }
         out
+    }
+}
+
+/// Which split of a tab is selected, and which were before. A split is named by its place in
+/// [`SplitTree::splits`].
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct SplitSelection(Vec<usize>);
+
+impl SplitSelection {
+    /// The selected split; the first if none was picked.
+    #[must_use]
+    pub fn current(&self) -> usize {
+        self.0.first().copied().unwrap_or(0)
+    }
+
+    /// The splits selected so far, the latest first.
+    #[must_use]
+    pub fn recent(&self) -> &[usize] {
+        &self.0
+    }
+
+    /// Selects the split at `index`.
+    pub fn select(&mut self, index: usize) {
+        self.0.retain(|&other| other != index);
+        self.0.insert(0, index);
+    }
+
+    /// The split at `index` went, so those after it moved up and the first is selected
+    /// (`SplitContainer::releaseSplit`).
+    pub fn removed(&mut self, index: usize) {
+        self.0.retain(|&other| other != index);
+        for other in &mut self.0 {
+            if *other > index {
+                *other -= 1;
+            }
+        }
+        self.select(0);
     }
 }
 
@@ -318,6 +403,31 @@ mod tests {
         assert_eq!(areas[2].1.y, 50.0);
         assert_eq!(tree.remove(&2), Some(2));
         assert_eq!(tree.layout(AREA)[1].1.height, 100.0);
+    }
+
+    #[test]
+    fn neighbours_return_to_the_split_selected_last() {
+        // 0 on the left, 1 above 2 on the right.
+        let mut tree = SplitTree::default();
+        tree.insert(0, Direction::Right);
+        tree.insert(1, Direction::Right);
+        assert_eq!(tree.insert_beside(2, &1, Direction::Below), Ok(()));
+        assert_eq!(tree.neighbour(&0, Direction::Right, &[]), Some(&1));
+        assert_eq!(tree.neighbour(&0, Direction::Right, &[0, 2, 1]), Some(&2));
+        assert_eq!(tree.neighbour(&2, Direction::Left, &[]), Some(&0));
+        assert_eq!(tree.neighbour(&2, Direction::Above, &[]), Some(&1));
+        assert_eq!(tree.neighbour(&1, Direction::Above, &[]), None);
+        assert_eq!(tree.neighbour(&0, Direction::Left, &[]), None);
+    }
+
+    #[test]
+    fn selection_follows_removals() {
+        let mut selection = SplitSelection::default();
+        selection.select(3);
+        selection.select(1);
+        selection.removed(1);
+        assert_eq!(selection.current(), 0);
+        assert_eq!(selection.recent(), [0, 2]);
     }
 
     #[test]
