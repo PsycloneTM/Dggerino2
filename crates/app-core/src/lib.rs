@@ -8,8 +8,10 @@ pub mod args;
 pub mod env;
 pub mod logging;
 pub mod modes;
+pub mod notebook;
 pub mod paths;
 pub mod settings;
+pub mod split_tree;
 pub mod version;
 pub mod window_layout;
 
