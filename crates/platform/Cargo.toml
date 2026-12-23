@@ -12,12 +12,13 @@ workspace = true
 
 [dependencies]
 # No default features: they decode with Symphonia, which is MPL-2.0 (not allowed, deny.toml).
+# Not rodio's `minimp3` either: it needs `slice-ring-buffer` (RUSTSEC-2025-0044). MP3 is nanomp3.
 rodio = { version = "0.22.2", default-features = false, features = [
   "playback",
   "hound",
   "claxon",
-  "minimp3",
   "tracing",
 ] }
+nanomp3 = { version = "0.2.0", default-features = false, features = ["std"] }
 notify-rust = "4.19"
 tracing = "0.1"

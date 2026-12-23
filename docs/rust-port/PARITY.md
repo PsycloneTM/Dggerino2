@@ -535,7 +535,7 @@ Every C++ test **case** (`TEST/TEST_F/TEST_P`) is in scope for porting unless it
 | `tests/src/HighlightCommon.cpp` | 3 | chat-rules | WP-304 | TODO |
 | `tests/src/HighlightController.cpp` | 3 | chat-rules | WP-304 | TODO |
 | `tests/src/HighlightOutcome.cpp` | 6 | chat-rules | WP-304 | TODO |
-| `tests/src/HighlightSounds.cpp` | 1 | chat-rules | WP-306 | TODO |
+| `tests/src/HighlightSounds.cpp` | 1 | chat-rules | WP-306 | PORTED, not run |
 | `tests/src/Hotkeys.cpp` | 1 | chat-rules | WP-305 | TODO |
 | `tests/src/IgnoreController.cpp` | 1 | chat-rules | WP-304 | TODO |
 | `tests/src/Image.cpp` | 4 | chat-images | WP-105 | TODO |
@@ -557,7 +557,7 @@ Every C++ test **case** (`TEST/TEST_F/TEST_P`) is in scope for porting unless it
 | `tests/src/NetworkRequest.cpp` | 11 | chat-net | WP-102 | TODO |
 | `tests/src/NetworkResult.cpp` | 3 | chat-net | WP-102 | TODO |
 | `tests/src/NotebookTab.cpp` | 9 | app-ui | WP-301 | TODO |
-| `tests/src/NotificationController.cpp` | 2 | chat-rules | WP-306 | TODO |
+| `tests/src/NotificationController.cpp` | 2 | chat-rules | WP-306 | 1 of 2 PORTED, not run |
 | `tests/src/OnceFlag.cpp` | 4 | chat-util | WP-101 | TODO |
 | `tests/src/Plugins.cpp` | 36 | — | OUT | OUT |
 | `tests/src/QMagicEnum.cpp` | 10 | chat-util | WP-101 | TODO |

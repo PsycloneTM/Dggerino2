@@ -8,6 +8,14 @@ all-features = true
 [advisories]
 version = 2
 yanked = "deny"
+# "Unmaintained" notices, not vulnerabilities. All come in through GPUI and have no safe upgrade.
+# Remove each one when a GPUI update drops the crate.
+ignore = [
+    { id = "RUSTSEC-2026-0192", reason = "ttf-parser, through gpui" },
+    { id = "RUSTSEC-2026-0370", reason = "zvariant, through gpui's Linux accessibility and portals" },
+    { id = "RUSTSEC-2026-0371", reason = "zbus_names, through gpui's Linux accessibility and portals" },
+    { id = "RUSTSEC-2026-0372", reason = "zvariant_derive, through gpui's Linux accessibility and portals" },
+]
 
 [licenses]
 version = 2

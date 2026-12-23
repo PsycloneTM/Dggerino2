@@ -5,13 +5,13 @@
 //! 30 seconds of silence, unless it is to be kept open.
 
 use std::fs::File;
-use std::io::Cursor;
+use std::io::{BufReader, Cursor, Read, Seek};
 use std::path::PathBuf;
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
 use std::thread;
 use std::time::Duration;
 
-use rodio::{Decoder, DeviceSinkBuilder, MixerDeviceSink};
+use rodio::{ChannelCount, Decoder, DeviceSinkBuilder, MixerDeviceSink, SampleRate, Source};
 
 const STOP_AFTER: Duration = Duration::from_secs(30);
 
@@ -38,6 +38,69 @@ fn builtin(resource: &str) -> Option<&'static [u8]> {
             "../../../resources/sounds/yfjesse-notification.wav"
         )),
         _ => None,
+    }
+}
+
+/// An MP3 stream, decoded as it is played.
+struct Mp3<R> {
+    reader: nanomp3::Reader<R>,
+    channels: ChannelCount,
+    sample_rate: SampleRate,
+    buffer: [f32; 2048],
+    len: usize,
+    next: usize,
+}
+
+impl<R: Read + Seek> Mp3<R> {
+    /// `None` if no MP3 audio is found.
+    fn new(input: R) -> Option<Self> {
+        let reader = nanomp3::Reader::new(input).ok()?;
+        let channels = match reader.channels()? {
+            nanomp3::Channels::Mono => ChannelCount::new(1)?,
+            nanomp3::Channels::Stereo => ChannelCount::new(2)?,
+        };
+        let sample_rate = SampleRate::new(reader.sample_rate())?;
+        Some(Self {
+            reader,
+            channels,
+            sample_rate,
+            buffer: [0.0; 2048],
+            len: 0,
+            next: 0,
+        })
+    }
+}
+
+impl<R: Read + Seek> Iterator for Mp3<R> {
+    type Item = f32;
+
+    fn next(&mut self) -> Option<f32> {
+        if self.next == self.len {
+            // A damaged stream ends the sound.
+            self.len = self.reader.read(&mut self.buffer).ok()?;
+            self.next = 0;
+        }
+        let sample = self.buffer[..self.len].get(self.next).copied()?;
+        self.next += 1;
+        Some(sample)
+    }
+}
+
+impl<R: Read + Seek> Source for Mp3<R> {
+    fn current_span_len(&self) -> Option<usize> {
+        None
+    }
+
+    fn channels(&self) -> ChannelCount {
+        self.channels
+    }
+
+    fn sample_rate(&self) -> SampleRate {
+        self.sample_rate
+    }
+
+    fn total_duration(&self) -> Option<Duration> {
+        None
     }
 }
 
@@ -94,7 +157,8 @@ fn play_on(device: &MixerDeviceSink, sound: &Sound) {
             }
         }
         Sound::File(path) => {
-            let file = match File::open(path) {
+            let reopen = || File::open(path);
+            let file = match reopen() {
                 Ok(file) => file,
                 Err(error) => {
                     tracing::warn!(%error, path = %path.display(), "cannot open the sound");
@@ -103,9 +167,13 @@ fn play_on(device: &MixerDeviceSink, sound: &Sound) {
             };
             match Decoder::try_from(file) {
                 Ok(source) => device.mixer().add(source),
-                Err(error) => {
-                    tracing::warn!(%error, path = %path.display(), "cannot decode the sound");
-                }
+                // Not WAV or FLAC: try MP3, from the start of the file again.
+                Err(error) => match reopen().ok().and_then(|f| Mp3::new(BufReader::new(f))) {
+                    Some(source) => device.mixer().add(source),
+                    None => {
+                        tracing::warn!(%error, path = %path.display(), "cannot decode the sound");
+                    }
+                },
             }
         }
     }
@@ -131,5 +199,26 @@ fn run(sounds: &Receiver<Sound>, keep_open: bool) {
             Err(RecvTimeoutError::Timeout) => device = None,
             Err(RecvTimeoutError::Disconnected) => break,
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn decodes_mp3() {
+        // Silent frames: MPEG-1 layer III, 128 kbit/s, 44.1 kHz, mono, 417 bytes each.
+        let mut frame = vec![0; 417];
+        frame[..4].copy_from_slice(&[0xFF, 0xFB, 0x90, 0xC4]);
+        let source = Mp3::new(Cursor::new(frame.repeat(8))).expect("MP3");
+        assert_eq!(source.channels().get(), 1);
+        assert_eq!(source.sample_rate().get(), 44_100);
+        assert_eq!(source.count(), 8 * 1152);
+    }
+
+    #[test]
+    fn rejects_other_data() {
+        assert!(Mp3::new(Cursor::new(vec![0; 4096])).is_none());
     }
 }
