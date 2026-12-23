@@ -29,6 +29,66 @@ impl Direction {
     }
 }
 
+impl LayoutNode {
+    /// The node reached by taking the child at each index of `path` in turn.
+    fn descendant(&mut self, path: &[usize]) -> Option<&mut Self> {
+        path.iter()
+            .try_fold(self, |node, &index| match &mut node.node {
+                Node::Container { items, .. } => items.get_mut(index),
+                Node::Split(_) => None,
+            })
+    }
+
+    /// Moves the divider before child `at` of the row or column at `path`. `fraction` is where,
+    /// from the start of the child before it (0) to the end of child `at` (1); the two share
+    /// their room accordingly and the others keep theirs (`ResizeHandle::mouseMoveEvent`).
+    pub fn move_divider(&mut self, path: &[usize], at: usize, fraction: f64) {
+        let Some(Node::Container { vertical, items }) =
+            self.descendant(path).map(|node| &mut node.node)
+        else {
+            return;
+        };
+        if at == 0 || at >= items.len() || fraction.is_nan() {
+            return;
+        }
+        let vertical = *vertical;
+        let (head, tail) = items.split_at_mut(at);
+        let (Some(before), Some(after)) = (head.last_mut(), tail.first_mut()) else {
+            return;
+        };
+        let (before, after) = if vertical {
+            (&mut before.flex_v, &mut after.flex_v)
+        } else {
+            (&mut before.flex_h, &mut after.flex_h)
+        };
+        let total = usable(*before) + usable(*after);
+        *before = total * fraction.clamp(0.0, 1.0);
+        *after = total - *before;
+    }
+
+    /// Gives the children of the row or column at `path` equal room (`resetFlex`).
+    pub fn reset_sizes(&mut self, path: &[usize]) {
+        if let Some(Node::Container { items, .. }) =
+            self.descendant(path).map(|node| &mut node.node)
+        {
+            for item in items {
+                item.flex_h = 1.0;
+                item.flex_v = 1.0;
+            }
+        }
+    }
+}
+
+/// A saved share of room as it can be used: 1 if it is negative or not a number.
+#[must_use]
+pub fn usable(flex: f64) -> f64 {
+    if flex.is_finite() && flex >= 0.0 {
+        flex
+    } else {
+        1.0
+    }
+}
+
 /// The room a split has.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Area {
@@ -145,15 +205,9 @@ impl<S: PartialEq> Branch<S> {
         match &self.kind {
             Kind::Split(split) => out.push((split, area)),
             Kind::Container { vertical, items } => {
-                let flex = |item: &Self| {
-                    let flex = if *vertical { item.flex_v } else { item.flex_h };
-                    if flex.is_finite() && flex > 0.0 {
-                        flex
-                    } else {
-                        1.0
-                    }
-                };
-                let total: f64 = items.iter().map(flex).sum();
+                let flex = |item: &Self| usable(if *vertical { item.flex_v } else { item.flex_h });
+                // all can be 0 in a file edited by hand
+                let total: f64 = items.iter().map(flex).sum::<f64>().max(0.0001);
                 let mut next = area;
                 for item in items {
                     let share = flex(item) / total;
@@ -428,6 +482,32 @@ mod tests {
         selection.removed(1);
         assert_eq!(selection.current(), 0);
         assert_eq!(selection.recent(), [0, 2]);
+    }
+
+    #[test]
+    fn a_divider_moves_room_between_its_two_sides_only() {
+        let mut tree = SplitTree::default();
+        for split in 0..3 {
+            tree.insert(split, Direction::Right);
+        }
+        let Some(mut root) = tree.to_layout(|_| SplitDescriptor::default()) else {
+            panic!("three splits");
+        };
+        let widths = |root: &LayoutNode| -> Vec<f64> {
+            match &root.node {
+                Node::Container { items, .. } => items.iter().map(|item| item.flex_h).collect(),
+                Node::Split(_) => Vec::new(),
+            }
+        };
+        root.move_divider(&[], 1, 0.25);
+        assert_eq!(widths(&root), [0.5, 1.5, 1.0]);
+        root.move_divider(&[], 2, 2.0);
+        assert_eq!(widths(&root), [0.5, 2.5, 0.0]);
+        root.move_divider(&[], 0, 0.5);
+        root.move_divider(&[7], 1, 0.5);
+        assert_eq!(widths(&root), [0.5, 2.5, 0.0]);
+        root.reset_sizes(&[]);
+        assert_eq!(widths(&root), [1.0, 1.0, 1.0]);
     }
 
     #[test]

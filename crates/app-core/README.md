@@ -8,7 +8,7 @@ Settings, paths, accounts, app context, window descriptors, logging.
 - **Planned dependencies (plan section 4.2):** chat-model, chat-net, platform
 - **Status:** WP-108 minimal set: args, env, modes, version, paths, logging, settings (atomic save,
   nine backups, change listeners), DGG account storage and `window_layout` (WP-301).
-- **Closed splits:** `closed_splits` (WP-301, not compiled).
+- **Splits:** `split_tree` and `closed_splits` (WP-301).
 - **Chat logs:** `chat_log` (WP-306, not compiled, not connected).
 - **Not here yet:** settings migrations (WP-304/308), Twitch and Kick accounts.
 - **Deferred from the C++ classes:**

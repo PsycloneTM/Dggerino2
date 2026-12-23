@@ -4,7 +4,7 @@
 //! or with Alt and an arrow.
 
 use app_core::{
-    split_tree::Direction,
+    split_tree::{Direction, usable},
     window_layout::{LayoutNode, Node, SplitDescriptor},
 };
 use gpui::prelude::*;
@@ -19,14 +19,9 @@ fn has_chat(node: &LayoutNode) -> bool {
     }
 }
 
-/// The weight of a node in a column or a row; 1 if the saved one is unusable.
+/// The weight of a node in a column or a row.
 fn weight(node: &LayoutNode, vertical: bool) -> f64 {
-    let weight = if vertical { node.flex_v } else { node.flex_h };
-    if weight.is_finite() && weight > 0.0 {
-        weight
-    } else {
-        1.0
-    }
+    usable(if vertical { node.flex_v } else { node.flex_h })
 }
 
 impl ChatWindow {
@@ -86,13 +81,17 @@ impl ChatWindow {
         self.selected_root().is_some_and(has_chat)
     }
 
-    /// Everything between the tabs and the input box. With no tabs it is blank.
-    pub(super) fn split_area(&self, cx: &mut Context<Self>) -> AnyElement {
+    /// Everything between the tabs and the input box. With no tabs it is blank. `handles` is
+    /// whether the dividers can be dragged.
+    pub(super) fn split_area(&self, handles: bool, cx: &mut Context<Self>) -> AnyElement {
         if self.tabs.tabs().is_empty() {
             return div().flex_1().into_any_element();
         }
         match self.selected_root() {
-            Some(root) => self.split_node(root, &mut 0, &mut false, cx),
+            Some(root) => {
+                let handles = handles || self.resizing.is_some();
+                self.split_node(root, &mut Vec::new(), handles, &mut 0, &mut false, cx)
+            }
             None => self.empty_page(cx),
         }
     }
@@ -126,11 +125,13 @@ impl ChatWindow {
             .into_any_element()
     }
 
-    /// `node` and what is in it. `next` counts the splits, and `chat_placed` is set by the one
+    /// `node`, at `path`, and what is in it. `next` counts the splits, and `chat_placed` is set by the one
     /// that takes the chat.
     fn split_node(
         &self,
         node: &LayoutNode,
+        path: &mut Vec<usize>,
+        handles: bool,
         next: &mut usize,
         chat_placed: &mut bool,
         cx: &mut Context<Self>,
@@ -150,22 +151,40 @@ impl ChatWindow {
             }
             Node::Container { vertical, items } => {
                 let vertical = *vertical;
-                let total: f64 = items.iter().map(|item| weight(item, vertical)).sum();
+                let total: f64 = items
+                    .iter()
+                    .map(|item| weight(item, vertical))
+                    .sum::<f64>()
+                    .max(0.0001);
+                // the smallest a split is drawn (`SplitContainer::Node::layout`)
+                let smallest = self.scaled(48.0);
                 let mut cells = Vec::with_capacity(items.len());
                 for (index, item) in items.iter().enumerate() {
                     let share = (weight(item, vertical) / total) as f32;
+                    path.push(index);
+                    let content = self.split_node(item, path, handles, next, chat_placed, cx);
+                    let measure = self.measure_cell(path.clone());
+                    path.pop();
                     let cell = div()
+                        .relative()
                         .flex()
                         .flex_col()
                         .flex_grow(share)
                         .flex_basis(px(0.0))
-                        .min_w_0()
-                        .min_h_0()
+                        .when(vertical, |cell| cell.min_w_0().min_h(smallest))
+                        .when(!vertical, |cell| cell.min_h_0().min_w(smallest))
                         .overflow_hidden()
                         .border_color(self.color("splits.messageSeperator"))
                         .when(index > 0 && vertical, |cell| cell.border_t_1())
                         .when(index > 0 && !vertical, |cell| cell.border_l_1())
-                        .child(self.split_node(item, next, chat_placed, cx));
+                        .child(measure)
+                        .child(content)
+                        .when(handles && index > 0, |cell| {
+                            cell.child(self.resize_handle(path, index, vertical, false, cx))
+                        })
+                        .when(handles && index + 1 < items.len(), |cell| {
+                            cell.child(self.resize_handle(path, index + 1, vertical, true, cx))
+                        });
                     cells.push(cell);
                 }
                 div()
