@@ -20,7 +20,7 @@
 //! also repeats recent messages 200 times a second.
 
 use std::{
-    collections::VecDeque,
+    collections::{HashMap, VecDeque},
     path::PathBuf,
     sync::{
         Arc,
@@ -46,7 +46,8 @@ use settings::{Page, Snapshot};
 use app_core::closed_splits::ClosedSplits;
 use app_core::completion::{Cycle, NameKind, Options as CompletionOptions};
 use app_core::input_history::InputHistory;
-use app_core::notebook::Notebook;
+use app_core::notebook::{Notebook, TabId};
+use app_core::split_tree::SplitSelection;
 use app_core::window_layout::TabDescriptor;
 use chat_images::{
     AnimationClock, FRAME_LENGTH_MS, ImagePtr, ImageSet,
@@ -79,8 +80,9 @@ use dgg::{
 use gpui::prelude::*;
 use gpui::{
     AnyWindowHandle, App, Bounds, ClickEvent, Context, Div, Entity, FocusHandle, KeyDownEvent,
-    Modifiers, ModifiersChangedEvent, Stateful, Subscription, Task, TitlebarOptions, Window,
-    WindowAppearance, WindowBounds, WindowHandle, WindowOptions, div, px, relative, rgb, size, svg,
+    Modifiers, ModifiersChangedEvent, MouseDownEvent, Stateful, Subscription, Task,
+    TitlebarOptions, Window, WindowAppearance, WindowBounds, WindowHandle, WindowOptions, div, px,
+    relative, rgb, size, svg,
 };
 use platform::sound::SoundPlayer;
 use tokio::sync::{
@@ -651,6 +653,18 @@ fn connect(
     });
 }
 
+/// The theme path of a split header's `part` (`SplitHeader::paintEvent`, `themeChangedEvent`).
+fn header_color(selected: bool, part: &str) -> &'static str {
+    match (selected, part) {
+        (true, "background") => "splits.header.focusedBackground",
+        (true, "border") => "splits.header.focusedBorder",
+        (true, _) => "splits.header.focusedText",
+        (false, "background") => "splits.header.background",
+        (false, "border") => "splits.header.border",
+        (false, _) => "splits.header.text",
+    }
+}
+
 fn input_style(appearance: &Appearance) -> input::InputStyle {
     let themed = |path| color(appearance.theme.color(path));
     input::InputStyle {
@@ -691,6 +705,8 @@ struct ChatWindow {
     tabs: Notebook<TabDescriptor>,
     renaming: Option<tabs::Rename>,
     closed_splits: ClosedSplits,
+    /// The selected split of each tab.
+    selections: HashMap<TabId, SplitSelection>,
     /// Focused while there is no input box.
     focus: FocusHandle,
     input: Entity<input::TextInput>,
@@ -1194,7 +1210,7 @@ impl ChatWindow {
     }
 
     /// The bar with the stream's state and the buttons.
-    fn header(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+    fn header(&self, selected: bool, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let tint = self.icon_tint();
         let title = header_title(&self.stream, self.appearance.header);
         let pin = self.pin.as_ref().map(|_| {
@@ -1242,7 +1258,9 @@ impl ChatWindow {
             .px(self.scaled(8.0))
             .py(self.scaled(2.0))
             .border_b_1()
-            .border_color(self.color("splits.messageSeperator"))
+            .border_color(self.color(header_color(selected, "border")))
+            .bg(self.color(header_color(selected, "background")))
+            .text_color(self.color(header_color(selected, "text")))
             .child(
                 div()
                     .flex_1()
@@ -1285,6 +1303,9 @@ impl ChatWindow {
             .border_t_1()
             .border_color(self.color("splits.messageSeperator"))
             .on_key_down(cx.listener(Self::key_down))
+            .capture_any_mouse_down(cx.listener(|this, _: &MouseDownEvent, _, cx| {
+                this.select_chat_split(cx);
+            }))
             .child(div().flex_1().min_w_0().child(self.input.clone()))
             .child(emotes)
             .child(send)
@@ -1865,6 +1886,7 @@ pub(crate) fn open_chat(saved: Option<Saved>, replaced: Option<AnyWindowHandle>,
                 tabs,
                 renaming: None,
                 closed_splits: ClosedSplits::default(),
+                selections: HashMap::new(),
                 focus: cx.focus_handle(),
                 rules,
                 sounds,
