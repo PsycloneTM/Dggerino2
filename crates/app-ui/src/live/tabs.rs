@@ -5,6 +5,7 @@
 use std::{io::ErrorKind, path::Path};
 
 use app_core::{
+    closed_splits::ClosedSplit,
     notebook::{Notebook, TabId},
     split_tree::{Direction, SplitTree},
     window_layout::{
@@ -15,14 +16,15 @@ use app_core::{
 use chat_images::{ImagePtr, ImageSet};
 use dgg::channel::DggChannel;
 use gpui::prelude::*;
-use gpui::{ClickEvent, Context, Entity, Focusable, KeyDownEvent, SharedString, Window, div};
+use gpui::{
+    ClickEvent, Context, Entity, Focusable, KeyDownEvent, Keystroke, SharedString, Window, div,
+};
 
 use super::{ChatWindow, input_style};
 use crate::{appearance::Saved, input};
 
 const LAYOUT_FILE: &str = "window-layout.json";
 
-/// A tab with one destiny.gg split.
 /// A tab without splits, as `Notebook::addPage` makes it.
 fn empty_tab() -> TabDescriptor {
     TabDescriptor {
@@ -114,6 +116,15 @@ fn save(settings_file: &Path, book: &Notebook<TabDescriptor>) {
     }
     if let Err(error) = layout.save(&file) {
         tracing::warn!(%error, "could not save the window layout");
+    }
+}
+
+/// Puts `split` at the right of the tab `id`.
+fn insert_split(tabs: &mut Notebook<TabDescriptor>, id: TabId, split: SplitDescriptor) {
+    if let Some(tab) = tabs.content_mut(id) {
+        let mut tree = SplitTree::from_layout(tab.root.take(), |split| split);
+        tree.insert(split, Direction::Right);
+        tab.root = tree.to_layout(SplitDescriptor::clone);
     }
 }
 
@@ -221,6 +232,85 @@ impl ChatWindow {
         cx.notify();
     }
 
+    /// Keys that act on the whole window, with the C++ default bindings (Cmd for Ctrl on macOS,
+    /// except with Tab, which macOS keeps). Returns whether `keystroke` was one.
+    pub(super) fn window_key(
+        &mut self,
+        keystroke: &Keystroke,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let modifiers = keystroke.modifiers;
+        let key = keystroke.key.as_str();
+        // C++ renames in a dialog, so nothing else happens meanwhile.
+        if modifiers.alt || self.renaming.is_some() {
+            return false;
+        }
+        if key == "tab" && modifiers.control && !modifiers.platform {
+            let back = modifiers.shift;
+            self.switch_tab(cx, |tabs| {
+                if back {
+                    tabs.select_previous();
+                } else {
+                    tabs.select_next();
+                }
+            });
+            return true;
+        }
+        if !modifiers.secondary(cx) {
+            return false;
+        }
+        match (key, modifiers.shift) {
+            ("t", false) => self.add_split(window, cx),
+            ("w", false) => self.close_chat_split(cx),
+            ("g", false) => self.reopen_split(cx),
+            ("t", true) => self.add_tab(cx),
+            ("w", true) => {
+                if let Some(id) = self.tabs.selected() {
+                    self.close_tab(id, cx);
+                }
+            }
+            ("9", false) => self.switch_tab(cx, Notebook::select_last),
+            ("1" | "2" | "3" | "4" | "5" | "6" | "7" | "8", false) => {
+                let index = key.parse::<usize>().unwrap_or(1) - 1;
+                self.switch_tab(cx, |tabs| tabs.select_index(index));
+            }
+            _ => return false,
+        }
+        true
+    }
+
+    /// Changes which tab is open. That alone is not saved.
+    fn switch_tab(
+        &mut self,
+        cx: &mut Context<Self>,
+        switch: impl FnOnce(&mut Notebook<TabDescriptor>),
+    ) {
+        self.renaming = None;
+        switch(&mut self.tabs);
+        cx.notify();
+    }
+
+    /// Brings back the split closed last, in its old tab if that is still there
+    /// (`reopenSplit` in `Window.cpp`).
+    fn reopen_split(&mut self, cx: &mut Context<Self>) {
+        let Some(ClosedSplit { split, tab }) = self.closed_splits.pop() else {
+            return;
+        };
+        self.change_tabs(cx, |tabs| {
+            let id = if tabs.contains(tab) {
+                tab
+            } else {
+                match tabs.selected() {
+                    Some(id) => id,
+                    None => tabs.add(empty_tab()),
+                }
+            };
+            insert_split(tabs, id, split);
+            tabs.select(id);
+        });
+    }
+
     fn add_tab(&mut self, cx: &mut Context<Self>) {
         self.change_tabs(cx, |tabs| {
             let id = tabs.add(empty_tab());
@@ -236,15 +326,11 @@ impl ChatWindow {
                 Some(id) => id,
                 None => tabs.add(empty_tab()),
             };
-            if let Some(tab) = tabs.content_mut(id) {
-                let mut tree = SplitTree::from_layout(tab.root.take(), |split| split);
-                let split = SplitDescriptor {
-                    kind: "dgg".to_owned(),
-                    ..SplitDescriptor::default()
-                };
-                tree.insert(split, Direction::Right);
-                tab.root = tree.to_layout(SplitDescriptor::clone);
-            }
+            let split = SplitDescriptor {
+                kind: "dgg".to_owned(),
+                ..SplitDescriptor::default()
+            };
+            insert_split(tabs, id, split);
         });
         let focus = self.input.focus_handle(cx);
         window.focus(&focus, cx);
@@ -252,6 +338,7 @@ impl ChatWindow {
 
     /// Closes the split the chat is in (`delete`, `SplitContainer::deleteSplit`).
     pub(super) fn close_chat_split(&mut self, cx: &mut Context<Self>) {
+        let mut closed = None;
         self.change_tabs(cx, |tabs| {
             let Some(id) = tabs.selected() else {
                 return;
@@ -263,12 +350,15 @@ impl ChatWindow {
                     .into_iter()
                     .find(|split| split.kind == "dgg")
                     .cloned();
-                if let Some(chat) = chat {
-                    tree.remove(&chat);
-                }
+                closed = chat
+                    .and_then(|chat| tree.remove(&chat))
+                    .map(|split| (split, id));
                 tab.root = tree.to_layout(SplitDescriptor::clone);
             }
         });
+        if let Some((split, tab)) = closed {
+            self.closed_splits.push(&split, tab);
+        }
     }
 
     fn close_tab(&mut self, id: TabId, cx: &mut Context<Self>) {

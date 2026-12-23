@@ -7,6 +7,7 @@
 pub mod accounts;
 pub mod args;
 pub mod chat_log;
+pub mod closed_splits;
 pub mod completion;
 pub mod env;
 pub mod input_history;
