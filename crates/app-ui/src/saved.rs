@@ -5,7 +5,7 @@ use std::path::Path;
 
 use app_core::{SettingsStore, accounts};
 use chat_rules::{
-    highlights::{BlacklistedSender, SavedHighlight, YOUR_USERNAME_ID},
+    highlights::{BlacklistedSender, SavedHighlight},
     muted::MutedChannels,
     nicknames::Nickname,
 };
@@ -30,7 +30,8 @@ const KEEP_SOUND_OPEN: &str = "/sound/miniaudio/keepEngineAlive";
 pub(crate) struct Rules {
     /// In order: the first that applies wins.
     pub nicknames: Vec<Nickname>,
-    pub username_highlight: SavedHighlight,
+    /// In order: it decides which colour and sound win.
+    pub highlights: Vec<SavedHighlight>,
     pub blacklist: Vec<BlacklistedSender>,
     /// The channels that make no sound and don't flash.
     pub muted: MutedChannels,
@@ -52,11 +53,10 @@ pub(crate) fn rules(saved: &Saved) -> Rules {
             .into_iter()
             .filter_map(|entry| serde_json::from_value(entry).ok())
             .collect(),
-        username_highlight: list(HIGHLIGHTS)
+        highlights: list(HIGHLIGHTS)
             .into_iter()
-            .find(|entry| entry.get("id").and_then(Value::as_str) == Some(YOUR_USERNAME_ID))
-            .and_then(|entry| serde_json::from_value(entry).ok())
-            .unwrap_or_default(),
+            .filter_map(|entry| serde_json::from_value(entry).ok())
+            .collect(),
         blacklist: list(BLACKLIST)
             .into_iter()
             .filter_map(|entry| serde_json::from_value(entry).ok())
@@ -139,7 +139,7 @@ mod tests {
             nickname_for(&rules.nicknames, "alice").as_deref(),
             Some("Al")
         );
-        assert_eq!(rules.username_highlight.enabled, Some(false));
+        assert_eq!(rules.highlights[0].enabled, Some(false));
         std::fs::remove_dir_all(&dir).unwrap();
     }
 

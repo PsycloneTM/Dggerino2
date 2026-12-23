@@ -450,7 +450,7 @@ async fn serve(
     let _ = updates.send(Update::Account(name));
     let highlights = Highlights::new(
         (!account.is_anonymous()).then(|| account.username()),
-        &rules.username_highlight,
+        &rules.highlights,
         rules.blacklist.clone(),
     );
     let server = DggChatServer::new(

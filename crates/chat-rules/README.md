@@ -7,7 +7,7 @@ Highlights, filters (+ filter expression language), ignores, nicknames, hotkeys,
 - **Tests to port:** `Filters`, `Highlight*`, `IgnoreController`, `InputCompletion`, `Hotkeys`, `ModerationAction`, `NotificationController`, `Commands`
 - **Planned dependencies (plan section 4.2):** chat-model
 - **Status:** ignored phrases and nicknames (WP-304, compiles). The chat shows nicknames and
-  highlights messages that mention the user, with a sound and window alert (`highlights`,
+  highlights messages (the user's name, phrases and senders), with a sound and window alert (`highlights`,
   `app-ui`; not compiled). Ignored phrases wait for Twitch (WP-404): the C++ does not apply them
   to destiny.gg chat. Highlights use the built-in sounds and
   muted channels of WP-306; its notification logic is not called yet.
