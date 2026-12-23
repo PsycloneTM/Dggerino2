@@ -56,11 +56,11 @@ use chat_model::{
     message_sink::{ModerationMessages, TimeoutStackStyle},
 };
 use chat_net::NetworkClient;
-use chat_rules::nicknames::{Nickname, nickname_for};
+use chat_rules::{highlights::Highlights, nicknames::nickname_for};
 use dgg::{
     AccountManager, DggAccount, DggAccountData, DggChatHost, DggChatServer, DggPin, DggPoll,
     DggStreamInfo, DggUser, VERIFY_TIMEOUT,
-    builder::chat::{ChatHost, Highlight, HighlightArgs},
+    builder::chat::{ChatHost, Highlight, HighlightAlert, HighlightArgs},
     channel::DggChannelEvent,
     site::{bigscreen_url, site_url},
     socket::DggWebSocketConfig,
@@ -87,7 +87,7 @@ use crate::{
     input,
     poll_banner::{PollState, all_votes},
     restore::{self, Start},
-    saved::{dismissed_pin, nicknames, save_dismissed_pin},
+    saved::{Rules, dismissed_pin, rules, save_dismissed_pin},
     topmost,
 };
 
@@ -338,8 +338,9 @@ impl ChannelMessages<ImagePtr, ImageSet> for Messages {
 
 struct Host {
     updates: UnboundedSender<Update>,
-    /// `/nicknames`, as they were when the window opened.
-    nicknames: Arc<[Nickname]>,
+    /// As the settings were when the window opened.
+    rules: Arc<Rules>,
+    highlights: Highlights,
 }
 
 impl ChatHost<ImagePtr, ImageSet> for Host {
@@ -356,15 +357,26 @@ impl ChatHost<ImagePtr, ImageSet> for Host {
     }
 
     fn nickname(&self, nick: &str) -> Option<String> {
-        nickname_for(&self.nicknames, nick)
+        nickname_for(&self.rules.nicknames, nick)
     }
 
     fn check_highlights(
         &self,
-        _message: &Message<ImagePtr, ImageSet>,
-        _args: HighlightArgs,
+        message: &Message<ImagePtr, ImageSet>,
+        args: HighlightArgs,
     ) -> Option<Highlight> {
-        None
+        let found =
+            self.highlights
+                .check(&message.login_name, &message.message_text, args.is_self)?;
+        Some(Highlight {
+            color: found.color,
+            show_in_mentions: found.show_in_mentions,
+            alert: HighlightAlert {
+                // sounds are not played yet
+                sound: None,
+                window_alert: found.alert,
+            },
+        })
     }
 }
 
@@ -408,7 +420,7 @@ async fn serve(
     updates: UnboundedSender<Update>,
     emoji_set: String,
     chosen: Option<DggAccountData>,
-    nicknames: Arc<[Nickname]>,
+    rules: Arc<Rules>,
 ) {
     let network = match NetworkClient::new() {
         Ok(network) => network,
@@ -427,6 +439,11 @@ async fn serve(
         account.display_name().to_owned()
     };
     let _ = updates.send(Update::Account(name));
+    let highlights = Highlights::new(
+        (!account.is_anonymous()).then(|| account.username()),
+        &rules.username_highlight,
+        rules.blacklist.clone(),
+    );
     let server = DggChatServer::new(
         SCROLLBACK,
         Arc::new(Messages),
@@ -435,7 +452,8 @@ async fn serve(
         Arc::new(Factory::new(&emoji_set)),
         Arc::new(Host {
             updates: updates.clone(),
-            nicknames,
+            rules,
+            highlights,
         }),
     );
     let added = updates.clone();
@@ -593,7 +611,7 @@ fn connect(
     updates: UnboundedSender<Update>,
     emoji_set: String,
     account: Option<DggAccountData>,
-    nicknames: Arc<[Nickname]>,
+    rules: Arc<Rules>,
 ) {
     std::thread::spawn(move || {
         match tokio::runtime::Builder::new_current_thread()
@@ -601,7 +619,7 @@ fn connect(
             .build()
         {
             Ok(runtime) => {
-                runtime.block_on(serve(typed, updates, emoji_set, account, nicknames));
+                runtime.block_on(serve(typed, updates, emoji_set, account, rules));
             }
             Err(error) => notice(&updates, &format!("Could not start the chat: {error}")),
         }
@@ -631,7 +649,7 @@ struct ChatWindow {
     /// Where a dismissed pin is remembered.
     settings_file: Option<PathBuf>,
     /// Kept for the chat thread of the next account.
-    nicknames: Arc<[Nickname]>,
+    rules: Arc<Rules>,
     /// The list opened with `:` or `@`.
     names: Option<NameList>,
     /// The box's text and cursor when the list was last brought up to date.
@@ -762,8 +780,8 @@ impl ChatWindow {
         self._view_events = view_events;
         // Dropping the old sender ends the old chat thread.
         let emoji_set = self.appearance.emoji_set.clone();
-        let nicknames = self.nicknames.clone();
-        (self.typed, self._updates) = session(emoji_set, Some(account), nicknames, window, cx);
+        let rules = self.rules.clone();
+        (self.typed, self._updates) = session(emoji_set, Some(account), rules, window, cx);
         self.connection = Connection::Connecting;
         self.pin = None;
         self.poll = PollState::default();
@@ -1602,13 +1620,13 @@ fn chat_view(
 fn session(
     emoji_set: String,
     account: Option<DggAccountData>,
-    nicknames: Arc<[Nickname]>,
+    rules: Arc<Rules>,
     window: &Window,
     cx: &mut Context<ChatWindow>,
 ) -> (UnboundedSender<Command>, Task<()>) {
     let (typed, typed_lines) = unbounded_channel();
     let (updates, mut received) = unbounded_channel();
-    connect(typed_lines, updates, emoji_set, account, nicknames);
+    connect(typed_lines, updates, emoji_set, account, rules);
     let task = cx.spawn_in(window, async move |this, cx| {
         while let Some(update) = received.recv().await {
             let applied = this.update_in(cx, |this: &mut ChatWindow, window, cx| {
@@ -1698,7 +1716,7 @@ pub(crate) fn open_chat(saved: Option<Saved>, replaced: Option<AnyWindowHandle>,
         colon_popup: flag("/behaviour/autocompletion/emoteCompletionWithColon", true),
         user_popup: flag("/behaviour/autocompletion/showUsernameCompletionMenu", true),
     };
-    let nicknames = saved.as_ref().map(nicknames).unwrap_or_default();
+    let rules = Arc::new(saved.as_ref().map(rules).unwrap_or_default());
     let settings_file = saved.and_then(|saved| saved.file);
     // Before the chat connects, so that no image is asked for without a loader.
     let dirty = Arc::new(AtomicBool::new(false));
@@ -1735,7 +1753,7 @@ pub(crate) fn open_chat(saved: Option<Saved>, replaced: Option<AnyWindowHandle>,
             cx.observe_window_appearance(window, ChatWindow::system_appearance_changed)
                 .detach();
             let emoji_set = appearance.emoji_set.clone();
-            let (typed, updates) = session(emoji_set, start_account, nicknames.clone(), window, cx);
+            let (typed, updates) = session(emoji_set, start_account, rules.clone(), window, cx);
             cx.spawn(async move |this, cx| {
                 loop {
                     cx.background_executor()
@@ -1786,7 +1804,7 @@ pub(crate) fn open_chat(saved: Option<Saved>, replaced: Option<AnyWindowHandle>,
             ChatWindow {
                 appearance,
                 settings_file,
-                nicknames,
+                rules,
                 names: None,
                 names_for: (String::new(), 0),
                 cycle: None,

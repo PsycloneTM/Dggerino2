@@ -11,6 +11,7 @@ publish.workspace = true
 workspace = true
 
 [dependencies]
+chat-model = { path = "../chat-model" }
 pcre2 = "0.2"
 serde = { version = "1", features = ["derive"] }
 
