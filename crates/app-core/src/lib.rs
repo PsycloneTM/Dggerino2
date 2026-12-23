@@ -9,6 +9,7 @@ pub mod args;
 pub mod chat_log;
 pub mod completion;
 pub mod env;
+pub mod input_history;
 pub mod logging;
 pub mod migrations;
 pub mod modes;
