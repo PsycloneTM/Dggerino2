@@ -30,15 +30,17 @@ use std::{
 };
 
 mod chrome;
+mod complete;
 mod lists;
 mod popup;
 mod settings;
 
+use complete::{NameList, Names};
 use lists::EmoteTab;
 use popup::PopupKind;
 use settings::{Page, Snapshot};
 
-use app_core::completion::{Cycle, Options as CompletionOptions};
+use app_core::completion::{Cycle, NameKind, Options as CompletionOptions};
 use app_core::input_history::InputHistory;
 use chat_images::{
     AnimationClock, FRAME_LENGTH_MS, ImagePtr, ImageSet,
@@ -182,6 +184,8 @@ enum Update {
         emotes: Vec<String>,
         nicks: Vec<String>,
     },
+    /// The names a list opened with `:` or `@` picks from.
+    Names(NameKind, Names),
     Stream(DggStreamInfo),
     /// The name the chat is connected as.
     Account(String),
@@ -254,6 +258,8 @@ enum Command {
     Login(String),
     /// Send back the rows of this list.
     List(PanelKind),
+    /// Send back the names of one list.
+    Names(NameKind),
     /// Send back the names that Tab can complete to, for this text and cursor.
     Complete {
         text: String,
@@ -479,17 +485,27 @@ async fn serve(
                             PanelKind::Viewers => Update::Users(server.channel().online_users()),
                         });
                     }
+                    Some(Command::Names(kind)) => {
+                        let names: Names = match kind {
+                            NameKind::Emote => server
+                                .emote_menu()
+                                .into_iter()
+                                .map(|(name, emote)| (name, Some(emote)))
+                                .collect(),
+                            NameKind::User => {
+                                let mut nicks = server.channel().nicks();
+                                nicks.sort_by_cached_key(|nick| nick.to_lowercase());
+                                nicks.into_iter().map(|nick| (nick, None)).collect()
+                            }
+                        };
+                        let _ = updates.send(Update::Names(kind, names));
+                    }
                     Some(Command::Complete { text, cursor }) => {
                         let _ = updates.send(Update::Completion {
                             text,
                             cursor,
                             emotes: server.emote_menu().into_iter().map(|(name, _)| name).collect(),
-                            nicks: server
-                                .channel()
-                                .online_users()
-                                .into_iter()
-                                .map(|user| user.nick)
-                                .collect(),
+                            nicks: server.channel().nicks(),
                         });
                     }
                 }
@@ -606,6 +622,10 @@ struct ChatWindow {
     appearance: Appearance,
     /// Where a dismissed pin is remembered.
     settings_file: Option<PathBuf>,
+    /// The list opened with `:` or `@`.
+    names: Option<NameList>,
+    /// The box's text and cursor when the list was last brought up to date.
+    names_for: (String, usize),
     /// The completion that further Tabs go through.
     cycle: Option<Cycle>,
     completion: CompletionOptions,
@@ -740,6 +760,7 @@ impl ChatWindow {
         self.close_lists(cx);
         self.emotes.clear();
         self.users.clear();
+        self.names = None;
         cx.notify();
     }
 
@@ -838,6 +859,7 @@ impl ChatWindow {
                 emotes,
                 nicks,
             } => self.start_completion(&text, cursor, &emotes, &nicks, window, cx),
+            Update::Names(kind, names) => self.names_arrived(kind, names, cx),
             Update::Users(users) => {
                 self.users = users;
                 self.fill_users(cx);
@@ -868,18 +890,29 @@ impl ChatWindow {
         }
         if dirty {
             self.view.update(cx, |view, cx| view.relayout(cx));
-            for view in std::iter::once(&self.pin_view).chain(&self.poll_views) {
+            let rows = self.names.iter().flat_map(NameList::rows);
+            for view in std::iter::once(&self.pin_view)
+                .chain(&self.poll_views)
+                .chain(rows)
+            {
                 view.update(cx, |view, cx| view.relayout(cx));
             }
         } else {
-            let banners = std::iter::once(&self.pin_view).chain(&self.poll_views);
+            let rows = self.names.iter().flat_map(NameList::rows);
+            let banners = std::iter::once(&self.pin_view)
+                .chain(&self.poll_views)
+                .chain(rows);
             for view in std::iter::once(&self.view).chain(banners) {
                 if view.read(cx).is_animating() {
                     view.update(cx, |_, cx| cx.notify());
                 }
             }
         }
-        for view in std::iter::once(&self.pin_view).chain(&self.poll_views) {
+        let rows = self.names.iter().flat_map(NameList::rows);
+        for view in std::iter::once(&self.pin_view)
+            .chain(&self.poll_views)
+            .chain(rows)
+        {
             if view.update(cx, |view, _| view.take_resized()) {
                 cx.notify();
             }
@@ -1388,12 +1421,16 @@ impl ChatWindow {
             return;
         }
         let modifiers = event.keystroke.modifiers;
+        let modified = modifiers.control || modifiers.alt || modifiers.platform || modifiers.shift;
+        if !modified && self.names_key(key, window, cx) {
+            cx.stop_propagation();
+            return;
+        }
         if key == "tab" && !modifiers.control && !modifiers.alt && !modifiers.platform {
             cx.stop_propagation();
             self.complete(modifiers.shift, window, cx);
             return;
         }
-        let modified = modifiers.control || modifiers.alt || modifiers.platform || modifiers.shift;
         if (key == "up" || key == "down") && !modified {
             cx.stop_propagation();
             self.recall(key == "up", window, cx);
@@ -1591,7 +1628,14 @@ impl Render for ChatWindow {
             .children(self.status_bar(cx))
             .children(self.pin_banner(cx))
             .children(self.poll_banner(cx))
-            .child(div().flex_1().overflow_hidden().child(self.view.clone()))
+            .child(
+                div()
+                    .relative()
+                    .flex_1()
+                    .overflow_hidden()
+                    .child(self.view.clone())
+                    .children(self.names_layer(cx)),
+            )
             .child(self.input_row(cx))
             .children(self.menu_layer(cx))
     }
@@ -1639,6 +1683,8 @@ pub(crate) fn open_chat(saved: Option<Saved>, replaced: Option<AnyWindowHandle>,
     let completion = CompletionOptions {
         prefix_only: flag("/behaviour/autocompletion/prefixOnlyCompletion", true),
         smart: flag("/experiments/useSmartEmoteCompletion", false),
+        colon_popup: flag("/behaviour/autocompletion/emoteCompletionWithColon", true),
+        user_popup: flag("/behaviour/autocompletion/showUsernameCompletionMenu", true),
     };
     let settings_file = saved.and_then(|saved| saved.file);
     // Before the chat connects, so that no image is asked for without a loader.
@@ -1697,6 +1743,8 @@ pub(crate) fn open_chat(saved: Option<Saved>, replaced: Option<AnyWindowHandle>,
                 "Find in settings...",
             ]
             .map(|hint| input::new("", hint, hint, style, cx));
+            cx.observe(&input, |this: &mut ChatWindow, _, cx| this.update_names(cx))
+                .detach();
             // The inputs also notify to blink, so compare the text.
             cx.observe(&emote_search, |this: &mut ChatWindow, input, cx| {
                 let text = input.read(cx).content.to_string();
@@ -1725,6 +1773,8 @@ pub(crate) fn open_chat(saved: Option<Saved>, replaced: Option<AnyWindowHandle>,
             ChatWindow {
                 appearance,
                 settings_file,
+                names: None,
+                names_for: (String::new(), 0),
                 cycle: None,
                 completion,
                 history: InputHistory::default(),
