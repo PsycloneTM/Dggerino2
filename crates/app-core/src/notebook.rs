@@ -67,6 +67,12 @@ impl<C> Notebook<C> {
         self.tabs.iter().position(|tab| tab.id == id)
     }
 
+    /// What the tab `id` shows, to change it.
+    pub fn content_mut(&mut self, id: TabId) -> Option<&mut C> {
+        let tab = self.tabs.iter_mut().find(|tab| tab.id == id)?;
+        Some(&mut tab.content)
+    }
+
     /// Adds a tab at the end. It is selected only if it is the only one.
     pub fn add(&mut self, content: C) -> TabId {
         let id = TabId(self.next_id);

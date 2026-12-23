@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 //! The tab strip: the main window's tabs from `window-layout.json`, which is written when a tab
-//! is added, closed or brought back. Every tab shows the same chat so far.
+//! is added, closed, renamed or brought back. Every tab shows the same chat so far.
 
 use std::{io::ErrorKind, path::Path};
 
@@ -14,10 +14,10 @@ use app_core::{
 use chat_images::{ImagePtr, ImageSet};
 use dgg::channel::DggChannel;
 use gpui::prelude::*;
-use gpui::{ClickEvent, Context, SharedString, div};
+use gpui::{ClickEvent, Context, Entity, Focusable, KeyDownEvent, SharedString, Window, div};
 
-use super::ChatWindow;
-use crate::appearance::Saved;
+use super::{ChatWindow, input_style};
+use crate::{appearance::Saved, input};
 
 const LAYOUT_FILE: &str = "window-layout.json";
 
@@ -163,13 +163,59 @@ fn title(tab: &TabDescriptor) -> String {
     }
 }
 
+/// The box in place of the title of the tab being renamed.
+pub(super) struct Rename {
+    id: TabId,
+    input: Entity<input::TextInput>,
+}
+
 impl ChatWindow {
+    /// Puts a box with the tab's own title in its place.
+    fn start_rename(&mut self, id: TabId, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(tab) = self.tabs.tabs().iter().find(|tab| tab.id == id) else {
+            return;
+        };
+        let title = tab.content.custom_title.clone().unwrap_or_default();
+        let style = input_style(&self.appearance);
+        let input = input::new("", "Tab name", "Tab name", style, cx);
+        input.update(cx, |input, cx| input.set_text(&title, window, cx));
+        let focus = input.focus_handle(cx);
+        window.focus(&focus, cx);
+        self.renaming = Some(Rename { id, input });
+        cx.notify();
+    }
+
+    /// Enter keeps the new name, Escape drops it. An empty name brings the default back.
+    fn rename_key(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        let keep = match event.keystroke.key.as_str() {
+            "enter" => true,
+            "escape" => false,
+            _ => return,
+        };
+        cx.stop_propagation();
+        let Some(Rename { id, input }) = self.renaming.take() else {
+            return;
+        };
+        if keep {
+            let name = input.read(cx).content.trim().to_owned();
+            self.change_tabs(cx, |tabs| {
+                if let Some(tab) = tabs.content_mut(id) {
+                    tab.custom_title = (!name.is_empty()).then_some(name);
+                }
+            });
+        }
+        let focus = self.input.focus_handle(cx);
+        window.focus(&focus, cx);
+        cx.notify();
+    }
+
     /// Changes which tabs there are, and saves them.
     fn change_tabs(
         &mut self,
         cx: &mut Context<Self>,
         change: impl FnOnce(&mut Notebook<TabDescriptor>),
     ) {
+        self.renaming = None;
         change(&mut self.tabs);
         if let Some(file) = &self.settings_file {
             save(file, &self.tabs);
@@ -228,7 +274,8 @@ impl ChatWindow {
                         "tabs.regular.text",
                     )
                 };
-                div()
+                let renaming = self.renaming.as_ref().filter(|rename| rename.id == id);
+                let element = div()
                     .id(("tab", index))
                     .cursor_pointer()
                     .flex()
@@ -238,11 +285,26 @@ impl ChatWindow {
                     .border_t_2()
                     .border_color(self.color(line))
                     .bg(self.color(background))
-                    .text_color(self.color(text))
+                    .text_color(self.color(text));
+                if let Some(rename) = renaming {
+                    return element
+                        .w(self.scaled(160.0))
+                        .on_key_down(cx.listener(Self::rename_key))
+                        .child(rename.input.clone());
+                }
+                element
                     .child(SharedString::from(title(&tab.content)))
                     .children(close)
-                    .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                    .on_click(cx.listener(move |this, event: &ClickEvent, window, cx| {
+                        // clicking another tab drops an unfinished name
+                        if this.renaming.take().is_some() {
+                            let focus = this.input.focus_handle(cx);
+                            window.focus(&focus, cx);
+                        }
                         this.tabs.select(id);
+                        if event.click_count() == 2 {
+                            this.start_rename(id, window, cx);
+                        }
                         cx.notify();
                     }))
             })
