@@ -379,7 +379,7 @@ Build the same `ChannelView` slice in each (hundreds of animated emotes, cross-e
 
 | WP | Title | Size | Deps | Scope | Tests to port | Status |
 |---|---|---|---|---|---|---|
-| WP-301 | Notebook, tabs, splits, windows | XL | WP-204 | `Notebook`, `NotebookTab`, `SplitContainer`, `Split`, `SplitHeader`, `DraggedSplit`, `ClosedSplits`, multi-window, drag-and-drop, `WindowDescriptors` persistence, tab history. `SearchPopup` (from WP-203). | `NotebookTab, TabHistory` | IN PROGRESS (reading and writing `window-layout.json`; tab history is in `chat-util`; the split tree and the tab list are in `app-core`. All compile. The main window's saved tabs show in a strip and can be clicked (**not compiled**); they can be added, closed, brought back and renamed by double-click, which saves `window-layout.json`; they all show the same chat. Selecting alone is not saved. The selected tab's splits are laid out as saved, with the chat in the first destiny.gg one only; splits can't be changed yet) |
+| WP-301 | Notebook, tabs, splits, windows | XL | WP-204 | `Notebook`, `NotebookTab`, `SplitContainer`, `Split`, `SplitHeader`, `DraggedSplit`, `ClosedSplits`, multi-window, drag-and-drop, `WindowDescriptors` persistence, tab history. `SearchPopup` (from WP-203). | `NotebookTab, TabHistory` | IN PROGRESS (reading and writing `window-layout.json`; tab history is in `chat-util`; the split tree and the tab list are in `app-core`. All compile. The main window's saved tabs show in a strip and can be clicked (**not compiled**); they can be added, closed and renamed by double-click, which saves `window-layout.json`; they all show the same chat. Selecting alone is not saved. The selected tab's splits are laid out as saved, with the chat in the first destiny.gg one only; splits can't be changed yet) |
 | WP-302 | Input + completion | L | WP-301 | `SplitInput`, `InputCompletionPopup/Item`, `InputHighlighter`, tab-completion sources/strategies. | `SplitInput, InputCompletion, InputHighlighter` | IN PROGRESS (Tab and Shift+Tab complete emotes and users who are online, in `app-core` and the chat input; compiles. Up and Down recall sent messages. `:` and `@` at the start of a word open a list of emotes or users, picked with Up, Down, Enter, Tab or a click (written 2026-12-22, **not compiled**). Input highlighting, history search, keeping the history across restarts and multi-line input are missing) |
 | WP-303 | Settings UI | XL | WP-301, WP-108 | `SettingsDialog` + pages (General, Accounts, Commands, Filters, Highlighting, Ignores, Keyboard, Moderation, Nicknames, Notification, External tools, About…) and the editable-table infrastructure. **Skip the Plugins page.** All 242 settings reachable as in C++. Expanding collapsed messages (from WP-203); applying changes to open windows (from WP-202). Settings pages and list models for sounds, notifications and logging (from WP-306). | — | IN PROGRESS (a settings window with search, Ok and Cancel. General page: theme, zoom, always on top (applies after restart) and four stream header checkboxes. Accounts page: switch, add by login key, remove, open profile. About page shows the version. The other pages, the editable tables and expanding collapsed messages are missing) |
 | WP-304 | `chat-rules` I | L | WP-103 | Highlights (all types incl. DGG event highlights), ignores, nicknames, user data, **filter expression language** (`controllers/filters/lang`) as its own module with exhaustive tests. Playing highlight sounds and flashing the taskbar (from WP-306). | `Filters, Highlight*, IgnoreController` | IN PROGRESS (nicknames and ignored phrases, blocking and replacing, are in `chat-rules` with PCRE2; they compile. The chat shows nicknames, read from `/nicknames` when the window opens (written 2026-12-22, **not compiled**). Ignored phrases are not connected: the C++ does not apply them to destiny.gg chat, so that belongs to WP-404. Highlights for the username, phrases, senders, whispers, own messages and the seven destiny.gg events (colour, mentions flag, blacklist, sound, window alert, muted channel) are connected (written 2026-12-22, **not compiled**). Filter highlights, the filter language (with filter records and sets), the user data model and streamer mode muting are written (**not compiled, no tests**). Left: `cargo deny` for `pcre2`, the listed tests, and long alerts (gpui's attention request takes no duration). Moved on: blocked users and badge highlights are Twitch only (WP-404); user data and filter sets have no UI yet (WP-303)) |
@@ -477,6 +477,9 @@ The Rust UI must look like the C++ application, pixel for pixel. The C++ build i
 
 **Existing UI.** UI work marked `DONE` or built before this rule is not yet verified for pixel parity. WP-205 audits it.
 
+### 8.6 No additions
+The Rust application does only what the C++ application does. Do not add a button, menu item, shortcut, setting or behaviour that the C++ build does not have. Before adding a control, find it in the C++ source and cite that path. Anything else needs the owner's approval first and is then recorded in `DEVIATIONS.md`.
+
 ---
 
 ## 9. Definition of Done (per WP)
@@ -484,6 +487,7 @@ The Rust UI must look like the C++ application, pixel for pixel. The C++ build i
 A WP may be marked `DONE` only if **all** hold:
 
 - [ ] Implements everything in its Scope row; any omission is listed in the WP notes and in `PARITY.md` as a gap.
+- [ ] Adds nothing that the C++ application does not have (§8.6).
 - [ ] Ported tests listed for the WP exist and pass; fixture tests pass.
 - [ ] `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings`, `cargo test` pass on Linux, macOS, Windows (CI).
 - [ ] No `unwrap/expect/panic` on external data; fuzz/property tests exist for new parsers.
@@ -494,6 +498,7 @@ A WP may be marked `DONE` only if **all** hold:
 - [ ] For UI work: the pixel comparison of §8.5 passes, or each difference has an accepted deviation.
 - [ ] No UI-toolkit types in core-crate public APIs.
 - [ ] WP status updated in §7.
+- [ ] The changes are also delivered as a `.patch` file that applies with `git apply` from the repository root.
 - [ ] Rows owned by the WP in §13 / Appendices B–F are marked `DONE` (or listed as gaps); the Appendix G checker passes.
 
 ### PR checklist (copy into PR description)
@@ -504,6 +509,7 @@ Tests ported (count): …   Fixtures used: …
 Deviations: none | see DEVIATIONS.md#…
 Parity rows updated: …
 Follow-ups / blockers: …
+Patch file: <name>.patch
 ```
 
 ---

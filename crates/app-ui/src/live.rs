@@ -1686,7 +1686,8 @@ impl Render for ChatWindow {
             .child(self.title_bar(window, cx))
             .child(self.tab_strip(cx))
             .child(self.split_area(cx))
-            .child(self.input_row(cx))
+            // as in C++, the input box belongs to a tab's split
+            .children((!self.tabs.tabs().is_empty()).then(|| self.input_row(cx)))
             .children(self.menu_layer(cx))
     }
 }
