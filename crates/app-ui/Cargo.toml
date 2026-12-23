@@ -24,9 +24,11 @@ chat-rules = { path = "../chat-rules" }
 chat-util = { path = "../chat-util" }
 dgg = { path = "../dgg" }
 jiff = "0.2"
+platform = { path = "../platform" }
 tokio = { version = "1", features = ["rt", "macros", "sync", "time"] }
 serde_json = "1"
 tracing = "0.1"
+url = "2"
 raw-window-handle = "0.6"
 
 [target.'cfg(any(target_os = "linux", target_os = "freebsd"))'.dependencies]

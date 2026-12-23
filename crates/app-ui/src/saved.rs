@@ -6,6 +6,7 @@ use std::path::Path;
 use app_core::{SettingsStore, accounts};
 use chat_rules::{
     highlights::{BlacklistedSender, SavedHighlight, YOUR_USERNAME_ID},
+    muted::MutedChannels,
     nicknames::Nickname,
 };
 use dgg::AccountManager;
@@ -20,6 +21,9 @@ const DISMISSED_PIN: &str = "/dgg/dismissedPin";
 const NICKNAMES: &str = "/nicknames";
 const HIGHLIGHTS: &str = "/highlighting/highlights2";
 const BLACKLIST: &str = "/highlighting/blacklist";
+const MUTED: &str = "/pings/muted";
+const ALWAYS_PLAY_SOUND: &str = "/highlighting/alwaysPlaySound";
+const KEEP_SOUND_OPEN: &str = "/sound/miniaudio/keepEngineAlive";
 
 /// The saved rules for chat messages.
 #[derive(Debug, Default)]
@@ -28,6 +32,12 @@ pub(crate) struct Rules {
     pub nicknames: Vec<Nickname>,
     pub username_highlight: SavedHighlight,
     pub blacklist: Vec<BlacklistedSender>,
+    /// The channels that make no sound and don't flash.
+    pub muted: MutedChannels,
+    /// Play highlight sounds while the application has the focus too.
+    pub always_play_sound: bool,
+    /// Don't close the audio device between sounds.
+    pub keep_sound_open: bool,
 }
 
 /// The rules in the settings. An entry that can't be read is left out.
@@ -36,6 +46,7 @@ pub(crate) fn rules(saved: &Saved) -> Rules {
         Some(Value::Array(entries)) => entries,
         _ => Vec::new(),
     };
+    let flag = |path: &str| saved.settings.value(path) == Some(Value::Bool(true));
     Rules {
         nicknames: list(NICKNAMES)
             .into_iter()
@@ -50,6 +61,14 @@ pub(crate) fn rules(saved: &Saved) -> Rules {
             .into_iter()
             .filter_map(|entry| serde_json::from_value(entry).ok())
             .collect(),
+        muted: MutedChannels::new(
+            list(MUTED)
+                .into_iter()
+                .filter_map(|entry| serde_json::from_value(entry).ok())
+                .collect(),
+        ),
+        always_play_sound: flag(ALWAYS_PLAY_SOUND),
+        keep_sound_open: flag(KEEP_SOUND_OPEN),
     }
 }
 

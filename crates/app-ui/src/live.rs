@@ -29,6 +29,7 @@ use std::{
     time::{Duration, Instant},
 };
 
+mod alerts;
 mod chrome;
 mod complete;
 mod lists;
@@ -57,6 +58,7 @@ use chat_model::{
 };
 use chat_net::NetworkClient;
 use chat_rules::{highlights::Highlights, nicknames::nickname_for};
+use platform::sound::SoundPlayer;
 use dgg::{
     AccountManager, DggAccount, DggAccountData, DggChatHost, DggChatServer, DggPin, DggPoll,
     DggStreamInfo, DggUser, VERIFY_TIMEOUT,
@@ -172,6 +174,8 @@ enum Update {
         replacement: ChatMessage,
     },
     OpenUrl(String),
+    /// A new message asks for a sound or a window alert.
+    Alert(HighlightAlert),
     Connection(Connection),
     /// The pinned message changed.
     Pinned(Option<PinnedBanner>),
@@ -372,8 +376,7 @@ impl ChatHost<ImagePtr, ImageSet> for Host {
             color: found.color,
             show_in_mentions: found.show_in_mentions,
             alert: HighlightAlert {
-                // sounds are not played yet
-                sound: None,
+                sound: found.sound,
                 window_alert: found.alert,
             },
         })
@@ -381,6 +384,12 @@ impl ChatHost<ImagePtr, ImageSet> for Host {
 }
 
 impl DggChatHost<ImagePtr, ImageSet> for Host {
+    fn trigger_highlights(&self, alert: &HighlightAlert) {
+        if *alert != HighlightAlert::default() {
+            let _ = self.updates.send(Update::Alert(alert.clone()));
+        }
+    }
+
     fn open_url(&self, url: &str) {
         // The window is gone only while shutting down.
         let _ = self.updates.send(Update::OpenUrl(url.to_owned()));
@@ -650,6 +659,8 @@ struct ChatWindow {
     settings_file: Option<PathBuf>,
     /// Kept for the chat thread of the next account.
     rules: Arc<Rules>,
+    /// Plays highlight sounds; `None` if its thread could not be started.
+    sounds: Option<SoundPlayer>,
     /// The list opened with `:` or `@`.
     names: Option<NameList>,
     /// The box's text and cursor when the list was last brought up to date.
@@ -823,6 +834,7 @@ impl ChatWindow {
             } => self
                 .view
                 .update(cx, |view, cx| view.replace(&previous, replacement, cx)),
+            Update::Alert(alert) => self.alert(&alert, window, cx),
             Update::OpenUrl(url) => {
                 if url.starts_with("https://") {
                     cx.open_url(&url);
@@ -1718,6 +1730,9 @@ pub(crate) fn open_chat(saved: Option<Saved>, replaced: Option<AnyWindowHandle>,
     };
     let rules = Arc::new(saved.as_ref().map(rules).unwrap_or_default());
     let settings_file = saved.and_then(|saved| saved.file);
+    let sounds = SoundPlayer::start(rules.keep_sound_open)
+        .inspect_err(|error| tracing::warn!(%error, "could not start the sound thread"))
+        .ok();
     // Before the chat connects, so that no image is asked for without a loader.
     let dirty = Arc::new(AtomicBool::new(false));
     let clock = emotes::start(dirty.clone());
@@ -1805,6 +1820,7 @@ pub(crate) fn open_chat(saved: Option<Saved>, replaced: Option<AnyWindowHandle>,
                 appearance,
                 settings_file,
                 rules,
+                sounds,
                 names: None,
                 names_for: (String::new(), 0),
                 cycle: None,
