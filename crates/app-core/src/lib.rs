@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: MIT
 //! Settings, paths, accounts, command line, environment and logging (WP-108).
 //!
-//! Chat logs on disk are in [`chat_log`] (WP-306).
+//! Chat logs on disk are in [`chat_log`] (WP-306), upgrades of old settings in [`migrations`]
+//! (WP-308).
 
 pub mod accounts;
 pub mod args;
@@ -9,6 +10,7 @@ pub mod chat_log;
 pub mod completion;
 pub mod env;
 pub mod logging;
+pub mod migrations;
 pub mod modes;
 pub mod notebook;
 pub mod paths;

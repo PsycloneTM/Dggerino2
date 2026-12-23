@@ -26,6 +26,13 @@ fn saved(args: &Args) -> Option<app_ui::Saved> {
     let settings = SettingsStore::load(&file)
         .map_err(|error| tracing::warn!(%error, "using the default settings"))
         .ok()?;
+    // saved at once, because later changes read the file again
+    if settings.upgrade()
+        && !args.dont_save_settings
+        && let Err(error) = settings.save()
+    {
+        tracing::warn!(%error, "could not save the upgraded settings");
+    }
     Some(app_ui::Saved {
         settings,
         file: (!args.dont_save_settings).then_some(file),

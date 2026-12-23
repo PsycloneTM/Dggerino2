@@ -2,8 +2,7 @@
 //! `settings.json`, following ADR-003: the whole document is kept, so keys this client doesn't
 //! know survive; saving is atomic and keeps nine backups.
 //!
-//! Migrations are not run here, and `/misc/settingsVersion` is left alone: the only one (0 to 1,
-//! highlights) belongs to the highlight rules (WP-304/308).
+//! Older files are upgraded by [`SettingsStore::upgrade`] (WP-308).
 
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, Write as _};
@@ -13,6 +12,8 @@ use std::sync::{Arc, Mutex, PoisonError, Weak};
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 use serde_json::{Map, Value};
+
+use crate::migrations;
 
 /// How many `settings.json.bkp-<n>` files are kept.
 pub const BACKUP_SLOTS: u32 = 9;
@@ -236,6 +237,23 @@ impl SettingsStore {
         // replaces an existing file, on Windows too
         fs::rename(&temporary, &target)?;
         Ok(())
+    }
+
+    /// Runs the migrations and the clean-up of the C++ start-up (see [`migrations`]). Returns
+    /// whether anything changed; [`Self::save`] then writes it, keeping the old file as a
+    /// backup. Call it before subscribing: listeners are not told.
+    pub fn upgrade(&self) -> bool {
+        let mut state = lock(&self.state);
+        let mut root = state.root.clone();
+        migrations::migrate(&mut root, |_, _| migrations::random_id());
+        migrations::clean_up(&mut root);
+        migrations::rename_unlisted_emotes(&mut root);
+        let changed = root != state.root;
+        if changed {
+            state.root = root;
+            state.dirty = true;
+        }
+        changed
     }
 
     /// The raw value at `path`.
