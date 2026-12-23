@@ -91,6 +91,26 @@ impl<C> Notebook<C> {
         self.selected = Some(id);
     }
 
+    /// Whether the tab `id` is still there.
+    #[must_use]
+    pub fn contains(&self, id: TabId) -> bool {
+        self.index_of(id).is_some()
+    }
+
+    /// Opens the tab at `index`, counted from 0, if there is one.
+    pub fn select_index(&mut self, index: usize) {
+        if let Some(id) = self.tabs.get(index).map(|tab| tab.id) {
+            self.select(id);
+        }
+    }
+
+    /// Opens the last tab.
+    pub fn select_last(&mut self) {
+        if let Some(id) = self.tabs.last().map(|tab| tab.id) {
+            self.select(id);
+        }
+    }
+
     /// Opens the tab `by` places further, going round at the ends.
     fn select_offset(&mut self, by: usize) {
         let Some(at) = self.selected.and_then(|id| self.index_of(id)) else {
@@ -162,6 +182,21 @@ mod tests {
         assert_eq!(book.selected(), Some(a));
         book.close(a);
         assert_eq!(book.selected(), None);
+    }
+
+    #[test]
+    fn selecting_by_place_ignores_places_past_the_end() {
+        let mut book = Notebook::default();
+        let [a, b, c] = [1, 2, 3].map(|content| book.add(content));
+        book.select_index(1);
+        assert_eq!(book.selected(), Some(b));
+        book.select_index(3);
+        assert_eq!(book.selected(), Some(b));
+        book.select_last();
+        assert_eq!(book.selected(), Some(c));
+        book.close(a);
+        assert!(!book.contains(a));
+        assert!(book.contains(c));
     }
 
     #[test]

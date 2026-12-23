@@ -57,4 +57,6 @@
 | `src/util/Backup.cpp` `loadWithBackups` | Ignore moves the damaged file to `settings.json.damaged` and starts with empty settings; C++ leaves it to be overwritten | ADR-003: nothing is silently lost | none yet |
 | `src/widgets/splits/SplitContainer.cpp` `appendNewSplit` | Adds a destiny.gg split without opening the channel dialog | the dialog is not ported yet (WP-301) | none yet |
 | `src/widgets/splits/SplitContainer.cpp` `paintEvent` | The empty tab leaves out the Ctrl+Alt hint | splits can't be moved yet (WP-301) | none yet |
-| `src/controllers/hotkeys/HotkeyController.cpp` `newSplit`, `delete` | Ctrl+T and Ctrl+W work only while the input box has the focus, and Ctrl+W closes the chat split, not the selected one | no window-wide hotkeys or split selection yet (WP-301) | none yet |
+| `src/controllers/hotkeys/HotkeyController.cpp` `delete` | Ctrl+W closes the chat split, not the selected one, so no other split can be closed or reopened | no split selection yet (WP-301) | none yet |
+| `src/controllers/hotkeys/HotkeyController.cpp` `openTab` | On macOS, next and previous tab are Control+Tab and Control+Shift+Tab (C++'s `Ctrl` means Cmd there) | macOS uses Cmd+Tab to switch applications | none yet |
+| `src/widgets/Window.cpp` window hotkeys | Ignored while a tab is being renamed, and the bindings can't be changed | C++ renames in a modal dialog; configurable hotkeys are WP-305 | none yet |

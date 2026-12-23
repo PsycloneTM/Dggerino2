@@ -43,6 +43,7 @@ use lists::EmoteTab;
 use popup::PopupKind;
 use settings::{Page, Snapshot};
 
+use app_core::closed_splits::ClosedSplits;
 use app_core::completion::{Cycle, NameKind, Options as CompletionOptions};
 use app_core::input_history::InputHistory;
 use app_core::notebook::Notebook;
@@ -77,9 +78,9 @@ use dgg::{
 };
 use gpui::prelude::*;
 use gpui::{
-    AnyWindowHandle, App, Bounds, ClickEvent, Context, Div, Entity, KeyDownEvent, Modifiers,
-    ModifiersChangedEvent, Stateful, Subscription, Task, TitlebarOptions, Window, WindowAppearance,
-    WindowBounds, WindowHandle, WindowOptions, div, px, relative, rgb, size, svg,
+    AnyWindowHandle, App, Bounds, ClickEvent, Context, Div, Entity, FocusHandle, KeyDownEvent,
+    Modifiers, ModifiersChangedEvent, Stateful, Subscription, Task, TitlebarOptions, Window,
+    WindowAppearance, WindowBounds, WindowHandle, WindowOptions, div, px, relative, rgb, size, svg,
 };
 use platform::sound::SoundPlayer;
 use tokio::sync::{
@@ -689,6 +690,9 @@ struct ChatWindow {
     /// The window's tabs.
     tabs: Notebook<TabDescriptor>,
     renaming: Option<tabs::Rename>,
+    closed_splits: ClosedSplits,
+    /// Focused while there is no input box.
+    focus: FocusHandle,
     input: Entity<input::TextInput>,
     typed: UnboundedSender<Command>,
     stream: DggStreamInfo,
@@ -1480,19 +1484,6 @@ impl ChatWindow {
             return;
         }
         let modifiers = event.keystroke.modifiers;
-        // Ctrl+T and Ctrl+W (Cmd on macOS), as the C++ hotkeys by default.
-        if modifiers.secondary() && !modifiers.shift && !modifiers.alt {
-            if key == "t" {
-                cx.stop_propagation();
-                self.add_split(window, cx);
-                return;
-            }
-            if key == "w" {
-                cx.stop_propagation();
-                self.close_chat_split(cx);
-                return;
-            }
-        }
         let modified = modifiers.control || modifiers.alt || modifiers.platform || modifiers.shift;
         if !modified && self.names_key(key, window, cx) {
             cx.stop_propagation();
@@ -1514,6 +1505,32 @@ impl ChatWindow {
     }
 
     /// Tab in the input box: the next candidate, or else asks the chat thread for names.
+    /// Window hotkeys, from whatever has the focus.
+    fn window_key_down(
+        &mut self,
+        event: &KeyDownEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.window_key(&event.keystroke, window, cx) {
+            cx.stop_propagation();
+        }
+    }
+
+    /// Keys only arrive along the path to what has the focus. A tab without the chat has no
+    /// input box, so the window takes the focus there, and gives it back with the box.
+    fn place_focus(&self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.renaming.is_some() {
+            return;
+        }
+        if !self.shows_chat() {
+            window.focus(&self.focus, cx);
+        } else if self.focus.is_focused(window) {
+            let typing = self.input.read(cx).focus_handle.clone();
+            window.focus(&typing, cx);
+        }
+    }
+
     fn complete(&mut self, backwards: bool, window: &mut Window, cx: &mut Context<Self>) {
         let input = self.input.read(cx);
         let Some(cursor) = input.cursor() else {
@@ -1685,7 +1702,10 @@ fn session(
 
 impl Render for ChatWindow {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.place_focus(window, cx);
         div()
+            .track_focus(&self.focus)
+            .on_key_down(cx.listener(Self::window_key_down))
             .relative()
             .size_full()
             .flex()
@@ -1844,6 +1864,8 @@ pub(crate) fn open_chat(saved: Option<Saved>, replaced: Option<AnyWindowHandle>,
                 settings_file,
                 tabs,
                 renaming: None,
+                closed_splits: ClosedSplits::default(),
+                focus: cx.focus_handle(),
                 rules,
                 sounds,
                 names: None,
