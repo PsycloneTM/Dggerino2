@@ -967,6 +967,7 @@ dependencies = [
 name = "chat-rules"
 version = "0.0.0"
 dependencies = [
+ "chat-model",
  "pcre2",
  "serde",
  "serde_json",

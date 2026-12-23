@@ -1,10 +1,13 @@
 // SPDX-License-Identifier: MIT
 //! The few things the window itself remembers in `settings.json`.
 
-use std::{path::Path, sync::Arc};
+use std::path::Path;
 
 use app_core::{SettingsStore, accounts};
-use chat_rules::nicknames::Nickname;
+use chat_rules::{
+    highlights::{BlacklistedSender, SavedHighlight, YOUR_USERNAME_ID},
+    nicknames::Nickname,
+};
 use dgg::AccountManager;
 use serde_json::Value;
 
@@ -13,17 +16,40 @@ use crate::appearance::Saved;
 /// The id of the dismissed pinned message, where the C++ keeps it.
 const DISMISSED_PIN: &str = "/dgg/dismissedPin";
 
-/// The user's nicknames, where the C++ keeps them.
+/// Where the C++ keeps the nicknames, the highlights and who never highlights.
 const NICKNAMES: &str = "/nicknames";
+const HIGHLIGHTS: &str = "/highlighting/highlights2";
+const BLACKLIST: &str = "/highlighting/blacklist";
 
-/// The saved nicknames, in order. An entry that can't be read is left out.
-pub(crate) fn nicknames(saved: &Saved) -> Arc<[Nickname]> {
-    match saved.settings.value(NICKNAMES) {
-        Some(Value::Array(entries)) => entries
+/// The saved rules for chat messages.
+#[derive(Debug, Default)]
+pub(crate) struct Rules {
+    /// In order: the first that applies wins.
+    pub nicknames: Vec<Nickname>,
+    pub username_highlight: SavedHighlight,
+    pub blacklist: Vec<BlacklistedSender>,
+}
+
+/// The rules in the settings. An entry that can't be read is left out.
+pub(crate) fn rules(saved: &Saved) -> Rules {
+    let list = |path: &str| match saved.settings.value(path) {
+        Some(Value::Array(entries)) => entries,
+        _ => Vec::new(),
+    };
+    Rules {
+        nicknames: list(NICKNAMES)
             .into_iter()
             .filter_map(|entry| serde_json::from_value(entry).ok())
             .collect(),
-        _ => Arc::default(),
+        username_highlight: list(HIGHLIGHTS)
+            .into_iter()
+            .find(|entry| entry.get("id").and_then(Value::as_str) == Some(YOUR_USERNAME_ID))
+            .and_then(|entry| serde_json::from_value(entry).ok())
+            .unwrap_or_default(),
+        blacklist: list(BLACKLIST)
+            .into_iter()
+            .filter_map(|entry| serde_json::from_value(entry).ok())
+            .collect(),
     }
 }
 
@@ -76,20 +102,22 @@ mod tests {
     use serde_json::json;
 
     #[test]
-    fn nicknames_are_read_and_bad_entries_left_out() {
-        let dir = std::env::temp_dir().join(format!("dggerino-nicknames-{}", std::process::id()));
+    fn rules_are_read_and_bad_entries_left_out() {
+        let dir = std::env::temp_dir().join(format!("dggerino-rules-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let file = dir.join("settings.json");
         std::fs::write(
             &file,
-            r#"{"nicknames":[5,{"name":"Alice","replace":"Al","isRegex":false,"isCaseSensitive":false}]}"#,
+            r#"{"nicknames":[5,{"name":"Alice","replace":"Al","isRegex":false,"isCaseSensitive":false}],
+                "highlighting":{"highlights2":[{"id":"yourusername","enabled":false}]}}"#,
         )
         .unwrap();
         let settings = SettingsStore::load(&file).unwrap();
         let saved = Saved::new(settings, file, dir.join("themes"), false);
-        let list = nicknames(&saved);
-        assert_eq!(list.len(), 1);
-        assert_eq!(nickname_for(&list, "alice").as_deref(), Some("Al"));
+        let rules = rules(&saved);
+        assert_eq!(rules.nicknames.len(), 1);
+        assert_eq!(nickname_for(&rules.nicknames, "alice").as_deref(), Some("Al"));
+        assert_eq!(rules.username_highlight.enabled, Some(false));
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
