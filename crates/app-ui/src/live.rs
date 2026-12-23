@@ -32,6 +32,7 @@ use std::{
 mod alerts;
 mod chrome;
 mod complete;
+mod geometry;
 mod lists;
 mod popup;
 mod resize;
@@ -80,10 +81,9 @@ use dgg::{
 };
 use gpui::prelude::*;
 use gpui::{
-    AnyWindowHandle, App, Bounds, ClickEvent, Context, Div, Entity, FocusHandle, KeyDownEvent,
-    Modifiers, ModifiersChangedEvent, MouseDownEvent, Stateful, Subscription, Task,
-    TitlebarOptions, Window, WindowAppearance, WindowBounds, WindowHandle, WindowOptions, div, px,
-    relative, rgb, size, svg,
+    AnyWindowHandle, App, ClickEvent, Context, Div, Entity, FocusHandle, KeyDownEvent, Modifiers,
+    ModifiersChangedEvent, MouseDownEvent, Stateful, Subscription, Task, TitlebarOptions, Window,
+    WindowAppearance, WindowHandle, WindowOptions, div, px, relative, rgb, svg,
 };
 use platform::sound::SoundPlayer;
 use tokio::sync::{
@@ -719,6 +719,10 @@ struct ChatWindow {
     tabs: Notebook<TabDescriptor>,
     renaming: Option<tabs::Rename>,
     closed_splits: ClosedSplits,
+    /// Where the window was last seen to be; `None` until it moves or is resized.
+    placement: Option<geometry::Placement>,
+    /// The wait before that is saved.
+    placement_save: Option<Task<()>>,
     /// The split divider being dragged.
     resizing: Option<resize::Drag>,
     /// Where the cells of the split rows and columns are.
@@ -1837,6 +1841,7 @@ pub(crate) fn open_chat(saved: Option<Saved>, replaced: Option<AnyWindowHandle>,
     };
     let rules = Arc::new(saved.as_ref().map(rules).unwrap_or_default());
     let tabs = tabs::load(saved.as_ref());
+    let placement = geometry::saved(saved.as_ref());
     let settings_file = saved.and_then(|saved| saved.file);
     let sounds = SoundPlayer::start(rules.keep_sound_open)
         .inspect_err(|error| tracing::warn!(%error, "could not start the sound thread"))
@@ -1844,7 +1849,7 @@ pub(crate) fn open_chat(saved: Option<Saved>, replaced: Option<AnyWindowHandle>,
     // Before the chat connects, so that no image is asked for without a loader.
     let dirty = Arc::new(AtomicBool::new(false));
     let clock = emotes::start(dirty.clone());
-    let bounds = Bounds::centered(None, size(px(500.0), px(700.0)), cx);
+    let (bounds, display_id) = geometry::opening(placement, cx);
     let options = WindowOptions {
         titlebar: Some(TitlebarOptions {
             title: Some("Dggerino".into()),
@@ -1852,7 +1857,8 @@ pub(crate) fn open_chat(saved: Option<Saved>, replaced: Option<AnyWindowHandle>,
             appears_transparent: true,
             ..Default::default()
         }),
-        window_bounds: Some(WindowBounds::Windowed(bounds)),
+        window_bounds: Some(bounds),
+        display_id,
         // Linux finds the icon through the desktop file of this name.
         app_id: Some("com.chatterino.chatterino".to_owned()),
         ..Default::default()
@@ -1871,12 +1877,23 @@ pub(crate) fn open_chat(saved: Option<Saved>, replaced: Option<AnyWindowHandle>,
         );
         let focus = input.read(cx).focus_handle.clone();
         window.focus(&focus, cx);
-        // The other windows must not keep the application running.
-        window.on_window_should_close(cx, |_, cx| {
-            cx.quit();
-            true
-        });
         cx.new(|cx| {
+            // The other windows must not keep the application running.
+            let chat = cx.weak_entity();
+            window.on_window_should_close(cx, move |_, cx| {
+                // here, as the window may be gone when the quit observers run
+                let _ = chat.update(cx, |this: &mut ChatWindow, _| this.save_layout());
+                cx.quit();
+                true
+            });
+            // for quitting by other means
+            cx.on_app_quit(|this: &mut ChatWindow, _| {
+                this.save_layout();
+                std::future::ready(())
+            })
+            .detach();
+            cx.observe_window_bounds(window, ChatWindow::placement_changed)
+                .detach();
             let (view, view_events) = chat_view(&appearance, window, cx);
             let pin_view = cx.new(|_| banner_view(&appearance, 1.0));
             cx.observe_window_appearance(window, ChatWindow::system_appearance_changed)
@@ -1936,6 +1953,8 @@ pub(crate) fn open_chat(saved: Option<Saved>, replaced: Option<AnyWindowHandle>,
                 tabs,
                 renaming: None,
                 closed_splits: ClosedSplits::default(),
+                placement: None,
+                placement_save: None,
                 selections: HashMap::new(),
                 resizing: None,
                 cells: resize::Cells::default(),
