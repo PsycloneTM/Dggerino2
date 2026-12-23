@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 //! The tab strip: the main window's tabs from `window-layout.json`, which is written when a tab
-//! is added, closed or renamed. Every tab shows the same chat so far.
+//! is added, closed or renamed, and as `geometry` says. Every tab shows the same chat so far.
 
 use std::{io::ErrorKind, path::Path};
 
@@ -20,10 +20,10 @@ use gpui::{
     ClickEvent, Context, Entity, Focusable, KeyDownEvent, Keystroke, SharedString, Window, div,
 };
 
-use super::{ChatWindow, input_style};
+use super::{ChatWindow, geometry::Placement, input_style};
 use crate::{appearance::Saved, input};
 
-const LAYOUT_FILE: &str = "window-layout.json";
+pub(super) const LAYOUT_FILE: &str = "window-layout.json";
 
 /// A tab without splits, as `Notebook::addPage` makes it.
 fn empty_tab() -> TabDescriptor {
@@ -72,9 +72,14 @@ pub(super) fn load(saved: Option<&Saved>) -> Notebook<TabDescriptor> {
     book
 }
 
-/// Puts `book`'s tabs into the main window of the layout beside `settings_file`, leaving the
-/// other windows as they are. A layout that can't be read is not overwritten.
-fn save(settings_file: &Path, book: &Notebook<TabDescriptor>) {
+/// Puts `book`'s tabs, and `placement` if known, into the main window of the layout beside
+/// `settings_file`, leaving the other windows as they are. A layout that can't be read is not
+/// overwritten, and one that would not change is not rewritten, to keep its backups.
+pub(super) fn save(
+    settings_file: &Path,
+    book: &Notebook<TabDescriptor>,
+    placement: Option<Placement>,
+) {
     let file = settings_file.with_file_name(LAYOUT_FILE);
     let mut layout = match WindowLayout::load(&file) {
         Ok(layout) => layout,
@@ -84,6 +89,7 @@ fn save(settings_file: &Path, book: &Notebook<TabDescriptor>) {
             return;
         }
     };
+    let before = layout.clone();
     let selected = book.selected();
     let tabs = book
         .tabs()
@@ -113,6 +119,17 @@ fn save(settings_file: &Path, book: &Notebook<TabDescriptor>) {
             popup_id: None,
             tabs,
         });
+    }
+    let main = layout
+        .windows
+        .iter_mut()
+        .find(|window| window.kind == WindowType::Main);
+    if let (Some(main), Some(placement)) = (main, placement) {
+        main.state = placement.state;
+        main.geometry = placement.geometry;
+    }
+    if layout == before {
+        return;
     }
     if let Err(error) = layout.save(&file) {
         tracing::warn!(%error, "could not save the window layout");
@@ -244,9 +261,7 @@ impl ChatWindow {
         // the splits may no longer be where the drag started; what it did so far is saved here
         self.resizing = None;
         change(&mut self.tabs);
-        if let Some(file) = &self.settings_file {
-            save(file, &self.tabs);
-        }
+        self.save_layout();
         cx.notify();
     }
 
@@ -314,7 +329,7 @@ impl ChatWindow {
         true
     }
 
-    /// Changes which tab is open. That alone is not saved.
+    /// Changes which tab is open. That is saved with the next change, or at quit.
     fn switch_tab(
         &mut self,
         cx: &mut Context<Self>,
