@@ -35,6 +35,7 @@ mod complete;
 mod lists;
 mod popup;
 mod settings;
+mod splits;
 mod tabs;
 
 use complete::{NameList, Names};
@@ -1684,18 +1685,7 @@ impl Render for ChatWindow {
             .on_modifiers_changed(cx.listener(Self::modifiers_changed))
             .child(self.title_bar(window, cx))
             .child(self.tab_strip(cx))
-            .child(self.header(cx))
-            .children(self.status_bar(cx))
-            .children(self.pin_banner(cx))
-            .children(self.poll_banner(cx))
-            .child(
-                div()
-                    .relative()
-                    .flex_1()
-                    .overflow_hidden()
-                    .child(self.view.clone())
-                    .children(self.names_layer(cx)),
-            )
+            .child(self.split_area(cx))
             .child(self.input_row(cx))
             .children(self.menu_layer(cx))
     }

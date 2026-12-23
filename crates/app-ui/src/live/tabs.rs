@@ -124,17 +124,22 @@ fn save(settings_file: &Path, book: &Notebook<TabDescriptor>) {
     }
 }
 
+/// The name of a split's channel; its kind where it has none.
+pub(super) fn split_name(split: &SplitDescriptor) -> &str {
+    if split.kind == "dgg" {
+        DggChannel::<ImagePtr, ImageSet>::channel_name()
+    } else if split.channel.is_empty() {
+        &split.kind
+    } else {
+        &split.channel
+    }
+}
+
 /// The names of the splits' channels, in order.
 fn channel_names(node: &LayoutNode, names: &mut Vec<String>) {
     match &node.node {
         Node::Split(split) => {
-            let name = if split.kind == "dgg" {
-                DggChannel::<ImagePtr, ImageSet>::channel_name()
-            } else if split.channel.is_empty() {
-                &split.kind
-            } else {
-                &split.channel
-            };
+            let name = split_name(split);
             if !name.is_empty() {
                 names.push(name.to_owned());
             }
