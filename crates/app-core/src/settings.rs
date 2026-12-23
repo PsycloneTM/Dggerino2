@@ -285,6 +285,12 @@ impl SettingsStore {
         changed
     }
 
+    /// The file these settings are kept in.
+    #[must_use]
+    pub fn file(&self) -> &Path {
+        &self.file
+    }
+
     /// The raw value at `path`.
     #[must_use]
     pub fn value(&self, path: &str) -> Option<Value> {
