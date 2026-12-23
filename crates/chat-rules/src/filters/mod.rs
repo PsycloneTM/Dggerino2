@@ -22,12 +22,19 @@ pub use record::{FilterRecord, FilterSet, SavedFilter};
 /// The type of a filter or of a part of it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Type {
+    /// Text.
     String,
+    /// A whole number.
     Int,
+    /// Yes or no.
     Bool,
+    /// A colour.
     Color,
+    /// A pattern, `r"..."` or `ri"..."`.
     RegularExpression,
+    /// A list of mixed types.
     List,
+    /// A list of text only.
     StringList,
     /// `{r"...", 1}`: a pattern and the group to capture.
     MatchingSpecifier,
@@ -45,15 +52,25 @@ impl Type {
 /// What filters can ask about a message and its channel.
 #[derive(Debug, Clone, Copy, Default)]
 pub struct Subject<'a> {
+    /// The sender's Twitch badges.
     pub twitch_badges: &'a [TwitchBadge],
+    /// Extra data per Twitch badge, such as months subscribed.
     pub twitch_badge_infos: Option<&'a HashMap<String, String>>,
+    /// Badges from other providers.
     pub external_badges: &'a [String],
+    /// The colour of the sender's name.
     pub color: Option<Rgba>,
+    /// The sender's display name.
     pub display_name: &'a str,
+    /// The sender's id on the platform.
     pub user_id: &'a str,
+    /// The channel the message is in.
     pub channel_name: &'a str,
+    /// Bits cheered.
     pub bits: u32,
+    /// The message's flags.
     pub flags: MessageFlags,
+    /// What was said.
     pub text: &'a str,
     /// The channel point reward's id, title and cost.
     pub reward: Option<(&'a str, &'a str, i32)>,

@@ -17,11 +17,13 @@ pub struct UserData {
     /// `#rrggbb`, replacing the colour of their name.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub color: Option<String>,
+    /// The user's notes about them.
     #[serde(skip_serializing_if = "String::is_empty")]
     pub notes: String,
 }
 
 impl UserData {
+    /// Whether there is nothing to keep.
     #[must_use]
     pub fn is_empty(&self) -> bool {
         self.color.is_none() && self.notes.is_empty()
@@ -38,10 +40,12 @@ impl UserData {
 #[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(default)]
 pub struct Users {
+    /// What is kept, by user id.
     pub users: BTreeMap<String, UserData>,
 }
 
 impl Users {
+    /// What is kept about `user_id`.
     #[must_use]
     pub fn get(&self, user_id: &str) -> Option<&UserData> {
         self.users.get(user_id)
@@ -53,6 +57,7 @@ impl Users {
         self.change(user_id, |user| user.color = color);
     }
 
+    /// Empty `notes` remove them.
     pub fn set_notes(&mut self, user_id: &str, notes: &str) {
         self.change(user_id, |user| notes.clone_into(&mut user.notes));
     }

@@ -14,13 +14,19 @@ use crate::{highlights::parse_color, pattern::same_text};
 /// What a filter or a part of it evaluates to.
 #[derive(Debug, Clone)]
 pub enum Value<'a> {
+    /// Yes or no.
     Bool(bool),
+    /// A whole number.
     Int(i32),
+    /// Text.
     String(String),
     /// `None` is the invalid colour.
     Color(Option<Rgba>),
+    /// A list of text only.
     StringList(Vec<String>),
+    /// A list of mixed values.
     List(Vec<Value<'a>>),
+    /// A pattern; `None` if it is invalid.
     Regex(Option<&'a Regex>),
 }
 

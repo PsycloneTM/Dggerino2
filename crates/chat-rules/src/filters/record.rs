@@ -10,7 +10,9 @@ use super::{Filter, Subject, Type};
 #[derive(Debug, Clone, Default, Deserialize)]
 #[serde(default)]
 pub struct SavedFilter {
+    /// What the user called it.
     pub name: String,
+    /// The expression.
     pub filter: String,
     /// A UUID, which splits refer to.
     pub id: String,
@@ -19,8 +21,11 @@ pub struct SavedFilter {
 /// A saved filter, parsed.
 #[derive(Debug, Clone)]
 pub struct FilterRecord {
+    /// What the user called it.
     pub name: String,
+    /// The expression.
     pub text: String,
+    /// A UUID, which splits refer to.
     pub id: String,
     /// `None` if it doesn't parse or isn't a yes-or-no question.
     filter: Option<Filter>,
@@ -41,6 +46,7 @@ impl From<SavedFilter> for FilterRecord {
 }
 
 impl FilterRecord {
+    /// Whether it parsed and asks a yes-or-no question.
     #[must_use]
     pub fn is_valid(&self) -> bool {
         self.filter.is_some()
