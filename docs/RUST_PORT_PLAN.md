@@ -386,7 +386,7 @@ Build the same `ChannelView` slice in each (hundreds of animated emotes, cross-e
 | WP-305 | `chat-rules` II | L | WP-304 | Hotkeys (model + dispatch), command framework + `Misc` builtins, moderation actions, completion models. | `Hotkeys, Commands, ModerationAction, InputCompletion` | TODO |
 | WP-306 | Sound, notifications, logging | M | WP-108 | `platform` sound (rodio), toasts, `NotificationController` logic, channel logging to disk. | `HighlightSounds, NotificationController` | IN PROGRESS (written 2026-12-22, **not compiled**. `platform`: sound (rodio) and notifications (notify-rust). `chat-rules`: notification logic, built-in sounds, muted channels. `app-core`: chat logs. `HighlightSounds` and `DeduplicatesLiveStreams` ported, not run. The application calls none of it yet. Left: connect logging (Twitch channels, WP-404); connect notifications, stream polling, avatar download and `StatusMessagesRespectUsernameStyle` (WP-402/411); highlight sounds (WP-304); taskbar flash; settings pages and the list models behind them (WP-303); notification clicks on Windows and macOS) |
 | WP-307 | DGG UI | XL | WP-204, WP-303 | `DggLoginPage`, `DggAccountSwitchWidget`, `DggViewerListWidget`, user card, `DggPollBanner` (1.0k lines), `DggPinnedBanner`, `DggEmbedsWindow` (0.6k), rainbow-nick painting, `dggPollSize` setting, “no HTTP/2” setting. The user card was also listed under WP-203. | — | IN PROGRESS (a viewer list in its own window, grouped by flair, with search; clicking a name puts it in the input. A DGG emote menu with Subs, Channel and Emojis tabs also exists, although `EmotePopup` is listed under WP-410. The other items in this scope have not been reviewed for this status) |
-| WP-308 | Settings migration + backups | M | WP-005, WP-303 | Read existing `settings.json`, window layout, accounts, hotkeys, commands; preserve unknown keys; backup/restore. Validate against `tests/snapshots/Settings`, comparing all 26 `output` values (WP-108 only checks that inputs survive a save). | `Settings` (26 snapshots) | TODO |
+| WP-308 | Settings migration + backups | M | WP-005, WP-303 | Read existing `settings.json`, window layout, accounts, hotkeys, commands; preserve unknown keys; backup/restore. Validate against `tests/snapshots/Settings`, comparing all 26 `output` values (WP-108 only checks that inputs survive a save). | `Settings` (26 snapshots) | IN PROGRESS (written 2026-12-22, **not compiled**. `app-core`: the version 0 to 1 highlight migration, highlight clean-up and the unlisted-emote rename, run at start-up. The 26 snapshots are ported, not run. Backups and restoring are in `SettingsStore` (WP-108). Hotkeys and commands are kept in the file but not read (WP-305). Left: compile and test; the restore-backups dialog (WP-303)) |
 | WP-309 | DGG beta packaging | M | WP-308 | Installable build for Windows/macOS/Linux; beta channel. | — | TODO |
 
 ### M4 — Twitch parity
@@ -1581,7 +1581,7 @@ Every C++ test **case** (`TEST/TEST_F/TEST_P`) is in scope for porting unless it
 | `tests/src/RatelimitBucket.cpp` | 1 | chat-util | WP-101 | TODO |
 | `tests/src/Scrollbar.cpp` | 2 | app-ui | WP-203 | TODO |
 | `tests/src/Selection.cpp` | 10 | chat-model | WP-103 | DONE |
-| `tests/src/Settings.cpp` | 5 | app-core | WP-308 | TODO |
+| `tests/src/Settings.cpp` | 5 | app-core | WP-308 | PORTED, not run |
 | `tests/src/SeventvEventAPI.cpp` | 2 | emote-providers | WP-407 | TODO |
 | `tests/src/SignalVector.cpp` | 3 | chat-model | WP-103 | DONE |
 | `tests/src/SplitInput.cpp` | 26 | app-ui | WP-302 | TODO |

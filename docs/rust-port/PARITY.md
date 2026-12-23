@@ -564,7 +564,7 @@ Every C++ test **case** (`TEST/TEST_F/TEST_P`) is in scope for porting unless it
 | `tests/src/RatelimitBucket.cpp` | 1 | chat-util | WP-101 | TODO |
 | `tests/src/Scrollbar.cpp` | 2 | app-ui | WP-203 | TODO |
 | `tests/src/Selection.cpp` | 10 | chat-model | WP-103 | DONE |
-| `tests/src/Settings.cpp` | 5 | app-core | WP-308 | TODO |
+| `tests/src/Settings.cpp` | 5 | app-core | WP-308 | PORTED, not run |
 | `tests/src/SeventvEventAPI.cpp` | 2 | emote-providers | WP-407 | TODO |
 | `tests/src/SignalVector.cpp` | 3 | chat-model | WP-103 | DONE |
 | `tests/src/SplitInput.cpp` | 26 | app-ui | WP-302 | TODO |
