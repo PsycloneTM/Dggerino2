@@ -34,6 +34,7 @@ mod chrome;
 mod complete;
 mod lists;
 mod popup;
+mod resize;
 mod settings;
 mod splits;
 mod tabs;
@@ -705,6 +706,10 @@ struct ChatWindow {
     tabs: Notebook<TabDescriptor>,
     renaming: Option<tabs::Rename>,
     closed_splits: ClosedSplits,
+    /// The split divider being dragged.
+    resizing: Option<resize::Drag>,
+    /// Where the cells of the split rows and columns are.
+    cells: resize::Cells,
     /// The selected split of each tab.
     selections: HashMap<TabId, SplitSelection>,
     /// Focused while there is no input box.
@@ -1102,6 +1107,12 @@ impl ChatWindow {
     ) {
         self.view
             .update(cx, |view, cx| view.modifiers_changed(event.modifiers, cx));
+        // letting go of the key ends a drag, as in C++
+        if !resize::shows_handles(event.modifiers, cx) {
+            self.finish_resize(cx);
+        }
+        // the split handles come and go with the key
+        cx.notify();
     }
 
     fn dismiss_pin(&mut self, _: &ClickEvent, _: &mut Window, cx: &mut Context<Self>) {
@@ -1724,6 +1735,7 @@ fn session(
 impl Render for ChatWindow {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.place_focus(window, cx);
+        let handles = resize::shows_handles(window.modifiers(), cx);
         div()
             .track_focus(&self.focus)
             .on_key_down(cx.listener(Self::window_key_down))
@@ -1739,10 +1751,11 @@ impl Render for ChatWindow {
             .on_modifiers_changed(cx.listener(Self::modifiers_changed))
             .child(self.title_bar(window, cx))
             .child(self.tab_strip(cx))
-            .child(self.split_area(cx))
+            .child(self.split_area(handles, cx))
             // as in C++, the input box belongs to a tab's split
             .children(self.shows_chat().then(|| self.input_row(cx)))
             .children(self.menu_layer(cx))
+            .children(self.resize_tracker(cx))
     }
 }
 
@@ -1887,6 +1900,8 @@ pub(crate) fn open_chat(saved: Option<Saved>, replaced: Option<AnyWindowHandle>,
                 renaming: None,
                 closed_splits: ClosedSplits::default(),
                 selections: HashMap::new(),
+                resizing: None,
+                cells: resize::Cells::default(),
                 focus: cx.focus_handle(),
                 rules,
                 sounds,

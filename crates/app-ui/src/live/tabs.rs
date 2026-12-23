@@ -235,12 +235,14 @@ impl ChatWindow {
     }
 
     /// Changes which tabs there are, and saves them.
-    fn change_tabs(
+    pub(super) fn change_tabs(
         &mut self,
         cx: &mut Context<Self>,
         change: impl FnOnce(&mut Notebook<TabDescriptor>),
     ) {
         self.renaming = None;
+        // the splits may no longer be where the drag started; what it did so far is saved here
+        self.resizing = None;
         change(&mut self.tabs);
         if let Some(file) = &self.settings_file {
             save(file, &self.tabs);
