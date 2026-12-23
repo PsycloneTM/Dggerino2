@@ -681,9 +681,10 @@ fn input_style(appearance: &Appearance) -> input::InputStyle {
 
 /// The message box is written in the chat font, as in C++.
 fn chat_input_style(appearance: &Appearance) -> input::InputStyle {
-    let (_, size) = appearance
-        .fonts
-        .resolve(chat_model::font_style::FontStyle::ChatMedium, appearance.scale);
+    let (_, size) = appearance.fonts.resolve(
+        chat_model::font_style::FontStyle::ChatMedium,
+        appearance.scale,
+    );
     input::InputStyle {
         size,
         ..input_style(appearance)
@@ -1780,7 +1781,10 @@ impl Render for ChatWindow {
             .text_size(px(self
                 .appearance
                 .fonts
-                .resolve(chat_model::font_style::FontStyle::UiMedium, self.appearance.scale)
+                .resolve(
+                    chat_model::font_style::FontStyle::UiMedium,
+                    self.appearance.scale,
+                )
                 .1))
             .line_height(px(18.0 * self.appearance.scale))
             .on_modifiers_changed(cx.listener(Self::modifiers_changed))
