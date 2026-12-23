@@ -7,9 +7,11 @@
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 
 use app_core::{Args, Env, Modes, Paths, SettingsStore, logging, paths};
+use app_ui::{Recovery, Saved, Start};
 
-/// The settings and themes of this installation, if they can be found and read.
-fn saved(args: &Args) -> Option<app_ui::Saved> {
+/// What the window starts with: the settings and themes of this installation, or the question
+/// whether to restore a backup of settings that can't be loaded. `None` if there is neither.
+fn start(args: &Args) -> Option<Start> {
     let executable = std::env::current_exe().ok()?;
     let executable_dir = executable.parent()?;
     let modes = Modes::load(executable_dir, args.portable);
@@ -23,21 +25,28 @@ fn saved(args: &Args) -> Option<app_ui::Saved> {
         .map_err(|error| tracing::warn!(%error, "cannot create the data directories"))
         .ok()?;
     let file = paths.settings_file();
-    let settings = SettingsStore::load(&file)
-        .map_err(|error| tracing::warn!(%error, "using the default settings"))
-        .ok()?;
-    // saved at once, because later changes read the file again
-    if settings.upgrade()
-        && !args.dont_save_settings
-        && let Err(error) = settings.save()
-    {
-        tracing::warn!(%error, "could not save the upgraded settings");
-    }
-    Some(app_ui::Saved {
-        settings,
-        file: (!args.dont_save_settings).then_some(file),
+    let may_save = !args.dont_save_settings;
+    let has_backups = !SettingsStore::backups(&file).is_empty();
+    let error = match SettingsStore::load(&file) {
+        // as in C++, a file that is gone while its backups are there counts as a failure
+        Ok(_) if has_backups && !file.exists() => "the file is missing".to_owned(),
+        Ok(settings) => {
+            let saved = Saved::new(settings, file, paths.themes, may_save);
+            return Some(Start::Chat(Some(saved)));
+        }
+        Err(error) if has_backups => error.to_string(),
+        Err(error) => {
+            tracing::warn!(%error, "using the default settings");
+            return None;
+        }
+    };
+    tracing::warn!(%error, "the settings can't be loaded; asking about the backups");
+    Some(Start::Recover(Recovery {
+        file,
         themes: paths.themes,
-    })
+        error,
+        may_save,
+    }))
 }
 
 fn main() {
@@ -51,5 +60,5 @@ fn main() {
         // The log file can't be opened: log without it. Fails only if logging is set up.
         let _ = logging::init(args.verbose, None);
     }
-    app_ui::run_chat(saved(&args));
+    app_ui::run_chat(start(&args).unwrap_or(Start::Chat(None)));
 }

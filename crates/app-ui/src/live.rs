@@ -83,6 +83,7 @@ use crate::{
     images::ImageSetSource,
     input,
     poll_banner::{PollState, all_votes},
+    restore::{self, Start},
     saved::{dismissed_pin, save_dismissed_pin},
     topmost,
 };
@@ -1597,175 +1598,189 @@ impl Render for ChatWindow {
 }
 
 /// Opens the chat window, connects to destiny.gg and returns when the application quits.
-pub fn run_chat(saved: Option<Saved>) {
+pub fn run_chat(start: Start) {
     let application = gpui_platform::application().with_assets(Icons);
     application.run(move |cx: &mut App| {
         input::bind(cx);
-        let dark_system = is_dark(cx.window_appearance());
-        let appearance = Appearance::load(saved.as_ref(), dark_system);
-        let dismissed = saved.as_ref().map(dismissed_pin).unwrap_or_default();
-        let accounts = saved.as_ref().map_or_else(AccountManager::new, |saved| {
-            app_core::accounts::load(&saved.settings)
-        });
-        let theme_name = match saved
-            .as_ref()
-            .and_then(|saved| saved.settings.value("/appearance/theme/name"))
-        {
-            Some(serde_json::Value::String(name)) => name,
-            _ => "Dark".to_owned(),
-        };
-        // `DGG_LOGIN_KEY` goes before the saved account.
-        let start_account = (std::env::var_os("DGG_LOGIN_KEY").is_none()
-            && accounts.is_logged_in())
-        .then(|| accounts.current().to_data());
-        let flag = |path: &str, default: bool| {
-            saved
-                .as_ref()
-                .and_then(|saved| saved.settings.value(path))
-                .and_then(|value| value.as_bool())
-                .unwrap_or(default)
-        };
-        let completion = CompletionOptions {
-            prefix_only: flag("/behaviour/autocompletion/prefixOnlyCompletion", true),
-            smart: flag("/experiments/useSmartEmoteCompletion", false),
-        };
-        let settings_file = saved.and_then(|saved| saved.file);
-        // Before the chat connects, so that no image is asked for without a loader.
-        let dirty = Arc::new(AtomicBool::new(false));
-        let clock = emotes::start(dirty.clone());
-        let bounds = Bounds::centered(None, size(px(500.0), px(700.0)), cx);
-        let options = WindowOptions {
-            titlebar: Some(TitlebarOptions {
-                title: Some("Dggerino".into()),
-                // The window draws its own title bar (Windows and macOS).
-                appears_transparent: true,
-                ..Default::default()
-            }),
-            window_bounds: Some(WindowBounds::Windowed(bounds)),
-            // Linux finds the icon through the desktop file of this name.
-            app_id: Some("com.chatterino.chatterino".to_owned()),
-            ..Default::default()
-        };
-        let opened = cx.open_window(options, move |window, cx| {
-            if appearance.always_on_top {
-                topmost::keep_on_top(window, cx);
-            }
-            let style = input_style(&appearance);
-            let input = input::new("", "Send a message", "Chat message", style, cx);
-            let focus = input.read(cx).focus_handle.clone();
-            window.focus(&focus, cx);
-            // The other windows must not keep the application running.
-            window.on_window_should_close(cx, |_, cx| {
-                cx.quit();
-                true
-            });
-            cx.new(|cx| {
-                let (view, view_events) = chat_view(&appearance, window, cx);
-                let pin_view = cx.new(|_| banner_view(&appearance, 1.0));
-                cx.observe_window_appearance(window, ChatWindow::system_appearance_changed)
-                    .detach();
-                let emoji_set = appearance.emoji_set.clone();
-                let (typed, updates) = session(emoji_set, start_account, window, cx);
-                cx.spawn(async move |this, cx| {
-                    loop {
-                        cx.background_executor()
-                            .timer(Duration::from_millis(FRAME_LENGTH_MS))
-                            .await;
-                        let ticked = this.update(cx, |this: &mut ChatWindow, cx| this.tick(cx));
-                        if ticked.is_err() {
-                            break;
-                        }
-                    }
-                })
-                .detach();
-                let (emote_view, emote_events) = lists::list_view(&appearance, window, cx);
-                let (user_view, user_events) = lists::list_view(&appearance, window, cx);
-                let [emote_search, user_search, settings_search] = [
-                    "Search all emotes...",
-                    "Search User...",
-                    "Find in settings...",
-                ]
-                .map(|hint| input::new("", hint, hint, style, cx));
-                // The inputs also notify to blink, so compare the text.
-                cx.observe(&emote_search, |this: &mut ChatWindow, input, cx| {
-                    let text = input.read(cx).content.to_string();
-                    if text != this.emote_query {
-                        this.emote_query = text;
-                        this.fill_emotes(cx);
-                    }
-                })
-                .detach();
-                cx.observe(&user_search, |this: &mut ChatWindow, input, cx| {
-                    let text = input.read(cx).content.to_string();
-                    if text != this.user_query {
-                        this.user_query = text;
-                        this.fill_users(cx);
-                    }
-                })
-                .detach();
-                cx.observe(&settings_search, |this: &mut ChatWindow, input, cx| {
-                    let text = input.read(cx).content.to_string();
-                    if text != this.settings_query {
-                        this.settings_query = text;
-                        cx.notify();
-                    }
-                })
-                .detach();
-                ChatWindow {
-                    appearance,
-                    settings_file,
-                    cycle: None,
-                    completion,
-                    history: InputHistory::default(),
-                    view,
-                    input,
-                    typed,
-                    stream: DggStreamInfo::default(),
-                    main: window.window_handle(),
-                    emote_view,
-                    user_view,
-                    _list_events: [emote_events, user_events],
-                    emotes: Vec::new(),
-                    emojis: None,
-                    users: Vec::new(),
-                    emote_tab: EmoteTab::Channel,
-                    emote_search,
-                    emote_query: String::new(),
-                    user_search,
-                    user_query: String::new(),
-                    settings_search,
-                    settings_query: String::new(),
-                    settings_page: Page::General,
-                    dropdown: None,
-                    before: None,
-                    popups: Vec::new(),
-                    accounts,
-                    user_name: "anonymous".to_owned(),
-                    theme_name,
-                    menu: None,
-                    _view_events: view_events,
-                    _updates: updates,
-                    clock,
-                    dirty,
-                    cleaned: Instant::now(),
-                    connection: Connection::Connecting,
-                    perf: Perf::from_env(),
-                    pin: None,
-                    dismissed_pin: dismissed,
-                    pin_closed: false,
-                    pin_view,
-                    poll: PollState::default(),
-                    poll_views: Vec::new(),
-                }
-            })
-        });
-        cx.spawn(async move |cx| {
-            if let Err(error) = opened.await {
-                tracing::error!(%error, "could not open the chat window");
-                cx.update(|cx| cx.quit());
-            }
-        })
-        .detach();
+        match start {
+            Start::Chat(saved) => open_chat(saved, None, cx),
+            Start::Recover(recovery) => restore::open(recovery, cx),
+        }
         cx.activate(true);
     });
+}
+
+/// Opens the chat window, and then closes `replaced`: closing it first would leave no window,
+/// which quits the application.
+pub(crate) fn open_chat(saved: Option<Saved>, replaced: Option<AnyWindowHandle>, cx: &mut App) {
+    let dark_system = is_dark(cx.window_appearance());
+    let appearance = Appearance::load(saved.as_ref(), dark_system);
+    let dismissed = saved.as_ref().map(dismissed_pin).unwrap_or_default();
+    let accounts = saved.as_ref().map_or_else(AccountManager::new, |saved| {
+        app_core::accounts::load(&saved.settings)
+    });
+    let theme_name = match saved
+        .as_ref()
+        .and_then(|saved| saved.settings.value("/appearance/theme/name"))
+    {
+        Some(serde_json::Value::String(name)) => name,
+        _ => "Dark".to_owned(),
+    };
+    // `DGG_LOGIN_KEY` goes before the saved account.
+    let start_account = (std::env::var_os("DGG_LOGIN_KEY").is_none() && accounts.is_logged_in())
+        .then(|| accounts.current().to_data());
+    let flag = |path: &str, default: bool| {
+        saved
+            .as_ref()
+            .and_then(|saved| saved.settings.value(path))
+            .and_then(|value| value.as_bool())
+            .unwrap_or(default)
+    };
+    let completion = CompletionOptions {
+        prefix_only: flag("/behaviour/autocompletion/prefixOnlyCompletion", true),
+        smart: flag("/experiments/useSmartEmoteCompletion", false),
+    };
+    let settings_file = saved.and_then(|saved| saved.file);
+    // Before the chat connects, so that no image is asked for without a loader.
+    let dirty = Arc::new(AtomicBool::new(false));
+    let clock = emotes::start(dirty.clone());
+    let bounds = Bounds::centered(None, size(px(500.0), px(700.0)), cx);
+    let options = WindowOptions {
+        titlebar: Some(TitlebarOptions {
+            title: Some("Dggerino".into()),
+            // The window draws its own title bar (Windows and macOS).
+            appears_transparent: true,
+            ..Default::default()
+        }),
+        window_bounds: Some(WindowBounds::Windowed(bounds)),
+        // Linux finds the icon through the desktop file of this name.
+        app_id: Some("com.chatterino.chatterino".to_owned()),
+        ..Default::default()
+    };
+    let opened = cx.open_window(options, move |window, cx| {
+        if appearance.always_on_top {
+            topmost::keep_on_top(window, cx);
+        }
+        let style = input_style(&appearance);
+        let input = input::new("", "Send a message", "Chat message", style, cx);
+        let focus = input.read(cx).focus_handle.clone();
+        window.focus(&focus, cx);
+        // The other windows must not keep the application running.
+        window.on_window_should_close(cx, |_, cx| {
+            cx.quit();
+            true
+        });
+        cx.new(|cx| {
+            let (view, view_events) = chat_view(&appearance, window, cx);
+            let pin_view = cx.new(|_| banner_view(&appearance, 1.0));
+            cx.observe_window_appearance(window, ChatWindow::system_appearance_changed)
+                .detach();
+            let emoji_set = appearance.emoji_set.clone();
+            let (typed, updates) = session(emoji_set, start_account, window, cx);
+            cx.spawn(async move |this, cx| {
+                loop {
+                    cx.background_executor()
+                        .timer(Duration::from_millis(FRAME_LENGTH_MS))
+                        .await;
+                    let ticked = this.update(cx, |this: &mut ChatWindow, cx| this.tick(cx));
+                    if ticked.is_err() {
+                        break;
+                    }
+                }
+            })
+            .detach();
+            let (emote_view, emote_events) = lists::list_view(&appearance, window, cx);
+            let (user_view, user_events) = lists::list_view(&appearance, window, cx);
+            let [emote_search, user_search, settings_search] = [
+                "Search all emotes...",
+                "Search User...",
+                "Find in settings...",
+            ]
+            .map(|hint| input::new("", hint, hint, style, cx));
+            // The inputs also notify to blink, so compare the text.
+            cx.observe(&emote_search, |this: &mut ChatWindow, input, cx| {
+                let text = input.read(cx).content.to_string();
+                if text != this.emote_query {
+                    this.emote_query = text;
+                    this.fill_emotes(cx);
+                }
+            })
+            .detach();
+            cx.observe(&user_search, |this: &mut ChatWindow, input, cx| {
+                let text = input.read(cx).content.to_string();
+                if text != this.user_query {
+                    this.user_query = text;
+                    this.fill_users(cx);
+                }
+            })
+            .detach();
+            cx.observe(&settings_search, |this: &mut ChatWindow, input, cx| {
+                let text = input.read(cx).content.to_string();
+                if text != this.settings_query {
+                    this.settings_query = text;
+                    cx.notify();
+                }
+            })
+            .detach();
+            ChatWindow {
+                appearance,
+                settings_file,
+                cycle: None,
+                completion,
+                history: InputHistory::default(),
+                view,
+                input,
+                typed,
+                stream: DggStreamInfo::default(),
+                main: window.window_handle(),
+                emote_view,
+                user_view,
+                _list_events: [emote_events, user_events],
+                emotes: Vec::new(),
+                emojis: None,
+                users: Vec::new(),
+                emote_tab: EmoteTab::Channel,
+                emote_search,
+                emote_query: String::new(),
+                user_search,
+                user_query: String::new(),
+                settings_search,
+                settings_query: String::new(),
+                settings_page: Page::General,
+                dropdown: None,
+                before: None,
+                popups: Vec::new(),
+                accounts,
+                user_name: "anonymous".to_owned(),
+                theme_name,
+                menu: None,
+                _view_events: view_events,
+                _updates: updates,
+                clock,
+                dirty,
+                cleaned: Instant::now(),
+                connection: Connection::Connecting,
+                perf: Perf::from_env(),
+                pin: None,
+                dismissed_pin: dismissed,
+                pin_closed: false,
+                pin_view,
+                poll: PollState::default(),
+                poll_views: Vec::new(),
+            }
+        })
+    });
+    cx.spawn(async move |cx| match opened.await {
+        Ok(_) => {
+            if let Some(replaced) = replaced {
+                // Fails only if it is closed already.
+                let _ = replaced.update(cx, |_, window, _| window.remove_window());
+            }
+        }
+        Err(error) => {
+            tracing::error!(%error, "could not open the chat window");
+            cx.update(|cx| cx.quit());
+        }
+    })
+    .detach();
 }

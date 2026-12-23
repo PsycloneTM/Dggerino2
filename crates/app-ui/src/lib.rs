@@ -12,6 +12,7 @@ pub mod images;
 mod input;
 mod live;
 mod poll_banner;
+mod restore;
 mod saved;
 pub mod scrollbar;
 pub mod theme;
@@ -19,3 +20,4 @@ mod topmost;
 
 pub use appearance::Saved;
 pub use live::run_chat;
+pub use restore::{Recovery, Start};
