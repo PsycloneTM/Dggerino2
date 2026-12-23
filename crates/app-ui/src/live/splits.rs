@@ -27,8 +27,11 @@ fn weight(node: &LayoutNode, vertical: bool) -> f64 {
 
 impl ChatWindow {
     /// Everything between the tabs and the input box. A tab without a destiny.gg split shows
-    /// only the chat, so that it is never out of reach.
+    /// only the chat, so that it is never out of reach. With no tabs it is blank.
     pub(super) fn split_area(&self, cx: &mut Context<Self>) -> AnyElement {
+        if self.tabs.tabs().is_empty() {
+            return div().flex_1().into_any_element();
+        }
         let selected = self.tabs.selected();
         let root = self
             .tabs

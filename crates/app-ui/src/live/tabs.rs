@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 //! The tab strip: the main window's tabs from `window-layout.json`, which is written when a tab
-//! is added, closed, renamed or brought back. Every tab shows the same chat so far.
+//! is added, closed or renamed. Every tab shows the same chat so far.
 
 use std::{io::ErrorKind, path::Path};
 
@@ -39,7 +39,7 @@ fn chat_tab() -> TabDescriptor {
     }
 }
 
-/// The saved tabs of the main window, or one chat tab if there are none.
+/// The saved tabs of the main window, or one chat tab if no main window is saved.
 pub(super) fn load(saved: Option<&Saved>) -> Notebook<TabDescriptor> {
     let layout = saved.and_then(|saved| {
         let file = saved.settings.file().with_file_name(LAYOUT_FILE);
@@ -58,7 +58,8 @@ pub(super) fn load(saved: Option<&Saved>) -> Notebook<TabDescriptor> {
         .flat_map(|layout| layout.windows)
         .find(|window| window.kind == WindowType::Main)
         .map(|window| window.tabs)
-        .unwrap_or_default();
+        // a saved window with no tabs stays empty
+        .unwrap_or_else(|| vec![chat_tab()]);
     let mut book = Notebook::default();
     let mut selected = None;
     for tab in tabs {
@@ -67,9 +68,6 @@ pub(super) fn load(saved: Option<&Saved>) -> Notebook<TabDescriptor> {
         if was_selected {
             selected = Some(id);
         }
-    }
-    if book.tabs().is_empty() {
-        book.add(chat_tab());
     }
     if let Some(id) = selected {
         book.select(id);
@@ -239,16 +237,8 @@ impl ChatWindow {
         self.change_tabs(cx, |tabs| tabs.close(id));
     }
 
-    fn reopen_tab(&mut self, cx: &mut Context<Self>) {
-        self.change_tabs(cx, |tabs| {
-            tabs.reopen();
-        });
-    }
-
     pub(super) fn tab_strip(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let selected = self.tabs.selected();
-        // the last tab stays
-        let closable = self.tabs.tabs().len() > 1;
         let tabs: Vec<_> = self
             .tabs
             .tabs()
@@ -256,16 +246,14 @@ impl ChatWindow {
             .enumerate()
             .map(|(index, tab)| {
                 let id = tab.id;
-                let close = closable.then(|| {
-                    div()
-                        .id(("close-tab", index))
-                        .child("×")
-                        .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
-                            // not also a click on the tab
-                            cx.stop_propagation();
-                            this.close_tab(id, cx);
-                        }))
-                });
+                let close = div()
+                    .id(("close-tab", index))
+                    .child("×")
+                    .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                        // not also a click on the tab
+                        cx.stop_propagation();
+                        this.close_tab(id, cx);
+                    }));
                 let (line, background, text) = if selected == Some(id) {
                     (
                         "tabs.selected.line.regular",
@@ -299,7 +287,7 @@ impl ChatWindow {
                 }
                 element
                     .child(SharedString::from(title(&tab.content)))
-                    .children(close)
+                    .child(close)
                     .on_click(cx.listener(move |this, event: &ClickEvent, window, cx| {
                         // clicking another tab drops an unfinished name
                         if this.renaming.take().is_some() {
@@ -325,10 +313,6 @@ impl ChatWindow {
         };
         let add = button("add-tab", "+")
             .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.add_tab(cx)));
-        let reopen = self.tabs.can_reopen().then(|| {
-            button("reopen-tab", "↶")
-                .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.reopen_tab(cx)))
-        });
         div()
             .flex()
             .flex_wrap()
@@ -337,6 +321,5 @@ impl ChatWindow {
             .border_color(self.color("tabs.dividerLine"))
             .children(tabs)
             .child(add)
-            .children(reopen)
     }
 }
