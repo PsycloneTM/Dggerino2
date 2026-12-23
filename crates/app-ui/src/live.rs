@@ -1621,7 +1621,7 @@ pub fn run_chat(saved: Option<Saved>) {
             app_id: Some("com.chatterino.chatterino".to_owned()),
             ..Default::default()
         };
-        let opened = cx.open_window(options, |window, cx| {
+        let opened = cx.open_window(options, move |window, cx| {
             if appearance.always_on_top {
                 topmost::keep_on_top(window, cx);
             }
