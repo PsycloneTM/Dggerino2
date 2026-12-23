@@ -23,7 +23,19 @@ const HIGHLIGHTS: &str = "/highlighting/highlights2";
 const BLACKLIST: &str = "/highlighting/blacklist";
 const MUTED: &str = "/pings/muted";
 const ALWAYS_PLAY_SOUND: &str = "/highlighting/alwaysPlaySound";
+const STREAMER_MODE: &str = "/streamerMode/enabled";
+const MUTE_MENTIONS: &str = "/streamerMode/muteMentions";
 const KEEP_SOUND_OPEN: &str = "/sound/miniaudio/keepEngineAlive";
+
+/// When streamer mode is on (`StreamerModeSetting`).
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum StreamerMode {
+    #[default]
+    Off,
+    On,
+    /// While broadcasting software runs: the C++ default.
+    Detect,
+}
 
 /// The saved rules for chat messages.
 #[derive(Debug, Default)]
@@ -39,6 +51,21 @@ pub(crate) struct Rules {
     pub always_play_sound: bool,
     /// Don't close the audio device between sounds.
     pub keep_sound_open: bool,
+    pub streamer_mode: StreamerMode,
+    /// Streamer mode silences highlights.
+    pub mute_mentions: bool,
+}
+
+impl Rules {
+    /// Whether highlights are to stay silent because of streamer mode.
+    pub(crate) fn mutes_for_streaming(&self) -> bool {
+        self.mute_mentions
+            && match self.streamer_mode {
+                StreamerMode::Off => false,
+                StreamerMode::On => true,
+                StreamerMode::Detect => platform::streaming::is_broadcasting(),
+            }
+    }
 }
 
 /// The rules in the settings. An entry that can't be read is left out.
@@ -69,6 +96,13 @@ pub(crate) fn rules(saved: &Saved) -> Rules {
         ),
         always_play_sound: flag(ALWAYS_PLAY_SOUND),
         keep_sound_open: flag(KEEP_SOUND_OPEN),
+        streamer_mode: match saved.settings.value(STREAMER_MODE).and_then(|v| v.as_u64()) {
+            Some(0) => StreamerMode::Off,
+            Some(1) => StreamerMode::On,
+            _ => StreamerMode::Detect,
+        },
+        // on unless turned off
+        mute_mentions: saved.settings.value(MUTE_MENTIONS) != Some(Value::Bool(false)),
     }
 }
 

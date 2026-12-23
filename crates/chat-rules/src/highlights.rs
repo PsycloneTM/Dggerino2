@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: MIT
 //! Highlights, from the `/highlighting` settings: the built-in ones that can match a destiny.gg
 //! line, the user's phrases and highlighted senders, and the blacklist of senders who never
-//! highlight. Filter highlights need the filter language. Badge highlights and the other
-//! built-ins only match Twitch lines.
+//! highlight, and the user's filter highlights. Badge highlights and the other built-ins only
+//! match Twitch lines.
 //!
 //! Ported from `src/controllers/highlights/`: `HighlightController`, the types under `types/`,
 //! `Outcome` and `HighlightBlacklistUser`.
@@ -11,7 +11,11 @@ use chat_model::{color::Rgba, flags::MessageFlags};
 use pcre2::bytes::Regex;
 use serde::Deserialize;
 
-use crate::{pattern, sounds::resolve_default_sound};
+use crate::{
+    filters::{Filter, Subject},
+    pattern,
+    sounds::resolve_default_sound,
+};
 
 /// What a built-in highlight looks for.
 #[derive(Debug, Clone, Copy)]
@@ -123,7 +127,7 @@ const BUILT_IN: [(&str, Trigger, Defaults); 10] = [
 pub struct SavedHighlight {
     /// Which built-in highlight this is, or the ID of one of the user's.
     pub id: String,
-    /// `message` or `user` for the user's own highlights.
+    /// `message`, `user` or `filter` for the user's own highlights.
     #[serde(rename = "type")]
     pub kind: String,
     /// The phrase of a `message` highlight.
@@ -132,6 +136,8 @@ pub struct SavedHighlight {
     pub regex: Option<bool>,
     /// Whether `pattern` minds case.
     pub case_sensitive: Option<bool>,
+    /// The expression of a `filter` highlight.
+    pub filter_text: String,
     /// The sender of a `user` highlight.
     pub username: String,
     /// Whether it runs.
@@ -215,6 +221,8 @@ pub struct Line<'a> {
     pub is_self: bool,
     /// A whisper somebody sent to the user.
     pub received_whisper: bool,
+    /// What filter highlights can ask about.
+    pub subject: Subject<'a>,
 }
 
 /// What makes one highlight match.
@@ -227,6 +235,7 @@ enum Matcher {
     Whisper,
     OwnMessages,
     Event(MessageFlags),
+    Filter(Filter),
 }
 
 impl Matcher {
@@ -239,6 +248,7 @@ impl Matcher {
             Self::Whisper => line.received_whisper,
             Self::OwnMessages => line.is_self,
             Self::Event(flag) => line.flags.contains(*flag),
+            Self::Filter(filter) => filter.matches(&line.subject),
         }
     }
 }
@@ -329,6 +339,8 @@ fn rule(username: Option<&str>, saved: &SavedHighlight) -> Option<(Matcher, High
         None if saved.kind == "user" && !saved.username.is_empty() => {
             Matcher::Sender(saved.username.to_lowercase())
         }
+        // one that doesn't parse never matches
+        None if saved.kind == "filter" => Matcher::Filter(Filter::parse(&saved.filter_text).ok()?),
         None => return None,
     };
     let color = match &saved.background_color {
@@ -371,7 +383,7 @@ fn escape(text: &str) -> String {
 }
 
 /// `#RGB`, `#RRGGBB` or `#AARRGGBB`, as `QColor` reads them. `None` for anything else.
-fn parse_color(text: &str) -> Option<Rgba> {
+pub(crate) fn parse_color(text: &str) -> Option<Rgba> {
     let hex = text.strip_prefix('#')?;
     if !hex.bytes().all(|b| b.is_ascii_hexdigit()) {
         return None;
