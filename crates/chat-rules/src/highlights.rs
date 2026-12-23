@@ -1,25 +1,121 @@
 // SPDX-License-Identifier: MIT
-//! Highlights, from the `/highlighting` settings: the user's own name, the user's phrases and
-//! highlighted senders, and the blacklist of senders who never highlight. The other types
-//! aren't here yet.
+//! Highlights, from the `/highlighting` settings: the built-in ones that can match a destiny.gg
+//! line, the user's phrases and highlighted senders, and the blacklist of senders who never
+//! highlight. Filter highlights need the filter language. Badge highlights and the other
+//! built-ins only match Twitch lines.
 //!
-//! Ported from `src/controllers/highlights/`: `HighlightController`, `YourUsernameHighlight`,
-//! `MessageHighlight`, `UserHighlight`, `Outcome` and `HighlightBlacklistUser`.
+//! Ported from `src/controllers/highlights/`: `HighlightController`, the types under `types/`,
+//! `Outcome` and `HighlightBlacklistUser`.
 
-use chat_model::color::Rgba;
+use chat_model::{color::Rgba, flags::MessageFlags};
 use pcre2::bytes::Regex;
 use serde::Deserialize;
 
 use crate::{pattern, sounds::resolve_default_sound};
 
-/// The ID of the username highlight in `/highlighting/highlights2`.
-pub const YOUR_USERNAME_ID: &str = "yourusername";
+/// What a built-in highlight looks for.
+#[derive(Debug, Clone, Copy)]
+enum Trigger {
+    /// Another sender's text with the user's name in it.
+    Username,
+    /// A whisper somebody sent to the user.
+    Whisper,
+    /// The user's own lines.
+    OwnMessages,
+    /// Lines of one kind of destiny.gg event.
+    Event(MessageFlags),
+}
 
-/// The sound used when none is saved.
-const YOUR_USERNAME_SOUND: &str = "001-ping2";
+/// What a highlight does where nothing is saved.
+#[derive(Debug, Clone, Copy)]
+struct Defaults {
+    enabled: bool,
+    color: Rgba,
+    show_in_mentions: bool,
+    alert: bool,
+    /// A built-in sound's ID; empty for no sound.
+    sound: &'static str,
+}
 
-/// The colour used when none is saved.
-const DEFAULT_COLOR: Rgba = Rgba::new(127, 63, 73, 127);
+/// The defaults of the user's phrases and senders.
+const USER_DEFINED: Defaults = Defaults {
+    enabled: true,
+    color: Rgba::new(127, 63, 73, 127),
+    show_in_mentions: true,
+    alert: true,
+    sound: "",
+};
+
+/// A built-in highlight that only colours its lines.
+const fn colored(color: Rgba) -> Defaults {
+    Defaults {
+        enabled: true,
+        color,
+        show_in_mentions: false,
+        alert: false,
+        sound: "",
+    }
+}
+
+/// The built-in highlights by ID, in the order the settings list them by default.
+const BUILT_IN: [(&str, Trigger, Defaults); 10] = [
+    (
+        "whispers",
+        Trigger::Whisper,
+        colored(Rgba::new(127, 63, 73, 127)),
+    ),
+    (
+        "yourusername",
+        Trigger::Username,
+        Defaults {
+            sound: "001-ping2",
+            ..USER_DEFINED
+        },
+    ),
+    (
+        "yourmessages",
+        Trigger::OwnMessages,
+        Defaults {
+            enabled: false,
+            ..colored(Rgba::new(0, 118, 221, 115))
+        },
+    ),
+    (
+        "dggsubscription",
+        Trigger::Event(MessageFlags::DGG_SUBSCRIPTION),
+        colored(Rgba::new(196, 102, 255, 100)),
+    ),
+    (
+        "dgggift",
+        Trigger::Event(MessageFlags::DGG_GIFT),
+        colored(Rgba::new(255, 102, 178, 100)),
+    ),
+    (
+        "dggdonation",
+        Trigger::Event(MessageFlags::DGG_DONATION),
+        colored(Rgba::new(80, 200, 120, 100)),
+    ),
+    (
+        "dggspotlight",
+        Trigger::Event(MessageFlags::DGG_SPOTLIGHT),
+        colored(Rgba::new(255, 190, 60, 100)),
+    ),
+    (
+        "dggbroadcast",
+        Trigger::Event(MessageFlags::DGG_BROADCAST),
+        colored(Rgba::new(70, 160, 255, 100)),
+    ),
+    (
+        "dggxpost",
+        Trigger::Event(MessageFlags::DGG_X_POST),
+        colored(Rgba::new(200, 200, 200, 70)),
+    ),
+    (
+        "dggvestaboard",
+        Trigger::Event(MessageFlags::DGG_VESTABOARD),
+        colored(Rgba::new(0, 144, 255, 80)),
+    ),
+];
 
 /// One entry of `/highlighting/highlights2`. A missing value means the highlight's default.
 #[derive(Debug, Clone, Default, Deserialize)]
@@ -106,6 +202,21 @@ pub struct HighlightMatch {
     pub sound: Option<String>,
 }
 
+/// What highlights are told about a line.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct Line<'a> {
+    /// The sender's name; empty for lines without one.
+    pub sender: &'a str,
+    /// What was said.
+    pub text: &'a str,
+    /// The message's flags, which tell the kinds of event apart.
+    pub flags: MessageFlags,
+    /// The user's own line.
+    pub is_self: bool,
+    /// A whisper somebody sent to the user.
+    pub received_whisper: bool,
+}
+
 /// What makes one highlight match.
 #[derive(Debug)]
 enum Matcher {
@@ -113,13 +224,21 @@ enum Matcher {
     Text(Regex),
     /// Everything a sender says, by their name in lower case.
     Sender(String),
+    Whisper,
+    OwnMessages,
+    Event(MessageFlags),
 }
 
 impl Matcher {
-    fn is_match(&self, sender: &str, text: &str, is_self: bool) -> bool {
+    fn is_match(&self, line: &Line<'_>) -> bool {
         match self {
-            Self::Text(regex) => !is_self && regex.is_match(text.as_bytes()).unwrap_or(false),
-            Self::Sender(name) => sender.to_lowercase() == *name,
+            Self::Text(regex) => {
+                !line.is_self && regex.is_match(line.text.as_bytes()).unwrap_or(false)
+            }
+            Self::Sender(name) => line.sender.to_lowercase() == *name,
+            Self::Whisper => line.received_whisper,
+            Self::OwnMessages => line.is_self,
+            Self::Event(flag) => line.flags.contains(*flag),
         }
     }
 }
@@ -133,38 +252,44 @@ pub struct Highlights {
 }
 
 impl Highlights {
-    /// `username` is that of the logged-in account; `None` for a guest. The username highlight
-    /// runs with its defaults if `saved` doesn't list it.
+    /// `username` is that of the logged-in account; `None` for a guest. A built-in highlight
+    /// that `saved` doesn't list runs with its defaults.
     #[must_use]
     pub fn new(
         username: Option<&str>,
         saved: &[SavedHighlight],
         blacklist: Vec<BlacklistedSender>,
     ) -> Self {
-        let unlisted =
-            (!saved.iter().any(|entry| entry.id == YOUR_USERNAME_ID)).then(|| SavedHighlight {
-                id: YOUR_USERNAME_ID.to_owned(),
+        let unlisted: Vec<SavedHighlight> = BUILT_IN
+            .iter()
+            .filter(|(id, ..)| !saved.iter().any(|entry| entry.id == *id))
+            .map(|(id, ..)| SavedHighlight {
+                id: (*id).to_owned(),
                 ..SavedHighlight::default()
-            });
+            })
+            .collect();
         let rules = saved
             .iter()
             .chain(&unlisted)
-            .filter(|entry| entry.enabled.unwrap_or(true))
             .filter_map(|entry| rule(username, entry))
             .collect();
         Self { rules, blacklist }
     }
 
-    /// What highlights `text` from `sender`, if anything. Of several matches, the first with a
-    /// colour gives the colour and the first with a sound gives the sound.
+    /// What highlights `line`, if anything. Of several matches, the first with a colour gives
+    /// the colour and the first with a sound gives the sound.
     #[must_use]
-    pub fn check(&self, sender: &str, text: &str, is_self: bool) -> Option<HighlightMatch> {
-        if self.blacklist.iter().any(|entry| entry.is_match(sender)) {
+    pub fn check(&self, line: &Line<'_>) -> Option<HighlightMatch> {
+        if self
+            .blacklist
+            .iter()
+            .any(|entry| entry.is_match(line.sender))
+        {
             return None;
         }
         self.rules
             .iter()
-            .filter(|(matcher, _)| matcher.is_match(sender, text, is_self))
+            .filter(|(matcher, _)| matcher.is_match(line))
             .map(|(_, outcome)| outcome.clone())
             .reduce(|mut all, next| {
                 all.color = all.color.or(next.color);
@@ -176,36 +301,45 @@ impl Highlights {
     }
 }
 
-/// The matcher and outcome of one entry. `None` for a type that isn't here yet, and for an
-/// entry that can never match.
+/// The matcher and outcome of one entry. `None` if it is off, of a type that isn't here, or can
+/// never match.
 fn rule(username: Option<&str>, saved: &SavedHighlight) -> Option<(Matcher, HighlightMatch)> {
-    let mut default_sound = "";
-    let matcher = if saved.id == YOUR_USERNAME_ID {
-        default_sound = YOUR_USERNAME_SOUND;
-        let name = username.filter(|name| !name.is_empty())?;
-        Matcher::Text(pattern::compile(&whole_word(name), false)?)
-    } else if saved.kind == "message" && !saved.pattern.is_empty() {
-        let phrase = if saved.regex.unwrap_or(false) {
-            saved.pattern.clone()
-        } else {
-            whole_word(&saved.pattern)
-        };
-        let case_sensitive = saved.case_sensitive.unwrap_or(false);
-        Matcher::Text(pattern::compile(&phrase, case_sensitive)?)
-    } else if saved.kind == "user" && !saved.username.is_empty() {
-        Matcher::Sender(saved.username.to_lowercase())
-    } else {
+    let built_in = BUILT_IN.iter().find(|(id, ..)| *id == saved.id);
+    let defaults = built_in.map_or(USER_DEFINED, |&(_, _, defaults)| defaults);
+    if !saved.enabled.unwrap_or(defaults.enabled) {
         return None;
+    }
+    let matcher = match built_in {
+        Some(&(_, Trigger::Username, _)) => {
+            let name = username.filter(|name| !name.is_empty())?;
+            Matcher::Text(pattern::compile(&whole_word(name), false)?)
+        }
+        Some(&(_, Trigger::Whisper, _)) => Matcher::Whisper,
+        Some(&(_, Trigger::OwnMessages, _)) => Matcher::OwnMessages,
+        Some(&(_, Trigger::Event(flag), _)) => Matcher::Event(flag),
+        None if saved.kind == "message" && !saved.pattern.is_empty() => {
+            let phrase = if saved.regex.unwrap_or(false) {
+                saved.pattern.clone()
+            } else {
+                whole_word(&saved.pattern)
+            };
+            let case_sensitive = saved.case_sensitive.unwrap_or(false);
+            Matcher::Text(pattern::compile(&phrase, case_sensitive)?)
+        }
+        None if saved.kind == "user" && !saved.username.is_empty() => {
+            Matcher::Sender(saved.username.to_lowercase())
+        }
+        None => return None,
     };
     let color = match &saved.background_color {
         Some(text) => parse_color(text),
-        None => Some(DEFAULT_COLOR),
+        None => Some(defaults.color),
     };
     let outcome = HighlightMatch {
         color,
-        show_in_mentions: saved.show_in_mentions.unwrap_or(true),
-        alert: saved.alert.unwrap_or(true),
-        sound: sound_url(saved.sound.as_deref().unwrap_or(default_sound)),
+        show_in_mentions: saved.show_in_mentions.unwrap_or(defaults.show_in_mentions),
+        alert: saved.alert.unwrap_or(defaults.alert),
+        sound: sound_url(saved.sound.as_deref().unwrap_or(defaults.sound)),
     };
     Some((matcher, outcome))
 }
@@ -269,6 +403,20 @@ mod tests {
         Highlights::new(Some(name), &[], Vec::new())
     }
 
+    fn said(
+        highlights: &Highlights,
+        sender: &str,
+        text: &str,
+        is_self: bool,
+    ) -> Option<HighlightMatch> {
+        highlights.check(&Line {
+            sender,
+            text,
+            is_self,
+            ..Line::default()
+        })
+    }
+
     fn saved(json: &str) -> Vec<SavedHighlight> {
         serde_json::from_str(json).unwrap()
     }
@@ -277,31 +425,31 @@ mod tests {
     fn the_name_matches_as_a_whole_word_in_any_case() {
         let highlights = for_name("Cake");
         for text in ["cake", "hi CAKE!", "@Cake hello", "what, cake?"] {
-            assert!(highlights.check("bob", text, false).is_some(), "{text}");
+            assert!(said(&highlights, "bob", text, false).is_some(), "{text}");
         }
         for text in ["cakes", "pancake", "cake_2", ""] {
-            assert!(highlights.check("bob", text, false).is_none(), "{text}");
+            assert!(said(&highlights, "bob", text, false).is_none(), "{text}");
         }
     }
 
     #[test]
     fn own_messages_and_guests_never_match() {
-        assert_eq!(for_name("Cake").check("cake", "cake", true), None);
+        assert_eq!(said(&for_name("Cake"), "cake", "cake", true), None);
         let guest = Highlights::new(None, &[], Vec::new());
-        assert_eq!(guest.check("bob", "anonymous", false), None);
+        assert_eq!(said(&guest, "bob", "anonymous", false), None);
     }
 
     #[test]
     fn defaults_and_saved_values() {
-        let found = for_name("Cake").check("bob", "cake", false).unwrap();
-        assert_eq!(found.color, Some(DEFAULT_COLOR));
+        let found = said(&for_name("Cake"), "bob", "cake", false).unwrap();
+        assert_eq!(found.color, Some(USER_DEFINED.color));
         assert!(found.show_in_mentions && found.alert);
 
         let entries = saved(
             r##"[{"id":"yourusername","showInMentions":false,"alert":false,"backgroundColor":"#80102030"}]"##,
         );
         let highlights = Highlights::new(Some("Cake"), &entries, Vec::new());
-        let found = highlights.check("bob", "cake", false).unwrap();
+        let found = said(&highlights, "bob", "cake", false).unwrap();
         assert_eq!(found.color, Some(Rgba::new(0x10, 0x20, 0x30, 0x80)));
         assert!(!found.show_in_mentions && !found.alert);
     }
@@ -310,11 +458,11 @@ mod tests {
     fn it_can_be_turned_off_or_left_without_colour() {
         let off = saved(r#"[{"id":"yourusername","enabled":false}]"#);
         let highlights = Highlights::new(Some("Cake"), &off, Vec::new());
-        assert_eq!(highlights.check("bob", "cake", false), None);
+        assert_eq!(said(&highlights, "bob", "cake", false), None);
 
         let plain = saved(r#"[{"id":"yourusername","backgroundColor":"none"}]"#);
         let highlights = Highlights::new(Some("Cake"), &plain, Vec::new());
-        assert_eq!(highlights.check("bob", "cake", false).unwrap().color, None);
+        assert_eq!(said(&highlights, "bob", "cake", false).unwrap().color, None);
     }
 
     #[test]
@@ -322,7 +470,7 @@ mod tests {
         let sound = |json: &str| {
             let entries = saved(&format!("[{json}]"));
             let highlights = Highlights::new(Some("Cake"), &entries, Vec::new());
-            highlights.check("bob", "cake", false).unwrap().sound
+            said(&highlights, "bob", "cake", false).unwrap().sound
         };
         assert_eq!(
             sound(r#"{"id":"yourusername"}"#).as_deref(),
@@ -345,9 +493,9 @@ mod tests {
             serde_json::from_str(r#"[{"pattern":"Spammer"},{"pattern":"bot$","regex":true}]"#)
                 .unwrap();
         let highlights = Highlights::new(Some("Cake"), &[], blacklist);
-        assert_eq!(highlights.check("spammer", "cake", false), None);
-        assert_eq!(highlights.check("ModBot", "cake", false), None);
-        assert!(highlights.check("bob", "cake", false).is_some());
+        assert_eq!(said(&highlights, "spammer", "cake", false), None);
+        assert_eq!(said(&highlights, "ModBot", "cake", false), None);
+        assert!(said(&highlights, "bob", "cake", false).is_some());
     }
 
     #[test]
@@ -360,22 +508,22 @@ mod tests {
         );
         let highlights = Highlights::new(None, &entries, Vec::new());
         for text in ["Cake Day!", "happy piees"] {
-            assert!(highlights.check("bob", text, false).is_some(), "{text}");
+            assert!(said(&highlights, "bob", text, false).is_some(), "{text}");
         }
         for text in ["cake days", "PIES", "("] {
-            assert!(highlights.check("bob", text, false).is_none(), "{text}");
+            assert!(said(&highlights, "bob", text, false).is_none(), "{text}");
         }
-        assert_eq!(highlights.check("me", "cake day", true), None);
+        assert_eq!(said(&highlights, "me", "cake day", true), None);
         // no sound unless one is saved
-        assert_eq!(highlights.check("bob", "pies", false).unwrap().sound, None);
+        assert_eq!(said(&highlights, "bob", "pies", false).unwrap().sound, None);
     }
 
     #[test]
     fn highlighted_senders_match_in_any_case() {
         let entries = saved(r#"[{"id":"a","type":"user","username":"Destiny"}]"#);
         let highlights = Highlights::new(None, &entries, Vec::new());
-        assert!(highlights.check("destiny", "hi", false).is_some());
-        assert_eq!(highlights.check("destiny2", "hi", false), None);
+        assert!(said(&highlights, "destiny", "hi", false).is_some());
+        assert_eq!(said(&highlights, "destiny2", "hi", false), None);
     }
 
     #[test]
@@ -388,12 +536,50 @@ mod tests {
                 {"id":"yourusername","backgroundColor":"#405060"}]"##,
         );
         let highlights = Highlights::new(Some("Cake"), &entries, Vec::new());
-        let found = highlights.check("bob", "cake", false).unwrap();
+        let found = said(&highlights, "bob", "cake", false).unwrap();
         assert_eq!(found.color, Some(Rgba::new(0x10, 0x20, 0x30, 255)));
         assert_eq!(
             found.sound.as_deref(),
             Some("qrc:/sounds/yfjesse-notification.wav")
         );
         assert!(found.show_in_mentions && found.alert);
+    }
+
+    #[test]
+    fn events_are_coloured_by_their_flag_without_alerting() {
+        let highlights = Highlights::new(None, &[], Vec::new());
+        let donation = Line {
+            flags: MessageFlags::DGG_DONATION,
+            ..Line::default()
+        };
+        let found = highlights.check(&donation).unwrap();
+        assert_eq!(found.color, Some(Rgba::new(80, 200, 120, 100)));
+        assert!(!found.show_in_mentions && !found.alert);
+        assert_eq!(found.sound, None);
+
+        let off = saved(r#"[{"id":"dggdonation","enabled":false}]"#);
+        let highlights = Highlights::new(None, &off, Vec::new());
+        assert_eq!(highlights.check(&donation), None);
+    }
+
+    #[test]
+    fn whispers_and_own_messages() {
+        let whisper = Line {
+            received_whisper: true,
+            ..Line::default()
+        };
+        let own = Line {
+            is_self: true,
+            ..Line::default()
+        };
+        let highlights = Highlights::new(None, &[], Vec::new());
+        assert!(highlights.check(&whisper).is_some());
+        // off unless turned on
+        assert_eq!(highlights.check(&own), None);
+
+        let on = saved(r#"[{"id":"yourmessages","enabled":true}]"#);
+        let highlights = Highlights::new(None, &on, Vec::new());
+        let found = highlights.check(&own).unwrap();
+        assert_eq!(found.color, Some(Rgba::new(0, 118, 221, 115)));
     }
 }
