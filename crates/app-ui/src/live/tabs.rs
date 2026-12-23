@@ -17,7 +17,8 @@ use chat_images::{ImagePtr, ImageSet};
 use dgg::channel::DggChannel;
 use gpui::prelude::*;
 use gpui::{
-    ClickEvent, Context, Entity, Focusable, KeyDownEvent, Keystroke, SharedString, Window, div,
+    ClickEvent, Context, Entity, Focusable, KeyDownEvent, Keystroke, PromptLevel, SharedString,
+    Window, div,
 };
 
 use super::{ChatWindow, geometry::Placement, input_style};
@@ -417,6 +418,25 @@ impl ChatWindow {
         self.change_tabs(cx, |tabs| tabs.close(id));
     }
 
+    /// Closes a tab once the user agrees, for the × and the middle button
+    /// (`NotebookTab::mouseReleaseEvent`). As in C++, the hotkey doesn't ask.
+    fn confirm_close_tab(&mut self, id: TabId, window: &mut Window, cx: &mut Context<Self>) {
+        let answer = window.prompt(
+            PromptLevel::Warning,
+            "Remove this tab",
+            Some("Are you sure that you want to remove this tab?"),
+            &["Yes", "Cancel"],
+            cx,
+        );
+        cx.spawn(async move |this, cx| {
+            if matches!(answer.await, Ok(0)) {
+                // fails only once the window is gone
+                let _ = this.update(cx, |this: &mut Self, cx| this.close_tab(id, cx));
+            }
+        })
+        .detach();
+    }
+
     pub(super) fn tab_strip(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let selected = self.tabs.selected();
         let tabs: Vec<_> = self
@@ -429,10 +449,10 @@ impl ChatWindow {
                 let close = div()
                     .id(("close-tab", index))
                     .child("×")
-                    .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                    .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
                         // not also a click on the tab
                         cx.stop_propagation();
-                        this.close_tab(id, cx);
+                        this.confirm_close_tab(id, window, cx);
                     }));
                 let (line, background, text) = if selected == Some(id) {
                     (
@@ -468,6 +488,11 @@ impl ChatWindow {
                 element
                     .child(SharedString::from(title(&tab.content)))
                     .child(close)
+                    .on_aux_click(cx.listener(move |this, event: &ClickEvent, window, cx| {
+                        if event.is_middle_click() {
+                            this.confirm_close_tab(id, window, cx);
+                        }
+                    }))
                     .on_click(cx.listener(move |this, event: &ClickEvent, window, cx| {
                         // clicking another tab drops an unfinished name
                         if this.renaming.take().is_some() {
