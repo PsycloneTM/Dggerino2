@@ -141,6 +141,12 @@ impl<C> Notebook<C> {
         self.closed.push((at, tab));
     }
 
+    /// Whether a closed tab can be brought back.
+    #[must_use]
+    pub fn can_reopen(&self) -> bool {
+        !self.closed.is_empty()
+    }
+
     /// Brings the tab closed last back to its place, and opens it.
     pub fn reopen(&mut self) -> Option<TabId> {
         let (at, tab) = self.closed.pop()?;
