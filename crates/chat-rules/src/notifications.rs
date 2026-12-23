@@ -148,8 +148,7 @@ impl NotificationController {
     /// Removes every entry for `channel`.
     pub fn remove(&mut self, channel: &str) {
         let channel = channel.to_lowercase();
-        self.channels
-            .retain(|name| name.to_lowercase() != channel);
+        self.channels.retain(|name| name.to_lowercase() != channel);
     }
 
     /// `notifyTwitchChannelLive`. A stream already notified does nothing.

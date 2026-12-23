@@ -88,7 +88,10 @@ fn date_of(time: &Zoned) -> String {
 }
 
 fn marker(what: &str, now: &Zoned) -> String {
-    format!("# {what} logging at {}\n", now.strftime("%Y-%m-%d %H:%M:%S %Z"))
+    format!(
+        "# {what} logging at {}\n",
+        now.strftime("%Y-%m-%d %H:%M:%S %Z")
+    )
 }
 
 /// A write that fails must not disturb the chat.
@@ -119,7 +122,10 @@ fn sub_directory(channel: &str, platform: &str) -> PathBuf {
         ("/live", "Live"),
         ("/automod", "AutoMod"),
     ];
-    match special.iter().find(|(prefix, _)| channel.starts_with(prefix)) {
+    match special
+        .iter()
+        .find(|(prefix, _)| channel.starts_with(prefix))
+    {
         Some((_, name)) => directory.join(name),
         None => directory.join("Channels").join(file_part(channel)),
     }
@@ -252,10 +258,12 @@ fn format_line<Img, Set>(
         && settings.strip_reply_mention
         && !settings.hide_reply_context
     {
-        let parent = message
-            .reply_parent
-            .as_ref()
-            .or_else(|| message.reply_thread.as_ref().and_then(|thread| thread.root()));
+        let parent = message.reply_parent.as_ref().or_else(|| {
+            message
+                .reply_thread
+                .as_ref()
+                .and_then(|thread| thread.root())
+        });
         if let (Some(colon), Some(parent)) = (text.find(':'), parent) {
             text.insert_str(colon + 1, &format!(" @{}", parent.login_name));
         }
