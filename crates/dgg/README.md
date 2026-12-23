@@ -2,7 +2,9 @@
 
 Destiny.gg provider: websocket chat, frames, manifests, flairs, stream status, messages, chat server.
 
-> **2026-12-21:** the DGG chat-server integration has been repaired against the supplied C++ reference. The current edits add server-level regression tests, but they have **not** been compiled or run in this environment because the Rust toolchain is unavailable. The earlier workspace validation below predates these edits.
+> **2026-12-21:** the DGG chat-server integration has been repaired against the supplied C++ reference. The current edits add server-level regression tests. The earlier workspace validation below predates these edits.
+>
+> **2026-12-22:** the project owner has compiled it. Test results are not recorded here.
 
 - **Replaces (C++):** `providers/dgg/*` except the CSS engine and painting, `controllers/highlights/types/DggEventHighlight.hpp`
 - **Owning WP:** WP-106 (protocol and data), WP-107 (messages and chat server)

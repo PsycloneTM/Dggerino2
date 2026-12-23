@@ -1,0 +1,23 @@
+[package]
+name = "platform"
+description = "Sound and desktop notifications"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+# No default features: they decode with Symphonia, which is MPL-2.0 (not allowed, deny.toml).
+rodio = { version = "0.22.2", default-features = false, features = [
+  "playback",
+  "hound",
+  "claxon",
+  "minimp3",
+  "tracing",
+] }
+notify-rust = "4.19"
+tracing = "0.1"

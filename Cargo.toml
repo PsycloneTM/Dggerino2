@@ -21,6 +21,7 @@ members = [
   "crates/twitch-chat",
   "crates/kick",
   "crates/emote-providers",
+  "crates/platform",
   "crates/app-ui",
   "apps/app",
   "apps/dgg-cli",

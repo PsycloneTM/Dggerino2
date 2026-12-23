@@ -196,8 +196,8 @@ app ──► app-ui ──► chat-layout ──► chat-model ──► chat-u
 | `platform` | `controllers/sound/*`, `singletons/{Toasts,Updates,CrashHandler,NativeMessaging,ImageUploader}`, `util/{Clipboard,StreamLink,IncognitoBrowser,IpcQueue,XDG*,UnixSignalHandler,WindowsHelper,MacOsHelpers,AttachToConsole,SelfCheck,Backup,RenameThread}`, `controllers/spellcheck/*`, `BrowserExtension.*` | `NativeMessaging, ImageUploader` (+16 snapshots), `IncognitoBrowser, XDGDesktopFile, XDGDirectory, XDGHelper, Updates` |
 | `app-ui` | `widgets/**`, `singletons/{Theme,Fonts,Resources}`, `providers/dgg/DggRainbowPaint` (painting part) | `Scrollbar, NotebookTab, SplitInput, InputHighlighter` (UI-level) |
 
-Not yet workspace members: `platform` is created by the first WP that needs it (WP-306), and
-`twitch-pubsub` waits for ADR-007.
+Not yet a workspace member: `twitch-pubsub`, which waits for ADR-007. (`platform` was added by
+WP-306.)
 
 Qt-only utilities with **no Rust equivalent needed**: `FunctionEventFilter`, `LayoutCreator`, `StandardItemHelper`, `RemoveScrollAreaBackground`, `Q*Hash/QCompareTransparent/QMagicEnum*`, `RapidJson*Serialize*`, `BoostJsonWrap`, `PostToThread`, `SignalListener`, `ThreadGuard`.
 
@@ -323,6 +323,7 @@ Build the same `ChannelView` slice in each (hundreds of animated emotes, cross-e
 ## 7. Roadmap and work packages
 
 **Status values:** `TODO` · `IN PROGRESS` · `BLOCKED` · `DONE`. Update the table when you change state.
+**Compile state (2026-12-22):** the project owner has compiled all the code listed below, except the WP-306 additions of 2026-12-22. Compiling does not mean the tests or the §9 checks have passed.
 **Deps** lists WP IDs that must be `DONE` first (a WP may start against a stub if its dependency is only an *API* you can fake via a trait — say so in the PR).
 **Sizes** are rough single-agent effort: S ≈ days, M ≈ 1–2 weeks, L ≈ 3–6 weeks, XL ≈ 6+ weeks.
 
@@ -371,19 +372,19 @@ Build the same `ChannelView` slice in each (hundreds of animated emotes, cross-e
 | WP-201 | `chat-layout` | XL | WP-103, WP-105 | Port `MessageLayout`, `MessageLayoutContainer` (word wrap, line breaking, element placement, overflow/“collapse”, badges, timestamps, last-read/separator lines), `MessageLayoutElement` hit regions, behind a `TextMeasurer` trait; `f64` geometry. Port `MessageLayout*` tests with a fake deterministic measurer. | DONE (compiles; owner sign-off) |
 | WP-202 | `app-ui` skeleton | L | WP-004, WP-108 | Window, event loop, theme (colours/themes JSON, `docs/ChatterinoTheme.schema.json`), fonts, scaling/DPI, resources (icons, emoji, badges), tooltip widget. | DONE (builds. Always-on-top can't be asked for on Wayland. Applying settings changes while running moved to WP-303) |
 | WP-203 | `ChannelView` | XL | WP-201, WP-202 | Virtualised list, scrollbar (+highlights on the bar), selection across elements, link/emote/user hit-testing, hover tooltips, animated-image repaint scheduling, “scroll lock”, message limits/overflow, context menus. Port `Scrollbar`, `Selection` UI tests. | DONE (compiles; owner sign-off. Expanding collapsed messages moved to WP-303, the user card to WP-307, `SearchPopup` to WP-301) |
-| WP-204 | DGG split alpha | L | WP-107, WP-203 | One split bound to the DGG channel: input box + send, connection state, reconnect button, basic banners. Performance check at high message rate with many animated emotes. | IN PROGRESS (live chat, input box, connection bar, reconnect button, performance counters, pinned message banner with emotes and links, and poll banner. PageUp/PageDown, poll emotes and countdown bar. The poll size setting and remembering a dismissed pin. The pin button closes and reopens the banner (not compiled). Missing: the performance check itself) |
+| WP-204 | DGG split alpha | L | WP-107, WP-203 | One split bound to the DGG channel: input box + send, connection state, reconnect button, basic banners. Performance check at high message rate with many animated emotes. | IN PROGRESS (live chat, input box, connection bar, reconnect button, performance counters, pinned message banner with emotes and links, and poll banner. PageUp/PageDown, poll emotes and countdown bar. The poll size setting and remembering a dismissed pin. The pin button closes and reopens the banner. Compiles. Missing: the performance check itself) |
 | WP-205 | Pixel parity harness and audit | L | WP-006, WP-203 | §8.5: capture reference images from the C++ build, render the same scenes in Rust, compare them in CI, and audit the UI that already exists (title bar, header, chat, banners, input, lists, menus). | TODO |
 
 ### M3 — App shell, cross-cutting features, DGG beta
 
 | WP | Title | Size | Deps | Scope | Tests to port | Status |
 |---|---|---|---|---|---|---|
-| WP-301 | Notebook, tabs, splits, windows | XL | WP-204 | `Notebook`, `NotebookTab`, `SplitContainer`, `Split`, `SplitHeader`, `DraggedSplit`, `ClosedSplits`, multi-window, drag-and-drop, `WindowDescriptors` persistence, tab history. `SearchPopup` (from WP-203). | `NotebookTab, TabHistory` | IN PROGRESS (reading and writing `window-layout.json`, not compiled; tab history is in `chat-util`; the split tree and the tab list are in `app-core`, not compiled. No tabs or splits on screen yet) |
-| WP-302 | Input + completion | L | WP-301 | `SplitInput`, `InputCompletionPopup/Item`, `InputHighlighter`, tab-completion sources/strategies. | `SplitInput, InputCompletion, InputHighlighter` | IN PROGRESS (Tab and Shift+Tab complete emotes and users who are online, in `app-core` and the chat input, not compiled. Unlike the C++, users seen in chat who have left are not offered. The completion popup, input highlighting, message history and multi-line input are missing) |
+| WP-301 | Notebook, tabs, splits, windows | XL | WP-204 | `Notebook`, `NotebookTab`, `SplitContainer`, `Split`, `SplitHeader`, `DraggedSplit`, `ClosedSplits`, multi-window, drag-and-drop, `WindowDescriptors` persistence, tab history. `SearchPopup` (from WP-203). | `NotebookTab, TabHistory` | IN PROGRESS (reading and writing `window-layout.json`; tab history is in `chat-util`; the split tree and the tab list are in `app-core`. All compile. No tabs or splits on screen yet) |
+| WP-302 | Input + completion | L | WP-301 | `SplitInput`, `InputCompletionPopup/Item`, `InputHighlighter`, tab-completion sources/strategies. | `SplitInput, InputCompletion, InputHighlighter` | IN PROGRESS (Tab and Shift+Tab complete emotes and users who are online, in `app-core` and the chat input; compiles. Unlike the C++, users seen in chat who have left are not offered. The completion popup, input highlighting, message history and multi-line input are missing) |
 | WP-303 | Settings UI | XL | WP-301, WP-108 | `SettingsDialog` + pages (General, Accounts, Commands, Filters, Highlighting, Ignores, Keyboard, Moderation, Nicknames, Notification, External tools, About…) and the editable-table infrastructure. **Skip the Plugins page.** All 242 settings reachable as in C++. Expanding collapsed messages (from WP-203); applying changes to open windows (from WP-202). | — | IN PROGRESS (a settings window with search, Ok and Cancel. General page: theme, zoom, always on top (applies after restart) and four stream header checkboxes. Accounts page: switch, add by login key, remove, open profile. About page shows the version. The other pages, the editable tables and expanding collapsed messages are missing) |
-| WP-304 | `chat-rules` I | L | WP-103 | Highlights (all types incl. DGG event highlights), ignores, nicknames, user data, **filter expression language** (`controllers/filters/lang`) as its own module with exhaustive tests. | `Filters, Highlight*, IgnoreController` | IN PROGRESS (nicknames and ignored phrases, blocking and replacing, are in `chat-rules` with PCRE2, not compiled and not used by the application yet. Missing: highlights, ignored users, user data, the filter language and `cargo deny` for the new dependency) |
+| WP-304 | `chat-rules` I | L | WP-103 | Highlights (all types incl. DGG event highlights), ignores, nicknames, user data, **filter expression language** (`controllers/filters/lang`) as its own module with exhaustive tests. | `Filters, Highlight*, IgnoreController` | IN PROGRESS (nicknames and ignored phrases, blocking and replacing, are in `chat-rules` with PCRE2; they compile and are not used by the application yet. Missing: highlights, ignored users, user data, the filter language and `cargo deny` for the new dependency) |
 | WP-305 | `chat-rules` II | L | WP-304 | Hotkeys (model + dispatch), command framework + `Misc` builtins, moderation actions, completion models. | `Hotkeys, Commands, ModerationAction, InputCompletion` | TODO |
-| WP-306 | Sound, notifications, logging | M | WP-108 | `platform` sound (rodio), toasts, `NotificationController` logic, channel logging to disk. | `HighlightSounds, NotificationController` | TODO |
+| WP-306 | Sound, notifications, logging | M | WP-108 | `platform` sound (rodio), toasts, `NotificationController` logic, channel logging to disk. | `HighlightSounds, NotificationController` | IN PROGRESS (written 2026-12-22, **not compiled**. `platform`: sound (rodio) and notifications (notify-rust). `chat-rules`: notification logic, built-in sounds, muted channels. `app-core`: chat logs. `HighlightSounds` and `DeduplicatesLiveStreams` ported, not run. The application calls none of it yet. Left: connect logging (Twitch channels, WP-404); connect notifications, stream polling, avatar download and `StatusMessagesRespectUsernameStyle` (WP-402/411); highlight sounds (WP-304); taskbar flash; settings pages and the list models behind them (WP-303); notification clicks on Windows and macOS) |
 | WP-307 | DGG UI | XL | WP-204, WP-303 | `DggLoginPage`, `DggAccountSwitchWidget`, `DggViewerListWidget`, user card, `DggPollBanner` (1.0k lines), `DggPinnedBanner`, `DggEmbedsWindow` (0.6k), rainbow-nick painting, `dggPollSize` setting, “no HTTP/2” setting. The user card was also listed under WP-203. | — | IN PROGRESS (a viewer list in its own window, grouped by flair, with search; clicking a name puts it in the input. A DGG emote menu with Subs, Channel and Emojis tabs also exists, although `EmotePopup` is listed under WP-410. The other items in this scope have not been reviewed for this status) |
 | WP-308 | Settings migration + backups | M | WP-005, WP-303 | Read existing `settings.json`, window layout, accounts, hotkeys, commands; preserve unknown keys; backup/restore. Validate against `tests/snapshots/Settings`, comparing all 26 `output` values (WP-108 only checks that inputs survive a save). | `Settings` (26 snapshots) | TODO |
 | WP-309 | DGG beta packaging | M | WP-308 | Installable build for Windows/macOS/Linux; beta channel. | — | TODO |
@@ -1551,7 +1552,7 @@ Every C++ test **case** (`TEST/TEST_F/TEST_P`) is in scope for porting unless it
 | `tests/src/HighlightCommon.cpp` | 3 | chat-rules | WP-304 | TODO |
 | `tests/src/HighlightController.cpp` | 3 | chat-rules | WP-304 | TODO |
 | `tests/src/HighlightOutcome.cpp` | 6 | chat-rules | WP-304 | TODO |
-| `tests/src/HighlightSounds.cpp` | 1 | chat-rules | WP-306 | TODO |
+| `tests/src/HighlightSounds.cpp` | 1 | chat-rules | WP-306 | PORTED, not run |
 | `tests/src/Hotkeys.cpp` | 1 | chat-rules | WP-305 | TODO |
 | `tests/src/IgnoreController.cpp` | 1 | chat-rules | WP-304 | TODO |
 | `tests/src/Image.cpp` | 4 | chat-images | WP-105 | TODO |
@@ -1573,7 +1574,7 @@ Every C++ test **case** (`TEST/TEST_F/TEST_P`) is in scope for porting unless it
 | `tests/src/NetworkRequest.cpp` | 11 | chat-net | WP-102 | TODO |
 | `tests/src/NetworkResult.cpp` | 3 | chat-net | WP-102 | TODO |
 | `tests/src/NotebookTab.cpp` | 9 | app-ui | WP-301 | TODO |
-| `tests/src/NotificationController.cpp` | 2 | chat-rules | WP-306 | TODO |
+| `tests/src/NotificationController.cpp` | 2 | chat-rules | WP-306 | 1 of 2 PORTED, not run |
 | `tests/src/OnceFlag.cpp` | 4 | chat-util | WP-101 | TODO |
 | `tests/src/Plugins.cpp` | 36 | — | OUT | OUT |
 | `tests/src/QMagicEnum.cpp` | 10 | chat-util | WP-101 | TODO |
