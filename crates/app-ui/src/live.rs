@@ -35,6 +35,7 @@ mod complete;
 mod lists;
 mod popup;
 mod settings;
+mod tabs;
 
 use complete::{NameList, Names};
 use lists::EmoteTab;
@@ -43,6 +44,8 @@ use settings::{Page, Snapshot};
 
 use app_core::completion::{Cycle, NameKind, Options as CompletionOptions};
 use app_core::input_history::InputHistory;
+use app_core::notebook::Notebook;
+use app_core::window_layout::TabDescriptor;
 use chat_images::{
     AnimationClock, FRAME_LENGTH_MS, ImagePtr, ImageSet,
     image::{IMAGE_POOL_CLEANUP_INTERVAL, advance_animations, free_old_images},
@@ -682,6 +685,8 @@ struct ChatWindow {
     /// What was sent from the input box, for Up and Down.
     history: InputHistory,
     view: Entity<ChannelView<ImagePtr, ImageSet>>,
+    /// The window's tabs.
+    tabs: Notebook<TabDescriptor>,
     input: Entity<input::TextInput>,
     typed: UnboundedSender<Command>,
     stream: DggStreamInfo,
@@ -1677,6 +1682,7 @@ impl Render for ChatWindow {
             .line_height(px(18.0 * self.appearance.scale))
             .on_modifiers_changed(cx.listener(Self::modifiers_changed))
             .child(self.title_bar(window, cx))
+            .child(self.tab_strip(cx))
             .child(self.header(cx))
             .children(self.status_bar(cx))
             .children(self.pin_banner(cx))
@@ -1740,6 +1746,7 @@ pub(crate) fn open_chat(saved: Option<Saved>, replaced: Option<AnyWindowHandle>,
         user_popup: flag("/behaviour/autocompletion/showUsernameCompletionMenu", true),
     };
     let rules = Arc::new(saved.as_ref().map(rules).unwrap_or_default());
+    let tabs = tabs::load(saved.as_ref());
     let settings_file = saved.and_then(|saved| saved.file);
     let sounds = SoundPlayer::start(rules.keep_sound_open)
         .inspect_err(|error| tracing::warn!(%error, "could not start the sound thread"))
@@ -1830,6 +1837,7 @@ pub(crate) fn open_chat(saved: Option<Saved>, replaced: Option<AnyWindowHandle>,
             ChatWindow {
                 appearance,
                 settings_file,
+                tabs,
                 rules,
                 sounds,
                 names: None,
