@@ -58,7 +58,6 @@ use chat_model::{
 };
 use chat_net::NetworkClient;
 use chat_rules::{highlights::Highlights, nicknames::nickname_for};
-use platform::sound::SoundPlayer;
 use dgg::{
     AccountManager, DggAccount, DggAccountData, DggChatHost, DggChatServer, DggPin, DggPoll,
     DggStreamInfo, DggUser, VERIFY_TIMEOUT,
@@ -74,6 +73,7 @@ use gpui::{
     ModifiersChangedEvent, Stateful, Subscription, Task, TitlebarOptions, Window, WindowAppearance,
     WindowBounds, WindowHandle, WindowOptions, div, px, relative, rgb, size, svg,
 };
+use platform::sound::SoundPlayer;
 use tokio::sync::{
     broadcast::error::RecvError,
     mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel},

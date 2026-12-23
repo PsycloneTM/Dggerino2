@@ -243,8 +243,7 @@ mod tests {
         let highlights = Highlights::new(Some("Cake"), &off, Vec::new());
         assert_eq!(highlights.check("bob", "cake", false), None);
 
-        let plain: SavedHighlight =
-            serde_json::from_str(r#"{"backgroundColor":"none"}"#).unwrap();
+        let plain: SavedHighlight = serde_json::from_str(r#"{"backgroundColor":"none"}"#).unwrap();
         let highlights = Highlights::new(Some("Cake"), &plain, Vec::new());
         assert_eq!(highlights.check("bob", "cake", false).unwrap().color, None);
     }
@@ -270,10 +269,9 @@ mod tests {
 
     #[test]
     fn blacklisted_senders_never_match() {
-        let blacklist: Vec<BlacklistedSender> = serde_json::from_str(
-            r#"[{"pattern":"Spammer"},{"pattern":"bot$","regex":true}]"#,
-        )
-        .unwrap();
+        let blacklist: Vec<BlacklistedSender> =
+            serde_json::from_str(r#"[{"pattern":"Spammer"},{"pattern":"bot$","regex":true}]"#)
+                .unwrap();
         let highlights = Highlights::new(Some("Cake"), &SavedHighlight::default(), blacklist);
         assert_eq!(highlights.check("spammer", "cake", false), None);
         assert_eq!(highlights.check("ModBot", "cake", false), None);
