@@ -57,7 +57,10 @@ use chat_model::{
     message_sink::{ModerationMessages, TimeoutStackStyle},
 };
 use chat_net::NetworkClient;
-use chat_rules::{highlights::Highlights, nicknames::nickname_for};
+use chat_rules::{
+    highlights::{Highlights, Line},
+    nicknames::nickname_for,
+};
 use dgg::{
     AccountManager, DggAccount, DggAccountData, DggChatHost, DggChatServer, DggPin, DggPoll,
     DggStreamInfo, DggUser, VERIFY_TIMEOUT,
@@ -369,9 +372,13 @@ impl ChatHost<ImagePtr, ImageSet> for Host {
         message: &Message<ImagePtr, ImageSet>,
         args: HighlightArgs,
     ) -> Option<Highlight> {
-        let found =
-            self.highlights
-                .check(&message.login_name, &message.message_text, args.is_self)?;
+        let found = self.highlights.check(&Line {
+            sender: &message.login_name,
+            text: &message.message_text,
+            flags: message.flags,
+            is_self: args.is_self,
+            received_whisper: args.received_whisper,
+        })?;
         Some(Highlight {
             color: found.color,
             show_in_mentions: found.show_in_mentions,
