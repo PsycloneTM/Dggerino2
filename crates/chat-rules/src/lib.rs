@@ -4,7 +4,7 @@
 //! Replaces C++ paths under `src/` (unless noted): see README.md. Owner: WP-304, WP-305, WP-306.
 //!
 //! Ignored phrases and nicknames (WP-304), live notifications, built-in sounds and muted
-//! channels (WP-306). Nothing calls them yet.
+//! channels (WP-306). The application uses the nicknames; nothing calls the rest yet.
 
 pub mod ignores;
 pub mod muted;

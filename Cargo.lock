@@ -228,6 +228,7 @@ dependencies = [
  "chat-layout",
  "chat-model",
  "chat-net",
+ "chat-rules",
  "chat-util",
  "dgg",
  "gpui",
