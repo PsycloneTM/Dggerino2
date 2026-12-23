@@ -78,7 +78,7 @@ pub(super) fn list_view(
     (view, events)
 }
 
-fn text_element(text: &str, color: MessageColor) -> MessageElement<ImagePtr, ImageSet> {
+pub(super) fn text_element(text: &str, color: MessageColor) -> MessageElement<ImagePtr, ImageSet> {
     MessageElement::text(text, Flags::TEXT, color, FontStyle::ChatMedium)
 }
 
