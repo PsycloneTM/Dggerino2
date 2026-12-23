@@ -236,11 +236,13 @@ dependencies = [
  "image",
  "jiff",
  "objc2 0.6.5",
+ "platform",
  "raw-window-handle",
  "serde_json",
  "tokio",
  "tracing",
  "unicode-segmentation",
+ "url",
  "windows-sys 0.61.2",
  "x11rb",
 ]

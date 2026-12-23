@@ -9,10 +9,13 @@ use chat_model::color::Rgba;
 use pcre2::bytes::Regex;
 use serde::Deserialize;
 
-use crate::pattern;
+use crate::{pattern, sounds::resolve_default_sound};
 
 /// The ID of the username highlight in `/highlighting/highlights2`.
 pub const YOUR_USERNAME_ID: &str = "yourusername";
+
+/// The sound used when none is saved.
+const YOUR_USERNAME_SOUND: &str = "001-ping2";
 
 /// The colour used when none is saved.
 const YOUR_USERNAME_COLOR: Rgba = Rgba::new(127, 63, 73, 127);
@@ -27,6 +30,8 @@ pub struct SavedHighlight {
     pub show_in_mentions: Option<bool>,
     /// Whether to flash the window.
     pub alert: Option<bool>,
+    /// A built-in sound's ID or a file URL; empty for no sound.
+    pub sound: Option<String>,
     /// `#AARRGGBB`, or `none` for no colour.
     pub background_color: Option<String>,
 }
@@ -75,7 +80,7 @@ impl BlacklistedSender {
 }
 
 /// What a matching highlight does to a message.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct HighlightMatch {
     /// The background colour, if any.
     pub color: Option<Rgba>,
@@ -83,6 +88,8 @@ pub struct HighlightMatch {
     pub show_in_mentions: bool,
     /// Flash the window.
     pub alert: bool,
+    /// The URL of the sound to play, if any.
+    pub sound: Option<String>,
 }
 
 /// The highlights that apply to one account.
@@ -117,6 +124,7 @@ impl Highlights {
                     color,
                     show_in_mentions: saved.show_in_mentions.unwrap_or(true),
                     alert: saved.alert.unwrap_or(true),
+                    sound: sound_url(saved.sound.as_deref().unwrap_or(YOUR_USERNAME_SOUND)),
                 };
                 (regex, outcome)
             });
@@ -137,8 +145,17 @@ impl Highlights {
         regex
             .is_match(text.as_bytes())
             .unwrap_or(false)
-            .then_some(*outcome)
+            .then(|| outcome.clone())
     }
+}
+
+/// What to play for a saved sound, as `Outcome::updateSoundURL` resolves it.
+fn sound_url(saved: &str) -> Option<String> {
+    if saved.is_empty() {
+        return None;
+    }
+    let url = resolve_default_sound(saved).map_or(saved, |sound| sound.resource_path);
+    Some(url.to_owned())
 }
 
 /// `text` as a pattern that matches only itself.
@@ -230,6 +247,25 @@ mod tests {
             serde_json::from_str(r#"{"backgroundColor":"none"}"#).unwrap();
         let highlights = Highlights::new(Some("Cake"), &plain, Vec::new());
         assert_eq!(highlights.check("bob", "cake", false).unwrap().color, None);
+    }
+
+    #[test]
+    fn saved_sounds() {
+        let sound = |json: &str| {
+            let saved: SavedHighlight = serde_json::from_str(json).unwrap();
+            let highlights = Highlights::new(Some("Cake"), &saved, Vec::new());
+            highlights.check("bob", "cake", false).unwrap().sound
+        };
+        assert_eq!(sound("{}").as_deref(), Some("qrc:/sounds/ping2.wav"));
+        assert_eq!(sound(r#"{"sound":""}"#), None);
+        assert_eq!(
+            sound(r#"{"sound":"004-yfjesse-notification"}"#).as_deref(),
+            Some("qrc:/sounds/yfjesse-notification.wav")
+        );
+        assert_eq!(
+            sound(r#"{"sound":"file:///ping.mp3"}"#).as_deref(),
+            Some("file:///ping.mp3")
+        );
     }
 
     #[test]
