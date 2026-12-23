@@ -6,10 +6,7 @@
 use std::time::Duration;
 
 use app_core::window_layout::{Rect, WindowLayout, WindowState, WindowType};
-use gpui::{
-    App, Bounds, Context, DisplayId, Pixels, PlatformDisplay, Window, WindowBounds, point, px,
-    size,
-};
+use gpui::{App, Bounds, Context, DisplayId, Pixels, Window, WindowBounds, point, px, size};
 
 use super::{ChatWindow, tabs};
 use crate::appearance::Saved;
