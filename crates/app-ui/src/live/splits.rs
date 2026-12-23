@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: MIT
 //! The splits of the selected tab, laid out as saved. The chat can be drawn once so far: in the
-//! first destiny.gg split. The others only show their names, and none can be changed yet.
+//! first destiny.gg split. The others only show their names.
 
 use app_core::window_layout::{LayoutNode, Node, SplitDescriptor};
 use gpui::prelude::*;
-use gpui::{AnyElement, Context, Div, div, px};
+use gpui::{AnyElement, ClickEvent, Context, Div, div, px};
 
 use super::{ChatWindow, tabs};
 
@@ -26,24 +26,43 @@ fn weight(node: &LayoutNode, vertical: bool) -> f64 {
 }
 
 impl ChatWindow {
-    /// Everything between the tabs and the input box. A tab without a destiny.gg split shows
-    /// only the chat, so that it is never out of reach. With no tabs it is blank.
-    pub(super) fn split_area(&self, cx: &mut Context<Self>) -> AnyElement {
-        if self.tabs.tabs().is_empty() {
-            return div().flex_1().into_any_element();
-        }
+    fn selected_root(&self) -> Option<&LayoutNode> {
         let selected = self.tabs.selected();
-        let root = self
-            .tabs
+        self.tabs
             .tabs()
             .iter()
             .find(|tab| selected == Some(tab.id))
             .and_then(|tab| tab.content.root.as_ref())
-            .filter(|root| has_chat(root));
-        match root {
-            Some(root) => self.split_node(root, &mut false, cx),
-            None => self.chat_split(cx).into_any_element(),
+    }
+
+    /// Whether the open tab has a split the chat is drawn in.
+    pub(super) fn shows_chat(&self) -> bool {
+        self.selected_root().is_some_and(has_chat)
+    }
+
+    /// Everything between the tabs and the input box. With no tabs it is blank.
+    pub(super) fn split_area(&self, cx: &mut Context<Self>) -> AnyElement {
+        if self.tabs.tabs().is_empty() {
+            return div().flex_1().into_any_element();
         }
+        match self.selected_root() {
+            Some(root) => self.split_node(root, &mut false, cx),
+            None => self.empty_page(cx),
+        }
+    }
+
+    /// A tab without splits (`SplitContainer::paintEvent` and `mouseReleaseEvent`).
+    fn empty_page(&self, cx: &mut Context<Self>) -> AnyElement {
+        div()
+            .id("add-split")
+            .flex()
+            .flex_1()
+            .items_center()
+            .justify_center()
+            .text_color(self.color("splits.header.text"))
+            .child("Click to add a split")
+            .on_click(cx.listener(|this, _: &ClickEvent, window, cx| this.add_split(window, cx)))
+            .into_any_element()
     }
 
     /// `node` and what is in it. `chat_placed` is set by the split that takes the chat.
