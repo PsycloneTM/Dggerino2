@@ -7,7 +7,8 @@ use pcre2::bytes::{Regex, RegexBuilder};
 use super::Type;
 
 /// A regular expression as written, or the operator of a token.
-const TOKENS: &str = r#"((r|ri)?")(\\"|[^"])*"|[\w.]+|(<=?|>=?|!=?|==|\|\||&&|\+|-|\*|/|%)+|[()]|[{},]"#;
+const TOKENS: &str =
+    r#"((r|ri)?")(\\"|[^"])*"|[\w.]+|(<=?|>=?|!=?|==|\|\||&&|\+|-|\*|/|%)+|[()]|[{},]"#;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum Op {
