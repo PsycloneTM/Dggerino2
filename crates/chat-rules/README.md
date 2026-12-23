@@ -6,7 +6,7 @@ Highlights, filters (+ filter expression language), ignores, nicknames, hotkeys,
 - **Owning WP:** WP-304, WP-305, WP-306
 - **Tests to port:** `Filters`, `Highlight*`, `IgnoreController`, `InputCompletion`, `Hotkeys`, `ModerationAction`, `NotificationController`, `Commands`
 - **Planned dependencies (plan section 4.2):** chat-model
-- **Status:** empty crate from WP-001; nothing implemented yet
+- **Status:** ignored phrases and nicknames (WP-304, compiles). Notification logic, built-in
+  sounds and muted channels (WP-306, not compiled). Nothing calls them yet.
 
-This crate has no dependencies yet so that `Cargo.lock` stays valid. Add each one with the WP that
-needs it. Core crates must not depend on any UI toolkit (plan section 3.5).
+Core crates must not depend on any UI toolkit (plan section 3.5).

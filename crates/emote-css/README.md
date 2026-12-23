@@ -16,8 +16,8 @@ DGG `emotes.css` engine and animation baking. Qt-free; independent of networking
   notes) are ported. All 51 C++ tests are ported (`tests/animation.rs` and `tests/emote_css.rs`),
   alongside 21 additional animation tests (`tests/animation.rs`) and 32
   selector/cascade/pseudo-element/sprite-layer/parser regression tests (`tests/regressions.rs`) — 104
-  tests total. The current source changes have not been compiled in this environment because the
-  Rust toolchain is unavailable; run the workspace checks before merging.
+  tests total. The project owner has compiled the
+  current source (2026-12-22); run the workspace checks before merging.
 
 ## Layout
 
