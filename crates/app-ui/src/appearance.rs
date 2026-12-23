@@ -21,6 +21,25 @@ pub struct Saved {
     pub themes: PathBuf,
 }
 
+impl Saved {
+    /// Upgrades the settings just loaded from `file`, and writes them if `may_save`.
+    #[must_use]
+    pub fn new(settings: SettingsStore, file: PathBuf, themes: PathBuf, may_save: bool) -> Self {
+        // saved at once, because later changes read the file again
+        if settings.upgrade()
+            && may_save
+            && let Err(error) = settings.save()
+        {
+            tracing::warn!(%error, "could not save the upgraded settings");
+        }
+        Self {
+            settings,
+            file: may_save.then_some(file),
+            themes,
+        }
+    }
+}
+
 /// What the header says about a live stream (`/appearance/splitheader/*`).
 #[derive(Debug, Clone, Copy, Default)]
 pub(crate) struct HeaderParts {

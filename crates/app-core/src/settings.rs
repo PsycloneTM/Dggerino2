@@ -206,6 +206,35 @@ impl SettingsStore {
         })
     }
 
+    /// Empty settings that [`Self::save`] writes to `file`, whatever is there now. The file
+    /// isn't read.
+    #[must_use]
+    pub fn empty(file: &Path) -> Self {
+        Self {
+            file: file.to_path_buf(),
+            state: Mutex::new(State {
+                root: Value::Object(Map::new()),
+                dirty: false,
+            }),
+            listeners: Arc::default(),
+        }
+    }
+
+    /// Gives up on a `file` that can't be loaded, so that empty settings can be saved in its
+    /// place. It is kept as `<file>.damaged` and the backups stay. A missing file is fine.
+    ///
+    /// # Errors
+    /// If a file operation fails; `file` is then still there.
+    pub fn discard(file: &Path) -> io::Result<()> {
+        // a symlink stays, only what it points to goes
+        let target = link_target(file)?;
+        if !target.exists() {
+            return Ok(());
+        }
+        write_private(&with_suffix(file, ".damaged"), &fs::read(&target)?)?;
+        fs::remove_file(&target)
+    }
+
     /// The backups of `file` that exist, newest first, each with whether it can be loaded.
     #[must_use]
     pub fn backups(file: &Path) -> Vec<(PathBuf, bool)> {
