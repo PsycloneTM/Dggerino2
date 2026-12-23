@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: MIT
 //! The few things the window itself remembers in `settings.json`.
 
-use std::path::Path;
+use std::{path::Path, sync::Arc};
 
 use app_core::{SettingsStore, accounts};
+use chat_rules::nicknames::Nickname;
 use dgg::AccountManager;
 use serde_json::Value;
 
@@ -11,6 +12,20 @@ use crate::appearance::Saved;
 
 /// The id of the dismissed pinned message, where the C++ keeps it.
 const DISMISSED_PIN: &str = "/dgg/dismissedPin";
+
+/// The user's nicknames, where the C++ keeps them.
+const NICKNAMES: &str = "/nicknames";
+
+/// The saved nicknames, in order. An entry that can't be read is left out.
+pub(crate) fn nicknames(saved: &Saved) -> Arc<[Nickname]> {
+    match saved.settings.value(NICKNAMES) {
+        Some(Value::Array(entries)) => entries
+            .into_iter()
+            .filter_map(|entry| serde_json::from_value(entry).ok())
+            .collect(),
+        _ => Arc::default(),
+    }
+}
 
 /// The pin that was dismissed earlier; empty if none.
 pub(crate) fn dismissed_pin(saved: &Saved) -> String {
@@ -57,7 +72,26 @@ pub(crate) fn save_accounts(file: &Path, manager: &AccountManager) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use chat_rules::nicknames::nickname_for;
     use serde_json::json;
+
+    #[test]
+    fn nicknames_are_read_and_bad_entries_left_out() {
+        let dir = std::env::temp_dir().join(format!("dggerino-nicknames-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("settings.json");
+        std::fs::write(
+            &file,
+            r#"{"nicknames":[5,{"name":"Alice","replace":"Al","isRegex":false,"isCaseSensitive":false}]}"#,
+        )
+        .unwrap();
+        let settings = SettingsStore::load(&file).unwrap();
+        let saved = Saved::new(settings, file, dir.join("themes"), false);
+        let list = nicknames(&saved);
+        assert_eq!(list.len(), 1);
+        assert_eq!(nickname_for(&list, "alice").as_deref(), Some("Al"));
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
 
     #[test]
     fn dismissing_keeps_the_other_settings() {
