@@ -5,7 +5,7 @@ SPDX-License-Identifier: MIT
 # Settings compatibility contract (WP-005 / ADR-003)
 
 This document records the compatibility contract for the existing Dggerino settings format.
-It is a specification for WP-108/WP-308; WP-108 partly implements it (load/save and backups), and WP-308 the migrations (`crates/app-core/src/migrations.rs`, not yet compiled).
+It is a specification for WP-108/WP-308; WP-108 partly implements it (load/save and backups), and WP-308 the migrations (`crates/app-core/src/migrations.rs`, tests not run).
 
 ## Files and paths
 

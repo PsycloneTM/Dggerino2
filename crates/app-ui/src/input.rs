@@ -329,6 +329,13 @@ impl TextInput {
         self.replace_text_in_range(None, text, window, cx);
     }
 
+    /// Replaces the whole text, leaving the cursor at its end.
+    pub(crate) fn set_text(&mut self, text: &str, window: &mut Window, cx: &mut Context<Self>) {
+        // or the text being composed would be replaced instead
+        self.marked_range = None;
+        self.replace(0..self.content.len(), text, window, cx);
+    }
+
     pub(crate) fn reset(&mut self, window: &Window, cx: &mut Context<Self>) {
         self.content = "".into();
         self.selected_range = 0..0;

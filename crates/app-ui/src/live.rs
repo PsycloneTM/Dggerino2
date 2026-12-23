@@ -39,6 +39,7 @@ use popup::PopupKind;
 use settings::{Page, Snapshot};
 
 use app_core::completion::{Cycle, Options as CompletionOptions};
+use app_core::input_history::InputHistory;
 use chat_images::{
     AnimationClock, FRAME_LENGTH_MS, ImagePtr, ImageSet,
     image::{IMAGE_POOL_CLEANUP_INTERVAL, advance_animations, free_old_images},
@@ -607,6 +608,8 @@ struct ChatWindow {
     /// The completion that further Tabs go through.
     cycle: Option<Cycle>,
     completion: CompletionOptions,
+    /// What was sent from the input box, for Up and Down.
+    history: InputHistory,
     view: Entity<ChannelView<ImagePtr, ImageSet>>,
     input: Entity<input::TextInput>,
     typed: UnboundedSender<Command>,
@@ -1389,6 +1392,12 @@ impl ChatWindow {
             self.complete(modifiers.shift, window, cx);
             return;
         }
+        let modified = modifiers.control || modifiers.alt || modifiers.platform || modifiers.shift;
+        if (key == "up" || key == "down") && !modified {
+            cx.stop_propagation();
+            self.recall(key == "up", window, cx);
+            return;
+        }
         if key == "enter" {
             self.send(window, cx);
         }
@@ -1443,11 +1452,27 @@ impl ChatWindow {
         }
     }
 
+    /// Up and Down in the input box: an older or newer sent message.
+    fn recall(&mut self, older: bool, window: &mut Window, cx: &mut Context<Self>) {
+        let text = self.input.read(cx).content.clone();
+        let recalled = if older {
+            self.history.previous(&text)
+        } else {
+            self.history.next(&text)
+        };
+        if let Some(recalled) = recalled {
+            self.cycle = None;
+            self.input
+                .update(cx, |input, cx| input.set_text(recalled, window, cx));
+        }
+    }
+
     /// Sends what is in the input box.
     fn send(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let text = self.input.read(cx).content.clone();
         // Kept in the box if the chat thread is gone.
         if !text.is_empty() && self.typed.send(Command::Say(text.to_string())).is_ok() {
+            self.history.add(&text);
             self.input.update(cx, |input, cx| input.reset(window, cx));
         }
     }
@@ -1691,6 +1716,7 @@ pub fn run_chat(saved: Option<Saved>) {
                     settings_file,
                     cycle: None,
                     completion,
+                    history: InputHistory::default(),
                     view,
                     input,
                     typed,
