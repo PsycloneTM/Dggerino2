@@ -311,6 +311,24 @@ impl TextInput {
         self.replace_text_in_range(None, &text, window, cx);
     }
 
+    /// Where the cursor is, in bytes, unless text is selected or being composed.
+    pub(crate) fn cursor(&self) -> Option<usize> {
+        (self.selected_range.is_empty() && self.marked_range.is_none())
+            .then_some(self.selected_range.start)
+    }
+
+    /// Puts `text` in place of the bytes in `range`, leaving the cursor behind it.
+    pub(crate) fn replace(
+        &mut self,
+        range: Range<usize>,
+        text: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.selected_range = range;
+        self.replace_text_in_range(None, text, window, cx);
+    }
+
     pub(crate) fn reset(&mut self, window: &Window, cx: &mut Context<Self>) {
         self.content = "".into();
         self.selected_range = 0..0;

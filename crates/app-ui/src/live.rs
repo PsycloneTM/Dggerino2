@@ -38,6 +38,7 @@ use lists::EmoteTab;
 use popup::PopupKind;
 use settings::{Page, Snapshot};
 
+use app_core::completion::{Cycle, Options as CompletionOptions};
 use chat_images::{
     AnimationClock, FRAME_LENGTH_MS, ImagePtr, ImageSet,
     image::{IMAGE_POOL_CLEANUP_INTERVAL, advance_animations, free_old_images},
@@ -172,6 +173,13 @@ enum Update {
     Poll(Option<DggPoll>),
     /// The question and the numbered options of a new poll, ready to draw.
     PollTexts(Vec<ChatMessage>),
+    /// What Tab can complete to, with the box as it was when asked.
+    Completion {
+        text: String,
+        cursor: usize,
+        emotes: Vec<String>,
+        nicks: Vec<String>,
+    },
     Stream(DggStreamInfo),
     /// The name the chat is connected as.
     Account(String),
@@ -244,6 +252,11 @@ enum Command {
     Login(String),
     /// Send back the rows of this list.
     List(PanelKind),
+    /// Send back the names that Tab can complete to, for this text and cursor.
+    Complete {
+        text: String,
+        cursor: usize,
+    },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -464,6 +477,19 @@ async fn serve(
                             PanelKind::Viewers => Update::Users(server.channel().online_users()),
                         });
                     }
+                    Some(Command::Complete { text, cursor }) => {
+                        let _ = updates.send(Update::Completion {
+                            text,
+                            cursor,
+                            emotes: server.emote_menu().into_iter().map(|(name, _)| name).collect(),
+                            nicks: server
+                                .channel()
+                                .online_users()
+                                .into_iter()
+                                .map(|user| user.nick)
+                                .collect(),
+                        });
+                    }
                 }
             }
             event = events.recv(), if watching => {
@@ -578,6 +604,9 @@ struct ChatWindow {
     appearance: Appearance,
     /// Where a dismissed pin is remembered.
     settings_file: Option<PathBuf>,
+    /// The completion that further Tabs go through.
+    cycle: Option<Cycle>,
+    completion: CompletionOptions,
     view: Entity<ChannelView<ImagePtr, ImageSet>>,
     input: Entity<input::TextInput>,
     typed: UnboundedSender<Command>,
@@ -799,6 +828,12 @@ impl ChatWindow {
                     .collect();
                 self.fill_emotes(cx);
             }
+            Update::Completion {
+                text,
+                cursor,
+                emotes,
+                nicks,
+            } => self.start_completion(&text, cursor, &emotes, &nicks, window, cx),
             Update::Users(users) => {
                 self.users = users;
                 self.fill_users(cx);
@@ -1348,8 +1383,63 @@ impl ChatWindow {
                 .update(cx, |view, cx| view.scroll_page(key == "pageup", cx));
             return;
         }
+        let modifiers = event.keystroke.modifiers;
+        if key == "tab" && !modifiers.control && !modifiers.alt && !modifiers.platform {
+            cx.stop_propagation();
+            self.complete(modifiers.shift, window, cx);
+            return;
+        }
         if key == "enter" {
             self.send(window, cx);
+        }
+    }
+
+    /// Tab in the input box: the next candidate, or else asks the chat thread for names.
+    fn complete(&mut self, backwards: bool, window: &mut Window, cx: &mut Context<Self>) {
+        let input = self.input.read(cx);
+        let Some(cursor) = input.cursor() else {
+            return;
+        };
+        let text = input.content.to_string();
+        match &mut self.cycle {
+            Some(cycle) if cycle.continues(&text, cursor) => {
+                cycle.step(backwards);
+                self.apply_completion(window, cx);
+            }
+            _ => {
+                self.cycle = None;
+                // Fails only if the chat thread is gone.
+                let _ = self.typed.send(Command::Complete { text, cursor });
+            }
+        }
+    }
+
+    /// The names have arrived. Ignored if the box has changed since Tab was pressed.
+    fn start_completion(
+        &mut self,
+        text: &str,
+        cursor: usize,
+        emotes: &[String],
+        nicks: &[String],
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let input = self.input.read(cx);
+        if input.cursor() != Some(cursor) || input.content.as_ref() != text {
+            return;
+        }
+        let emotes: Vec<&str> = emotes.iter().map(String::as_str).collect();
+        let nicks: Vec<&str> = nicks.iter().map(String::as_str).collect();
+        self.cycle = Cycle::start(text, cursor, &emotes, &nicks, self.completion);
+        // The first candidate, whether Tab or Shift+Tab asked.
+        self.apply_completion(window, cx);
+    }
+
+    fn apply_completion(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(cycle) = &mut self.cycle {
+            let (range, word) = cycle.apply();
+            self.input
+                .update(cx, |input, cx| input.replace(range, &word, window, cx));
         }
     }
 
@@ -1503,6 +1593,17 @@ pub fn run_chat(saved: Option<Saved>) {
         let start_account = (std::env::var_os("DGG_LOGIN_KEY").is_none()
             && accounts.is_logged_in())
         .then(|| accounts.current().to_data());
+        let flag = |path: &str, default: bool| {
+            saved
+                .as_ref()
+                .and_then(|saved| saved.settings.value(path))
+                .and_then(|value| value.as_bool())
+                .unwrap_or(default)
+        };
+        let completion = CompletionOptions {
+            prefix_only: flag("/behaviour/autocompletion/prefixOnlyCompletion", true),
+            smart: flag("/experiments/useSmartEmoteCompletion", false),
+        };
         let settings_file = saved.and_then(|saved| saved.file);
         // Before the chat connects, so that no image is asked for without a loader.
         let dirty = Arc::new(AtomicBool::new(false));
@@ -1588,6 +1689,8 @@ pub fn run_chat(saved: Option<Saved>) {
                 ChatWindow {
                     appearance,
                     settings_file,
+                    cycle: None,
+                    completion,
                     view,
                     input,
                     typed,
