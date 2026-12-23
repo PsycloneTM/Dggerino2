@@ -6,6 +6,7 @@
 use std::path::PathBuf;
 
 use app_core::SettingsStore;
+use chat_layout::ElementSettings;
 use serde_json::Value;
 
 use crate::{channel_view::Scrolling, fonts::FontSettings, poll_banner::PollSize, theme::Theme};
@@ -54,6 +55,8 @@ pub(crate) struct HeaderParts {
 pub(crate) struct Appearance {
     pub theme: Theme,
     pub fonts: FontSettings,
+    /// How messages are built: timestamps, emote sizes, names.
+    pub elements: ElementSettings,
     /// `/appearance/uiScale2`.
     pub scale: f32,
     pub scrolling: Scrolling,
@@ -74,6 +77,7 @@ impl Appearance {
             return Self {
                 theme: Theme::built_in("Dark"),
                 fonts: FontSettings::default(),
+                elements: ElementSettings::default(),
                 scale: 1.0,
                 scrolling: Scrolling::default(),
                 poll_size: PollSize::default(),
@@ -92,6 +96,7 @@ impl Appearance {
             always_on_top: flag(settings, "/appearance/windowAlwaysOnTop", false),
             system_themes: follows.then(|| (theme(false), theme(true))),
             fonts: fonts(settings),
+            elements: elements(settings),
             scale: scale(settings),
             scrolling: scrolling(settings),
             header: header_parts(settings),
@@ -150,6 +155,43 @@ fn fonts(settings: &SettingsStore) -> FontSettings {
             .map_or(default.weight, |weight| weight as i32),
         bold_scale: number(settings, "/appearance/boldScale")
             .map_or(default.bold_scale, |bold| bold as f32),
+    }
+}
+
+fn elements(settings: &SettingsStore) -> ElementSettings {
+    let default = ElementSettings::default();
+    // A factor that can't be drawn would hide the emotes.
+    let factor = |path, default| {
+        number(settings, path)
+            .filter(|factor| (0.1..=20.0).contains(factor))
+            .map_or(default, |factor| factor as f32)
+    };
+    ElementSettings {
+        emote_scale: factor("/emotes/scale", default.emote_scale),
+        gigantified_emote_scale: factor(
+            "/emotes/gigantifiedScale",
+            default.gigantified_emote_scale,
+        ),
+        twitch_gif_scale: factor(
+            "/appearance/messages/twitchGifScale",
+            default.twitch_gif_scale,
+        ),
+        timestamp_format: text(
+            settings,
+            "/appearance/messages/timestampFormat",
+            &default.timestamp_format,
+        ),
+        lowercase_domains: flag(settings, "/links/linkLowercase", default.lowercase_domains),
+        color_usernames: flag(
+            settings,
+            "/appearance/messages/colorUsernames",
+            default.color_usernames,
+        ),
+        bold_usernames: flag(
+            settings,
+            "/appearance/messages/boldUsernames",
+            default.bold_usernames,
+        ),
     }
 }
 

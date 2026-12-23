@@ -43,6 +43,8 @@ type BlinkState = (SharedString, Range<usize>, bool);
 /// The colours and the size of an input box.
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct InputStyle {
+    /// Text size in logical pixels.
+    pub size: f32,
     pub text: Rgba,
     pub background: Rgba,
     pub caret: Rgba,
@@ -741,6 +743,12 @@ impl TextInput {
 }
 
 impl TextInput {
+    /// Changes the text shown while the box is empty.
+    pub(crate) fn set_placeholder(&mut self, hint: String, cx: &mut Context<Self>) {
+        self.placeholder = hint.into();
+        cx.notify();
+    }
+
     /// Changes the colours and the size.
     pub(crate) fn set_style(&mut self, style: InputStyle, cx: &mut Context<Self>) {
         self.style = style;
@@ -806,11 +814,11 @@ impl Render for TextInput {
             .on_mouse_up_out(MouseButton::Left, cx.listener(Self::on_mouse_up))
             .on_mouse_move(cx.listener(Self::on_mouse_move))
             .text_color(self.style.text)
-            .line_height(px(18. * self.style.scale))
-            .text_size(px(14. * self.style.scale))
+            .line_height(px(self.style.size * 9. / 7.))
+            .text_size(px(self.style.size))
             .child(
                 div()
-                    .h(px(18. * self.style.scale))
+                    .h(px(self.style.size * 9. / 7.))
                     .w_full()
                     .bg(self.style.background)
                     .child(TextElement { input: cx.entity() }),
