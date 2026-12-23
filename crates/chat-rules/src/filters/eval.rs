@@ -39,9 +39,7 @@ impl PartialEq for Value<'_> {
             (Self::Color(a), Self::Color(b)) => a == b,
             (Self::StringList(a), Self::StringList(b)) => a == b,
             (Self::List(a), Self::List(b)) => a == b,
-            (Self::Regex(a), Self::Regex(b)) => {
-                a.map(Regex::as_str) == b.map(Regex::as_str)
-            }
+            (Self::Regex(a), Self::Regex(b)) => a.map(Regex::as_str) == b.map(Regex::as_str),
             _ => false,
         }
     }
@@ -54,9 +52,9 @@ impl<'a> Value<'a> {
         match self {
             Self::Bool(value) => Some(*value),
             Self::Int(value) => Some(*value != 0),
-            Self::String(value) => Some(
-                !(value.is_empty() || value == "0" || value.eq_ignore_ascii_case("false")),
-            ),
+            Self::String(value) => {
+                Some(!(value.is_empty() || value == "0" || value.eq_ignore_ascii_case("false")))
+            }
             _ => None,
         }
     }
@@ -167,9 +165,9 @@ fn matching<'a>(left: &Value<'_>, right: &Value<'_>) -> Value<'a> {
         return Value::Bool(false);
     };
     match right {
-        Value::Regex(regex) => Value::Bool(
-            regex.is_some_and(|regex| regex.is_match(text.as_bytes()).unwrap_or(false)),
-        ),
+        Value::Regex(regex) => {
+            Value::Bool(regex.is_some_and(|regex| regex.is_match(text.as_bytes()).unwrap_or(false)))
+        }
         Value::List(list) => {
             let [Value::Regex(regex), Value::Int(group)] = list.as_slice() else {
                 return Value::Bool(false);
@@ -255,7 +253,9 @@ fn field<'a>(field: Field, subject: &Subject<'_>) -> Value<'a> {
         Field::ChannelName => text(subject.channel_name),
         Field::ChannelWatching => Value::Bool(subject.channel_watching),
         Field::ChannelLive => Value::Bool(subject.channel_live),
-        Field::Flag(flag) => Value::Bool(flag != MessageFlags::empty() && subject.flags.contains(flag)),
+        Field::Flag(flag) => {
+            Value::Bool(flag != MessageFlags::empty() && subject.flags.contains(flag))
+        }
         Field::MessageContent => text(subject.text),
         // UTF-16 units, as `QString::length`.
         Field::MessageLength => Value::Int(saturating(subject.text.encode_utf16().count())),
