@@ -5,6 +5,7 @@
 
 pub mod accounts;
 pub mod args;
+pub mod completion;
 pub mod env;
 pub mod logging;
 pub mod modes;
