@@ -10,13 +10,9 @@ use std::{ops::Range, sync::Arc};
 
 use app_core::completion::{Cycle, NameKind, listed_names, name_query};
 use chat_images::ImageSet;
-use chat_model::{
-    element::{MessageColor, MessageElement},
-    emote::EmotePtr,
-    message::Message,
-};
+use chat_model::{color::MessageColor, element::MessageElement, emote::EmotePtr, message::Message};
 use gpui::prelude::*;
-use gpui::{ClickEvent, Context, Div, Entity, ScrollWheelEvent, Stateful, Window, div, px};
+use gpui::{ClickEvent, Context, Div, Entity, ScrollEvent, Stateful, Window, div, px};
 
 use super::{
     BannerView, ChatWindow, Command, Flags, banner_text, banner_view, lists::text_element,
@@ -281,7 +277,7 @@ impl ChatWindow {
                 .border_1()
                 .border_color(self.color("splits.messageSeperator"))
                 .bg(self.color("splits.background"))
-                .on_scroll_wheel(cx.listener(|this, event: &ScrollWheelEvent, _, cx| {
+                .on_scroll(cx.listener(|this, event: &ScrollEvent, _, cx| {
                     let down = event.delta.pixel_delta(px(18.0)).y;
                     if down != px(0.0) {
                         this.move_name(down < px(0.0), cx);
