@@ -186,6 +186,7 @@ dependencies = [
 name = "app-core"
 version = "0.0.0"
 dependencies = [
+ "chat-util",
  "dgg",
  "serde",
  "serde_json",
