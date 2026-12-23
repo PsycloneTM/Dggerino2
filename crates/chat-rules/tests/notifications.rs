@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: MIT
 //! Ports `tests/src/HighlightSounds.cpp` and `NotificationController.DeduplicatesLiveStreams`.
 
-use chat_rules::notifications::{Effect, LivePayload, NotificationController, NotificationSettings};
+use chat_rules::notifications::{
+    Effect, LivePayload, NotificationController, NotificationSettings,
+};
 use chat_rules::sounds::resolve_default_sound;
 
 #[test]
