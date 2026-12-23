@@ -1480,6 +1480,19 @@ impl ChatWindow {
             return;
         }
         let modifiers = event.keystroke.modifiers;
+        // Ctrl+T and Ctrl+W (Cmd on macOS), as the C++ hotkeys by default.
+        if modifiers.secondary() && !modifiers.shift && !modifiers.alt {
+            if key == "t" {
+                cx.stop_propagation();
+                self.add_split(window, cx);
+                return;
+            }
+            if key == "w" {
+                cx.stop_propagation();
+                self.close_chat_split(cx);
+                return;
+            }
+        }
         let modified = modifiers.control || modifiers.alt || modifiers.platform || modifiers.shift;
         if !modified && self.names_key(key, window, cx) {
             cx.stop_propagation();
@@ -1687,7 +1700,7 @@ impl Render for ChatWindow {
             .child(self.tab_strip(cx))
             .child(self.split_area(cx))
             // as in C++, the input box belongs to a tab's split
-            .children((!self.tabs.tabs().is_empty()).then(|| self.input_row(cx)))
+            .children(self.shows_chat().then(|| self.input_row(cx)))
             .children(self.menu_layer(cx))
     }
 }

@@ -55,3 +55,6 @@
 | `src/singletons/FileLogger.cpp` | The debug log file is appended to; the C++ opens it for writing and so empties it | WP-108 behaviour, noted during WP-306 | none yet |
 | `src/widgets/dialogs/RestoreBackupsDialog.cpp` | One window: the backups are a list instead of a combo box, and discarding is confirmed and a failed restore reported in the same window, not in message boxes. Dates are `YYYY-MM-DD HH:MM`, not the system locale's. It uses the Dark theme | GPUI has no such widgets, and the saved theme can't be read | none yet |
 | `src/util/Backup.cpp` `loadWithBackups` | Ignore moves the damaged file to `settings.json.damaged` and starts with empty settings; C++ leaves it to be overwritten | ADR-003: nothing is silently lost | none yet |
+| `src/widgets/splits/SplitContainer.cpp` `appendNewSplit` | Adds a destiny.gg split without opening the channel dialog | the dialog is not ported yet (WP-301) | none yet |
+| `src/widgets/splits/SplitContainer.cpp` `paintEvent` | The empty tab leaves out the Ctrl+Alt hint | splits can't be moved yet (WP-301) | none yet |
+| `src/controllers/hotkeys/HotkeyController.cpp` `newSplit`, `delete` | Ctrl+T and Ctrl+W work only while the input box has the focus, and Ctrl+W closes the chat split, not the selected one | no window-wide hotkeys or split selection yet (WP-301) | none yet |

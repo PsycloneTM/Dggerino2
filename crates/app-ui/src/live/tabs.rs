@@ -6,6 +6,7 @@ use std::{io::ErrorKind, path::Path};
 
 use app_core::{
     notebook::{Notebook, TabId},
+    split_tree::{Direction, SplitTree},
     window_layout::{
         LayoutNode, Node, Rect, SplitDescriptor, TabDescriptor, WindowDescriptor, WindowLayout,
         WindowState, WindowType,
@@ -22,24 +23,18 @@ use crate::{appearance::Saved, input};
 const LAYOUT_FILE: &str = "window-layout.json";
 
 /// A tab with one destiny.gg split.
-fn chat_tab() -> TabDescriptor {
+/// A tab without splits, as `Notebook::addPage` makes it.
+fn empty_tab() -> TabDescriptor {
     TabDescriptor {
         custom_title: None,
         selected: false,
         highlights_enabled: true,
         always_show: false,
-        root: Some(LayoutNode {
-            flex_h: 1.0,
-            flex_v: 1.0,
-            node: Node::Split(SplitDescriptor {
-                kind: "dgg".to_owned(),
-                ..SplitDescriptor::default()
-            }),
-        }),
+        root: None,
     }
 }
 
-/// The saved tabs of the main window, or one chat tab if no main window is saved.
+/// The saved tabs of the main window, or one empty tab if no main window is saved.
 pub(super) fn load(saved: Option<&Saved>) -> Notebook<TabDescriptor> {
     let layout = saved.and_then(|saved| {
         let file = saved.settings.file().with_file_name(LAYOUT_FILE);
@@ -59,7 +54,7 @@ pub(super) fn load(saved: Option<&Saved>) -> Notebook<TabDescriptor> {
         .find(|window| window.kind == WindowType::Main)
         .map(|window| window.tabs)
         // a saved window with no tabs stays empty
-        .unwrap_or_else(|| vec![chat_tab()]);
+        .unwrap_or_else(|| vec![empty_tab()]);
     let mut book = Notebook::default();
     let mut selected = None;
     for tab in tabs {
@@ -228,8 +223,51 @@ impl ChatWindow {
 
     fn add_tab(&mut self, cx: &mut Context<Self>) {
         self.change_tabs(cx, |tabs| {
-            let id = tabs.add(chat_tab());
+            let id = tabs.add(empty_tab());
             tabs.select(id);
+        });
+    }
+
+    /// Adds a destiny.gg split at the right of the open tab, making a tab if there is none
+    /// (`newSplit`, `SplitContainer::appendNewSplit`).
+    pub(super) fn add_split(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.change_tabs(cx, |tabs| {
+            let id = match tabs.selected() {
+                Some(id) => id,
+                None => tabs.add(empty_tab()),
+            };
+            if let Some(tab) = tabs.content_mut(id) {
+                let mut tree = SplitTree::from_layout(tab.root.take(), |split| split);
+                let split = SplitDescriptor {
+                    kind: "dgg".to_owned(),
+                    ..SplitDescriptor::default()
+                };
+                tree.insert(split, Direction::Right);
+                tab.root = tree.to_layout(SplitDescriptor::clone);
+            }
+        });
+        let focus = self.input.focus_handle(cx);
+        window.focus(&focus, cx);
+    }
+
+    /// Closes the split the chat is in (`delete`, `SplitContainer::deleteSplit`).
+    pub(super) fn close_chat_split(&mut self, cx: &mut Context<Self>) {
+        self.change_tabs(cx, |tabs| {
+            let Some(id) = tabs.selected() else {
+                return;
+            };
+            if let Some(tab) = tabs.content_mut(id) {
+                let mut tree = SplitTree::from_layout(tab.root.take(), |split| split);
+                let chat = tree
+                    .splits()
+                    .into_iter()
+                    .find(|split| split.kind == "dgg")
+                    .cloned();
+                if let Some(chat) = chat {
+                    tree.remove(&chat);
+                }
+                tab.root = tree.to_layout(SplitDescriptor::clone);
+            }
         });
     }
 
