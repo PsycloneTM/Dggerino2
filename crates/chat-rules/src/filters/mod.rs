@@ -1,0 +1,135 @@
+// SPDX-License-Identifier: MIT
+//! The filter expression language, such as `message.content contains "cake" && !flags.whisper`.
+//!
+//! Ported from `src/controllers/filters/`. A filter is parsed and type-checked once, then run
+//! against a [`Subject`], which is what it may ask about a message.
+
+mod eval;
+mod parse;
+mod record;
+
+use std::collections::HashMap;
+
+use chat_model::{
+    color::Rgba,
+    flags::MessageFlags,
+    message::{Message, TwitchBadge},
+};
+
+pub use eval::Value;
+pub use record::{FilterRecord, FilterSet, SavedFilter};
+
+/// The type of a filter or of a part of it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Type {
+    String,
+    Int,
+    Bool,
+    Color,
+    RegularExpression,
+    List,
+    StringList,
+    /// `{r"...", 1}`: a pattern and the group to capture.
+    MatchingSpecifier,
+}
+
+impl Type {
+    fn is_list(self) -> bool {
+        matches!(
+            self,
+            Self::List | Self::StringList | Self::MatchingSpecifier
+        )
+    }
+}
+
+/// What filters can ask about a message and its channel.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct Subject<'a> {
+    pub twitch_badges: &'a [TwitchBadge],
+    pub twitch_badge_infos: Option<&'a HashMap<String, String>>,
+    pub external_badges: &'a [String],
+    pub color: Option<Rgba>,
+    pub display_name: &'a str,
+    pub user_id: &'a str,
+    pub channel_name: &'a str,
+    pub bits: u32,
+    pub flags: MessageFlags,
+    pub text: &'a str,
+    /// The channel point reward's id, title and cost.
+    pub reward: Option<(&'a str, &'a str, i32)>,
+    /// The channel is live. Only Twitch channels report it.
+    pub channel_live: bool,
+    /// The channel is the Twitch `/watching` one.
+    pub channel_watching: bool,
+}
+
+impl<'a> Subject<'a> {
+    /// The parts of `message`. `channel_live` and `channel_watching` are left false.
+    #[must_use]
+    pub fn of<Img, Set>(message: &'a Message<Img, Set>) -> Self {
+        Self {
+            twitch_badges: &message.twitch_badges,
+            twitch_badge_infos: Some(&message.twitch_badge_infos),
+            external_badges: &message.external_badges,
+            color: message.username_color,
+            display_name: &message.display_name,
+            user_id: &message.user_id,
+            channel_name: &message.channel_name,
+            bits: message.bits,
+            flags: message.flags.get(),
+            text: &message.message_text,
+            reward: message
+                .reward
+                .as_ref()
+                .map(|reward| (reward.id.as_str(), reward.title.as_str(), reward.cost)),
+            channel_live: false,
+            channel_watching: false,
+        }
+    }
+}
+
+/// A parsed and type-checked filter.
+#[derive(Debug, Clone)]
+pub struct Filter {
+    expression: parse::Expr,
+    return_type: Type,
+}
+
+impl Filter {
+    /// Parses `text`.
+    ///
+    /// # Errors
+    /// What is wrong with it, in the words of the C++.
+    pub fn parse(text: &str) -> Result<Self, String> {
+        let expression = parse::parse(text)?;
+        let return_type = expression.synthesize_type().map_err(|ill| {
+            format!(
+                "{}\n\nProblem occurred here:\n{}",
+                ill.message,
+                ill.expr.filter_string()
+            )
+        })?;
+        Ok(Self {
+            expression,
+            return_type,
+        })
+    }
+
+    /// What it evaluates to.
+    #[must_use]
+    pub fn return_type(&self) -> Type {
+        self.return_type
+    }
+
+    /// Runs it.
+    #[must_use]
+    pub fn execute<'s>(&'s self, subject: &Subject<'_>) -> Value<'s> {
+        self.expression.execute(subject)
+    }
+
+    /// Whether the result counts as true (`QVariant::toBool`).
+    #[must_use]
+    pub fn matches(&self, subject: &Subject<'_>) -> bool {
+        self.execute(subject).to_bool().unwrap_or(false)
+    }
+}

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 //! The sound and the window alert of a highlight, port of `actuallyTriggerHighlights` in
-//! `messages/MessageBuilder.cpp`. Streamer mode isn't here yet.
+//! `messages/MessageBuilder.cpp`.
 
 use std::path::PathBuf;
 
@@ -25,7 +25,8 @@ fn sound_of(url: &str) -> Sound {
 }
 
 impl ChatWindow {
-    /// Plays and flashes what `alert` asks for, unless the channel is muted. The sound is only
+    /// Plays and flashes what `alert` asks for, unless the channel is muted or streamer mode
+    /// silences mentions. The sound is only
     /// for when no window of the application has the focus, unless the settings say always.
     pub(super) fn alert(
         &self,
@@ -34,7 +35,7 @@ impl ChatWindow {
         cx: &mut Context<Self>,
     ) {
         let channel = DggChannel::<ImagePtr, ImageSet>::channel_name();
-        if self.rules.muted.is_muted(channel) {
+        if self.rules.mutes_for_streaming() || self.rules.muted.is_muted(channel) {
             return;
         }
         let focused = window.is_window_active()

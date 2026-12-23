@@ -58,6 +58,7 @@ use chat_model::{
 };
 use chat_net::NetworkClient;
 use chat_rules::{
+    filters::Subject,
     highlights::{Highlights, Line},
     nicknames::nickname_for,
 };
@@ -375,9 +376,10 @@ impl ChatHost<ImagePtr, ImageSet> for Host {
         let found = self.highlights.check(&Line {
             sender: &message.login_name,
             text: &message.message_text,
-            flags: message.flags,
+            flags: message.flags.get(),
             is_self: args.is_self,
             received_whisper: args.received_whisper,
+            subject: Subject::of(message),
         })?;
         Some(Highlight {
             color: found.color,
@@ -455,6 +457,8 @@ async fn serve(
         account.display_name().to_owned()
     };
     let _ = updates.send(Update::Account(name));
+    // Starts looking for broadcasting software before the first highlight needs to know.
+    let _ = rules.mutes_for_streaming();
     let highlights = Highlights::new(
         (!account.is_anonymous()).then(|| account.username()),
         &rules.highlights,
