@@ -490,9 +490,9 @@ mod tests {
         for split in 0..3 {
             tree.insert(split, Direction::Right);
         }
-        let Some(mut root) = tree.to_layout(|_| SplitDescriptor::default()) else {
-            panic!("three splits");
-        };
+        let mut root = tree
+            .to_layout(|_| SplitDescriptor::default())
+            .expect("three splits");
         let widths = |root: &LayoutNode| -> Vec<f64> {
             match &root.node {
                 Node::Container { items, .. } => items.iter().map(|item| item.flex_h).collect(),
