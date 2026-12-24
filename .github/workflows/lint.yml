@@ -66,8 +66,15 @@ env:
 
 jobs:
   lint:
-    name: "lint"
-    runs-on: ubuntu-latest
+    name: "Lint (${{ matrix.name }})"
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: ubuntu-latest, name: Ubuntu }
+          - { os: windows-latest, name: Windows }
+          - { os: macos-latest, name: macOS }
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
