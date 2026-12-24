@@ -210,6 +210,7 @@ version = "0.0.0"
 dependencies = [
  "chat-layout",
  "chat-model",
+ "chat-rules",
  "chat-util",
  "dgg",
  "jiff",

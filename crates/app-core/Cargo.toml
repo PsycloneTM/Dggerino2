@@ -13,6 +13,7 @@ workspace = true
 [dependencies]
 chat-layout = { path = "../chat-layout" }
 chat-model = { path = "../chat-model" }
+chat-rules = { path = "../chat-rules" }
 chat-util = { path = "../chat-util" }
 dgg = { path = "../dgg" }
 jiff = "0.2"

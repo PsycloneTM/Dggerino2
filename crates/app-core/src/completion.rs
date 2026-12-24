@@ -5,9 +5,11 @@
 //! Ported from the destiny.gg path of `src/controllers/completion/` and the Tab handling of
 //! `src/widgets/helper/ResizingTextEdit.cpp`.
 
-use std::{cmp::Ordering, ops::Range};
+use std::ops::Range;
 
-use chat_util::helpers::{compare_emote_strings, starts_with_or_contains};
+use chat_rules::completion::{
+    EmoteItem, TabSettings, UserItem, classic_emotes, matching_users, smart_emotes, tab_completions,
+};
 
 /// The settings that change what completes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -150,129 +152,82 @@ pub fn name_query(text: &str, cursor: usize, options: Options) -> Option<(NameKi
 /// name starts with it (`ClassicUserStrategy`).
 #[must_use]
 pub fn listed_names(kind: NameKind, query: &str, names: &[&str], options: Options) -> Vec<usize> {
-    let mut word = query.chars();
-    word.next();
-    let word = word.as_str();
-    let lower = word.to_lowercase();
-    let mut found: Vec<&str> = match kind {
-        // `~` asks for zero-width emotes, of which destiny.gg has none
-        NameKind::Emote if word.starts_with('~') => Vec::new(),
-        NameKind::Emote if options.smart => smart_emotes(word, names, false),
+    // Outside the match, as the names found borrow from it.
+    let lower: Vec<String> = match kind {
+        NameKind::User => names.iter().map(|name| name.to_lowercase()).collect(),
+        NameKind::Emote => Vec::new(),
+    };
+    let found: Vec<&str> = match kind {
         NameKind::Emote => {
-            let mut found: Vec<&str> = names
-                .iter()
-                .copied()
-                .filter(|name| name.to_lowercase().contains(&lower))
-                .collect();
-            let exact = found.iter().position(|name| {
-                let name = name.to_lowercase();
-                name == lower || name.strip_prefix(':') == Some(lower.as_str())
-            });
-            if let Some(exact) = exact {
-                found[..=exact].rotate_right(1);
-            }
-            found
+            let items = emote_items(names);
+            let found = if options.smart {
+                smart_emotes(&items, query)
+            } else {
+                classic_emotes(&items, query)
+            };
+            found.iter().map(|item| item.search_name).collect()
         }
-        NameKind::User => names
+        NameKind::User => matching_users(&user_items(&lower, names), query)
             .iter()
-            .copied()
-            .filter(|name| name.to_lowercase().starts_with(&lower))
+            .map(|user| user.display)
             .collect(),
     };
-    found.truncate(MAX_LISTED);
     found
         .into_iter()
+        .take(MAX_LISTED)
         .filter_map(|name| names.iter().position(|other| *other == name))
         .collect()
 }
 
+/// destiny.gg's emotes as the completion strategies take them. It has no emojis or
+/// zero-width ones.
+fn emote_items<'a>(names: &[&'a str]) -> Vec<EmoteItem<'a>> {
+    names
+        .iter()
+        .map(|&name| EmoteItem {
+            search_name: name,
+            tab_name: name,
+            display_name: name,
+            provider: "Destiny.gg",
+            ..EmoteItem::default()
+        })
+        .collect()
+}
+
+fn user_items<'a>(lower: &'a [String], names: &[&'a str]) -> Vec<UserItem<'a>> {
+    lower
+        .iter()
+        .zip(names)
+        .map(|(lower, &display)| UserItem { lower, display })
+        .collect()
+}
+
 /// What `word` can complete to, each with the space that follows it: emotes, then users.
-fn candidates<'a>(
+fn candidates(
     word: &str,
     first_word: bool,
-    emotes: &[&'a str],
-    nicks: &[&'a str],
+    emotes: &[&str],
+    nicks: &[&str],
     options: Options,
 ) -> Vec<String> {
-    let colon = word.starts_with(':');
-    let command = first_word && word.starts_with(['/', '.']);
-    if word.chars().count() < 2 || (command && !colon) {
-        return Vec::new();
-    }
-    let mut found = if options.smart {
-        smart_emotes(word, emotes, options.prefix_only)
-    } else {
-        classic_emotes(word, emotes, options.prefix_only)
+    let mut nicks = nicks.to_vec();
+    nicks.sort_by_cached_key(|nick| nick.to_lowercase());
+    let lower: Vec<String> = nicks.iter().map(|nick| nick.to_lowercase()).collect();
+    let settings = TabSettings {
+        dgg: true,
+        prefix_only: options.prefix_only,
+        smart: options.smart,
+        users_only_with_at: false,
+        mention_with_comma: false,
     };
-    if !colon {
-        let query = word.strip_prefix('@').unwrap_or(word).to_lowercase();
-        let mut users: Vec<&'a str> = nicks
-            .iter()
-            .copied()
-            .filter(|nick| nick.to_lowercase().starts_with(&query))
-            .collect();
-        users.sort_by_cached_key(|nick| nick.to_lowercase());
-        found.extend(users);
-    }
-    found.dedup();
-    found.into_iter().map(|name| format!("{name} ")).collect()
-}
-
-fn classic_emotes<'a>(word: &str, emotes: &[&'a str], prefix_only: bool) -> Vec<&'a str> {
-    let mut found: Vec<&str> = emotes
-        .iter()
-        .copied()
-        .filter(|name| starts_with_or_contains(name, word, false, prefix_only))
-        .collect();
-    found.sort_by(|a, b| {
-        if compare_emote_strings(a, b) {
-            Ordering::Less
-        } else if compare_emote_strings(b, a) {
-            Ordering::Greater
-        } else {
-            Ordering::Equal
-        }
-    });
-    found
-}
-
-fn smart_emotes<'a>(word: &str, emotes: &[&'a str], prefix_only: bool) -> Vec<&'a str> {
-    let query = word.strip_prefix(':').unwrap_or(word);
-    let has_upper = query.chars().any(char::is_uppercase);
-    let matching = |case_sensitive: bool| -> Vec<&'a str> {
-        emotes
-            .iter()
-            .copied()
-            .filter(|name| starts_with_or_contains(name, word, case_sensitive, prefix_only))
-            .collect()
-    };
-    let mut found = matching(has_upper);
-    // Capitals that match nothing: search again without them and prefer capitalised names.
-    let prefer_upper = found.is_empty() && has_upper;
-    if prefer_upper {
-        found = matching(false);
-    }
-    found.sort_by_cached_key(|name| (cost(query, name, prefer_upper), name.to_lowercase()));
-    found
-}
-
-/// `costOfEmote`: how far `emote` is from what was typed.
-fn cost(query: &str, emote: &str, prefer_upper: bool) -> i64 {
-    let differences = if prefer_upper {
-        emote.chars().filter(|c| !c.is_uppercase()).count()
-    } else {
-        query
-            .chars()
-            .zip(emote.chars())
-            .filter(|(a, b)| a.is_uppercase() != b.is_uppercase())
-            .count()
-    };
-    let score = match i64::try_from(differences).unwrap_or(i64::MAX) {
-        0 => -10,
-        count => count,
-    };
-    let longer = emote.chars().count().saturating_sub(query.chars().count());
-    score.saturating_add(i64::try_from(longer).unwrap_or(0).saturating_mul(100))
+    tab_completions(
+        word,
+        first_word,
+        &emote_items(emotes),
+        &user_items(&lower, &nicks),
+        &[],
+        settings,
+    )
 }
 
 #[cfg(test)]
