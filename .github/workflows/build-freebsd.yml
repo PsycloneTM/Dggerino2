@@ -28,6 +28,7 @@ on:
       - "README.md"
       - "REUSE.toml"
       - ".github/workflows/**"
+      - ".github/patches/**"
   workflow_dispatch:
   merge_group:
   push:
@@ -57,6 +58,7 @@ on:
       - "README.md"
       - "REUSE.toml"
       - ".github/workflows/**"
+      - ".github/patches/**"
 
 permissions:
   contents: read
