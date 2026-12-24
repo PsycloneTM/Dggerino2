@@ -110,6 +110,12 @@ pub struct UserCommands {
     placeholder: Option<Regex>,
 }
 
+impl Default for UserCommands {
+    fn default() -> Self {
+        Self::new(Vec::new())
+    }
+}
+
 impl UserCommands {
     /// The commands in saved order. Of two with one name the first counts.
     #[must_use]
@@ -300,5 +306,62 @@ mod tests {
         assert_eq!(command_trigger_len("/foo   bar arg", &commands), 10);
         // QString::length() counts UTF-16 code units, not UTF-8 bytes.
         assert_eq!(command_trigger_len("/😀", &["/😀".to_owned()]), 3);
+    }
+
+    /// `TEST(Commands, customCommands)`, without the case that passes extra context.
+    #[test]
+    fn custom_commands_expand_like_cpp() {
+        let cases: &[(&str, &[&str], &str)] = &[
+            (
+                "simple custom command",
+                &["/cmd", "ignored", "words"],
+                "simple custom command",
+            ),
+            (
+                "channel name: {channel.name} {channel.name;xd}",
+                &[],
+                "channel name: forsen forsen",
+            ),
+            ("msg id: {msg.id}", &[], "msg id: "),
+            ("msg id2: {msg.id;lol xd}", &[], "msg id2: lol xd"),
+            (
+                "fallback: {non-existing-var;alt} {0}",
+                &["/cmd", "ignored"],
+                "fallback: {non-existing-var;alt} {0}",
+            ),
+            (
+                "one {1} two {2}three {3}",
+                &["/cmd", "a", "b"],
+                "one a two bthree ",
+            ),
+            (
+                "{2+} xd {1+} {3} word {4+} 123",
+                &["/cmd", "test1", "test2", "test3"],
+                "test2 test3 xd test1 test2 test3 test3 word  123",
+            ),
+            (
+                "{2} literally {{1}",
+                &["/cmd", "xd", "test"],
+                "test literally {1}",
+            ),
+            ("{1} and {2;two}", &["/cmd", "one"], "one and two"),
+            (
+                "{1+;test} {2;two} x{3+}y {4+;test 123}",
+                &["/cmd", "a", "b"],
+                "a b b xy test 123",
+            ),
+        ];
+        let commands = UserCommands::default();
+        let variables = Variables {
+            channel: "forsen",
+            ..Default::default()
+        };
+        for (func, words, expected) in cases {
+            assert_eq!(
+                commands.expand(words, func, &variables),
+                *expected,
+                "{func}"
+            );
+        }
     }
 }
