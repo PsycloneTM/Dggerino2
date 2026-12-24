@@ -134,7 +134,7 @@ impl ChatWindow {
             wanted.push(index);
             cells.get(&wanted).copied()
         };
-        let (Some(before), Some(after)) = (at.checked_sub(1).and_then(&cell), cell(at)) else {
+        let (Some(before), Some(after)) = (at.checked_sub(1).and_then(cell), cell(at)) else {
             return;
         };
         let end = Point {
