@@ -60,6 +60,30 @@ impl Nickname {
         }
     }
 
+    /// The user's name, or the pattern.
+    #[must_use]
+    pub fn name(&self) -> &str {
+        &self.name
+    }
+
+    /// What is shown instead.
+    #[must_use]
+    pub fn replacement(&self) -> &str {
+        &self.replace
+    }
+
+    /// Whether the name is a pattern.
+    #[must_use]
+    pub fn is_regex(&self) -> bool {
+        self.is_regex
+    }
+
+    /// Whether capitals matter.
+    #[must_use]
+    pub fn is_case_sensitive(&self) -> bool {
+        self.case_sensitive
+    }
+
     /// What to show for `username`, if this nickname applies to it.
     #[must_use]
     pub fn matching(&self, username: &str) -> Option<String> {

@@ -142,6 +142,7 @@ impl ChatWindow {
             PopupKind::Settings => {
                 self.before = Some(self.snapshot());
                 self.dropdown = None;
+                self.cell = None;
                 self.settings_search.clone()
             }
         };
