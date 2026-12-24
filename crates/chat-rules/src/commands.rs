@@ -120,9 +120,14 @@ impl Default for UserCommands {
 }
 
 impl UserCommands {
-    /// The commands in saved order. Of two with one name the first counts.
+    /// The commands in saved order. Of two with one name the first counts. Names and texts are
+    /// trimmed, as the `Command` constructor does.
     #[must_use]
-    pub fn new(commands: Vec<Command>) -> Self {
+    pub fn new(mut commands: Vec<Command>) -> Self {
+        for command in &mut commands {
+            command.name = command.name.trim().to_owned();
+            command.func = command.func.trim().to_owned();
+        }
         let max_spaces = commands
             .iter()
             .map(|command| command.name.matches(' ').count())
@@ -276,6 +281,17 @@ pub fn command_trigger_len(text: &str, commands: &[String]) -> usize {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn names_and_texts_are_trimmed() {
+        let commands = UserCommands::new(vec![Command {
+            name: " /hi ".into(),
+            func: " hello ".into(),
+            show_in_msg_context_menu: false,
+        }]);
+        assert!(commands.defines("/hi"));
+        assert_eq!(commands.list()[0].func, "hello");
+    }
 
     #[test]
     fn command_text_round_trips_like_cpp() {

@@ -59,11 +59,21 @@ pub(super) fn opening(saved: Option<Placement>, cx: &App) -> (WindowBounds, Opti
     let center = bounds.center();
     // The primary display first: on macOS positions are relative to a display, and the file
     // does not say which.
-    let display = cx
+    let displays: Vec<_> = cx
         .primary_display()
         .into_iter()
         .chain(cx.displays())
+        .collect();
+    // A window partly off screen stays where it was, as in C++, which only counts one that
+    // touches no screen as out of bounds.
+    let display = displays
+        .iter()
         .find(|display| display.bounds().contains(&center))
+        .or_else(|| {
+            displays
+                .iter()
+                .find(|display| display.bounds().intersects(&bounds))
+        })
         .map(|display| display.id());
     if display.is_none() {
         bounds = Bounds::centered(None, bounds.size, cx);
