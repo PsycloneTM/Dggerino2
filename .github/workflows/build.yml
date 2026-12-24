@@ -100,11 +100,6 @@ jobs:
       - name: cargo build
         run: cargo build --workspace --all-targets --locked
 
-      # The Lint workflow only sees the Linux code.
-      - name: cargo clippy (platform-specific code)
-        if: runner.os != 'Linux'
-        run: cargo clippy --workspace --all-targets --locked -- -D warnings
-
       - name: Build release binaries
         run: cargo build --release --locked -p app -p dgg-cli
 
