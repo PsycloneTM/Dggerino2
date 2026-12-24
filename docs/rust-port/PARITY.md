@@ -541,7 +541,7 @@ Every C++ test **case** (`TEST/TEST_F/TEST_P`) is in scope for porting unless it
 | `tests/src/Image.cpp` | 4 | chat-images | WP-105 | TODO |
 | `tests/src/ImageUploader.cpp` | 9 | platform | WP-504 | TODO |
 | `tests/src/IncognitoBrowser.cpp` | 1 | platform | WP-506 | TODO |
-| `tests/src/InputCompletion.cpp` | 16 | chat-rules | WP-302 | TODO |
+| `tests/src/InputCompletion.cpp` | 16 | chat-rules | WP-302 | 6 of 16 PORTED, not run |
 | `tests/src/InputHighlighter.cpp` | 3 | app-ui | WP-302 | TODO |
 | `tests/src/IrcHelpers.cpp` | 1 | chat-util | WP-101 | TODO |
 | `tests/src/IrcMessageHandler.cpp` | 4 | twitch-irc | WP-401 | TODO |
