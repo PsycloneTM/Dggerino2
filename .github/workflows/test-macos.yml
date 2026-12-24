@@ -1,0 +1,84 @@
+# SPDX-FileCopyrightText: 2026 Contributors to Chatterino <https://chatterino.com>
+#
+# SPDX-License-Identifier: MIT
+---
+name: Test macOS
+
+on:
+  pull_request:
+    paths:
+      - "crates/**"
+      - "apps/**"
+      - "benchmarks/**"
+      - "tools/**"
+      - "fixtures/**"
+      - "docs/**"
+      - "resources/**"
+      - "LICENSES/**"
+      - "LICENSE"
+      - ".gitignore"
+      - "Cargo.toml"
+      - "Cargo.lock"
+      - "rust-toolchain.toml"
+      - "rustfmt.toml"
+      - "clippy.toml"
+      - "deny.toml"
+      - "README.md"
+      - "REUSE.toml"
+      - ".github/workflows/**"
+  workflow_dispatch:
+  merge_group:
+  push:
+    branches:
+      - master
+      - main
+      - dgg
+    paths:
+      - "crates/**"
+      - "apps/**"
+      - "benchmarks/**"
+      - "tools/**"
+      - "fixtures/**"
+      - "docs/**"
+      - "resources/**"
+      - "LICENSES/**"
+      - "LICENSE"
+      - ".gitignore"
+      - "Cargo.toml"
+      - "Cargo.lock"
+      - "rust-toolchain.toml"
+      - "rustfmt.toml"
+      - "clippy.toml"
+      - "deny.toml"
+      - "README.md"
+      - "REUSE.toml"
+      - ".github/workflows/**"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  test:
+    name: "Test macOS"
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install toolchain
+        run: rustup toolchain install
+
+      - uses: Swatinem/rust-cache@2201cc584a476d1b508be977bbe4b7d1c7a52e9c # v2.9.3
+        with:
+          workspaces: .
+
+      - name: cargo test
+        run: cargo test --workspace --locked

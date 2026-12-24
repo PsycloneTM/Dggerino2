@@ -1,0 +1,99 @@
+# SPDX-FileCopyrightText: 2026 Contributors to Chatterino <https://chatterino.com>
+#
+# SPDX-License-Identifier: MIT
+---
+name: Test Arch Linux
+
+on:
+  pull_request:
+    paths:
+      - "crates/**"
+      - "apps/**"
+      - "benchmarks/**"
+      - "tools/**"
+      - "fixtures/**"
+      - "docs/**"
+      - "resources/**"
+      - "LICENSES/**"
+      - "LICENSE"
+      - ".gitignore"
+      - "Cargo.toml"
+      - "Cargo.lock"
+      - "rust-toolchain.toml"
+      - "rustfmt.toml"
+      - "clippy.toml"
+      - "deny.toml"
+      - "README.md"
+      - "REUSE.toml"
+      - ".github/workflows/**"
+  workflow_dispatch:
+  merge_group:
+  push:
+    branches:
+      - master
+      - main
+      - dgg
+    paths:
+      - "crates/**"
+      - "apps/**"
+      - "benchmarks/**"
+      - "tools/**"
+      - "fixtures/**"
+      - "docs/**"
+      - "resources/**"
+      - "LICENSES/**"
+      - "LICENSE"
+      - ".gitignore"
+      - "Cargo.toml"
+      - "Cargo.lock"
+      - "rust-toolchain.toml"
+      - "rustfmt.toml"
+      - "clippy.toml"
+      - "deny.toml"
+      - "README.md"
+      - "REUSE.toml"
+      - ".github/workflows/**"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  test:
+    name: "Test Arch Linux"
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install toolchain
+        run: rustup toolchain install
+
+      - uses: Swatinem/rust-cache@2201cc584a476d1b508be977bbe4b7d1c7a52e9c # v2.9.3
+        with:
+          workspaces: .
+
+      # Run the actual build and tests in Arch userspace, not on Ubuntu.
+      - name: Test in Arch Linux
+        run: |
+          docker run --rm \
+            --volume "$GITHUB_WORKSPACE:/workspace" \
+            --volume "$HOME/.cargo:/root/.cargo" \
+            --volume "$HOME/.rustup:/root/.rustup" \
+            --workdir /workspace \
+            archlinux:base-devel \
+            bash -euo pipefail -c '''
+              pacman -Syu --noconfirm --needed \
+                ca-certificates curl git pkgconf fontconfig freetype2 wayland \
+                libxkbcommon libxcb libxkbcommon-x11 vulkan-icd-loader alsa-lib
+              export PATH="/root/.cargo/bin:$PATH"
+              rustc --version
+              cargo test --workspace --locked
+            '''
