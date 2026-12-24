@@ -498,6 +498,8 @@ Client → server frames sent: `CASTVOTE`, `DIE`, `MSG`, `PRIVMSG` (`MSG`, `PRIV
 
 Every C++ test **case** (`TEST/TEST_F/TEST_P`) is in scope for porting unless its file is `OUT`. Counts are extracted from the source; the checker re-counts them. Rust test names follow §6.4.
 
+**Status (2026-12-24):** `DONE` and other earlier notes are kept as recorded. `TODO` rows were re-checked by test name only, which says nothing about passing: `PORTED` means every case has a same-named Rust test. A row still `TODO` may have renamed Rust tests.
+
 <!-- tests:start -->
 | C++ test file | Cases | Crate | WP | Status |
 |---|---|---|---|---|
@@ -505,7 +507,7 @@ Every C++ test **case** (`TEST/TEST_F/TEST_P`) is in scope for porting unless it
 | `tests/src/Aliases.cpp` | 4 | chat-util | WP-101 | TODO |
 | `tests/src/ApngDecoder.cpp` | 7 | chat-images | WP-105 | TODO |
 | `tests/src/AsciiArt.cpp` | 3 | chat-util | WP-101 | TODO |
-| `tests/src/BalancedResolverResults.cpp` | 14 | chat-net | WP-102 | TODO |
+| `tests/src/BalancedResolverResults.cpp` | 14 | chat-net | WP-102 | TODO (1/14 matched by name) |
 | `tests/src/BasicPubSub.cpp` | 3 | chat-net | WP-102 | TODO |
 | `tests/src/BttvLiveUpdates.cpp` | 1 | emote-providers | WP-407 | TODO |
 | `tests/src/CancellationToken.cpp` | 11 | chat-util | WP-101 | TODO |
@@ -513,7 +515,7 @@ Every C++ test **case** (`TEST/TEST_F/TEST_P`) is in scope for porting unless it
 | `tests/src/ChannelHelpers.cpp` | 2 | chat-model | WP-103 | DONE |
 | `tests/src/ChatterSet.cpp` | 3 | chat-model | WP-103 | DONE |
 | `tests/src/ColorInput.cpp` | 1 | app-ui | WP-303 | TODO |
-| `tests/src/Commands.cpp` | 5 | chat-rules | WP-305 | TODO |
+| `tests/src/Commands.cpp` | 5 | chat-rules | WP-305 | TODO (3/5 matched by name) |
 | `tests/src/Contributors.cpp` | 1 | app-ui | WP-303 | TODO |
 | `tests/src/DggAccount.cpp` | 2 | dgg | WP-106 | DONE |
 | `tests/src/DggEmoteCss.cpp` | 51 | emote-css | WP-104 | DONE |
@@ -521,7 +523,7 @@ Every C++ test **case** (`TEST/TEST_F/TEST_P`) is in scope for porting unless it
 | `tests/src/DggLiveSocket.cpp` | 3 | dgg | WP-106 | DONE |
 | `tests/src/DggManifest.cpp` | 8 | dgg | WP-106 | DONE |
 | `tests/src/DggMentions.cpp` | 11 | dgg | WP-106 | DONE |
-| `tests/src/DggMessage.cpp` | 55 | dgg | WP-107 | TODO |
+| `tests/src/DggMessage.cpp` | 55 | dgg | WP-107 | PORTED (recorded passing, `M1_PROGRESS.md`) |
 | `tests/src/DggStream.cpp` | 14 | dgg | WP-106 | DONE |
 | `tests/src/Emojis.cpp` | 2 | chat-images | WP-105 | TODO |
 | `tests/src/EventSubMessages.cpp` | 2 | twitch-eventsub | WP-405 | TODO |
@@ -548,8 +550,8 @@ Every C++ test **case** (`TEST/TEST_F/TEST_P`) is in scope for porting unless it
 | `tests/src/LimitedQueue.cpp` | 6 | chat-model | WP-103 | DONE |
 | `tests/src/LinkInfo.cpp` | 3 | emote-providers | WP-408 | TODO |
 | `tests/src/LinkParser.cpp` | 4 | chat-util | WP-101 | TODO |
-| `tests/src/MessageLayout.cpp` | 1 | chat-layout | WP-201 | TODO |
-| `tests/src/MessageLayoutContainer.cpp` | 4 | chat-layout | WP-201 | TODO |
+| `tests/src/MessageLayout.cpp` | 1 | chat-layout | WP-201 | PORTED |
+| `tests/src/MessageLayoutContainer.cpp` | 4 | chat-layout | WP-201 | TODO (3/4 matched by name) |
 | `tests/src/MessageSimilarity.cpp` | 1 | chat-model | WP-103 | DONE |
 | `tests/src/ModerationAction.cpp` | 1 | chat-rules | WP-305 | TODO |
 | `tests/src/NativeMessaging.cpp` | 4 | platform | WP-503 | TODO |
@@ -562,7 +564,7 @@ Every C++ test **case** (`TEST/TEST_F/TEST_P`) is in scope for porting unless it
 | `tests/src/Plugins.cpp` | 36 | — | OUT | OUT |
 | `tests/src/QMagicEnum.cpp` | 10 | chat-util | WP-101 | TODO |
 | `tests/src/RatelimitBucket.cpp` | 1 | chat-util | WP-101 | TODO |
-| `tests/src/Scrollbar.cpp` | 2 | app-ui | WP-203 | TODO |
+| `tests/src/Scrollbar.cpp` | 2 | app-ui | WP-203 | PORTED |
 | `tests/src/Selection.cpp` | 10 | chat-model | WP-103 | DONE |
 | `tests/src/Settings.cpp` | 5 | app-core | WP-308 | PORTED, not run |
 | `tests/src/SeventvEventAPI.cpp` | 2 | emote-providers | WP-407 | TODO |
