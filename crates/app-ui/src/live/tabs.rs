@@ -2,6 +2,7 @@
 //! The tab strip: the main window's tabs from `window-layout.json`, which is written when a tab
 //! is added, closed or renamed, and as `geometry` says. Every tab shows the same chat so far.
 
+use crate::appearance::TabPosition;
 use std::{io::ErrorKind, path::Path};
 
 use app_core::{
@@ -422,7 +423,7 @@ impl ChatWindow {
                 }
                 element
                     .child(SharedString::from(title(&tab.content)))
-                    .child(close)
+                    .children(self.appearance.tabs.close_button.then_some(close))
                     .on_aux_click(cx.listener(move |this, event: &ClickEvent, window, cx| {
                         if event.is_middle_click() {
                             this.confirm_close_tab(id, window, cx);
@@ -435,7 +436,7 @@ impl ChatWindow {
                             window.focus(&focus, cx);
                         }
                         this.tabs.select(id);
-                        if event.click_count() == 2 {
+                        if event.click_count() == 2 && this.appearance.tabs.rename_on_click {
                             this.start_rename(id, window, cx);
                         }
                         cx.notify();
@@ -453,12 +454,24 @@ impl ChatWindow {
         };
         let add = button("add-tab", "+")
             .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.add_tab(cx)));
+        let position = self.appearance.tabs.position;
         div()
+            .id("tab-strip")
             .flex()
-            .flex_wrap()
+            .flex_none()
             .gap(self.scaled(1.0))
-            .border_b_1()
             .border_color(self.color("tabs.dividerLine"))
+            // a column at a side, else a row that wraps
+            .when(position.is_side(), |strip| {
+                strip.flex_col().overflow_y_scroll()
+            })
+            .when(!position.is_side(), |strip| strip.flex_wrap())
+            .map(|strip| match position {
+                TabPosition::Top => strip.border_b_1(),
+                TabPosition::Bottom => strip.border_t_1(),
+                TabPosition::Left => strip.border_r_1(),
+                TabPosition::Right => strip.border_l_1(),
+            })
             .children(tabs)
             .child(add)
     }
