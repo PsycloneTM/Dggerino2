@@ -8,12 +8,13 @@ use gpui::prelude::*;
 use gpui::{ClickEvent, Context, Div, KeyDownEvent, Stateful, div};
 
 use super::ChatWindow;
+use super::settings::Page;
 use crate::saved::NICKNAMES;
 
 /// A text cell being edited.
 pub(super) struct Cell {
     row: usize,
-    /// The nickname column, not the username one.
+    /// The second text column, not the first.
     replacement: bool,
     /// What the box held when last looked at.
     text: String,
@@ -72,6 +73,10 @@ impl ChatWindow {
         }
         cell.text.clone_from(&text);
         let (row, replacement) = (cell.row, cell.replacement);
+        if self.settings_page == Page::Commands {
+            self.set_command_text(row, replacement, text, cx);
+            return;
+        }
         self.change_nicknames(cx, |list| {
             if let Some(nickname) = list.get_mut(row) {
                 *nickname = with_text(nickname, replacement, &text);
@@ -79,7 +84,7 @@ impl ChatWindow {
         });
     }
 
-    fn text_cell(
+    pub(super) fn text_cell(
         &self,
         row: usize,
         replacement: bool,
@@ -126,7 +131,7 @@ impl ChatWindow {
     }
 
     /// A button in a row, or a checkbox.
-    fn small(&self, id: &'static str, row: usize, label: &'static str) -> Stateful<Div> {
+    pub(super) fn small(&self, id: &'static str, row: usize, label: &'static str) -> Stateful<Div> {
         let hover = self.color("splits.messageSeperator");
         div()
             .id((id, row))

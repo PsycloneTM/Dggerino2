@@ -221,7 +221,7 @@ impl ChatWindow {
             ..Default::default()
         };
         let words: Vec<&str> = command.split(' ').collect();
-        let message = self.rules.commands.expand(&words, &command, &variables);
+        let message = self.commands().expand(&words, &command, &variables);
         // Fails only if the chat thread is gone.
         if !message.is_empty()
             && let Some(message) = self.execute(&message, cx)

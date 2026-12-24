@@ -136,6 +136,12 @@ impl UserCommands {
         }
     }
 
+    /// The commands in saved order.
+    #[must_use]
+    pub fn list(&self) -> &[Command] {
+        &self.commands
+    }
+
     fn find(&self, name: &str) -> Option<&Command> {
         self.commands.iter().find(|command| command.name == name)
     }

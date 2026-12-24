@@ -31,6 +31,7 @@ use std::{
 
 mod alerts;
 mod chrome;
+mod commands_page;
 mod complete;
 mod geometry;
 mod history_search;
@@ -1691,7 +1692,7 @@ impl ChatWindow {
         // A command of the user's goes before a built-in of the same name.
         let own = words
             .first()
-            .is_some_and(|name| self.rules.commands.defines(name));
+            .is_some_and(|name| self.commands().defines(name));
         if !own && let Some(builtin) = builtins::run(&words) {
             self.run_builtin(builtin, cx);
             return None;
@@ -1726,8 +1727,7 @@ impl ChatWindow {
             my_name: (!account.is_anonymous()).then(|| account.username()),
             ..Default::default()
         };
-        self.rules
-            .commands
+        self.commands()
             .run(text, &variables)
             .unwrap_or_else(|| text.to_owned())
     }

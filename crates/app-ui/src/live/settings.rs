@@ -23,6 +23,7 @@ pub(super) enum Page {
     General,
     Accounts,
     Nicknames,
+    Commands,
     About,
 }
 
@@ -406,8 +407,10 @@ impl ChatWindow {
 
     pub(super) fn settings_body(&self, cx: &mut Context<Self>) -> Div {
         let line = self.color("splits.messageSeperator");
-        // A search filters the nicknames, and elsewhere looks through the general settings.
-        let shown = if self.settings_query.is_empty() || self.settings_page == Page::Nicknames {
+        // A search filters the tables, and elsewhere looks through the general settings.
+        let shown = if self.settings_query.is_empty()
+            || matches!(self.settings_page, Page::Nicknames | Page::Commands)
+        {
             self.settings_page
         } else {
             Page::General
@@ -416,6 +419,7 @@ impl ChatWindow {
             ("page-general", "General", Page::General),
             ("page-accounts", "Accounts", Page::Accounts),
             ("page-nicknames", "Nicknames", Page::Nicknames),
+            ("page-commands", "Commands", Page::Commands),
             ("page-about", "About", Page::About),
         ]
         .map(|(id, label, page)| {
@@ -441,6 +445,7 @@ impl ChatWindow {
             Page::General => self.general_page(cx),
             Page::Accounts => self.accounts_page(cx),
             Page::Nicknames => self.nicknames_page(cx),
+            Page::Commands => self.commands_page(cx),
             Page::About => div()
                 .child(self.heading("About:"))
                 .child(format!("Dggerino DGG {}", env!("CARGO_PKG_VERSION"))),
