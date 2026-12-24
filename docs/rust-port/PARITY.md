@@ -528,7 +528,7 @@ Every C++ test **case** (`TEST/TEST_F/TEST_P`) is in scope for porting unless it
 | `tests/src/Emojis.cpp` | 2 | chat-images | WP-105 | TODO |
 | `tests/src/EventSubMessages.cpp` | 2 | twitch-eventsub | WP-405 | TODO |
 | `tests/src/ExponentialBackoff.cpp` | 3 | chat-util | WP-101 | TODO |
-| `tests/src/Filters.cpp` | 5 | chat-rules | WP-304 | TODO |
+| `tests/src/Filters.cpp` | 5 | chat-rules | WP-304 | TODO (3/5 matched by name; the 3 pass) |
 | `tests/src/FlagsEnum.cpp` | 12 | chat-util | WP-101 | TODO |
 | `tests/src/FormatTime.cpp` | 6 | chat-util | WP-101 | TODO |
 | `tests/src/FunctionRef.cpp` | 6 | chat-util | WP-101 | TODO |
@@ -537,13 +537,13 @@ Every C++ test **case** (`TEST/TEST_F/TEST_P`) is in scope for porting unless it
 | `tests/src/HighlightCommon.cpp` | 3 | chat-rules | WP-304 | TODO |
 | `tests/src/HighlightController.cpp` | 3 | chat-rules | WP-304 | TODO |
 | `tests/src/HighlightOutcome.cpp` | 6 | chat-rules | WP-304 | TODO |
-| `tests/src/HighlightSounds.cpp` | 1 | chat-rules | WP-306 | PORTED, not run |
+| `tests/src/HighlightSounds.cpp` | 1 | chat-rules | WP-306 | PORTED (passes) |
 | `tests/src/Hotkeys.cpp` | 1 | chat-rules | WP-305 | TODO |
 | `tests/src/IgnoreController.cpp` | 1 | chat-rules | WP-304 | TODO |
 | `tests/src/Image.cpp` | 4 | chat-images | WP-105 | TODO |
 | `tests/src/ImageUploader.cpp` | 9 | platform | WP-504 | TODO |
 | `tests/src/IncognitoBrowser.cpp` | 1 | platform | WP-506 | TODO |
-| `tests/src/InputCompletion.cpp` | 16 | chat-rules | WP-302 | 6 of 16 PORTED, not run |
+| `tests/src/InputCompletion.cpp` | 16 | chat-rules | WP-302 | 6 of 16 PORTED (passes) |
 | `tests/src/InputHighlighter.cpp` | 3 | app-ui | WP-302 | TODO |
 | `tests/src/IrcHelpers.cpp` | 1 | chat-util | WP-101 | TODO |
 | `tests/src/IrcMessageHandler.cpp` | 4 | twitch-irc | WP-401 | TODO |
@@ -559,14 +559,14 @@ Every C++ test **case** (`TEST/TEST_F/TEST_P`) is in scope for porting unless it
 | `tests/src/NetworkRequest.cpp` | 11 | chat-net | WP-102 | TODO |
 | `tests/src/NetworkResult.cpp` | 3 | chat-net | WP-102 | TODO |
 | `tests/src/NotebookTab.cpp` | 9 | app-ui | WP-301 | TODO |
-| `tests/src/NotificationController.cpp` | 2 | chat-rules | WP-306 | 1 of 2 PORTED, not run |
+| `tests/src/NotificationController.cpp` | 2 | chat-rules | WP-306 | 1 of 2 PORTED (passes) |
 | `tests/src/OnceFlag.cpp` | 4 | chat-util | WP-101 | TODO |
 | `tests/src/Plugins.cpp` | 36 | — | OUT | OUT |
 | `tests/src/QMagicEnum.cpp` | 10 | chat-util | WP-101 | TODO |
 | `tests/src/RatelimitBucket.cpp` | 1 | chat-util | WP-101 | TODO |
 | `tests/src/Scrollbar.cpp` | 2 | app-ui | WP-203 | PORTED |
 | `tests/src/Selection.cpp` | 10 | chat-model | WP-103 | DONE |
-| `tests/src/Settings.cpp` | 5 | app-core | WP-308 | PORTED, not run |
+| `tests/src/Settings.cpp` | 5 | app-core | WP-308 | PORTED (passes) |
 | `tests/src/SeventvEventAPI.cpp` | 2 | emote-providers | WP-407 | TODO |
 | `tests/src/SignalVector.cpp` | 3 | chat-model | WP-103 | DONE |
 | `tests/src/SplitInput.cpp` | 26 | app-ui | WP-302 | TODO |
