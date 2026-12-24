@@ -29,7 +29,9 @@ pub struct EmoteItem<'a> {
 /// A user, in lower case for matching and as shown.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct UserItem<'a> {
+    /// The name in lower case, which the typed word is matched against.
     pub lower: &'a str,
+    /// The name as shown, and as Tab puts it into the box.
     pub display: &'a str,
 }
 
