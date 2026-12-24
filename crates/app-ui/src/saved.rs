@@ -5,6 +5,7 @@ use std::path::Path;
 
 use app_core::{SettingsStore, accounts};
 use chat_rules::{
+    commands::{Command, UserCommands},
     highlights::{BlacklistedSender, SavedHighlight},
     muted::MutedChannels,
     nicknames::Nickname,
@@ -40,6 +41,8 @@ pub(crate) enum StreamerMode {
 /// The saved rules for chat messages.
 #[derive(Debug, Default)]
 pub(crate) struct Rules {
+    /// The user's own commands, from `commands.json`.
+    pub commands: UserCommands,
     /// In order: the first that applies wins.
     pub nicknames: Vec<Nickname>,
     /// In order: it decides which colour and sound win.
@@ -76,6 +79,7 @@ pub(crate) fn rules(saved: &Saved) -> Rules {
     };
     let flag = |path: &str| saved.settings.value(path) == Some(Value::Bool(true));
     Rules {
+        commands: commands(saved),
         nicknames: list(NICKNAMES)
             .into_iter()
             .filter_map(|entry| serde_json::from_value(entry).ok())
@@ -104,6 +108,28 @@ pub(crate) fn rules(saved: &Saved) -> Rules {
         // on unless turned off
         mute_mentions: saved.settings.value(MUTE_MENTIONS) != Some(Value::Bool(false)),
     }
+}
+
+/// The commands in `commands.json`, beside the settings. An entry that can't be read is left
+/// out, and so is a file that can't be.
+fn commands(saved: &Saved) -> UserCommands {
+    let file = saved.settings.file().with_file_name("commands.json");
+    let entries = match SettingsStore::load(&file) {
+        Ok(store) => match store.value("/commands") {
+            Some(Value::Array(entries)) => entries,
+            _ => Vec::new(),
+        },
+        Err(error) => {
+            tracing::warn!(%error, "could not read the commands");
+            Vec::new()
+        }
+    };
+    UserCommands::new(
+        entries
+            .into_iter()
+            .filter_map(|entry| serde_json::from_value::<Command>(entry).ok())
+            .collect(),
+    )
 }
 
 /// The pin that was dismissed earlier; empty if none.
@@ -174,6 +200,26 @@ mod tests {
             Some("Al")
         );
         assert_eq!(rules.highlights[0].enabled, Some(false));
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn commands_are_read_from_their_own_file() {
+        let dir = std::env::temp_dir().join(format!("dggerino-commands-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("settings.json");
+        std::fs::write(
+            dir.join("commands.json"),
+            r#"{"commands":[5,{"name":"/hi","func":"hello {1}"}]}"#,
+        )
+        .unwrap();
+        let settings = SettingsStore::load(&file).unwrap();
+        let saved = Saved::new(settings, file, dir.join("themes"), false);
+        let commands = rules(&saved).commands;
+        assert_eq!(
+            commands.run("/hi you", &Default::default()).as_deref(),
+            Some("hello you")
+        );
         std::fs::remove_dir_all(&dir).unwrap();
     }
 

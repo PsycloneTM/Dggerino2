@@ -66,6 +66,7 @@ use chat_model::{
 };
 use chat_net::NetworkClient;
 use chat_rules::{
+    commands::Variables,
     filters::Subject,
     highlights::{Highlights, Line},
     nicknames::nickname_for,
@@ -1657,11 +1658,25 @@ impl ChatWindow {
         }
     }
 
+    /// `text` with the user's own command filled in, if it starts with one (`execCommand`).
+    fn expanded(&self, text: &str) -> String {
+        let account = self.accounts.current();
+        let variables = Variables {
+            channel: "destiny.gg",
+            my_name: (!account.is_anonymous()).then(|| account.username()),
+            ..Default::default()
+        };
+        self.rules
+            .commands
+            .run(text, &variables)
+            .unwrap_or_else(|| text.to_owned())
+    }
+
     /// Sends what is in the input box.
     fn send(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let text = self.input.read(cx).content.clone();
         // Kept in the box if the chat thread is gone.
-        if !text.is_empty() && self.typed.send(Command::Say(text.to_string())).is_ok() {
+        if !text.is_empty() && self.typed.send(Command::Say(self.expanded(&text))).is_ok() {
             self.history.add(&text);
             self.input.update(cx, |input, cx| input.reset(window, cx));
         }
