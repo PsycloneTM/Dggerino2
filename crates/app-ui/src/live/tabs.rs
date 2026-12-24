@@ -17,8 +17,7 @@ use chat_images::{ImagePtr, ImageSet};
 use dgg::channel::DggChannel;
 use gpui::prelude::*;
 use gpui::{
-    ClickEvent, Context, Entity, Focusable, KeyDownEvent, Keystroke, PromptLevel, SharedString,
-    Window, div,
+    ClickEvent, Context, Entity, Focusable, KeyDownEvent, PromptLevel, SharedString, Window, div,
 };
 
 use super::{ChatWindow, geometry::Placement, input_style};
@@ -266,72 +265,8 @@ impl ChatWindow {
         cx.notify();
     }
 
-    /// Keys that act on the whole window, with the C++ default bindings (Cmd for Ctrl on macOS,
-    /// except with Tab, which macOS keeps). Returns whether `keystroke` was one.
-    pub(super) fn window_key(
-        &mut self,
-        keystroke: &Keystroke,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> bool {
-        let modifiers = keystroke.modifiers;
-        let key = keystroke.key.as_str();
-        // C++ renames in a dialog, so nothing else happens meanwhile.
-        if self.renaming.is_some() {
-            return false;
-        }
-        if modifiers.alt {
-            // Alt and an arrow select the split that way. C++ has no default for this on macOS.
-            let only_alt = !modifiers.control && !modifiers.shift && !modifiers.platform;
-            if cfg!(target_os = "macos") || !only_alt {
-                return false;
-            }
-            let direction = match key {
-                "left" => Direction::Left,
-                "right" => Direction::Right,
-                "up" => Direction::Above,
-                "down" => Direction::Below,
-                _ => return false,
-            };
-            self.focus_neighbour(direction, cx);
-            return true;
-        }
-        if key == "tab" && modifiers.control && !modifiers.platform {
-            let back = modifiers.shift;
-            self.switch_tab(cx, |tabs| {
-                if back {
-                    tabs.select_previous();
-                } else {
-                    tabs.select_next();
-                }
-            });
-            return true;
-        }
-        if !modifiers.secondary(cx) {
-            return false;
-        }
-        match (key, modifiers.shift) {
-            ("t", false) => self.add_split(window, cx),
-            ("w", false) => self.close_split(cx),
-            ("g", false) => self.reopen_split(cx),
-            ("t", true) => self.add_tab(cx),
-            ("w", true) => {
-                if let Some(id) = self.tabs.selected() {
-                    self.close_tab(id, cx);
-                }
-            }
-            ("9", false) => self.switch_tab(cx, Notebook::select_last),
-            ("1" | "2" | "3" | "4" | "5" | "6" | "7" | "8", false) => {
-                let index = key.parse::<usize>().unwrap_or(1) - 1;
-                self.switch_tab(cx, |tabs| tabs.select_index(index));
-            }
-            _ => return false,
-        }
-        true
-    }
-
     /// Changes which tab is open. That is saved with the next change, or at quit.
-    fn switch_tab(
+    pub(super) fn switch_tab(
         &mut self,
         cx: &mut Context<Self>,
         switch: impl FnOnce(&mut Notebook<TabDescriptor>),
@@ -343,7 +278,7 @@ impl ChatWindow {
 
     /// Brings back the split closed last, in its old tab if that is still there
     /// (`reopenSplit` in `Window.cpp`).
-    fn reopen_split(&mut self, cx: &mut Context<Self>) {
+    pub(super) fn reopen_split(&mut self, cx: &mut Context<Self>) {
         let Some(ClosedSplit { split, tab }) = self.closed_splits.pop() else {
             return;
         };
@@ -365,7 +300,7 @@ impl ChatWindow {
         }
     }
 
-    fn add_tab(&mut self, cx: &mut Context<Self>) {
+    pub(super) fn add_tab(&mut self, cx: &mut Context<Self>) {
         self.change_tabs(cx, |tabs| {
             let id = tabs.add(empty_tab());
             tabs.select(id);
@@ -414,7 +349,7 @@ impl ChatWindow {
         }
     }
 
-    fn close_tab(&mut self, id: TabId, cx: &mut Context<Self>) {
+    pub(super) fn close_tab(&mut self, id: TabId, cx: &mut Context<Self>) {
         self.change_tabs(cx, |tabs| tabs.close(id));
     }
 

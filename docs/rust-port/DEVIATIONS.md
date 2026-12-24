@@ -58,5 +58,7 @@
 | `src/widgets/splits/SplitContainer.cpp` `appendNewSplit` | Adds a destiny.gg split without opening the channel dialog | the dialog is not ported yet (WP-301) | none yet |
 | `src/widgets/splits/SplitContainer.cpp` `paintEvent` | The empty tab leaves out the Ctrl+Alt hint | splits can't be moved yet (WP-301) | none yet |
 | `src/controllers/hotkeys/HotkeyController.cpp` `openTab` | On macOS, next and previous tab are Control+Tab and Control+Shift+Tab (C++'s `Ctrl` means Cmd there) | macOS uses Cmd+Tab to switch applications | none yet |
-| `src/widgets/Window.cpp` window hotkeys | Ignored while a tab is being renamed, and the bindings can't be changed | C++ renames in a modal dialog; configurable hotkeys are WP-305 | none yet |
+| `src/widgets/Window.cpp` window hotkeys | Ignored while a tab is being renamed; there is no hotkey editor and `/hotkeys` is read at start, never written | C++ renames in a modal dialog; the editor is WP-303 | `keymap` tests |
+| `src/controllers/hotkeys/HotkeyController.cpp` `tryAddDefault` | Suspected C++ bug, copied: Shift+Return and Ctrl+Shift+Return are not bound, as their default names are already taken | plan section 3.1 | `keymap::tests::a_default_name_is_added_only_once` |
+| `src/widgets/helper/ResizingTextEdit.cpp` key handling | A hotkey on a key the input box binds itself (arrows, Backspace, Delete, Ctrl+A, C, V, X) loses to the input box | GPUI runs key bindings before key listeners | none yet |
 | `src/widgets/splits/SplitContainer.cpp` `ResizeHandle` | The new sizes are saved when the drag ends; saved shares are not rewritten to add up to the number of splits | the layout is only written after a change; the shares are relative either way | `app-core` `split_tree` tests |

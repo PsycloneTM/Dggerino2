@@ -12,7 +12,8 @@ Highlights, filters (+ filter expression language), ignores, nicknames, hotkeys,
   (`highlights`, `filters`, `app-ui`; not compiled). `userdata` and `FilterSet` have no caller
   yet. Ignored phrases wait for Twitch (WP-404): the C++ does not apply them to destiny.gg
   chat. Highlights use the built-in sounds and muted channels of WP-306; its notification logic
-  is not called yet.
+  is not called yet. The hotkeys (`keymap`) are dispatched by `app-ui` (not compiled); there is no
+  editor, and nothing writes them.
 - **Differences from the C++:** filters read `#` colours only, not named ones; dividing by zero
   gives 0; nesting is limited to 64.
 

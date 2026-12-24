@@ -69,6 +69,8 @@ pub struct Variables<'a> {
     pub message_id: Option<&'a str>,
     /// `{msg.text}`.
     pub message_text: Option<&'a str>,
+    /// `{input.text}`: what is in the input box, for a command run by a hotkey.
+    pub input_text: Option<&'a str>,
 }
 
 impl<'a> Variables<'a> {
@@ -89,8 +91,9 @@ impl<'a> Variables<'a> {
             "user.name" | "user" => self.user_name,
             "msg.id" | "msg-id" => self.message_id,
             "msg.text" | "message" => self.message_text,
+            "input.text" => self.input_text,
             // for moderation buttons; empty in commands
-            "input.text" | "element.copytext" => None,
+            "element.copytext" => None,
             _ => return None,
         };
         Some(

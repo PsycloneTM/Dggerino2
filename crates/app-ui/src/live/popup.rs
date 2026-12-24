@@ -4,13 +4,14 @@
 //! What they show belongs to the [`ChatWindow`]; a [`Popup`] only draws it, so theme, zoom and
 //! new rows reach it without being copied. Escape closes a popup.
 
+use chat_rules::hotkeys::HotkeyCategory;
 use gpui::prelude::*;
 use gpui::{
     App, Bounds, Context, Div, FocusHandle, KeyDownEvent, TitlebarOptions, WeakEntity, Window,
     WindowBounds, WindowHandle, WindowOptions, div, px, size,
 };
 
-use super::{ChatWindow, PanelKind};
+use super::{ChatWindow, PanelKind, hotkeys};
 use crate::topmost;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -45,26 +46,45 @@ pub(super) struct Popup {
 
 impl Popup {
     fn key_down(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
-        let key = event.keystroke.key.as_str();
-        if key == "escape" {
-            window.remove_window();
-            return;
-        }
-        let PopupKind::List(kind) = self.kind else {
-            return;
-        };
-        if key != "pageup" && key != "pagedown" {
-            return;
-        }
         let Some(chat) = self.chat.upgrade() else {
             return;
         };
         let chat = chat.read(cx);
-        let view = match kind {
-            PanelKind::Emotes => chat.emote_view.clone(),
-            PanelKind::Viewers => chat.user_view.clone(),
+        let hotkeys: Vec<_> = chat
+            .rules
+            .hotkeys
+            .pressed(
+                HotkeyCategory::PopupWindow,
+                hotkeys::press(&event.keystroke),
+                cfg!(target_os = "macos"),
+            )
+            .cloned()
+            .collect();
+        let (view, search) = match self.kind {
+            PopupKind::List(PanelKind::Emotes) => {
+                (Some(chat.emote_view.clone()), chat.emote_search.clone())
+            }
+            PopupKind::List(PanelKind::Viewers) => {
+                (Some(chat.user_view.clone()), chat.user_search.clone())
+            }
+            PopupKind::Settings => (None, chat.settings_search.clone()),
         };
-        view.update(cx, |view, cx| view.scroll_page(key == "pageup", cx));
+        for hotkey in hotkeys {
+            let first = hotkey.arguments.first().map(String::as_str);
+            match (hotkey.action.as_str(), &view) {
+                ("delete", _) => window.remove_window(),
+                ("scrollPage", Some(view)) if matches!(first, Some("up" | "down")) => {
+                    view.update(cx, |view, cx| view.scroll_page(first == Some("up"), cx));
+                }
+                ("search", _) => {
+                    let typing = search.read(cx).focus_handle.clone();
+                    window.focus(&typing, cx);
+                }
+                _ => continue,
+            }
+            cx.stop_propagation();
+            return;
+        }
     }
 }
 

@@ -79,7 +79,7 @@ impl ChatWindow {
         self.save("/appearance/theme/name", name.into());
     }
 
-    fn set_zoom(&mut self, scale: f32, cx: &mut Context<Self>) {
+    pub(super) fn set_zoom(&mut self, scale: f32, cx: &mut Context<Self>) {
         self.appearance.scale = scale;
         self.apply_scale(cx);
         self.save("/appearance/uiScale2", f64::from(scale).into());
