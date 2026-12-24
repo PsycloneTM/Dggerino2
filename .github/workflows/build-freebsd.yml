@@ -91,6 +91,20 @@ jobs:
             export PATH="$HOME/.cargo/bin:$PATH"
             rustup toolchain install
             rustc --version
+            # GPUI 0.3.0 selects its Linux backend on FreeBSD, but several
+            # GPUI cfg gates in the published crate still exclude FreeBSD.
+            # Apply the upstream FreeBSD compatibility adjustments before building.
+            cargo fetch --locked
+            GPUI_SOURCE="$(find "${CARGO_HOME:-$HOME/.cargo}/registry/src" -type d -name 'gpui-0.3.0' -print -quit)"
+            if [ -z "$GPUI_SOURCE" ]; then
+              echo "Could not find the downloaded gpui-0.3.0 crate source" >&2
+              exit 1
+            fi
+            GPUI_QUEUE_GATES="$(grep -Fc 'target_os = "freebsd"' "$GPUI_SOURCE/src/gpui.rs" || true)"
+            GPUI_LAYER_GATES="$(grep -Fc '#[cfg(all(any(target_os = "linux", target_os = "freebsd"), feature = "wayland"))]' "$GPUI_SOURCE/src/platform.rs" || true)"
+            if [ "$GPUI_QUEUE_GATES" -lt 2 ] || [ "$GPUI_LAYER_GATES" -lt 2 ]; then
+              patch -N -p1 -d "$GPUI_SOURCE" < .github/patches/gpui-freebsd.patch
+            fi
             cargo build --workspace --all-targets --locked
             cargo build --release --locked -p app -p dgg-cli
             cargo install cargo-about --version 0.9.3 --locked --features cli
