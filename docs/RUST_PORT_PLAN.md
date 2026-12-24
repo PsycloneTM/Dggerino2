@@ -4,6 +4,7 @@
 > **Status of this document:** living. Update the status columns and the ADR table as work lands.
 > **Coverage & parity:** every source file, setting, command, hotkey action, DGG event and test case has an owner in **§13 and Appendices A–G**; the checker in Appendix G keeps that true.
 > **Source snapshot:** `Dggerino-dgg` (Chatterino DGG, a fork of Chatterino 7 / Chatterino 2), archive dated 2026-12-14.
+> **Last reviewed:** 2026-12-24, against the Rust tree and the C++ archive by reading the code. Nothing was compiled or tested in this review. Findings are in §7.1.
 
 ---
 
@@ -15,7 +16,7 @@
 - [10. Risks](#10-risks-and-mitigations) · [11. Open decisions](#11-open-decisions-and-assumptions) · [12. Reference](#12-reference)
 - [13. Coverage map and parity inventory](#13-coverage-map-and-parity-inventory-nothing-missed) · Appendices: [A files](#appendix-a--file-ownership-rules-complete) · [B settings](#appendix-b--settings-inventory-249) · [C commands](#appendix-c--built-in-command-inventory-96-registrations) · [D hotkeys](#appendix-d--hotkey-action-inventory-76) · [E DGG](#appendix-e--dgg-protocol-inventory-wp-106--wp-107) · [F tests](#appendix-f--test-inventory-549-cases-and-where-each-is-ported) · [G checker](#appendix-g--coverage-checker)
 
-**Decisions at a glance:** scope = everything except Lua plugins · order = DGG → Twitch → Kick/long tail · UI = GPUI (ADR-014, supersedes 001/002), **no hybrid** (ADR-013) · licence = MIT (ADR-010) · M0 status: see `rust/docs/rust-port/M0-STATUS.md`; still open: WP-004 UI validation, Twitch PubSub (ADR-007), credential storage (ADR-008), `chatterino-embed` (ADR-009, assumed dropped), AVIF/WebP (ADR-012).
+**Decisions at a glance:** scope = everything except Lua plugins · order = DGG → Twitch → Kick/long tail · UI and text = GPUI 0.3.0 (ADR-014, supersedes 001/002), **no hybrid** (ADR-013) · licence = MIT (ADR-010) · WP-004 signed off 2026-12-21 · M0 still has WP-003 open · other open decisions: Twitch PubSub (ADR-007), credential storage (ADR-008), `chatterino-embed` (ADR-009, assumed dropped), AVIF/WebP (ADR-012).
 
 ---
 
@@ -109,7 +110,7 @@ Specifics worth knowing:
 
 ### 3.3 Code quality bar
 - Stable Rust, edition 2024 (see ADR-011). `cargo fmt`, `cargo clippy --all-targets -- -D warnings`, `cargo test --workspace` must pass.
-- `#![forbid(unsafe_code)]` in every crate except where an `unsafe` block is justified in a `// SAFETY:` comment and listed in the crate README.
+- `unsafe_code = "deny"` for the workspace. A crate may `allow` it locally where the block is justified in a `// SAFETY:` comment and listed in the crate README (today: `app-ui/src/topmost.rs`).
 - **Never panic on data from the network, disk, or users.** No `unwrap()`/`expect()` outside tests and provably-infallible static data. Malformed frames/JSON produce typed errors and are logged, not crashes.
 - Public items are documented. Each crate has a README stating what it owns and which C++ paths it replaces.
 - Secrets (DGG login key, OAuth tokens): wrap in a redacting type (e.g. `secrecy::SecretString`), never log, never include in `Debug` output.
@@ -130,10 +131,10 @@ Write the blocker into the WP's notes, mark the WP `BLOCKED`, and move to anothe
 
 ## 4. Target architecture
 
-### 4.1 Workspace layout (proposed — ADR-006)
+### 4.1 Workspace layout (ADR-006)
 
 ```
-rust/                         # Cargo workspace (lives beside the C++ tree during migration)
+<repository root>/            # Cargo workspace; the C++ tree is a separate reference checkout
   Cargo.toml
   crates/                     # Reusable library crates; one package per directory
     chat-util/                 # small pure helpers
@@ -158,20 +159,23 @@ rust/                         # Cargo workspace (lives beside the C++ tree durin
   docs/rust-port/              # PARITY.md, DEVIATIONS.md, ADRs/
 ```
 
-### 4.2 Dependency direction (no cycles; arrows = "depends on")
+### 4.2 Dependency direction (no cycles)
 
-```
-app ──► app-ui ──► chat-layout ──► chat-model ──► chat-util
- │         │             └────────► chat-images ─► chat-util
- │         └──► app-core ─► (chat-model, chat-net, platform)
- ├──► twitch-chat ─► twitch-irc / twitch-helix / twitch-eventsub ─► chat-net, chat-model
- ├──► kick ────────► chat-net, chat-model
- ├──► dgg ─────────► emote-css, chat-net, chat-model, chat-images
- ├──► emote-providers ─► chat-net, chat-model, chat-images
- ├──► chat-rules ──► chat-model
- └──► platform ────► chat-util
-```
-`chat-model`, `chat-net`, `chat-rules`, and every provider crate must build and test with **no GUI** and no display server. `chat-layout` knows only the `TextMeasurer` trait; the `cosmic-text` implementation of it, and all `egui`/`eframe` code, live in `app-ui` (ADR-001/002).
+Current path dependencies, read from each `Cargo.toml` (dev-dependencies excluded):
+
+| Crate | Depends on |
+|---|---|
+| `chat-util`, `emote-css`, `platform` | nothing in the workspace |
+| `chat-model`, `chat-net` | `chat-util` |
+| `chat-layout`, `chat-rules` | `chat-model`, `chat-util` |
+| `chat-images` | `chat-model`, `chat-util`, `emote-css` |
+| `dgg` | `chat-model`, `chat-net`, `chat-util`, `emote-css` |
+| `app-core` | `chat-layout`, `chat-model`, `chat-rules`, `chat-util`, `dgg` |
+| `app-ui` | `app-core`, `chat-images`, `chat-layout`, `chat-model`, `chat-net`, `chat-rules`, `chat-util`, `dgg`, `platform` |
+| `dgg-cli` | `chat-model`, `chat-net`, `dgg` |
+| `kick`, `emote-providers`, `twitch-*` | `chat-net` (placeholders) |
+
+`dgg` does not depend on `chat-images`: the application supplies images through factory traits. Every crate except `app-ui` must build and test with **no GUI**. `chat-layout` knows only the `TextMeasurer` trait; its GPUI implementation lives in `app-ui`.
 
 ### 4.3 Crate ownership map (C++ → Rust)
 
@@ -209,7 +213,7 @@ Legend: **DECIDED** (by the project owner), **PROPOSED** (default; deviate only 
 
 | Concern | Choice | Status |
 |---|---|---|
-| Language/toolchain | Rust stable, edition 2024, pinned via `rust-toolchain.toml` | PROPOSED (ADR-011) |
+| Language/toolchain | Rust 1.101.0, edition 2024, pinned via `rust-toolchain.toml` (MSRV 1.101) | PROPOSED (ADR-011) |
 | Async runtime | `tokio` (multi-thread) | PROPOSED |
 | HTTP | `reqwest` with `rustls` | PROPOSED |
 | WebSocket | `tokio-tungstenite` (+ own pool/backoff to mirror `WebSocketPool`) | PROPOSED |
@@ -229,46 +233,21 @@ Legend: **DECIDED** (by the project owner), **PROPOSED** (default; deviate only 
 | Spellcheck | pure-Rust Hunspell-compatible crate (e.g. `spellbook`) or `hunspell` FFI | PROPOSED, needs evaluation |
 | Snapshot/property tests | `insta`, `proptest` | PROPOSED |
 | Secrets | `secrecy` | PROPOSED |
-| **UI toolkit** | **egui** (via `eframe`, wgpu backend) — see §5.1 | **DECIDED** (ADR-001; owner delegated the choice; validation gates in WP-004) |
-| **Text shaping & rendering** | `cosmic-text` for `ChannelView` behind `TextMeasurer`; egui's own text for ordinary widgets | **DECIDED** (ADR-002; validation gates remain pending in WP-004) |
+| **UI toolkit** | **GPUI** and `gpui_platform` `=0.3.0`, see §5.1 | **DECIDED** (ADR-014) |
+| **Text shaping & rendering** | GPUI's own, behind `TextMeasurer` | **DECIDED** (ADR-014) |
 | State/concurrency model | see §6.3 | PROPOSED (ADR-005) |
 | Credential storage | mirror C++ first; OS keychain later | **OPEN** (ADR-008) |
 | Scope | everything except Lua plugins | **DECIDED** |
 | Order | DGG first, then Twitch, then Kick/long tail | **DECIDED** |
 
-### 5.1 UI toolkit decision and research (Dec 2026) — ADR-001 / ADR-002 / ADR-013
+### 5.1 UI toolkit decision — ADR-014 / ADR-013
 
-**Decision (owner delegated; MIT and no-hybrid constraints applied):**
+1. **Toolkit and text: GPUI 0.3.0** (ADR-014, project owner). It replaces the earlier egui + `cosmic-text` choice (ADR-001, ADR-002). The WP-004 gates were signed off for GPUI on 2026-12-21.
+2. **No hybrid (ADR-013).** No Qt widget layer and no cxx-qt stepping stone.
+3. **Only `app-ui` uses the toolkit.** Core crates stay toolkit-free.
+4. **Known limit:** what GPUI lacks or does differently is recorded per item in `DEVIATIONS.md`.
 
-1. **Toolkit: egui** (`eframe`, wgpu backend). Reasons: (a) it is MIT/Apache, so ADR-010 holds, whereas Slint's licence terms (GPLv3, attribution-gated royalty-free, or commercial) do not fit an MIT project; (b) `ChannelView` is custom-painted anyway, and egui is the easiest toolkit to draw custom, animated content in; (c) the settings pages, tables and colour pickers are covered by egui and `egui_extras`; (d) it is widely used in production, unlike GPUI/Xilem, which are young or alpha, and unlike iced, upstream 0.14 does not ship AccessKit (it exists in forks and third-party bridges), which would make accessibility our job; (e) Dioxus/Tauri would put the chat view in a DOM.
-2. **No hybrid (ADR-013).** cxx-qt does not bind QWidgets, so a hybrid would mean writing a QObject adapter for every model plus keeping all ~270 C++ widget files, then rewriting them later. That is throw-away work, and it keeps Qt, Boost and vcpkg in the build. A better stepping stone is already in the plan: the headless `dgg-cli` at M1 proves the core without any toolkit.
-3. **Text: `cosmic-text` for the chat view** behind `TextMeasurer`, because egui's built-in text layout is weaker at complex scripts and font fallback, and chat is multilingual. Emoji in messages are drawn as images (as in C++: `resources/emoji.json`, `EmojiStyle`), so colour-emoji *fonts* matter only in the input box. Ordinary widgets use egui's own text.
-4. **Risks accepted, tested by WP-004:** immediate mode needs care to avoid repainting every frame; IME and accessibility are the weakest areas; screen-reader support for the custom chat view will be limited. If a WP-004 gate fails, propose **iced** as the fallback via a new ADR; do not fall back to Qt.
-
-**Do we need a Qt-like library?** Yes, some UI layer is unavoidable (Rust's standard library has no GUI), but it does **not** need to be Qt-sized. Only `app-ui` needs it: about 270 of the C++ files (~56k lines) are widgets, and the rest of the port is toolkit-free. The hardest piece, `ChannelView`, is *custom painted* in C++ (`QPainter`), so what it needs from a toolkit is a window and event loop, mouse/keyboard/IME input, a drawing surface, and a text stack, not a rich widget set. The ~50 dialogs and settings pages are the part that benefits from a widget library.
-
-**Capabilities `app-ui` needs** (score candidates against these in WP-004): custom-painted virtual list at high message rates; animated images; cross-element text selection; IME; colour emoji and font fallback on all three OSes; editable tables and tabs with drag-and-drop; multiple windows, always-on-top, frameless and attached/embedded windows (`AttachedWindow`, `FramelessEmbedWindow`, `OverlayWindow`); accessibility; licence compatible with MIT.
-
-| Option | What it is | Fit for this project | Main risk |
-|---|---|---|---|
-| **cxx-qt (KDAB)** / **Qt Bridge for Rust (Qt Group)** | Keep Qt; implement QObjects in Rust, use from C++/QML. Both are actively maintained and described by Qt as complementary. Qt Bridge for Rust entered public beta in July 2026 and is QML-focused. | Closest behavioural match; allows an incremental, hybrid migration (Rust core, existing C++ widgets). | Rust bindings do not cover QWidgets APIs, so widget code stays C++ or becomes QML. Keeps the C++ and Qt build/packaging burden, and cxx-qt's README says its API changes frequently. |
-| **iced** (MIT) | Elm-style, Rust-only; uses wgpu or tiny-skia. | Good licence; custom widgets possible. | A third-party comparison notes no built-in drag column resizing in tables, so expect to build table and editing widgets. |
-| **egui** (MIT/Apache) | Immediate mode; the easiest custom painting. | Fast to prototype `ChannelView`. | Immediate mode makes IME, accessibility and large editable tables the areas to test hardest. |
-| **Slint** | Retained `.slint` DSL plus Rust; rich standard widgets (tables, tabs, menus, dialogs). | Best out-of-the-box widget coverage for the settings pages. | Dual licence: GPLv3, royalty-free (attribution required), or commercial. **Needs an owner decision** against ADR-010 (stay MIT). Arbitrary custom painting for `ChannelView` needs checking. |
-| **GPUI** (Zed) + gpui-component | Retained/hybrid, GPU-rendered. | Strong rendering model. | Community reports say the crates.io release is about a year old (apps use snapshots) and AccessKit support arrived only in May 2026. |
-| **Xilem/Masonry** | Linebender stack (Vello, Parley, AccessKit). | Strong long-term architecture. | Alpha. |
-| **Dioxus / Tauri (WebView)** | Rust logic, HTML/CSS UI via the system WebView. | Easy forms and settings. | Chat view in a DOM is the performance and selection risk; behaviour differs per OS WebView. |
-
-**Text stack (ADR-002).** Two pure-Rust candidates cover the need: **cosmic-text** (HarfRust shaping, swash rendering with colour emoji, per-character font fallback, selection and editing; full feature set on Linux/macOS/Windows) and **Parley** with Fontique/HarfRust/ICU4X (rich-text layout with selection utilities, from Linebender). Either can sit behind the `TextMeasurer` trait in `chat-layout`, which is already designed to be toolkit-independent.
-
-**Original shortlist (superseded by the decision above; kept for the record):**
-1. **Baseline/control:** cxx-qt hybrid, because it is the lowest-risk parity path and shows what pure-Rust must beat.
-2. **Pure-Rust canvas-first:** iced (or egui) for `ChannelView` plus cosmic-text or Parley for text.
-3. **Widget-rich:** Slint, only if its licence is acceptable.
-
-Build the same `ChannelView` slice in each (hundreds of animated emotes, cross-element selection, input with IME, colour emoji) and score it. Because every core crate is toolkit-free, this decision is **not on the critical path until WP-202**; M0–M1 proceed without it.
-
-*Sources (verify versions during the spike; some are community comparisons):* Qt blog "Rust Bindings Compared: CXX-Qt or the Qt Bridge for Rust?" (Nov 2026); github.com/kdab/cxx-qt README; docs.rs/cosmic-text; github.com/linebender/parley; community toolkit comparisons for iced/Slint/GPUI/Xilem.
+The December 2026 comparison of egui, iced, Slint, GPUI, Xilem and WebView options is in this file's history.
 
 ---
 
@@ -323,7 +302,7 @@ Build the same `ChannelView` slice in each (hundreds of animated emotes, cross-e
 ## 7. Roadmap and work packages
 
 **Status values:** `TODO` · `IN PROGRESS` · `BLOCKED` · `DONE`. Update the table when you change state.
-**Compile state (2026-12-22):** the project owner has compiled all the code listed below, except the WP-302 name list and the WP-304 nickname connection, highlights and highlight alerts of 2026-12-22. Compiling does not mean the tests or the §9 checks have passed.
+**Compile state:** the project owner has compiled the code listed below except where a row says **not compiled**. Those notes are carried over as last recorded; this review did not build anything. Compiling does not mean the tests or the §9 checks have passed.
 **Deps** lists WP IDs that must be `DONE` first (a WP may start against a stub if its dependency is only an *API* you can fake via a trait — say so in the PR).
 **Sizes** are rough single-agent effort: S ≈ days, M ≈ 1–2 weeks, L ≈ 3–6 weeks, XL ≈ 6+ weeks.
 
@@ -343,10 +322,10 @@ Build the same `ChannelView` slice in each (hundreds of animated emotes, cross-e
 
 | WP | Title | Size | Deps | Output / exit criteria | Status |
 |---|---|---|---|---|---|
-| WP-001 | Workspace bootstrap + CI | S | — | `rust/` workspace with empty crates from §4.1; `rust-toolchain.toml`, `rustfmt.toml`, `clippy` config, `deny.toml` (licences/advisories); CI matrix (Linux/macOS/Windows) running fmt, clippy, test. SPDX/REUSE headers consistent with the repo's `REUSE.toml`. Also: commit the Appendix G checker as `tools/check_port_coverage.py` and run it in CI against the frozen C++ tree. | DONE (all workflows passed on Linux/macOS/Windows at `77e74a3`) |
+| WP-001 | Workspace bootstrap + CI | S | — | Cargo workspace with empty crates from §4.1; `rust-toolchain.toml`, `rustfmt.toml`, `clippy` config, `deny.toml` (licences/advisories); CI matrix (Linux/macOS/Windows) running fmt, clippy, test. SPDX/REUSE headers consistent with the repo's `REUSE.toml`. Also: commit the Appendix G checker as `tools/check_port_coverage.py` and run it in CI against the frozen C++ tree. | DONE (all workflows passed on Linux/macOS/Windows at `77e74a3`) |
 | WP-002 | Parity checklist | S | — | **Largely done — see §13 and Appendices A–F** (file ownership, 249 settings, 96 commands, 76 hotkey actions, DGG events, 549 test cases, other inventories). `PARITY.md` is split from Appendices B–F. Changelog/README traceability index and Appendix G checker must be regenerated and checked in CI. Exclude plugin features. | DONE (all 1,405 traceability rows reviewed by Claude; owner delegated sign-off, see `M0-STATUS.md`) |
-| WP-003 | Fixture extraction | M | WP-001 | Script + `rust/fixtures/` containing: all in-scope snapshot dirs (`tests/snapshots/{EventSub(82),IrcMessageHandler(120),Settings(26),ImageUploader(16)}` = 244 files; **exclude** `PluginMessageCtor`), plus inline test vectors from C++ tests exported as JSON/text. Document how fixtures were produced and how to regenerate. | IN PROGRESS (244 snapshots plus 8 APNG byte arrays, 5 DGG frame inputs and 67 link-parser cases are exported with SHA-256 manifest; regeneration and byte-for-byte comparison are wired into CI; remaining inline vectors are exported by their owning porting WPs) |
-| WP-004 | egui validation spike | M | WP-001 | Time-boxed (~1–2 weeks) prototype of a `ChannelView` slice in egui + cosmic-text. **Pass/fail gates** (all must pass, else open an ADR proposing iced as fallback and stop): (1) scrolls smoothly with a 500-message backlog and ≥200 animated emotes at 60 fps on a mid-range laptop, repainting only when needed; (2) cross-element mouse text selection and copy that matches the C++ rules; (3) text input incl. IME composition on Windows, macOS and Linux (X11 + Wayland) in the input box; (4) AccessKit screen-reader support for the non-chat widgets, or a credible plan; (5) multi-window, always-on-top and frameless/embedded window behaviours from `AttachedWindow`/`OverlayWindow` feasible via the winit/eframe layer; (6) editable-table and colour-picker widgets for settings pages achievable with `egui_extras` + small custom widgets; (7) licences pass `cargo deny`. Output: ADR-001/002 validation note. **Core crates must not wait on this.** | DONE (owner sign-off, 2026-12-21) |
+| WP-003 | Fixture extraction | M | WP-001 | Script + `fixtures/` containing: all in-scope snapshot dirs (`tests/snapshots/{EventSub(82),IrcMessageHandler(120),Settings(26),ImageUploader(16)}` = 244 files; **exclude** `PluginMessageCtor`), plus inline test vectors from C++ tests exported as JSON/text. Document how fixtures were produced and how to regenerate. | IN PROGRESS (244 snapshots plus 8 APNG byte arrays, 5 DGG frame inputs and 67 link-parser cases are exported with SHA-256 manifest; regeneration and byte-for-byte comparison are wired into CI; remaining inline vectors are exported by their owning porting WPs) |
+| WP-004 | UI validation spike (egui plan, run on GPUI) | M | WP-001 | Time-boxed (~1–2 weeks) prototype of a `ChannelView` slice (written for egui; passed with GPUI, ADR-014; the spike code has since been removed). **Pass/fail gates** (all must pass, else open an ADR proposing iced as fallback and stop): (1) scrolls smoothly with a 500-message backlog and ≥200 animated emotes at 60 fps on a mid-range laptop, repainting only when needed; (2) cross-element mouse text selection and copy that matches the C++ rules; (3) text input incl. IME composition on Windows, macOS and Linux (X11 + Wayland) in the input box; (4) AccessKit screen-reader support for the non-chat widgets, or a credible plan; (5) multi-window, always-on-top and frameless/embedded window behaviours from `AttachedWindow`/`OverlayWindow` feasible via the winit/eframe layer; (6) editable-table and colour-picker widgets for settings pages achievable with `egui_extras` + small custom widgets; (7) licences pass `cargo deny`. Output: ADR-001/002 validation note. **Core crates must not wait on this.** | DONE (GPUI gates, owner sign-off 2026-12-21) |
 | WP-005 | Settings compatibility spec | S | WP-003 | ADR-003: how the existing settings JSON (paths like `/x-dggerino/...`) is read, migrated, written; unknown-key preservation; backup behaviour (`util/Backup`, `RestoreBackupsDialog`). | DONE (ADR-003 and `SETTINGS_COMPATIBILITY.md` specify paths, unknown-key preservation, migration versioning, nine-slot backups, account secret handling and conformance tests; implementation is WP-108/WP-308) |
 | WP-006 | C++ freeze + baseline | S | — | Freeze policy documented (security + DGG protocol breakage only). A reproducible C++ build recipe (for differential testing, §8.3) checked in or documented. | DONE (pinned commit builds and passes CTest 970/970 in the `C++ baseline` workflow; recorded in `BASELINE.md`) |
 | WP-007 | Regex decision | S | WP-003 | ADR-004: collect every user-facing regex use (highlights, ignores, filters, nicknames, link rules) and decide engine; include a compatibility test corpus. | DONE (ADR-004 chooses PCRE2 semantics, inventories highlight blacklist/ignore/nickname/filter-language patterns, distinguishes the non-regex link parser, and adds an 11-case UTF/UCP/case-sensitivity/backreference/lookaround corpus; regex implementation remains WP-304) |
@@ -356,14 +335,14 @@ Build the same `ChannelView` slice in each (hundreds of animated emotes, cross-e
 | WP | Title | Size | Deps | Scope | Tests to port | Status |
 |---|---|---|---|---|---|---|
 | WP-101 | `chat-util` | M | WP-001 | Pure helpers listed in §4.3. | see §4.3 | IN PROGRESS (implementation first pass is present; 14 focused regression tests committed; full C++ test mapping and pinned-toolchain execution remain) |
-| WP-102 | `chat-net` | L | WP-001 | HTTP client wrapper (`NetworkRequest/Result`, retrying GET), websocket pool with balanced DNS results, exponential backoff + jitter, generic live-update pub/sub client. | `NetworkCommon, NetworkRequest, NetworkResult, WebSocketPool, BalancedResolverResults, BasicPubSub` | IN PROGRESS (HTTP/WebSocket/backoff/pub-sub and balanced DNS dialing are implemented; direct WebSocket dialing tries IPv6/IPv4-balanced DNS results while preserving hostname verification. `CHATTERINO2_PROXY_URL` configures HTTP/HTTPS/SOCKS5 for HTTP and authenticated HTTP/HTTPS CONNECT and SOCKS5 tunnels for WebSockets, with remote SOCKS5 DNS. Loopback `HttpServer`, legacy header-list parsing, a proxied WebSocket round-trip test and aggregate DNS/endpoint/proxy diagnostics are implemented. HTTPS-proxy tunnelling is not yet built or tested; pinned-toolchain/runtime validation remains) |
+| WP-102 | `chat-net` | L | WP-001 | HTTP client wrapper (`NetworkRequest/Result`, retrying GET), websocket pool with balanced DNS results, exponential backoff + jitter, generic live-update pub/sub client. | `NetworkCommon, NetworkRequest, NetworkResult, WebSocketPool, BalancedResolverResults, BasicPubSub` | IN PROGRESS (HTTP/WebSocket/backoff/pub-sub and balanced DNS dialing are implemented; direct WebSocket dialing tries IPv6/IPv4-balanced DNS results while preserving hostname verification. `CHATTERINO2_PROXY_URL` configures HTTP/HTTPS/SOCKS5 for HTTP and authenticated HTTP/HTTPS CONNECT and SOCKS5 tunnels for WebSockets, with remote SOCKS5 DNS. Loopback `HttpServer`, legacy header-list parsing, a proxied WebSocket round-trip test and aggregate DNS/endpoint/proxy diagnostics are implemented. HTTPS-proxy tunnelling is implemented with a round-trip test, recorded passing on Linux in `M1_PROGRESS.md`; validation against a real proxy remains) |
 | WP-103 | `chat-model` | L | WP-101 | `Message`, all `MessageElement` kinds, flags, colours, links, `Emote`, `MessageThread`, similarity, `Channel`, chatters, `LimitedQueue`, selection model, change-notifying collection. No painting. | see §4.3 | DONE |
 | WP-104 | `emote-css` | XL | WP-101 | Parse DGG `emotes.css`; evaluate per-emote style in context (`DggEmoteContext`); the animation engine (keyframes, timing functions, `calc()`, transforms, filters, `clip-path`); "bake" frames. Qt-free. Port in two steps: (a) `DggCssAnimation` (no Qt), (b) `DggEmoteCss`. Preserve the documented *unsupported* list and its reporting. | `DggEmoteCss` (51) | DONE |
-| WP-105 | `chat-images` (headless) | L | WP-103 | Image decode (PNG, JPEG, GIF, WebP, AVIF), **built-in APNG decoder** (C++ does not rely on Qt's APNG), `ImageSet` (1x/2x/3x), shared animation clock, frame scheduling, cache with memory cap (`Image::maxBytesRam`), sprite-sheet/“pose” specs, emoji set. | `Image, ApngDecoder, SpriteSheet, Emojis` | IN PROGRESS (original C++ APNG fixtures now have pixel-level regression tests; static PNG/RGBA, sprite slicing, RAM caps and emoji cases are covered; run tests and close remaining AVIF/overlay integration differences) |
-| WP-106 | `dgg` protocol + data | L | WP-102, WP-103 | `DggFrame`, `DggWebSocket` (cookie auth, PING/PONG, jittered backoff, give-up on ban/too-many-connections), `DggLiveSocket`, `DggManifest` + `DggAssets` (emote/flair manifests, site images), `DggStream`, `DggMentions`, `DggAccount/AccountManager`. Frame parsing runs off the UI thread. | `DggAccount, DggFrame, DggLiveSocket, DggManifest, DggMentions, DggStream` | IN PROGRESS (all 46 cases from the six C++ test files are ported and pass on Rust 1.100.1, Linux; not yet exercised against the live site) |
-| WP-107 | `dgg` messages + chat server | XL | WP-104, WP-105, WP-106 | `DggMessage`, `DggMessageBuilder`, `DggCombo`, `DggChannel`, `DggChatServer` handlers (MSG, moderation, DEATH, BROADCAST, XPOST, VESTABOARD_*, site events, PIN, polls, NAMES, ME, pre-ready frame buffering), channel send/reconnect, whispers, poll votes, `/embed`, `/postembed`, and application integration. | `DggMessage` (55) plus server regressions | IN PROGRESS (builders/channel and server handlers are now implemented, with new event regression tests; concrete application renderer/host wiring and pinned-toolchain build/test verification remain) |
+| WP-105 | `chat-images` (headless) | L | WP-103 | Image decode (PNG, JPEG, GIF, WebP, AVIF), **built-in APNG decoder** (C++ does not rely on Qt's APNG), `ImageSet` (1x/2x/3x), shared animation clock, frame scheduling, cache with memory cap (`Image::maxBytesRam`), sprite-sheet/“pose” specs, emoji set. | `Image, ApngDecoder, SpriteSheet, Emojis` | IN PROGRESS (decode, APNG, sprite sheets, emoji and the app's image loader are in place. **No `OverlayTextRenderer` is implemented or installed**, so emote overlay text is not drawn (§7.1). AVIF is feature-gated and animated or grid AVIF is not decoded. No passing run of the `apng_parity` and `image_parity` tests is recorded in the crate README) |
+| WP-106 | `dgg` protocol + data | L | WP-102, WP-103 | `DggFrame`, `DggWebSocket` (cookie auth, PING/PONG, jittered backoff, give-up on ban/too-many-connections), `DggLiveSocket`, `DggManifest` + `DggAssets` (emote/flair manifests, site images), `DggStream`, `DggMentions`, `DggAccount/AccountManager`. Frame parsing runs off the UI thread. | `DggAccount, DggFrame, DggLiveSocket, DggManifest, DggMentions, DggStream` | IN PROGRESS (C++ cases ported and recorded passing on Linux; maintainer checked the live site on Windows, 2026-12-21. §9 checks on all three OSes not recorded) |
+| WP-107 | `dgg` messages + chat server | XL | WP-104, WP-105, WP-106 | `DggMessage`, `DggMessageBuilder`, `DggCombo`, `DggChannel`, `DggChatServer` handlers (MSG, moderation, DEATH, BROADCAST, XPOST, VESTABOARD_*, site events, PIN, polls, NAMES, ME, pre-ready frame buffering), channel send/reconnect, whispers, poll votes, `/embed`, `/postembed`, and application integration. | `DggMessage` (55) plus server regressions | IN PROGRESS (builders, channel, server handlers and the `app-ui` host and image factories are in place. Remaining: recorded test run of the current code and the §9 checks) |
 | WP-108 | `app-core` minimal | M | WP-005 | Paths, args, env/modes, version, logging, settings load/save with reactive values, account storage. | `Settings` (partial) | IN PROGRESS (implemented and tested on Linux; not yet tried on a real C++ settings file or on Windows/macOS. The `CHATTERINO2_RECENT_MESSAGES_URL`, `CHATTERINO2_LINK_RESOLVER_URL` and `CHATTERINO2_TWITCH_SERVER_{HOST,PORT,SECURE}` variables are deferred to their owning components) |
-| WP-109 | `dgg-cli` | S | WP-107, WP-108 | Headless client: connect, print history/live chat, send messages, `/mentions`, `/w`. Acts as the M1 acceptance harness. | — | TODO |
+| WP-109 | `dgg-cli` | S | WP-107, WP-108 | Headless client: connect, print history/live chat, send messages, `/mentions`, `/w`. Acts as the M1 acceptance harness. | — | IN PROGRESS (text front end of `DggChatServer` with a session test; maintainer ran it against the live site on Windows, 2026-12-21, and reported M1 complete. §9 checks not recorded) |
 
 ### M2 — Rendering alpha
 
@@ -384,7 +363,7 @@ Build the same `ChannelView` slice in each (hundreds of animated emotes, cross-e
 | WP-303 | Settings UI | XL | WP-301, WP-108 | `SettingsDialog` + pages (General, Accounts, Commands, Filters, Highlighting, Ignores, Keyboard, Moderation, Nicknames, Notification, External tools, About…) and the editable-table infrastructure. **Skip the Plugins page.** All 242 settings reachable as in C++. Expanding collapsed messages (from WP-203); applying changes to open windows (from WP-202). Settings pages and list models for sounds, notifications and logging (from WP-306). | — | IN PROGRESS (a settings window with search, Ok and Cancel. General page: theme, zoom, always on top (applies after restart) and four stream header checkboxes. Accounts page: switch, add by login key, remove, open profile. About page shows the version. Nicknames and Commands pages with editable tables (written 2026-12-24; Commands is **not compiled** and has no Chatterino 1 import). The other pages and expanding collapsed messages are missing) |
 | WP-304 | `chat-rules` I | L | WP-103 | Highlights (all types incl. DGG event highlights), ignores, nicknames, user data, **filter expression language** (`controllers/filters/lang`) as its own module with exhaustive tests. Playing highlight sounds and flashing the taskbar (from WP-306). | `Filters, Highlight*, IgnoreController` | IN PROGRESS (nicknames and ignored phrases, blocking and replacing, are in `chat-rules` with PCRE2; they compile. The chat shows nicknames, read from `/nicknames` when the window opens (written 2026-12-22, **not compiled**). Ignored phrases are not connected: the C++ does not apply them to destiny.gg chat, so that belongs to WP-404. Highlights for the username, phrases, senders, whispers, own messages and the seven destiny.gg events (colour, mentions flag, blacklist, sound, window alert, muted channel) are connected (written 2026-12-22, **not compiled**). Filter highlights, the filter language (with filter records and sets), the user data model and streamer mode muting are written (**not compiled, no tests**). Left: `cargo deny` for `pcre2`, the listed tests, and long alerts (gpui's attention request takes no duration). Moved on: blocked users and badge highlights are Twitch only (WP-404); user data and filter sets have no UI yet (WP-303)) |
 | WP-305 | `chat-rules` II | L | WP-304 | Hotkeys (model + dispatch), command framework + `Misc` builtins, moderation actions, completion models. | `Hotkeys, Commands, ModerationAction, InputCompletion` | IN PROGRESS (the user's own commands, with their variables, are in `chat-rules` (**not compiled**); `commands.json` is read at start and the chat input runs them. Hotkeys are dispatched: `/hotkeys` and the C++ defaults, in the chat window and its popups (written 2026-12-23, **not compiled**). Not handled, as the application lacks the feature or it is not wired: see `live/hotkeys.rs`. Built-in commands of `Misc` that act in a destiny.gg chat are in `chat-rules` (`builtins`) and connected (written 2026-12-24, **not compiled**); `/usercard` with a name, `/popup`, `/streamlink <target>` and the debug commands are not. Moderation actions, message search predicates and channel action parsing are in `chat-rules` and nothing calls them. The completion strategies and the Tab model are in `chat-rules` (`completion`), and destiny.gg completion in `app-core` uses them (written 2026-12-24, **not compiled**). Command completion has no caller until Twitch chat, and no emoji data is fed to it yet. Missing: connecting those, the rest of the built-ins, the `EmoteController`, and the rest of the tests. The `parse…Actions` and `ModerationAction` tests are ported (2026-12-23, **not run**); 6 of 16 `InputCompletion` cases too; the others need emoji data or the popup. `Commands` E2E needs Helix (WP-409), its extra-context case is not ported) |
-| WP-306 | Sound, notifications, logging | M | WP-108 | `platform` sound (rodio), toasts, `NotificationController` logic, channel logging to disk. | `HighlightSounds, NotificationController` | DONE (compiles; owner sign-off. `platform`: sound (rodio) and notifications (notify-rust). `chat-rules`: notification logic, built-in sounds, muted channels. `app-core`: chat logs. The application calls none of it yet: connecting it moved to WP-303, WP-304, WP-402, WP-404 and WP-411) |
+| WP-306 | Sound, notifications, logging | M | WP-108 | `platform` sound (rodio), toasts, `NotificationController` logic, channel logging to disk. | `HighlightSounds, NotificationController` | DONE (compiles; owner sign-off. `platform`: sound (rodio) and notifications (notify-rust). `chat-rules`: notification logic, built-in sounds, muted channels. `app-core`: chat logs. The application now plays highlight sounds; desktop notifications and chat logging are still not called. Connecting them moved to WP-303, WP-304, WP-402, WP-404 and WP-411) |
 | WP-307 | DGG UI | XL | WP-204, WP-303 | `DggLoginPage`, `DggAccountSwitchWidget`, `DggViewerListWidget`, user card, `DggPollBanner` (1.0k lines), `DggPinnedBanner`, `DggEmbedsWindow` (0.6k), rainbow-nick painting, `dggPollSize` setting, “no HTTP/2” setting. The user card was also listed under WP-203. | — | IN PROGRESS (a viewer list in its own window, grouped by flair, with search; clicking a name puts it in the input. A DGG emote menu with Subs, Channel and Emojis tabs also exists, although `EmotePopup` is listed under WP-410. The other items in this scope have not been reviewed for this status) |
 | WP-308 | Settings migration + backups | M | WP-005, WP-303 | Read existing `settings.json`, window layout, accounts, hotkeys, commands; preserve unknown keys; backup/restore. Validate against `tests/snapshots/Settings`, comparing all 26 `output` values (WP-108 only checks that inputs survive a save). | `Settings` (26 snapshots) | IN PROGRESS (all written; tests not run. `app-core`: the version 0 to 1 highlight migration, highlight clean-up and the unlisted-emote rename, run at start-up. The 26 snapshots are ported, not run. Backups and restoring are in `SettingsStore` (WP-108). Hotkeys and commands are kept in the file but not read (WP-305). `app-ui`: the restore-backups dialog, asked before the chat opens (written 2026-12-22, builds). It covers `settings.json`; `window-layout.json` is not read by the application yet (WP-301). Left: run the tests) |
 | WP-309 | DGG beta packaging | M | WP-308 | Installable build for Windows/macOS/Linux; beta channel. | — | TODO |
@@ -425,11 +404,24 @@ Build the same `ChannelView` slice in each (hundreds of animated emotes, cross-e
 | WP-602 | RC channel + docs | M | WP-601 | Release candidate, migration guide (call out that plugins no longer work), updated README/BUILDING docs. | TODO |
 | WP-603 | Retire C++ | S | WP-602 | Archive or remove the C++ tree; keep a tag for reference. | TODO |
 
+### 7.1 Open findings from the code review (2026-12-24)
+
+Found by reading the code. None was reproduced by running it.
+
+| # | Finding | Where | Owner | Suggested fix |
+|---|---|---|---|---|
+| R1 | No type implements `OverlayTextRenderer` and nothing calls `set_text_renderer`, so CSS `::before`/`::after` text on emotes is dropped (shadows remain). | `chat-images/src/runtime.rs`, `app-ui/src/emotes.rs` | WP-105 / WP-204 | Implement it with GPUI's text system and install it in `emotes::start`. |
+| R2 | `verify_login_key` is awaited inside the chat task's `select!` loop, so typed commands and pin, poll and stream updates wait until the check ends. New messages still arrive. | `app-ui/src/live.rs`, `serve` | WP-303 | Spawn the check and send its result back as an `Update`. |
+| R3 | HTTP bodies are read whole with `response.bytes()`; there is no size cap before the image RAM limits apply. | `chat-net/src/request.rs` | WP-102 | Compare with C++, then add a cap for image and page requests. |
+| R4 | Moderation actions, search predicates and channel action parsing have no caller; desktop notifications and chat logging are not connected. | `chat-rules`, `platform`, `app-core` | WP-305, WP-306 | Connect as the owning UI lands. |
+| R5 | `app-ui` is about 11k lines with 22 tests, and the WP-205 pixel harness does not exist, so UI rows marked `DONE` rest on compiling and owner sign-off. | `app-ui` | WP-205 | Build the harness before porting more UI. |
+| R6 | `app-core` depends on `dgg`, `chat-layout` and `chat-rules`, which the original diagram did not allow (§4.2 now shows the real edges). | `app-core/Cargo.toml` | project owner | Accept, or move the DGG-specific parts out. |
+
+Checked and found sound: settings are written through a synced temporary file with backups and owner-only permissions on Unix; the filter parser has a depth limit.
+
 ### Parallelism hints
-- After WP-001: **WP-101, WP-102, WP-002, WP-003, WP-004, WP-006** can all start at once.
-- **WP-104** (`emote-css`) is independent of networking and the UI — an ideal parallel track.
-- **WP-401, WP-402, WP-405, WP-407** can run in parallel once `chat-net` exists, even before the UI is done, using fixture tests.
-- UI work (WP-2xx/3xx) is gated by the toolkit decision; do **not** start WP-202+ until WP-004's gates have passed (ADR-001/002 are `DECIDED` subject to them).
+- **WP-401, WP-402, WP-405, WP-407** can run in parallel on `chat-net`, using fixture tests, though M3 comes first in the agreed order.
+- **WP-205** should precede further UI work.
 
 ---
 
@@ -437,7 +429,7 @@ Build the same `ChannelView` slice in each (hundreds of animated emotes, cross-e
 
 ### 8.1 Layers
 1. **Ported unit tests** — every C++ test that covers in-scope code is ported; keep the original names and cite the source file.
-2. **Fixture tests** — drive the Rust code with the exported fixtures (`rust/fixtures/`): IRC snapshots (120), EventSub (82), Settings (26), ImageUploader (16), plus inline vectors from the C++ tests.
+2. **Fixture tests** — drive the Rust code with the exported fixtures (`fixtures/`): IRC snapshots (120), EventSub (82), Settings (26), ImageUploader (16), plus inline vectors from the C++ tests.
 3. **Differential tests** — for logic-heavy modules (`emote-css`, message builders, filter language, link parser, layout with a deterministic measurer), run identical inputs through the C++ build and the Rust crate and diff the normalised output. Requires the baseline C++ build (WP-006).
 4. **Property tests** (`proptest`) — parsers (DGG frames, IRC tags, CSS numbers/`calc()`, link parser) must never panic and must round-trip where applicable.
 5. **Recorded-payload tests** — for areas without C++ tests (Kick, FFZ): capture real payloads (sanitised) and assert on resulting `Message`s.
@@ -446,7 +438,7 @@ Build the same `ChannelView` slice in each (hundreds of animated emotes, cross-e
 8. **Coverage check** — the Appendix G script runs in CI; it fails if any C++ file, setting, command, hotkey action, DGG event or test case has no owner row (§13).
 
 ### 8.2 Fixture rules
-- Fixtures are **data**, committed under `rust/fixtures/<area>/…` with a `README` explaining the C++ origin and how to regenerate.
+- Fixtures are **data**, committed under `fixtures/<area>/…` with a `README` explaining the C++ origin and how to regenerate.
 - Never edit a fixture to make a test pass. If a fixture seems wrong, record it in `DEVIATIONS.md` and raise it.
 - Exclude `tests/snapshots/PluginMessageCtor` and anything under `tests/lua`.
 
@@ -519,7 +511,7 @@ Patch file: <name>.patch
 | # | Risk | Impact | Mitigation |
 |---|---|---|---|
 | 0 | **Pixel parity** across two UI toolkits (Qt and GPUI differ in text shaping, rounding and image scaling) | High | Build the WP-205 harness before more UI is ported; compare advance widths early; record what can't match as a deviation. |
-| 1 | **Text rendering quality** (colour emoji, font fallback, IME, selection) differs by toolkit/OS | High | WP-004 validation gates test exactly these (egui + cosmic-text); keep `chat-layout` behind `TextMeasurer`; screenshot tests. Fallback: iced via a new ADR, never Qt. |
+| 1 | **Text rendering quality** (colour emoji, font fallback, IME, selection) differs by OS | High | Keep `chat-layout` behind `TextMeasurer`; WP-205 screenshot comparisons; record limits in `DEVIATIONS.md`. |
 | 2 | **Animated-emote performance** (hundreds of animated images, CSS-baked frames, memory cap) | High | Shared animation clock; frame cache with byte cap (mirror `Image::maxBytesRam`); soak tests in WP-204. |
 | 3 | **CSS emote engine fidelity** (≈8k lines written against browser behaviour) | High | Port as isolated crate; 51 existing tests + differential tests; keep the “unsupported” reporting. |
 | 4 | **Regex semantic drift** for user highlight/ignore/filter patterns | Medium | ADR-004 with corpus; prefer PCRE-compatible engine if the corpus needs it. |
@@ -531,7 +523,7 @@ Patch file: <name>.patch
 | 10 | **AVIF/WebP decoding** needs native deps or pure-Rust coverage gaps | Low–Med | Decide in ADR (see §11); mirror C++'s "optional AVIF plugin" behaviour. |
 | 11 | **Loss of upstream merges** | Medium | Track relevant upstream changes manually in `PARITY.md` until cutover. |
 | 12 | **Licence compliance** (MIT + REUSE; sound files under `LicenseRef-fourtf-chatterino-sound-license`) | Low | Keep SPDX headers and `LICENSES/`; WP-001 adds a REUSE check to CI. |
-| 13 | **egui weak spots** — IME on some platforms, accessibility of the custom chat view, repainting cost of immediate mode | Medium | WP-004 gates; repaint only on events/animation ticks; screen-reader support for non-chat widgets; fallback iced via ADR. |
+| 13 | **GPUI limits** — young toolkit pinned at `=0.3.0`; some widgets, key-binding order and notification attention differ from Qt | Medium | Record each in `DEVIATIONS.md`; upgrade only deliberately; only `app-ui` depends on it. |
 | 14 | **Coverage tables rot** while the C++ tree moves | Medium | Freeze policy (WP-006) + the Appendix G checker in CI; update rows in the same PR as the code. |
 
 ---
@@ -540,20 +532,20 @@ Patch file: <name>.patch
 
 | ADR | Decision | Status | Owner | Blocks |
 |---|---|---|---|---|
-| ADR-001 | UI toolkit: **egui** (§5.1) | **SUPERSEDED by ADR-014** — toolkit selected; all WP-004 validation gates remain pending; fallback iced only if a gate fails | project owner | WP-202+ |
-| ADR-002 | Text stack: `cosmic-text` for the chat view behind `TextMeasurer` (§5.1) | **SUPERSEDED by ADR-014** — text stack selected; WP-004 validation gates remain pending | project owner | WP-201 (measurer impl), WP-203 |
-| ADR-003 | Settings JSON compatibility + unknown-key preservation | **DECIDED** — extensible JSON tree; preserve unknown keys; versioned/idempotent migrations; nine backups; see `rust/docs/rust-port/ADRs/ADR-003-settings.md` | project owner | WP-108, WP-308 |
-| ADR-004 | Regex engine | **DECIDED** — PCRE2 semantics with per-feature UTF/UCP/caseless flags; see `rust/docs/rust-port/ADRs/ADR-004-regex.md` | project owner | WP-304 |
+| ADR-001 | UI toolkit: egui | **SUPERSEDED by ADR-014** | project owner | — |
+| ADR-002 | Text stack: `cosmic-text` | **SUPERSEDED by ADR-014** | project owner | — |
+| ADR-003 | Settings JSON compatibility + unknown-key preservation | **DECIDED** — extensible JSON tree; preserve unknown keys; versioned/idempotent migrations; nine backups; see `docs/rust-port/ADRs/ADR-003-settings.md` | project owner | WP-108, WP-308 |
+| ADR-004 | Regex engine | **DECIDED** — PCRE2 semantics with per-feature UTF/UCP/caseless flags; see `docs/rust-port/ADRs/ADR-004-regex.md` | project owner | WP-304 |
 | ADR-005 | State/concurrency model (§6.3) | PROPOSED | project owner | WP-103+ |
-| ADR-006 | Repo layout (`rust/` workspace beside C++) | **DECIDED** — reusable libraries in flat `crates/`; executable packages in `apps/`; shared tools/docs/fixtures at workspace root | project owner | WP-001 |
+| ADR-006 | Repo layout (Cargo workspace at the repository root) | **DECIDED** — reusable libraries in flat `crates/`; executable packages in `apps/`; shared tools/docs/fixtures at workspace root | project owner | WP-001 |
 | ADR-007 | Keep Twitch PubSub? | **OPEN** — verify Twitch's current service status and whether the C++ path is still live; if dead, drop `twitch-pubsub` and WP-406 | project owner | WP-406 |
 | ADR-008 | Credential storage (mirror C++ vs OS keychain) | **OPEN** | project owner | WP-108, WP-403 |
 | ADR-009 | `tools/chatterino-embed` | **ASSUMED dropped (needs confirmation)** | project owner | — |
 | ADR-010 | Licensing: the Rust port stays **MIT**, original copyright/SPDX headers kept; dependencies must be MIT-compatible (enforced by `deny.toml`) | **DECIDED** | project owner | WP-001 |
-| ADR-011 | Toolchain/MSRV/edition | PROPOSED: stable, edition 2024, pinned | project owner | WP-001 |
+| ADR-011 | Toolchain/MSRV/edition | PROPOSED: 1.101.0, edition 2024, pinned | project owner | WP-001 |
 | ADR-012 | AVIF/WebP decode strategy | **OPEN** | project owner | WP-105 |
 | ADR-013 | **No hybrid**: no Qt/C++ widget layer and no cxx-qt stepping stone; the final app is Rust-only (§5.1) | **DECIDED** | project owner | WP-004, WP-202+ |
-| ADR-014 | UI toolkit and text stack: **GPUI 0.3.0** (replaces egui + cosmic-text) | **DECIDED**; WP-004 gates open | project owner | WP-202+ |
+| ADR-014 | UI toolkit and text stack: **GPUI 0.3.0** | **DECIDED**; WP-004 gates signed off 2026-12-21 | project owner | WP-202+ |
 
 **ADR format:** `docs/rust-port/ADRs/ADR-NNN-title.md` with *Context · Options · Decision · Consequences*. Agents may draft an ADR; only the project owner sets it to `DECIDED`.
 
@@ -579,11 +571,11 @@ Patch file: <name>.patch
 - **Combo** — consecutive identical emote lines in DGG chat collapsed into a counter.
 - **Split / Notebook** — a chat pane / the tab container holding split containers.
 
-### 12.3 Suggested first moves for an agent starting from zero
-1. Read §0–§3 and §7 (M0 table).
-2. Take **WP-001** (or WP-101/102 if the workspace already exists).
-3. In parallel, another agent takes **WP-104 (`emote-css`)** or **WP-003 (fixtures)** — both are self-contained. Run the Appendix G checker once to confirm your environment sees the same 2,000 files.
-4. Do not start any `app-ui` work until WP-004's gates have passed.
+### 12.3 Suggested first moves for a new agent
+1. Read §0–§3, the §7 tables and §7.1.
+2. Pick one `IN PROGRESS` gap or a §7.1 finding; the WP's notes say what is missing.
+3. Before adding UI, find it in the C++ source (§8.6).
+4. Run the Appendix G checker against the C++ tree.
 
 ---
 
@@ -606,7 +598,7 @@ Patch file: <name>.patch
 |---|---|
 | `PORT` | Behaviour is re-implemented in the named crate (WP). |
 | `TEST` | A C++ test whose cases must be ported (§8) into the named crate. |
-| `FIXTURE` | Data exported to `rust/fixtures/` (WP-003). |
+| `FIXTURE` | Data exported to `fixtures/` (WP-003). |
 | `ASSET` | Binary/data asset carried over unchanged (or regenerated) for the named crate. |
 | `REPLACED` | Qt/C++-only mechanism with no Rust counterpart; the owning WP must confirm no *behaviour* is lost. |
 | `BUILD` | Build-system/tooling file replaced by Cargo/cargo-fmt/clippy equivalents. |
@@ -650,7 +642,7 @@ Files and C++ lines (`.cpp/.hpp/.mm/.inc`) owned per work package (`-` = out of 
 | WP-108 | 31 | 6,263 | PORT 30, REPLACED 1 |
 | WP-201 | 11 | 3,949 | PORT 9, TEST 2 |
 | WP-202 | 214 | 8,482 | ASSET 157, BUILD 6, DOCS 1, PORT 50 |
-| WP-203 | 17 | 7,037 | IN PROGRESS (scrollbar state ported; view not started) |
+| WP-203 | 17 | 7,037 | PORT 16, TEST 1 |
 | WP-301 | 44 | 14,104 | PORT 42, TEST 2 |
 | WP-302 | 13 | 5,699 | PORT 10, TEST 3 |
 | WP-303 | 120 | 13,045 | ASSET 2, PORT 116, TEST 2 |
@@ -992,7 +984,7 @@ Ordered; first matching row wins. Parsed by the checker between the markers. `Fi
 | `resources/kick/**` | kick | WP-501 | ASSET | 80 |  |
 | `resources/badges/**` | emote-providers | WP-408 | ASSET | 3 |  |
 | `resources/twitch/**` | app-ui | WP-410 | ASSET | 2 |  |
-| `resources/qss/**` | app-ui | WP-303 | ASSET | 1 | Qt style sheet; re-express in egui |
+| `resources/qss/**` | app-ui | WP-303 | ASSET | 1 | Qt style sheet; re-express in GPUI |
 | `resources/raw/**` | app-ui | WP-202 | ASSET | 14 | source art for generated assets |
 | `resources/licenses/**` | app | WP-507 | ASSET | 22 | third-party licences shown in About; update for Rust deps |
 | `resources/{com.chatterino.chatterino.desktop,com.chatterino.chatterino.appdata.xml}` | platform | WP-507 | ASSET | 2 | Linux packaging metadata |
@@ -1521,6 +1513,8 @@ Client → server frames sent: `CASTVOTE`, `DIE`, `MSG`, `PRIVMSG` (`MSG`, `PRIV
 
 Every C++ test **case** (`TEST/TEST_F/TEST_P`) is in scope for porting unless its file is `OUT`. Counts are extracted from the source; the checker re-counts them. Rust test names follow §6.4.
 
+**Status (2026-12-24):** `DONE` and other earlier notes are kept as recorded. `TODO` rows were re-checked by test name only, which says nothing about passing: `PORTED` means every case has a same-named Rust test. A row still `TODO` may have renamed Rust tests.
+
 <!-- tests:start -->
 | C++ test file | Cases | Crate | WP | Status |
 |---|---|---|---|---|
@@ -1528,7 +1522,7 @@ Every C++ test **case** (`TEST/TEST_F/TEST_P`) is in scope for porting unless it
 | `tests/src/Aliases.cpp` | 4 | chat-util | WP-101 | TODO |
 | `tests/src/ApngDecoder.cpp` | 7 | chat-images | WP-105 | TODO |
 | `tests/src/AsciiArt.cpp` | 3 | chat-util | WP-101 | TODO |
-| `tests/src/BalancedResolverResults.cpp` | 14 | chat-net | WP-102 | TODO |
+| `tests/src/BalancedResolverResults.cpp` | 14 | chat-net | WP-102 | TODO (1/14 matched by name) |
 | `tests/src/BasicPubSub.cpp` | 3 | chat-net | WP-102 | TODO |
 | `tests/src/BttvLiveUpdates.cpp` | 1 | emote-providers | WP-407 | TODO |
 | `tests/src/CancellationToken.cpp` | 11 | chat-util | WP-101 | TODO |
@@ -1536,7 +1530,7 @@ Every C++ test **case** (`TEST/TEST_F/TEST_P`) is in scope for porting unless it
 | `tests/src/ChannelHelpers.cpp` | 2 | chat-model | WP-103 | DONE |
 | `tests/src/ChatterSet.cpp` | 3 | chat-model | WP-103 | DONE |
 | `tests/src/ColorInput.cpp` | 1 | app-ui | WP-303 | TODO |
-| `tests/src/Commands.cpp` | 5 | chat-rules | WP-305 | TODO |
+| `tests/src/Commands.cpp` | 5 | chat-rules | WP-305 | TODO (3/5 matched by name) |
 | `tests/src/Contributors.cpp` | 1 | app-ui | WP-303 | TODO |
 | `tests/src/DggAccount.cpp` | 2 | dgg | WP-106 | DONE |
 | `tests/src/DggEmoteCss.cpp` | 51 | emote-css | WP-104 | DONE |
@@ -1544,7 +1538,7 @@ Every C++ test **case** (`TEST/TEST_F/TEST_P`) is in scope for porting unless it
 | `tests/src/DggLiveSocket.cpp` | 3 | dgg | WP-106 | DONE |
 | `tests/src/DggManifest.cpp` | 8 | dgg | WP-106 | DONE |
 | `tests/src/DggMentions.cpp` | 11 | dgg | WP-106 | DONE |
-| `tests/src/DggMessage.cpp` | 55 | dgg | WP-107 | TODO |
+| `tests/src/DggMessage.cpp` | 55 | dgg | WP-107 | PORTED (recorded passing, `M1_PROGRESS.md`) |
 | `tests/src/DggStream.cpp` | 14 | dgg | WP-106 | DONE |
 | `tests/src/Emojis.cpp` | 2 | chat-images | WP-105 | TODO |
 | `tests/src/EventSubMessages.cpp` | 2 | twitch-eventsub | WP-405 | TODO |
@@ -1571,8 +1565,8 @@ Every C++ test **case** (`TEST/TEST_F/TEST_P`) is in scope for porting unless it
 | `tests/src/LimitedQueue.cpp` | 6 | chat-model | WP-103 | DONE |
 | `tests/src/LinkInfo.cpp` | 3 | emote-providers | WP-408 | TODO |
 | `tests/src/LinkParser.cpp` | 4 | chat-util | WP-101 | TODO |
-| `tests/src/MessageLayout.cpp` | 1 | chat-layout | WP-201 | TODO |
-| `tests/src/MessageLayoutContainer.cpp` | 4 | chat-layout | WP-201 | TODO |
+| `tests/src/MessageLayout.cpp` | 1 | chat-layout | WP-201 | PORTED |
+| `tests/src/MessageLayoutContainer.cpp` | 4 | chat-layout | WP-201 | TODO (3/4 matched by name) |
 | `tests/src/MessageSimilarity.cpp` | 1 | chat-model | WP-103 | DONE |
 | `tests/src/ModerationAction.cpp` | 1 | chat-rules | WP-305 | TODO |
 | `tests/src/NativeMessaging.cpp` | 4 | platform | WP-503 | TODO |
@@ -1585,7 +1579,7 @@ Every C++ test **case** (`TEST/TEST_F/TEST_P`) is in scope for porting unless it
 | `tests/src/Plugins.cpp` | 36 | — | OUT | OUT |
 | `tests/src/QMagicEnum.cpp` | 10 | chat-util | WP-101 | TODO |
 | `tests/src/RatelimitBucket.cpp` | 1 | chat-util | WP-101 | TODO |
-| `tests/src/Scrollbar.cpp` | 2 | app-ui | WP-203 | TODO |
+| `tests/src/Scrollbar.cpp` | 2 | app-ui | WP-203 | PORTED |
 | `tests/src/Selection.cpp` | 10 | chat-model | WP-103 | DONE |
 | `tests/src/Settings.cpp` | 5 | app-core | WP-308 | PORTED, not run |
 | `tests/src/SeventvEventAPI.cpp` | 2 | emote-providers | WP-407 | TODO |
