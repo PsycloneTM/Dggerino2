@@ -24,6 +24,28 @@ pub struct Command {
     pub show_in_msg_context_menu: bool,
 }
 
+impl Command {
+    /// Splits `name func` as `Command(const QString &text)` does.
+    #[must_use]
+    pub fn from_text(text: &str) -> Self {
+        let (name, func) = text
+            .split_once(' ')
+            .map_or((text, ""), |(name, func)| (name.trim(), func.trim()));
+        Self {
+            name: name.to_owned(),
+            func: func.to_owned(),
+            show_in_msg_context_menu: false,
+        }
+    }
+}
+
+impl std::fmt::Display for Command {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        // `Command::toString()` always emits the separating space.
+        write!(f, "{} {}", self.name, self.func)
+    }
+}
+
 /// What the named variables stand for. `None` where there is nothing to give, as for the
 /// message's values outside its menu, or the Twitch values in another chat: the alternative
 /// text is used then.
@@ -190,5 +212,93 @@ impl UserCommands {
             .strip_prefix('{')
             .unwrap_or(&result)
             .replace("{{", "{")
+    }
+}
+
+/// Returns the length of the longest known command trigger at the start of
+/// `text`, including leading spaces. `commands` must contain the registered
+/// built-in and user-defined command names, just like Chatterino's controller.
+pub fn command_trigger_len(text: &str, commands: &[String]) -> usize {
+    let max_spaces = commands
+        .iter()
+        .map(|command| command.bytes().filter(|byte| *byte == b' ').count())
+        .max()
+        .unwrap_or(0);
+
+    let mut command_name = String::new();
+    let mut trigger_len = 0;
+    let mut spaces = 0;
+
+    for word in text.split(' ') {
+        if spaces > max_spaces {
+            break;
+        }
+        command_name.push_str(word);
+        trigger_len += word.encode_utf16().count();
+
+        if commands.iter().any(|command| command == &command_name) {
+            return trigger_len;
+        }
+
+        // Consecutive spaces count toward the returned source length, but do
+        // not add more spaces to the reconstructed command name.
+        if !word.is_empty() {
+            command_name.push(' ');
+            spaces += 1;
+        }
+        trigger_len += 1;
+    }
+
+    0
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn command_text_round_trips_like_cpp() {
+        let command = Command::from_text("/test   hello world ");
+        assert_eq!(command.name, "/test");
+        assert_eq!(command.func, "hello world");
+        assert_eq!(command.to_string(), "/test hello world");
+
+        // Chatterino splits at the first literal space; it does not first
+        // trim the entire persisted string.
+        let leading_space = Command::from_text(" /test body ");
+        assert_eq!(leading_space.name, "");
+        assert_eq!(leading_space.func, "/test body");
+
+        let no_function = Command::from_text("/simple");
+        assert_eq!(no_function.name, "/simple");
+        assert_eq!(no_function.func, "");
+        assert_eq!(no_function.to_string(), "/simple ");
+
+        let no_slash = Command::from_text("custom body");
+        assert_eq!(no_slash.name, "custom");
+        assert_eq!(no_slash.func, "body");
+    }
+
+    #[test]
+    fn command_json_uses_cpp_field_names() {
+        let value = serde_json::to_value(Command::default()).unwrap();
+        assert_eq!(value["showInMsgContextMenu"], false);
+        assert!(value.get("show_in_msg_context_menu").is_none());
+
+        let legacy: Command = serde_json::from_str(r#"{"name":"/legacy","func":"body"}"#).unwrap();
+        assert!(!legacy.show_in_msg_context_menu);
+    }
+
+    #[test]
+    fn command_trigger_len_only_matches_registered_commands() {
+        let commands = vec!["/ban".to_owned(), "/foo bar".to_owned()];
+        assert_eq!(command_trigger_len("/ban forsen", &commands), 4);
+        assert_eq!(command_trigger_len(" /ban forsen", &commands), 5);
+        assert_eq!(command_trigger_len("  /ban forsen", &commands), 6);
+        assert_eq!(command_trigger_len("/unknown", &commands), 0);
+        assert_eq!(command_trigger_len("not a command", &commands), 0);
+        assert_eq!(command_trigger_len("/foo   bar arg", &commands), 10);
+        // QString::length() counts UTF-16 code units, not UTF-8 bytes.
+        assert_eq!(command_trigger_len("/😀", &["/😀".to_owned()]), 3);
     }
 }
