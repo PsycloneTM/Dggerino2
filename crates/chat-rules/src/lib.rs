@@ -4,11 +4,12 @@
 //! Replaces C++ paths under `src/` (unless noted): see README.md. Owner: WP-304, WP-305, WP-306.
 //!
 //! Ignored phrases, nicknames, highlights, the filter language and user data (WP-304), the
-//! user's own commands, hotkeys, moderation actions, search predicates and channel action parsing
+//! user's own commands, built-in commands, hotkeys, moderation actions, search predicates and channel action parsing
 //! (WP-305), live notifications, built-in sounds and muted channels
 //! (WP-306). The application uses the
-//! nicknames, highlights (and so the filter language), the user's commands and the hotkeys.
+//! nicknames, highlights (and so the filter language), the user's and built-in commands and the hotkeys.
 
+pub mod builtins;
 pub mod channel_action;
 pub mod commands;
 pub mod filters;

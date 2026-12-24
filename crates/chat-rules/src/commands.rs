@@ -140,6 +140,12 @@ impl UserCommands {
         self.commands.iter().find(|command| command.name == name)
     }
 
+    /// Whether the user has a command of exactly this name.
+    #[must_use]
+    pub fn defines(&self, name: &str) -> bool {
+        self.find(name).is_some()
+    }
+
     /// What to send for `text`, or `None` if it runs no command and goes as it is. A first word
     /// that is a command goes before a longer name.
     #[must_use]
