@@ -421,6 +421,15 @@ impl SplitSelection {
         self.0.insert(0, index);
     }
 
+    /// A split was put in at `index`, so it and those after it moved down.
+    pub fn inserted(&mut self, index: usize) {
+        for other in &mut self.0 {
+            if *other >= index {
+                *other += 1;
+            }
+        }
+    }
+
     /// The split at `index` went, so those after it moved up and the first is selected
     /// (`SplitContainer::releaseSplit`).
     pub fn removed(&mut self, index: usize) {
@@ -437,6 +446,15 @@ impl SplitSelection {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn selections_move_past_an_inserted_split() {
+        let mut selection = SplitSelection::default();
+        selection.select(0);
+        selection.select(2);
+        selection.inserted(1);
+        assert_eq!(selection.recent(), [3, 0]);
+    }
 
     const AREA: Area = Area {
         x: 0.0,

@@ -330,6 +330,42 @@ impl ChatWindow {
         window.focus(&focus, cx);
     }
 
+    /// Adds a destiny.gg split on one side of the split at `index` in the open tab
+    /// (`SplitOverlay::createSplitPressed`, `SplitContainer::insertSplit`).
+    pub(super) fn add_split_beside(
+        &mut self,
+        index: usize,
+        direction: Direction,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let mut added = None;
+        self.change_tabs(cx, |tabs| {
+            let Some(id) = tabs.selected() else {
+                return;
+            };
+            if let Some(tab) = tabs.content_mut(id) {
+                let (mut tree, mut splits) = indexed(tab.root.take());
+                let new = splits.len();
+                splits.push(SplitDescriptor {
+                    kind: "dgg".to_owned(),
+                    ..SplitDescriptor::default()
+                });
+                if tree.insert_beside(new, &index, direction).is_ok() {
+                    let place = tree.splits().iter().position(|&&split| split == new);
+                    added = place.map(|place| (id, place));
+                }
+                tab.root = tree.to_layout(|&at| splits[at].clone());
+            }
+        });
+        if let Some((tab, place)) = added {
+            self.selections.entry(tab).or_default().inserted(place);
+            self.select_split(place, cx);
+        }
+        let focus = self.input.focus_handle(cx);
+        window.focus(&focus, cx);
+    }
+
     /// Closes the selected split (`delete`, `SplitContainer::deleteSplit`).
     pub(super) fn close_split(&mut self, cx: &mut Context<Self>) {
         let index = self.selected_split();

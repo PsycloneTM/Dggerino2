@@ -35,6 +35,12 @@ pub(super) fn shows_handles(modifiers: Modifiers, cx: &App) -> bool {
     modifiers.secondary(cx) && modifiers.number_of_modifiers() == 1
 }
 
+/// Whether `modifiers` show the buttons that add a split beside another
+/// (`SHOW_ADD_SPLIT_REGIONS`: Ctrl+Alt, Cmd+Option on macOS).
+pub(super) fn shows_add_buttons(modifiers: Modifiers, cx: &App) -> bool {
+    modifiers.secondary(cx) && modifiers.alt && modifiers.number_of_modifiers() == 2
+}
+
 fn along(point: Point<Pixels>, vertical: bool) -> Pixels {
     if vertical { point.y } else { point.x }
 }

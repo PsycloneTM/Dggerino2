@@ -738,6 +738,8 @@ struct ChatWindow {
     placement: Option<geometry::Placement>,
     /// The wait before that is saved.
     placement_save: Option<Task<()>>,
+    /// Whether each split shows the buttons that add one beside it.
+    adding: bool,
     /// The split divider being dragged.
     resizing: Option<resize::Drag>,
     /// Where the cells of the split rows and columns are.
@@ -1877,6 +1879,7 @@ impl Render for ChatWindow {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.place_focus(window, cx);
         let handles = resize::shows_handles(window.modifiers(), cx);
+        self.adding = resize::shows_add_buttons(window.modifiers(), cx);
         div()
             .track_focus(&self.focus)
             .on_key_down(cx.listener(Self::window_key_down))
@@ -2092,6 +2095,7 @@ pub(crate) fn open_chat(saved: Option<Saved>, replaced: Option<AnyWindowHandle>,
                 tabs,
                 renaming: None,
                 closed_splits: ClosedSplits::default(),
+                adding: false,
                 placement: None,
                 placement_save: None,
                 selections: HashMap::new(),

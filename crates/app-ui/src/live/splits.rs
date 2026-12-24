@@ -1,14 +1,15 @@
 // SPDX-License-Identifier: MIT
 //! The splits of the selected tab, laid out as saved. The chat can be drawn once so far: in the
 //! first destiny.gg split. The others only show their names. One split is selected, by a click
-//! or with Alt and an arrow.
+//! or with Alt and an arrow. With Ctrl+Alt held, arrows on a split add another beside it
+//! (`SplitOverlay`, without its move button).
 
 use app_core::{
     split_tree::{Direction, usable},
     window_layout::{LayoutNode, Node, SplitDescriptor},
 };
 use gpui::prelude::*;
-use gpui::{AnyElement, ClickEvent, Context, Div, MouseDownEvent, div, px};
+use gpui::{AnyElement, ClickEvent, Context, Div, MouseDownEvent, Stateful, div, img, px, rgba};
 
 use super::{ChatWindow, header_color, tabs};
 
@@ -113,6 +114,7 @@ impl ChatWindow {
     /// A split's room. Pressing anywhere in it selects it.
     fn split_cell(&self, index: usize, content: Div, cx: &mut Context<Self>) -> AnyElement {
         div()
+            .relative()
             .flex()
             .flex_col()
             .flex_1()
@@ -122,7 +124,63 @@ impl ChatWindow {
                 this.select_split(index, cx);
             }))
             .child(content)
+            .children(self.adding.then(|| self.add_buttons(index, cx)))
             .into_any_element()
+    }
+
+    /// The shade over the split at `index`, with an arrow for each side of it.
+    fn add_buttons(&self, index: usize, cx: &mut Context<Self>) -> Div {
+        let shade = if self.appearance.theme.is_light() {
+            rgba(0xffff_ffc8)
+        } else {
+            rgba(0x0000_0096)
+        };
+        let up = self.add_button("add-above", "split/up.png", index, Direction::Above, cx);
+        let left = self.add_button("add-left", "split/left.png", index, Direction::Left, cx);
+        let right = self.add_button("add-right", "split/right.png", index, Direction::Right, cx);
+        let down = self.add_button("add-below", "split/down.png", index, Direction::Below, cx);
+        div()
+            .absolute()
+            .top_0()
+            .left_0()
+            .size_full()
+            .flex()
+            .flex_col()
+            .items_center()
+            .justify_center()
+            .bg(shade)
+            // nothing under the shade is hovered or clicked
+            .occlude()
+            .child(up)
+            .child(
+                div()
+                    .flex()
+                    .child(left)
+                    // where the C++ has its move button
+                    .child(div().size(self.scaled(30.0)))
+                    .child(right),
+            )
+            .child(down)
+    }
+
+    fn add_button(
+        &self,
+        id: &'static str,
+        icon: &'static str,
+        index: usize,
+        direction: Direction,
+        cx: &mut Context<Self>,
+    ) -> Stateful<Div> {
+        div()
+            .id((id, index))
+            .flex_none()
+            .cursor_pointer()
+            .opacity(0.7)
+            .hover(|button| button.opacity(1.0))
+            .child(img(icon).size(self.scaled(30.0)))
+            .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
+                this.add_split_beside(index, direction, window, cx);
+            }))
     }
 
     /// `node`, at `path`, and what is in it. `next` counts the splits, and `chat_placed` is set by the one
