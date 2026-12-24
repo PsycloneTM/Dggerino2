@@ -1849,7 +1849,7 @@ fn session(
     (typed, task)
 }
 
-impl Render for ChatWindow {
+impl ChatWindow {
     /// The tabs, at the chosen edge, and what the selected one holds.
     fn notebook(&self, handles: bool, cx: &mut Context<Self>) -> Div {
         let position = self.appearance.tabs.position;
@@ -1871,7 +1871,9 @@ impl Render for ChatWindow {
             TabPosition::Right => notebook.child(page).child(tabs),
         }
     }
+}
 
+impl Render for ChatWindow {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.place_focus(window, cx);
         let handles = resize::shows_handles(window.modifiers(), cx);
