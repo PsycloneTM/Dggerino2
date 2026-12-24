@@ -3,7 +3,7 @@
 //! `src/controllers/commands/builtin/Misc.cpp`. This module decides what a command does and the
 //! application does it.
 //!
-//! Not here: `/user`, `/usercard`, `/popup`, `/streamlink <target>`, `/raw` (in a destiny.gg chat
+//! Not here: `/usercard` with a name, `/popup`, `/streamlink <target>`, `/raw` (in a destiny.gg chat
 //! it goes to the server as typed, as in C++) and the debug commands other than `/fakemsg`.
 
 use url::Url;
@@ -30,6 +30,11 @@ pub fn run(words: &[&str]) -> Option<Builtin> {
     let (&name, arguments) = words.split_first()?;
     Some(match name {
         "/clearmessages" => Builtin::ClearMessages,
+        "/user" => user(arguments),
+        // Showing the card needs a usercard window, which the application does not have.
+        "/usercard" if arguments.is_empty() => {
+            notice("Usage: /usercard <username> [channel] or /usercard id:<id> [channel]")
+        }
         "/copy" if arguments.is_empty() => {
             notice("Usage: /copy <text> - copies provided text to clipboard.")
         }
@@ -77,6 +82,24 @@ pub fn run(words: &[&str]) -> Option<Builtin> {
 
 fn notice(text: &str) -> Builtin {
     Builtin::Notice(text.to_owned())
+}
+
+/// `/user`: the Twitch usercard page of a user, in this channel or the one named.
+fn user(arguments: &[&str]) -> Builtin {
+    let Some(&name) = arguments.first() else {
+        return notice("Usage: /user <user> [channel]");
+    };
+    // `stripUserName`
+    let name = name.strip_prefix('@').unwrap_or(name);
+    let name = name.strip_suffix(',').unwrap_or(name);
+    // Without a second argument C++ uses the name of the destiny.gg channel.
+    let channel = arguments.get(1).map_or("destiny.gg", |&channel| {
+        let channel = channel.strip_prefix(['@', '#']).unwrap_or(channel);
+        channel.strip_suffix(',').unwrap_or(channel)
+    });
+    Builtin::OpenUrl(format!(
+        "https://www.twitch.tv/popout/{channel}/viewercard/{name}"
+    ))
 }
 
 /// A page of the Twitch channel named by the first argument.
@@ -149,6 +172,12 @@ mod tests {
             run(&["/popout", "#forsen,"]),
             Some(Builtin::OpenUrl(
                 "https://www.twitch.tv/popout/forsen/chat?popout=".to_owned()
+            ))
+        );
+        assert_eq!(
+            run(&["/user", "@forsen,", "#pajlada"]),
+            Some(Builtin::OpenUrl(
+                "https://www.twitch.tv/popout/pajlada/viewercard/forsen".to_owned()
             ))
         );
         assert_eq!(run(&["/me", "waves"]), None);

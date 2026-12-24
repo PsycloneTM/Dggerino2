@@ -279,7 +279,7 @@ From `CommandController.cpp` (`registerCommand`). Plus: `/w` and `.w` (the `TWIT
 | 7 | `/uptime` | `uptime` | `builtin/Misc.cpp` | WP-305 |  | PORTED, not compiled |
 | 8 | `/block` | `blockUser` | `builtin/twitch/Block.cpp` | WP-409 |  | TODO |
 | 9 | `/unblock` | `unblockUser` | `builtin/twitch/Block.cpp` | WP-409 |  | TODO |
-| 10 | `/user` | `user` | `builtin/Misc.cpp` | WP-305 |  | TODO |
+| 10 | `/user` | `user` | `builtin/Misc.cpp` | WP-305 |  | PORTED, not compiled |
 | 11 | `/usercard` | `openUsercard` | `builtin/Misc.cpp` | WP-305 |  | TODO |
 | 12 | `/requests` | `requests` | `builtin/Misc.cpp` | WP-305 |  | PORTED, not compiled |
 | 13 | `/lowtrust` | `lowtrust` | `builtin/Misc.cpp` | WP-305 |  | PORTED, not compiled |
