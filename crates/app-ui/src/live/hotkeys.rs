@@ -204,9 +204,10 @@ impl ChatWindow {
         };
         let words: Vec<&str> = command.split(' ').collect();
         let message = self.rules.commands.expand(&words, &command, &variables);
-        let message = self.expanded(&message);
         // Fails only if the chat thread is gone.
-        if !message.is_empty() {
+        if !message.is_empty()
+            && let Some(message) = self.execute(&message, cx)
+        {
             let _ = self.typed.send(Command::Say(message));
         }
         true

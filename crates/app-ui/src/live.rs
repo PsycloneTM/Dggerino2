@@ -67,6 +67,7 @@ use chat_model::{
 };
 use chat_net::NetworkClient;
 use chat_rules::{
+    builtins::{self, Builtin},
     commands::Variables,
     filters::Subject,
     highlights::{Highlights, Line},
@@ -83,9 +84,10 @@ use dgg::{
 };
 use gpui::prelude::*;
 use gpui::{
-    AnyWindowHandle, App, ClickEvent, Context, Div, Entity, FocusHandle, KeyDownEvent, Modifiers,
-    ModifiersChangedEvent, MouseDownEvent, Stateful, Subscription, Task, TitlebarOptions, Window,
-    WindowAppearance, WindowHandle, WindowOptions, div, px, relative, rgb, svg,
+    AnyWindowHandle, App, ClickEvent, ClipboardItem, Context, Div, Entity, FocusHandle,
+    KeyDownEvent, Modifiers, ModifiersChangedEvent, MouseDownEvent, Stateful, Subscription, Task,
+    TitlebarOptions, Window, WindowAppearance, WindowHandle, WindowOptions, div, px, relative, rgb,
+    svg,
 };
 use platform::sound::SoundPlayer;
 use tokio::sync::{
@@ -1650,7 +1652,41 @@ impl ChatWindow {
         }
     }
 
-    /// `text` with the user's own command filled in, if it starts with one (`execCommand`).
+    /// Runs the command that `text` starts with, if it is the user's or built in
+    /// (`execCommand`). Returns what is left to send.
+    fn execute(&mut self, text: &str, cx: &mut Context<Self>) -> Option<String> {
+        let words: Vec<&str> = text.split(' ').filter(|word| !word.is_empty()).collect();
+        // A command of the user's goes before a built-in of the same name.
+        let own = words
+            .first()
+            .is_some_and(|name| self.rules.commands.defines(name));
+        if !own && let Some(builtin) = builtins::run(&words) {
+            self.run_builtin(builtin, cx);
+            return None;
+        }
+        let line = self.expanded(text);
+        // The user's command may stand for a built-in.
+        if own {
+            let words: Vec<&str> = line.split(' ').filter(|word| !word.is_empty()).collect();
+            if let Some(builtin) = builtins::run(&words) {
+                self.run_builtin(builtin, cx);
+                return None;
+            }
+        }
+        Some(line)
+    }
+
+    fn run_builtin(&mut self, builtin: Builtin, cx: &mut Context<Self>) {
+        match builtin {
+            Builtin::Notice(text) => self.notice(&text, cx),
+            Builtin::OpenUrl(url) => cx.open_url(&url),
+            Builtin::Copy(text) => cx.write_to_clipboard(ClipboardItem::new_string(text)),
+            Builtin::ClearMessages => self.view.update(cx, |view, cx| view.clear_messages(cx)),
+            Builtin::Nothing => {}
+        }
+    }
+
+    /// `text` with the user's own command filled in, if it starts with one.
     fn expanded(&self, text: &str) -> String {
         let account = self.accounts.current();
         let variables = Variables {
@@ -1667,8 +1703,15 @@ impl ChatWindow {
     /// Sends what is in the input box, and empties it unless `keep`.
     fn send(&mut self, keep: bool, window: &mut Window, cx: &mut Context<Self>) {
         let text = self.input.read(cx).content.clone();
+        if text.is_empty() {
+            return;
+        }
         // Kept in the box if the chat thread is gone.
-        if !text.is_empty() && self.typed.send(Command::Say(self.expanded(&text))).is_ok() {
+        let sent = match self.execute(&text, cx) {
+            Some(line) => self.typed.send(Command::Say(line)).is_ok(),
+            None => true,
+        };
+        if sent {
             self.history.add(&text);
             if !keep {
                 self.input.update(cx, |input, cx| input.reset(window, cx));
