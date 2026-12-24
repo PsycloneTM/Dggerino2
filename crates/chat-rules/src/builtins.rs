@@ -137,7 +137,10 @@ mod tests {
 
     #[test]
     fn built_ins_read_their_arguments() {
-        assert_eq!(run(&["/copy", "a", "b"]), Some(Builtin::Copy("a b".to_owned())));
+        assert_eq!(
+            run(&["/copy", "a", "b"]),
+            Some(Builtin::Copy("a b".to_owned()))
+        );
         assert_eq!(
             run(&["/openurl", "--incognito", "destiny.gg/bigscreen"]),
             Some(Builtin::OpenUrl("http://destiny.gg/bigscreen".to_owned()))
