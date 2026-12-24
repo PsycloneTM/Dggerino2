@@ -27,9 +27,11 @@ struct Search {
 /// A message found by a search.
 #[derive(Debug, PartialEq, Eq)]
 pub struct Found<'a> {
+    /// The message as it was sent.
     pub message: &'a str,
     /// 1 for the newest of the matches.
     pub number: usize,
+    /// How many messages match.
     pub total: usize,
 }
 
