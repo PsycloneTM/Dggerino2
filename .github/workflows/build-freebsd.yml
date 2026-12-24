@@ -84,7 +84,7 @@ jobs:
           arch: x86_64
           mem: 8192
           prepare: |
-            pkg install -y ca_root_nss curl git pkgconf fontconfig wayland libxkbcommon libxcb vulkan-loader rustup-init
+            pkg install -y ca_root_nss curl git pkgconf fontconfig wayland libxkbcommon libxcb vulkan-loader alsa-lib rustup-init
           run: |
             git config --global --add safe.directory "$GITHUB_WORKSPACE"
             rustup-init -y --no-modify-path --default-toolchain none --profile minimal
