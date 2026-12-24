@@ -12,8 +12,11 @@ workspace = true
 
 [dependencies]
 chat-model = { path = "../chat-model" }
+chat-util = { path = "../chat-util" }
 pcre2 = "0.2"
+regex = "1"
 serde = { version = "1", features = ["derive"] }
+url = "2"
 
 [dev-dependencies]
 serde_json = "1"

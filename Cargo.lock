@@ -970,9 +970,12 @@ name = "chat-rules"
 version = "0.0.0"
 dependencies = [
  "chat-model",
+ "chat-util",
  "pcre2",
+ "regex",
  "serde",
  "serde_json",
+ "url",
 ]
 
 [[package]]
