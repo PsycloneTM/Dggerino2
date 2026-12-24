@@ -21,7 +21,9 @@ impl ChatWindow {
     fn change_commands(&mut self, cx: &mut Context<Self>, change: impl FnOnce(&mut Vec<Command>)) {
         let mut list = self.commands().list().to_vec();
         change(&mut list);
-        match (&self.settings_file, serde_json::to_value(&list)) {
+        // trims, so that what is saved is what runs
+        let changed = UserCommands::new(list);
+        match (&self.settings_file, serde_json::to_value(changed.list())) {
             (Some(file), Ok(value)) => {
                 save_value(&file.with_file_name("commands.json"), "/commands", value);
             }
@@ -29,7 +31,7 @@ impl ChatWindow {
             (None, Ok(_)) => {}
         }
         let commands = self.rules.commands.write();
-        *commands.unwrap_or_else(PoisonError::into_inner) = UserCommands::new(list);
+        *commands.unwrap_or_else(PoisonError::into_inner) = changed;
         cx.notify();
     }
 
