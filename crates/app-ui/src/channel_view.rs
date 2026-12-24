@@ -483,6 +483,23 @@ impl<Img: Clone + PaintImage + 'static, Set: ImageLinks + 'static> ChannelView<I
         cx.notify();
     }
 
+    /// The `scrollToTop` and `scrollToBottom` hotkeys.
+    pub fn scroll_to_end(&mut self, top: bool, cx: &mut Context<Self>) {
+        let animate = self.scrolling.smooth_new_messages;
+        if top {
+            self.scrollbar.scroll_to_top(animate);
+        } else {
+            self.scrollbar.scroll_to_bottom(animate);
+        }
+        cx.notify();
+    }
+
+    /// Empties a view that goes on following new messages, unlike a list after [`Self::clear`].
+    pub fn clear_messages(&mut self, cx: &mut Context<Self>) {
+        self.clear(cx);
+        self.open_at_top = false;
+    }
+
     /// Whether the height changed since the last call.
     pub fn take_resized(&mut self) -> bool {
         std::mem::take(&mut self.resized)

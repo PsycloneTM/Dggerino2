@@ -7,7 +7,7 @@
 //! user's own commands, hotkeys, moderation actions, search predicates and channel action parsing
 //! (WP-305), live notifications, built-in sounds and muted channels
 //! (WP-306). The application uses the
-//! nicknames and highlights (and so the filter language); nothing calls the rest yet.
+//! nicknames, highlights (and so the filter language), the user's commands and the hotkeys.
 
 pub mod channel_action;
 pub mod commands;
@@ -15,6 +15,7 @@ pub mod filters;
 pub mod highlights;
 pub mod hotkeys;
 pub mod ignores;
+pub mod keymap;
 pub mod moderation;
 pub mod muted;
 pub mod nicknames;

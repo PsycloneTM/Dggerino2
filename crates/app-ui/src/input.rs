@@ -301,6 +301,22 @@ impl TextInput {
         self.marked_range = None;
     }
 
+    /// The `cursorToStart` and `cursorToEnd` hotkeys.
+    pub(crate) fn move_to_edge(
+        &mut self,
+        start: bool,
+        select: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let offset = if start { 0 } else { self.content.len() };
+        if select {
+            self.select_to(offset, window, cx);
+        } else {
+            self.move_to(offset, window, cx);
+        }
+    }
+
     /// Puts `text` at the cursor, a space apart from what is before it.
     pub(crate) fn insert(&mut self, text: &str, window: &mut Window, cx: &mut Context<Self>) {
         let before = &self.content[..self.selected_range.start];

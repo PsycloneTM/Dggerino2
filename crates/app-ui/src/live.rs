@@ -6,7 +6,7 @@
 //! images arrive. A bar above the chat shows a lost connection, with a button to reconnect.
 //! The pinned message is shown there too, until dismissed, and so is a running poll: a click on
 //! an option votes. A bar counts its time down.
-//! PageUp and PageDown scroll the chat.
+//! Hotkeys are those of `/hotkeys` in the settings, or the C++ defaults.
 //!
 //! The header shows the stream and has buttons for the pin, the viewer list, the bigscreen and
 //! reconnecting. Beside the input box are the emote list and send buttons. A click in either list
@@ -33,6 +33,7 @@ mod alerts;
 mod chrome;
 mod complete;
 mod geometry;
+mod hotkeys;
 mod lists;
 mod popup;
 mod resize;
@@ -1336,7 +1337,7 @@ impl ChatWindow {
             .cursor_pointer()
             .text_color(self.color("messages.textColors.link"))
             .child("SEND")
-            .on_click(cx.listener(|this, _: &ClickEvent, window, cx| this.send(window, cx)));
+            .on_click(cx.listener(|this, _: &ClickEvent, window, cx| this.send(false, window, cx)));
         div()
             .flex()
             .items_center()
@@ -1542,11 +1543,6 @@ impl ChatWindow {
     fn key_down(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         // From the input box too, which has the focus most of the time.
         let key = event.keystroke.key.as_str();
-        if key == "pageup" || key == "pagedown" {
-            self.view
-                .update(cx, |view, cx| view.scroll_page(key == "pageup", cx));
-            return;
-        }
         let modifiers = event.keystroke.modifiers;
         let modified = modifiers.control || modifiers.alt || modifiers.platform || modifiers.shift;
         if !modified && self.names_key(key, window, cx) {
@@ -1558,13 +1554,9 @@ impl ChatWindow {
             self.complete(modifiers.shift, window, cx);
             return;
         }
-        if (key == "up" || key == "down") && !modified {
+        // Anything else goes on to the split's and the window's hotkeys.
+        if self.input_hotkey(&event.keystroke, window, cx) {
             cx.stop_propagation();
-            self.recall(key == "up", window, cx);
-            return;
-        }
-        if key == "enter" {
-            self.send(window, cx);
         }
     }
 
@@ -1672,13 +1664,15 @@ impl ChatWindow {
             .unwrap_or_else(|| text.to_owned())
     }
 
-    /// Sends what is in the input box.
-    fn send(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    /// Sends what is in the input box, and empties it unless `keep`.
+    fn send(&mut self, keep: bool, window: &mut Window, cx: &mut Context<Self>) {
         let text = self.input.read(cx).content.clone();
         // Kept in the box if the chat thread is gone.
         if !text.is_empty() && self.typed.send(Command::Say(self.expanded(&text))).is_ok() {
             self.history.add(&text);
-            self.input.update(cx, |input, cx| input.reset(window, cx));
+            if !keep {
+                self.input.update(cx, |input, cx| input.reset(window, cx));
+            }
         }
     }
 }

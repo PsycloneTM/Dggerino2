@@ -7,6 +7,7 @@ use app_core::{SettingsStore, accounts};
 use chat_rules::{
     commands::{Command, UserCommands},
     highlights::{BlacklistedSender, SavedHighlight},
+    keymap::Keymap,
     muted::MutedChannels,
     nicknames::Nickname,
 };
@@ -43,6 +44,8 @@ pub(crate) enum StreamerMode {
 pub(crate) struct Rules {
     /// The user's own commands, from `commands.json`.
     pub commands: UserCommands,
+    /// `/hotkeys`, with the defaults the file has not seen.
+    pub hotkeys: Keymap,
     /// In order: the first that applies wins.
     pub nicknames: Vec<Nickname>,
     /// In order: it decides which colour and sound win.
@@ -80,6 +83,10 @@ pub(crate) fn rules(saved: &Saved) -> Rules {
     let flag = |path: &str| saved.settings.value(path) == Some(Value::Bool(true));
     Rules {
         commands: commands(saved),
+        hotkeys: Keymap::load(
+            saved.settings.value("/hotkeys").as_ref(),
+            cfg!(target_os = "macos"),
+        ),
         nicknames: list(NICKNAMES)
             .into_iter()
             .filter_map(|entry| serde_json::from_value(entry).ok())
