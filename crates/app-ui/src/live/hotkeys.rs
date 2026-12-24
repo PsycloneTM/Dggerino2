@@ -61,7 +61,7 @@ impl ChatWindow {
         }
         self.bound(HotkeyCategory::Split, keystroke)
             .iter()
-            .any(|hotkey| self.split_action(hotkey, window, cx))
+            .any(|hotkey| self.split_action(hotkey, cx))
             || self
                 .bound(HotkeyCategory::Window, keystroke)
                 .iter()
@@ -100,12 +100,7 @@ impl ChatWindow {
         true
     }
 
-    fn split_action(
-        &mut self,
-        hotkey: &Hotkey,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> bool {
+    fn split_action(&mut self, hotkey: &Hotkey, cx: &mut Context<Self>) -> bool {
         let first = hotkey.arguments.first().map(String::as_str);
         match hotkey.action.as_str() {
             "delete" => self.close_split(cx),
