@@ -214,7 +214,7 @@ pub(super) struct Rename {
 
 impl ChatWindow {
     /// Puts a box with the tab's own title in its place.
-    fn start_rename(&mut self, id: TabId, window: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn start_rename(&mut self, id: TabId, window: &mut Window, cx: &mut Context<Self>) {
         let Some(tab) = self.tabs.tabs().iter().find(|tab| tab.id == id) else {
             return;
         };
@@ -350,6 +350,18 @@ impl ChatWindow {
         }
     }
 
+    /// Puts a copy of the tab `id` after it, without opening it (`Notebook::duplicatePage`).
+    pub(super) fn duplicate_tab(&mut self, id: TabId, cx: &mut Context<Self>) {
+        self.change_tabs(cx, |tabs| {
+            let found = tabs.tabs().iter().enumerate().find(|(_, tab)| tab.id == id);
+            let Some((at, content)) = found.map(|(at, tab)| (at, tab.content.clone())) else {
+                return;
+            };
+            let copy = tabs.add(content);
+            tabs.move_tab(copy, at + 1);
+        });
+    }
+
     pub(super) fn close_tab(&mut self, id: TabId, cx: &mut Context<Self>) {
         self.change_tabs(cx, |tabs| tabs.close(id));
     }
@@ -427,6 +439,8 @@ impl ChatWindow {
                     .on_aux_click(cx.listener(move |this, event: &ClickEvent, window, cx| {
                         if event.is_middle_click() {
                             this.confirm_close_tab(id, window, cx);
+                        } else if event.is_right_click() {
+                            this.open_tab_menu(id, event.position(), window, cx);
                         }
                     }))
                     .on_click(cx.listener(move |this, event: &ClickEvent, window, cx| {
