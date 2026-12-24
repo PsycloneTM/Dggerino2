@@ -23,7 +23,7 @@ use std::{
     collections::{HashMap, VecDeque},
     path::PathBuf,
     sync::{
-        Arc,
+        Arc, PoisonError,
         atomic::{AtomicBool, Ordering},
     },
     time::{Duration, Instant},
@@ -36,6 +36,7 @@ mod geometry;
 mod history_search;
 mod hotkeys;
 mod lists;
+mod nicknames_page;
 mod popup;
 mod resize;
 mod settings;
@@ -45,6 +46,7 @@ mod tabs;
 use complete::{NameList, Names};
 use history_search::HistorySearch;
 use lists::EmoteTab;
+use nicknames_page::Cell;
 use popup::PopupKind;
 use settings::{Page, Snapshot};
 
@@ -380,7 +382,8 @@ impl ChatHost<ImagePtr, ImageSet> for Host {
     }
 
     fn nickname(&self, nick: &str) -> Option<String> {
-        nickname_for(&self.rules.nicknames, nick)
+        let nicknames = self.rules.nicknames.read();
+        nickname_for(&nicknames.unwrap_or_else(PoisonError::into_inner), nick)
     }
 
     fn check_highlights(
@@ -761,6 +764,9 @@ struct ChatWindow {
     user_query: String,
     settings_search: Entity<input::TextInput>,
     settings_query: String,
+    /// The text box of the table cell being edited.
+    cell_input: Entity<input::TextInput>,
+    cell: Option<Cell>,
     settings_page: Page,
     dropdown: Option<&'static str>,
     /// The settings as they were when their window opened, for Cancel.
@@ -2053,6 +2059,11 @@ pub(crate) fn open_chat(saved: Option<Saved>, replaced: Option<AnyWindowHandle>,
                 },
             )
             .detach();
+            let cell_input = input::new("", "", "Table cell", style, cx);
+            cx.observe(&cell_input, |this: &mut ChatWindow, _, cx| {
+                this.cell_changed(cx)
+            })
+            .detach();
             ChatWindow {
                 appearance,
                 settings_file,
@@ -2092,6 +2103,8 @@ pub(crate) fn open_chat(saved: Option<Saved>, replaced: Option<AnyWindowHandle>,
                 user_query: String::new(),
                 settings_search,
                 settings_query: String::new(),
+                cell_input,
+                cell: None,
                 settings_page: Page::General,
                 dropdown: None,
                 before: None,

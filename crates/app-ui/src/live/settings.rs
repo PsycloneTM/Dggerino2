@@ -2,6 +2,7 @@
 //! The settings window: pages at the left, a search box above, Ok and Cancel below. It has the
 //! settings that work here; changes show at once, and Cancel takes them back.
 
+use chat_rules::nicknames::Nickname;
 use dgg::site::{profile_url, site_url};
 use gpui::prelude::*;
 use gpui::{ClickEvent, Context, Div, SharedString, Stateful, Window, div, px};
@@ -18,6 +19,7 @@ const ZOOMS: [u16; 8] = [80, 90, 100, 110, 125, 150, 175, 200];
 pub(super) enum Page {
     General,
     Accounts,
+    Nicknames,
     About,
 }
 
@@ -28,6 +30,7 @@ pub(super) struct Snapshot {
     scale: f32,
     on_top: bool,
     header: HeaderParts,
+    nicknames: Vec<Nickname>,
 }
 
 /// The checkboxes of the stream header: label and settings key.
@@ -54,6 +57,7 @@ impl ChatWindow {
             scale: self.appearance.scale,
             on_top: self.appearance.always_on_top,
             header: self.appearance.header,
+            nicknames: self.nicknames(),
         }
     }
 
@@ -70,6 +74,8 @@ impl ChatWindow {
             let on = *header_flag(&mut before.header, key);
             self.set_header_flag(key, on, cx);
         }
+        self.cell = None;
+        self.set_nicknames(before.nicknames, cx);
     }
 
     fn choose_theme(&mut self, name: &str, cx: &mut Context<Self>) {
@@ -129,7 +135,7 @@ impl ChatWindow {
             .child(label.into())
     }
 
-    fn heading(&self, text: &'static str) -> Div {
+    pub(super) fn heading(&self, text: &'static str) -> Div {
         div()
             .py(self.scaled(6.0))
             .text_size(self.scaled(20.0))
@@ -333,8 +339,8 @@ impl ChatWindow {
 
     pub(super) fn settings_body(&self, cx: &mut Context<Self>) -> Div {
         let line = self.color("splits.messageSeperator");
-        // A search looks through the general settings.
-        let shown = if self.settings_query.is_empty() {
+        // A search filters the nicknames, and elsewhere looks through the general settings.
+        let shown = if self.settings_query.is_empty() || self.settings_page == Page::Nicknames {
             self.settings_page
         } else {
             Page::General
@@ -342,6 +348,7 @@ impl ChatWindow {
         let pages = [
             ("page-general", "General", Page::General),
             ("page-accounts", "Accounts", Page::Accounts),
+            ("page-nicknames", "Nicknames", Page::Nicknames),
             ("page-about", "About", Page::About),
         ]
         .map(|(id, label, page)| {
@@ -357,6 +364,7 @@ impl ChatWindow {
                 .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
                     this.settings_page = page;
                     this.dropdown = None;
+                    this.cell = None;
                     this.settings_search
                         .update(cx, |input, cx| input.reset(window, cx));
                     cx.notify();
@@ -365,6 +373,7 @@ impl ChatWindow {
         let content = match shown {
             Page::General => self.general_page(cx),
             Page::Accounts => self.accounts_page(cx),
+            Page::Nicknames => self.nicknames_page(cx),
             Page::About => div()
                 .child(self.heading("About:"))
                 .child(format!("Dggerino DGG {}", env!("CARGO_PKG_VERSION"))),

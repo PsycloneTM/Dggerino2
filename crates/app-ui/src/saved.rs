@@ -2,6 +2,7 @@
 //! The few things the window itself remembers in `settings.json`.
 
 use std::path::Path;
+use std::sync::RwLock;
 
 use app_core::{SettingsStore, accounts};
 use chat_rules::{
@@ -20,7 +21,7 @@ use crate::appearance::Saved;
 const DISMISSED_PIN: &str = "/dgg/dismissedPin";
 
 /// Where the C++ keeps the nicknames, the highlights and who never highlights.
-const NICKNAMES: &str = "/nicknames";
+pub(crate) const NICKNAMES: &str = "/nicknames";
 const HIGHLIGHTS: &str = "/highlighting/highlights2";
 const BLACKLIST: &str = "/highlighting/blacklist";
 const MUTED: &str = "/pings/muted";
@@ -47,7 +48,8 @@ pub(crate) struct Rules {
     /// `/hotkeys`, with the defaults the file has not seen.
     pub hotkeys: Keymap,
     /// In order: the first that applies wins.
-    pub nicknames: Vec<Nickname>,
+    /// Behind a lock: the settings window changes them while the chat thread reads them.
+    pub nicknames: RwLock<Vec<Nickname>>,
     /// In order: it decides which colour and sound win.
     pub highlights: Vec<SavedHighlight>,
     pub blacklist: Vec<BlacklistedSender>,
@@ -87,10 +89,12 @@ pub(crate) fn rules(saved: &Saved) -> Rules {
             saved.settings.value("/hotkeys").as_ref(),
             cfg!(target_os = "macos"),
         ),
-        nicknames: list(NICKNAMES)
-            .into_iter()
-            .filter_map(|entry| serde_json::from_value(entry).ok())
-            .collect(),
+        nicknames: RwLock::new(
+            list(NICKNAMES)
+                .into_iter()
+                .filter_map(|entry| serde_json::from_value(entry).ok())
+                .collect(),
+        ),
         highlights: list(HIGHLIGHTS)
             .into_iter()
             .filter_map(|entry| serde_json::from_value(entry).ok())
@@ -201,11 +205,9 @@ mod tests {
         let settings = SettingsStore::load(&file).unwrap();
         let saved = Saved::new(settings, file, dir.join("themes"), false);
         let rules = rules(&saved);
-        assert_eq!(rules.nicknames.len(), 1);
-        assert_eq!(
-            nickname_for(&rules.nicknames, "alice").as_deref(),
-            Some("Al")
-        );
+        let nicknames = rules.nicknames.read().unwrap();
+        assert_eq!(nicknames.len(), 1);
+        assert_eq!(nickname_for(&nicknames, "alice").as_deref(), Some("Al"));
         assert_eq!(rules.highlights[0].enabled, Some(false));
         std::fs::remove_dir_all(&dir).unwrap();
     }
