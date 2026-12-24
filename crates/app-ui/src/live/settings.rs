@@ -8,7 +8,10 @@ use gpui::prelude::*;
 use gpui::{ClickEvent, Context, Div, SharedString, Stateful, Window, div, px};
 
 use super::ChatWindow;
-use crate::{appearance::HeaderParts, theme::Theme};
+use crate::{
+    appearance::{HeaderParts, TabPosition, TabSettings},
+    theme::Theme,
+};
 
 /// The themes built into the application.
 const THEMES: [&str; 4] = ["White", "Light", "Dark", "Black"];
@@ -30,6 +33,7 @@ pub(super) struct Snapshot {
     scale: f32,
     on_top: bool,
     header: HeaderParts,
+    tabs: TabSettings,
     nicknames: Vec<Nickname>,
 }
 
@@ -57,6 +61,7 @@ impl ChatWindow {
             scale: self.appearance.scale,
             on_top: self.appearance.always_on_top,
             header: self.appearance.header,
+            tabs: self.appearance.tabs,
             nicknames: self.nicknames(),
         }
     }
@@ -74,6 +79,9 @@ impl ChatWindow {
             let on = *header_flag(&mut before.header, key);
             self.set_header_flag(key, on, cx);
         }
+        self.set_tab_position(before.tabs.position, cx);
+        self.set_tab_close_button(before.tabs.close_button, cx);
+        self.set_tab_rename(before.tabs.rename_on_click, cx);
         self.cell = None;
         self.set_nicknames(before.nicknames, cx);
     }
@@ -94,6 +102,30 @@ impl ChatWindow {
     fn set_on_top(&mut self, on: bool, cx: &mut Context<Self>) {
         self.appearance.always_on_top = on;
         self.save("/appearance/windowAlwaysOnTop", on.into());
+        cx.notify();
+    }
+
+    fn set_tab_position(&mut self, position: TabPosition, cx: &mut Context<Self>) {
+        self.appearance.tabs.position = position;
+        let number: u8 = match position {
+            TabPosition::Top => 0,
+            TabPosition::Left => 1,
+            TabPosition::Right => 2,
+            TabPosition::Bottom => 3,
+        };
+        self.save("/appearance/tabDirection", number.into());
+        cx.notify();
+    }
+
+    fn set_tab_close_button(&mut self, on: bool, cx: &mut Context<Self>) {
+        self.appearance.tabs.close_button = on;
+        self.save("/appearance/showTabCloseButton", on.into());
+        cx.notify();
+    }
+
+    fn set_tab_rename(&mut self, on: bool, cx: &mut Context<Self>) {
+        self.appearance.tabs.rename_on_click = on;
+        self.save("/behaviour/disableTabRenamingOnClick", (!on).into());
         cx.notify();
     }
 
@@ -254,6 +286,41 @@ impl ChatWindow {
                     .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
                         this.set_on_top(!on, cx);
                     })),
+            );
+        }
+        if shown("Tab layout") {
+            let choices = [
+                ("Top", TabPosition::Top),
+                ("Left", TabPosition::Left),
+                ("Right", TabPosition::Right),
+                ("Bottom", TabPosition::Bottom),
+            ]
+            .map(|(label, position)| (label.to_owned(), position))
+            .to_vec();
+            let value = format!("{:?}", self.appearance.tabs.position);
+            page =
+                page.child(self.dropdown("Tab layout", value, choices, Self::set_tab_position, cx));
+        }
+        if shown("Show tab close button") {
+            let on = self.appearance.tabs.close_button;
+            page = page.child(
+                self.checkbox("tab-close", "Show tab close button", on)
+                    .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                        this.set_tab_close_button(!on, cx);
+                    })),
+            );
+        }
+        if shown("Disable renaming of tabs on double-click") {
+            let on = self.appearance.tabs.rename_on_click;
+            page = page.child(
+                self.checkbox(
+                    "tab-rename",
+                    "Disable renaming of tabs on double-click",
+                    !on,
+                )
+                .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                    this.set_tab_rename(!on, cx);
+                })),
             );
         }
         page = page.child(self.heading("Stream header:"));

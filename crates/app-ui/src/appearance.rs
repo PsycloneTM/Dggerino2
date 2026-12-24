@@ -50,6 +50,52 @@ pub(crate) struct HeaderParts {
     pub title: bool,
 }
 
+/// Where the tabs are (`NotebookTabLocation`).
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum TabPosition {
+    #[default]
+    Top,
+    Left,
+    Right,
+    Bottom,
+}
+
+impl TabPosition {
+    /// The C++ saves the place as a number.
+    pub fn from_number(number: Option<u64>) -> Self {
+        match number {
+            Some(1) => Self::Left,
+            Some(2) => Self::Right,
+            Some(3) => Self::Bottom,
+            _ => Self::Top,
+        }
+    }
+
+    pub fn is_side(self) -> bool {
+        matches!(self, Self::Left | Self::Right)
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct TabSettings {
+    /// `/appearance/showTabCloseButton`.
+    pub close_button: bool,
+    /// Off with `/behaviour/disableTabRenamingOnClick`.
+    pub rename_on_click: bool,
+    /// `/appearance/tabDirection`.
+    pub position: TabPosition,
+}
+
+impl Default for TabSettings {
+    fn default() -> Self {
+        Self {
+            close_button: true,
+            rename_on_click: true,
+            position: TabPosition::Top,
+        }
+    }
+}
+
 /// The looks of a window.
 #[derive(Debug, Clone)]
 pub(crate) struct Appearance {
@@ -66,6 +112,7 @@ pub(crate) struct Appearance {
     pub emoji_set: String,
     /// `/appearance/windowAlwaysOnTop`.
     pub always_on_top: bool,
+    pub tabs: TabSettings,
     /// The light and the dark theme, if the theme follows the system.
     system_themes: Option<(Theme, Theme)>,
 }
@@ -84,6 +131,7 @@ impl Appearance {
                 header: HeaderParts::default(),
                 emoji_set: "Twitter".to_owned(),
                 always_on_top: false,
+                tabs: TabSettings::default(),
                 system_themes: None,
             };
         };
@@ -94,6 +142,15 @@ impl Appearance {
             theme: theme(dark_system),
             emoji_set: text(settings, "/emotes/emojiSet", "Twitter"),
             always_on_top: flag(settings, "/appearance/windowAlwaysOnTop", false),
+            tabs: TabSettings {
+                close_button: flag(settings, "/appearance/showTabCloseButton", true),
+                rename_on_click: !flag(settings, "/behaviour/disableTabRenamingOnClick", false),
+                position: TabPosition::from_number(
+                    settings
+                        .value("/appearance/tabDirection")
+                        .and_then(|value| value.as_u64()),
+                ),
+            },
             system_themes: follows.then(|| (theme(false), theme(true))),
             fonts: fonts(settings),
             elements: elements(settings),

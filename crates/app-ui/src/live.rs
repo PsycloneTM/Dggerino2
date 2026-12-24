@@ -50,6 +50,7 @@ use nicknames_page::Cell;
 use popup::PopupKind;
 use settings::{Page, Snapshot};
 
+use crate::appearance::TabPosition;
 use app_core::closed_splits::ClosedSplits;
 use app_core::completion::{Cycle, NameKind, Options as CompletionOptions};
 use app_core::input_history::InputHistory;
@@ -1849,6 +1850,28 @@ fn session(
 }
 
 impl Render for ChatWindow {
+    /// The tabs, at the chosen edge, and what the selected one holds.
+    fn notebook(&self, handles: bool, cx: &mut Context<Self>) -> Div {
+        let position = self.appearance.tabs.position;
+        let page = div()
+            .flex()
+            .flex_col()
+            .flex_1()
+            .min_w_0()
+            .min_h_0()
+            .child(self.split_area(handles, cx))
+            // as in C++, the input box belongs to a tab's split
+            .children(self.shows_chat().then(|| self.input_row(cx)));
+        let tabs = self.tab_strip(cx);
+        let notebook = div().flex().flex_1().min_h_0();
+        match position {
+            TabPosition::Top => notebook.flex_col().child(tabs).child(page),
+            TabPosition::Bottom => notebook.flex_col().child(page).child(tabs),
+            TabPosition::Left => notebook.child(tabs).child(page),
+            TabPosition::Right => notebook.child(page).child(tabs),
+        }
+    }
+
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.place_focus(window, cx);
         let handles = resize::shows_handles(window.modifiers(), cx);
@@ -1873,10 +1896,7 @@ impl Render for ChatWindow {
             .line_height(px(18.0 * self.appearance.scale))
             .on_modifiers_changed(cx.listener(Self::modifiers_changed))
             .child(self.title_bar(window, cx))
-            .child(self.tab_strip(cx))
-            .child(self.split_area(handles, cx))
-            // as in C++, the input box belongs to a tab's split
-            .children(self.shows_chat().then(|| self.input_row(cx)))
+            .child(self.notebook(handles, cx))
             .children(self.menu_layer(cx))
             .children(self.resize_tracker(cx))
     }
