@@ -33,6 +33,7 @@ mod alerts;
 mod chrome;
 mod complete;
 mod geometry;
+mod history_search;
 mod hotkeys;
 mod lists;
 mod popup;
@@ -42,6 +43,7 @@ mod splits;
 mod tabs;
 
 use complete::{NameList, Names};
+use history_search::HistorySearch;
 use lists::EmoteTab;
 use popup::PopupKind;
 use settings::{Page, Snapshot};
@@ -719,6 +721,9 @@ struct ChatWindow {
     completion: CompletionOptions,
     /// What was sent from the input box, for Up and Down.
     history: InputHistory,
+    history_search: Entity<input::TextInput>,
+    /// Set while the input history is being searched.
+    searching: Option<HistorySearch>,
     view: Entity<ChannelView<ImagePtr, ImageSet>>,
     /// The window's tabs.
     tabs: Notebook<TabDescriptor>,
@@ -1352,7 +1357,21 @@ impl ChatWindow {
             .capture_any_mouse_down(cx.listener(|this, _: &MouseDownEvent, _, cx| {
                 this.select_chat_split(cx);
             }))
-            .child(div().flex_1().min_w_0().child(self.input.clone()))
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .flex()
+                    .flex_col()
+                    .children(self.searching.as_ref().map(|search| {
+                        div()
+                            .flex()
+                            .gap(self.scaled(6.0))
+                            .child(div().flex_1().min_w_0().child(self.history_search.clone()))
+                            .child(search.status.clone())
+                    }))
+                    .child(self.input.clone()),
+            )
             .child(send)
             .child(div().flex_none().self_end().child(emotes))
     }
@@ -1547,6 +1566,12 @@ impl ChatWindow {
         let key = event.keystroke.key.as_str();
         let modifiers = event.keystroke.modifiers;
         let modified = modifiers.control || modifiers.alt || modifiers.platform || modifiers.shift;
+        // Enter and Escape end a history search without sending.
+        if !modified && matches!(key, "enter" | "escape") && self.searching.is_some() {
+            cx.stop_propagation();
+            self.end_history_search(window, cx);
+            return;
+        }
         if !modified && self.names_key(key, window, cx) {
             cx.stop_propagation();
             return;
@@ -1702,6 +1727,7 @@ impl ChatWindow {
 
     /// Sends what is in the input box, and empties it unless `keep`.
     fn send(&mut self, keep: bool, window: &mut Window, cx: &mut Context<Self>) {
+        self.end_history_search(window, cx);
         let text = self.input.read(cx).content.clone();
         if text.is_empty() {
             return;
@@ -2003,6 +2029,30 @@ pub(crate) fn open_chat(saved: Option<Saved>, replaced: Option<AnyWindowHandle>,
                 }
             })
             .detach();
+            let history_search = input::new(
+                "",
+                "Search input history...",
+                "Search input history...",
+                style,
+                cx,
+            );
+            cx.observe_in(
+                &history_search,
+                window,
+                |this: &mut ChatWindow, _, window, cx| {
+                    this.history_query_changed(window, cx);
+                },
+            )
+            .detach();
+            let search_focus = history_search.read(cx).focus_handle.clone();
+            cx.on_blur(
+                &search_focus,
+                window,
+                |this: &mut ChatWindow, window, cx| {
+                    this.end_history_search(window, cx);
+                },
+            )
+            .detach();
             ChatWindow {
                 appearance,
                 settings_file,
@@ -2022,6 +2072,8 @@ pub(crate) fn open_chat(saved: Option<Saved>, replaced: Option<AnyWindowHandle>,
                 cycle: None,
                 completion,
                 history: InputHistory::default(),
+                history_search,
+                searching: None,
                 view,
                 input,
                 typed,

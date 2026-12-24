@@ -75,7 +75,25 @@ impl ChatWindow {
         cx: &mut Context<Self>,
     ) -> bool {
         let first = hotkey.arguments.first().map(String::as_str);
+        // As in C++, using the input box any other way ends a history search.
+        if matches!(
+            hotkey.action.as_str(),
+            "sendMessage"
+                | "previousMessage"
+                | "nextMessage"
+                | "clear"
+                | "cursorToStart"
+                | "cursorToEnd"
+        ) {
+            self.end_history_search(window, cx);
+        }
         match hotkey.action.as_str() {
+            "incremental-search-history" => {
+                let second = hotkey.arguments.get(1).map(String::as_str);
+                let backwards = second.is_some() && first == Some("backward");
+                let looping = second == Some("loop");
+                self.search_history(backwards, looping, window, cx);
+            }
             "sendMessage" => self.send(first == Some("keepInput"), window, cx),
             "previousMessage" => self.recall(true, window, cx),
             "nextMessage" => self.recall(false, window, cx),
