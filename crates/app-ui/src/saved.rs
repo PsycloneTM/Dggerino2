@@ -44,7 +44,7 @@ pub(crate) enum StreamerMode {
 #[derive(Debug, Default)]
 pub(crate) struct Rules {
     /// The user's own commands, from `commands.json`.
-    pub commands: UserCommands,
+    pub commands: RwLock<UserCommands>,
     /// `/hotkeys`, with the defaults the file has not seen.
     pub hotkeys: Keymap,
     /// In order: the first that applies wins.
@@ -84,7 +84,7 @@ pub(crate) fn rules(saved: &Saved) -> Rules {
     };
     let flag = |path: &str| saved.settings.value(path) == Some(Value::Bool(true));
     Rules {
-        commands: commands(saved),
+        commands: RwLock::new(commands(saved)),
         hotkeys: Keymap::load(
             saved.settings.value("/hotkeys").as_ref(),
             cfg!(target_os = "macos"),
@@ -224,7 +224,7 @@ mod tests {
         .unwrap();
         let settings = SettingsStore::load(&file).unwrap();
         let saved = Saved::new(settings, file, dir.join("themes"), false);
-        let commands = rules(&saved).commands;
+        let commands = rules(&saved).commands.into_inner().unwrap();
         assert_eq!(
             commands.run("/hi you", &Default::default()).as_deref(),
             Some("hello you")
