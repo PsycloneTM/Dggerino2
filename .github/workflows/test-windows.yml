@@ -2,7 +2,7 @@
 #
 # SPDX-License-Identifier: MIT
 ---
-name: Test
+name: Test Windows
 
 on:
   pull_request:
@@ -66,15 +66,8 @@ env:
 
 jobs:
   test:
-    name: "Test ${{ matrix.name }}"
-    runs-on: ${{ matrix.os }}
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - { os: ubuntu-latest, name: Ubuntu }
-          - { os: windows-latest, name: Windows }
-          - { os: macos-latest, name: macOS }
+    name: "Test Windows"
+    runs-on: windows-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -82,12 +75,6 @@ jobs:
 
       - name: Install toolchain
         run: rustup toolchain install
-
-      - name: Install GPUI system libraries
-        if: runner.os == 'Linux'
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y libxkbcommon-dev libxkbcommon-x11-dev libwayland-dev libxcb1-dev libfontconfig-dev libfreetype-dev libvulkan-dev libasound2-dev
 
       - uses: Swatinem/rust-cache@2201cc584a476d1b508be977bbe4b7d1c7a52e9c # v2.9.3
         with:

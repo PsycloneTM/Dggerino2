@@ -1,0 +1,109 @@
+# SPDX-FileCopyrightText: 2026 Contributors to Chatterino <https://chatterino.com>
+#
+# SPDX-License-Identifier: MIT
+---
+name: Build FreeBSD
+
+on:
+  pull_request:
+    paths:
+      - "crates/**"
+      - "apps/**"
+      - "benchmarks/**"
+      - "tools/**"
+      - "fixtures/**"
+      - "docs/**"
+      - "resources/**"
+      - "LICENSES/**"
+      - "LICENSE"
+      - ".gitignore"
+      - "Cargo.toml"
+      - "Cargo.lock"
+      - "rust-toolchain.toml"
+      - "rustfmt.toml"
+      - "clippy.toml"
+      - "deny.toml"
+      - "about.toml"
+      - "about.hbs"
+      - "README.md"
+      - "REUSE.toml"
+      - ".github/workflows/**"
+  workflow_dispatch:
+  merge_group:
+  push:
+    branches:
+      - master
+      - main
+      - dgg
+    paths:
+      - "crates/**"
+      - "apps/**"
+      - "benchmarks/**"
+      - "tools/**"
+      - "fixtures/**"
+      - "docs/**"
+      - "resources/**"
+      - "LICENSES/**"
+      - "LICENSE"
+      - ".gitignore"
+      - "Cargo.toml"
+      - "Cargo.lock"
+      - "rust-toolchain.toml"
+      - "rustfmt.toml"
+      - "clippy.toml"
+      - "deny.toml"
+      - "about.toml"
+      - "about.hbs"
+      - "README.md"
+      - "REUSE.toml"
+      - ".github/workflows/**"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  build:
+    name: "Build FreeBSD"
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Build in FreeBSD 14.4
+        uses: vmactions/freebsd-vm@v1.5.9
+        with:
+          release: "14.4"
+          arch: x86_64
+          mem: 8192
+          prepare: |
+            pkg install -y ca_root_nss curl git pkgconf fontconfig wayland libxkbcommon libxcb vulkan-loader rustup-init
+          run: |
+            git config --global --add safe.directory "$GITHUB_WORKSPACE"
+            rustup-init -y --no-modify-path --default-toolchain none --profile minimal
+            export PATH="$HOME/.cargo/bin:$PATH"
+            rustup toolchain install
+            rustc --version
+            cargo build --workspace --all-targets --locked
+            cargo build --release --locked -p app -p dgg-cli
+            cargo install cargo-about --version 0.9.3 --locked --features cli
+            mkdir -p dist
+            cp target/release/app target/release/dgg-cli LICENSE dist/
+            cargo about generate --locked --fail -o dist/THIRD-PARTY-LICENSES.txt about.hbs
+            tar -C dist -cf dggerino-freebsd.tar .
+            rm dist/*
+            mv dggerino-freebsd.tar dist/
+
+      - name: Upload archive
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: dggerino-FreeBSD
+          path: dist/
+          if-no-files-found: error
