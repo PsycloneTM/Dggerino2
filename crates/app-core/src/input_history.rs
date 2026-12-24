@@ -10,6 +10,27 @@ pub struct InputHistory {
     index: usize,
     /// The unsent line, kept while older messages are shown.
     current: String,
+    search: Search,
+}
+
+/// The state of `incremental-search-history`.
+#[derive(Debug, Default)]
+struct Search {
+    /// Where Up and Down were when the search started.
+    anchor: usize,
+    /// The messages that contain the query, oldest first.
+    found: Vec<usize>,
+    /// Which of `found` is shown; -1 or `found.len()` when past an end.
+    at: isize,
+}
+
+/// A message found by a search.
+#[derive(Debug, PartialEq, Eq)]
+pub struct Found<'a> {
+    pub message: &'a str,
+    /// 1 for the newest of the matches.
+    pub number: usize,
+    pub total: usize,
 }
 
 impl InputHistory {
@@ -50,6 +71,75 @@ impl InputHistory {
     }
 }
 
+impl InputHistory {
+    /// `startHistorySearch`: searches go from where Up and Down are now.
+    pub fn start_search(&mut self) {
+        self.search = Search {
+            anchor: self.index,
+            ..Search::default()
+        };
+    }
+
+    /// `refreshHistorySearch`: the query changed. `None` if nothing matches in that direction.
+    pub fn search(&mut self, query: &str, backwards: bool, looping: bool) -> Option<Found<'_>> {
+        self.search.found.clear();
+        if query.is_empty() {
+            return None;
+        }
+        let anchor = self.search.anchor;
+        self.index = anchor;
+        let query = query.to_lowercase();
+        let mut closest = -1;
+        for (index, message) in self.sent.iter().enumerate() {
+            if message.to_lowercase().contains(&query) {
+                self.search.found.push(index);
+            }
+            if index == anchor {
+                closest = self.search.found.len().cast_signed() - 1;
+            }
+        }
+        if anchor >= self.sent.len() {
+            closest = self.search.found.len().cast_signed() - 1;
+        }
+        // Forwards starts at the first match that is not before the anchor.
+        let shown = usize::try_from(closest)
+            .ok()
+            .and_then(|at| self.search.found.get(at));
+        if !backwards && shown.is_some_and(|&index| index != anchor) {
+            closest += 1;
+        }
+        self.search.at = closest;
+        self.select(backwards, looping)
+    }
+
+    /// `cycleHistorySearch`: the next match, older if `backwards`.
+    pub fn search_step(&mut self, backwards: bool, looping: bool) -> Option<Found<'_>> {
+        self.search.at += if backwards { -1 } else { 1 };
+        self.select(backwards, looping)
+    }
+
+    fn select(&mut self, backwards: bool, looping: bool) -> Option<Found<'_>> {
+        let total = self.search.found.len();
+        let end = total.cast_signed();
+        if looping {
+            if backwards && self.search.at < 0 {
+                self.search.at = end - 1;
+            } else if !backwards && self.search.at >= end {
+                self.search.at = 0;
+            }
+        }
+        self.search.at = self.search.at.clamp(-1, end);
+        let at = usize::try_from(self.search.at).ok()?;
+        let index = *self.search.found.get(at)?;
+        self.index = index;
+        Some(Found {
+            message: self.sent.get(index)?,
+            number: total - at,
+            total,
+        })
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -87,6 +177,27 @@ mod tests {
         assert_eq!(history.next("one more"), None);
         assert_eq!(history.previous("one more"), Some("one"));
         assert_eq!(history.next("one"), Some("one more"));
+    }
+
+    #[test]
+    fn search_steps_through_matches_and_loops() {
+        let mut history = history(&["Kappa one", "two", "kappa three"]);
+        history.start_search();
+        let found = |history: Option<Found<'_>>| history.map(|f| (f.message.to_owned(), f.number));
+        assert_eq!(
+            found(history.search("KAPPA", true, false)),
+            Some(("kappa three".to_owned(), 1))
+        );
+        assert_eq!(
+            found(history.search_step(true, false)),
+            Some(("Kappa one".to_owned(), 2))
+        );
+        assert_eq!(found(history.search_step(true, false)), None);
+        assert_eq!(
+            found(history.search_step(true, true)),
+            Some(("kappa three".to_owned(), 1))
+        );
+        assert_eq!(found(history.search("missing", true, true)), None);
     }
 
     #[test]
