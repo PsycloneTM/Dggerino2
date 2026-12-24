@@ -32,7 +32,7 @@ members = [
 version = "0.0.0"
 edition = "2024"
 # GPUI 0.3.0 needs a newer Rust than 1.88. Raise this (and clippy.toml `msrv`) together if a dependency needs more.
-rust-version = "1.100"
+rust-version = "1.101"
 license = "MIT"
 publish = false
 
