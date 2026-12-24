@@ -272,34 +272,34 @@ From `CommandController.cpp` (`registerCommand`). Plus: `/w` and `.w` (the `TWIT
 |---|---|---|---|---|---|---|
 | 1 | `/ignore` | `ignoreUser` | `builtin/twitch/Block.cpp` | WP-409 |  | TODO |
 | 2 | `/unignore` | `unignoreUser` | `builtin/twitch/Block.cpp` | WP-409 |  | TODO |
-| 3 | `/follow` | `follow` | `builtin/Misc.cpp` | WP-305 |  | TODO |
-| 4 | `/unfollow` | `unfollow` | `builtin/Misc.cpp` | WP-305 |  | TODO |
+| 3 | `/follow` | `follow` | `builtin/Misc.cpp` | WP-305 |  | PORTED, not compiled |
+| 4 | `/unfollow` | `unfollow` | `builtin/Misc.cpp` | WP-305 |  | PORTED, not compiled |
 | 5 | `/debug-args` | `listArgs` | `builtin/chatterino/Debugging.cpp` | WP-305 | yes | TODO |
 | 6 | `/debug-env` | `listEnvironmentVariables` | `builtin/chatterino/Debugging.cpp` | WP-305 | yes | TODO |
-| 7 | `/uptime` | `uptime` | `builtin/Misc.cpp` | WP-305 |  | TODO |
+| 7 | `/uptime` | `uptime` | `builtin/Misc.cpp` | WP-305 |  | PORTED, not compiled |
 | 8 | `/block` | `blockUser` | `builtin/twitch/Block.cpp` | WP-409 |  | TODO |
 | 9 | `/unblock` | `unblockUser` | `builtin/twitch/Block.cpp` | WP-409 |  | TODO |
 | 10 | `/user` | `user` | `builtin/Misc.cpp` | WP-305 |  | TODO |
 | 11 | `/usercard` | `openUsercard` | `builtin/Misc.cpp` | WP-305 |  | TODO |
-| 12 | `/requests` | `requests` | `builtin/Misc.cpp` | WP-305 |  | TODO |
-| 13 | `/lowtrust` | `lowtrust` | `builtin/Misc.cpp` | WP-305 |  | TODO |
+| 12 | `/requests` | `requests` | `builtin/Misc.cpp` | WP-305 |  | PORTED, not compiled |
+| 13 | `/lowtrust` | `lowtrust` | `builtin/Misc.cpp` | WP-305 |  | PORTED, not compiled |
 | 14 | `/chatters` | `chatters` | `builtin/twitch/Chatters.cpp` | WP-409 |  | TODO |
 | 15 | `/test-chatters` | `testChatters` | `builtin/twitch/Chatters.cpp` | WP-409 | yes | TODO |
 | 16 | `/mods` | `getModerators` | `builtin/twitch/GetModerators.cpp` | WP-409 |  | TODO |
-| 17 | `/clip` | `clip` | `builtin/Misc.cpp` | WP-305 |  | TODO |
-| 18 | `/marker` | `marker` | `builtin/Misc.cpp` | WP-305 |  | TODO |
+| 17 | `/clip` | `clip` | `builtin/Misc.cpp` | WP-305 |  | PORTED, not compiled |
+| 18 | `/marker` | `marker` | `builtin/Misc.cpp` | WP-305 |  | PORTED, not compiled |
 | 19 | `/streamlink` | `streamlink` | `builtin/Misc.cpp` | WP-305 |  | TODO |
-| 20 | `/popout` | `popout` | `builtin/Misc.cpp` | WP-305 |  | TODO |
+| 20 | `/popout` | `popout` | `builtin/Misc.cpp` | WP-305 |  | PORTED, not compiled |
 | 21 | `/popup` | `popup` | `builtin/Misc.cpp` | WP-305 |  | TODO |
-| 22 | `/clearmessages` | `clearmessages` | `builtin/Misc.cpp` | WP-305 |  | TODO |
+| 22 | `/clearmessages` | `clearmessages` | `builtin/Misc.cpp` | WP-305 |  | PORTED, not compiled |
 | 23 | `/settitle` | `setTitle` | `builtin/twitch/UpdateChannel.cpp` | WP-409 |  | TODO |
 | 24 | `/setgame` | `setGame` | `builtin/twitch/UpdateChannel.cpp` | WP-409 |  | TODO |
-| 25 | `/openurl` | `openURL` | `builtin/Misc.cpp` | WP-305 |  | TODO |
+| 25 | `/openurl` | `openURL` | `builtin/Misc.cpp` | WP-305 |  | PORTED, not compiled |
 | 26 | `/raw` | `sendRawMessage` | `builtin/Misc.cpp` | WP-305 |  | TODO |
 | 27 | `/reply` | `sendReply` | `builtin/twitch/SendReply.cpp` | WP-409 |  | TODO |
-| 28 | `/fakemsg` | `injectFakeMessage` | `builtin/Misc.cpp` | WP-305 | yes | TODO |
+| 28 | `/fakemsg` | `injectFakeMessage` | `builtin/Misc.cpp` | WP-305 | yes | PORTED, not compiled |
 | 29 | `/debug-update-to-no-stream` | `injectStreamUpdateNoStream` | `builtin/Misc.cpp` | WP-305 | yes | TODO |
-| 30 | `/copy` | `copyToClipboard` | `builtin/Misc.cpp` | WP-305 |  | TODO |
+| 30 | `/copy` | `copyToClipboard` | `builtin/Misc.cpp` | WP-305 |  | PORTED, not compiled |
 | 31 | `/color` | `updateUserColor` | `builtin/twitch/UpdateColor.cpp` | WP-409 |  | TODO |
 | 32 | `/clear` | `deleteAllMessages` | `builtin/twitch/DeleteMessages.cpp` | WP-409 |  | TODO |
 | 33 | `/delete` | `deleteOneMessage` | `builtin/twitch/DeleteMessages.cpp` | WP-409 |  | TODO |
@@ -338,7 +338,7 @@ From `CommandController.cpp` (`registerCommand`). Plus: `/w` and `.w` (the `TWIT
 | 66 | `/unrestrict` | `unrestrictUser` | `builtin/twitch/LowTrust.cpp` | WP-409 |  | TODO |
 | 67 | `/vips` | `getVIPs` | `builtin/twitch/GetVIPs.cpp` | WP-409 |  | TODO |
 | 68 | `/commercial` | `startCommercial` | `builtin/twitch/StartCommercial.cpp` | WP-409 |  | TODO |
-| 69 | `/unstable-set-user-color` | `unstableSetUserClientSideColor` | `builtin/Misc.cpp` | WP-305 | yes | TODO |
+| 69 | `/unstable-set-user-color` | `unstableSetUserClientSideColor` | `builtin/Misc.cpp` | WP-305 | yes | PORTED, not compiled |
 | 70 | `/debug-force-image-gc` | `forceImageGarbageCollection` | `builtin/chatterino/Debugging.cpp` | WP-305 | yes | TODO |
 | 71 | `/debug-force-image-unload` | `forceImageUnload` | `builtin/chatterino/Debugging.cpp` | WP-305 | yes | TODO |
 | 72 | `/debug-force-layout-channel-views` | `forceLayoutChannelViews` | `builtin/chatterino/Debugging.cpp` | WP-305 | yes | TODO |
