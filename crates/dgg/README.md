@@ -2,15 +2,11 @@
 
 Destiny.gg provider: websocket chat, frames, manifests, flairs, stream status, messages, chat server.
 
-> **2026-12-21:** the DGG chat-server integration has been repaired against the supplied C++ reference. The current edits add server-level regression tests. The earlier workspace validation below predates these edits.
->
-> **2026-12-22:** the project owner has compiled it. Test results are not recorded here.
-
 - **Replaces (C++):** `providers/dgg/*` except the CSS engine and painting, `controllers/highlights/types/DggEventHighlight.hpp`
 - **Owning WP:** WP-106 (protocol and data), WP-107 (messages and chat server)
 - **Tests to port:** `DggAccount`, `DggFrame`, `DggLiveSocket`, `DggManifest`, `DggMentions`, `DggMessage`, `DggStream` (101 tests)
 - **Planned dependencies (plan section 4.2):** emote-css, chat-net, chat-model, chat-images
-- **Status:** WP-106 protocol/data implementation and its parity tests are present. WP-107 now includes message builders, the channel, a server event loop, outbound chat/whisper/poll commands, startup asset/site-image loading, and the C++-matched event state transitions. Application code must supply a real `DggRenderFactory` and `DggChatHost`; compile/runtime verification of the latest server changes remains outstanding. WP-109 (`dgg-cli`) is still separate work.
+- **Status:** WP-106 and WP-107 are done (2026-12-24). The application supplies `DggRenderFactory` and `DggChatHost`.
 
 ## Modules
 
@@ -34,11 +30,6 @@ Destiny.gg provider: websocket chat, frames, manifests, flairs, stream status, m
 
 The application supplies `DggRenderFactory` for concrete emote, badge and line-image objects, and `DggChatHost` for local time, nickname/highlight handling, URL opening and application quit. The renderer must be a real implementation; there is no panic-based placeholder. The server can be constructed and tested headlessly with test adapters.
 
-## Current verification limits
-
-The previous Rust 1.100.1 workspace validation recorded below predates the 2026-12-21 chat-server edits. New server and socket regression tests were added for ordered startup-frame replay, pin/poll behavior, moderation, death, Spotlight, user deltas, permanent-error reconnect links and explicit socket reconnect requests. They must be run on the pinned toolchain before treating this repair as build-verified.
-
-
 ## Regression coverage added
 
-`tests/parity.rs` adds 23 cases covering frame parsing/history expansion, account construction and account-manager persistence, account settings shape and secret redaction, live embeds, mentions command parsing and API responses, stream folding/uptime, emote and flair manifests, CSS badge parsing, emote permissions, user fields and date formatting. Unit tests in `socket.rs` cover auth-cookie host restrictions and supervisor reconnect requests; `time.rs` covers strict ISO timestamps. The suite is based on corresponding C++ behaviors. The latest server tests are added but are not yet run.
+`tests/parity.rs` adds 23 cases covering frame parsing/history expansion, account construction and account-manager persistence, account settings shape and secret redaction, live embeds, mentions command parsing and API responses, stream folding/uptime, emote and flair manifests, CSS badge parsing, emote permissions, user fields and date formatting. Unit tests in `socket.rs` cover auth-cookie host restrictions and supervisor reconnect requests; `time.rs` covers strict ISO timestamps. The suite is based on corresponding C++ behaviors. `tests/robustness.rs` checks with seeded random input that the parsers return instead of panicking.
