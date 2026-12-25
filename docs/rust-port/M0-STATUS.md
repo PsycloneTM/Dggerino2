@@ -4,22 +4,20 @@ SPDX-License-Identifier: MIT
 -->
 # M0 status — Foundations
 
-> The spike and its `--spike` flag have since been removed from the code. What follows is a record; to run it, check out a commit that still has `crates/app-ui/src/platform.rs`.
+**M0 is closed (project owner, 2026-12-24).** Every M0 work package is `DONE`.
 
-**M0 is not closed.** The repository-side preparation is in place, but the exit criteria require
-successful Rust CI on three operating systems and completion of the egui/cosmic-text validation.
-Those runs cannot be claimed from the current Linux editing environment, which has no Rust toolchain
-or Qt 6 development environment.
+CI last passed on Linux, macOS and Windows at `77e74a3`. That is the evidence for M0; it says
+nothing about later code (see the compile state in `../RUST_PORT_PLAN.md` section 7).
 
-| WP | Status | Evidence | Remaining gate |
-|---|---|---|---|
-| WP-001 — Workspace + CI | DONE | All eight workflows passed on `main` at `77e74a3`, including build and test on Linux/macOS/Windows | None |
-| WP-002 — Parity checklist | DONE | `PARITY.md` current; coverage checker passes; all 1,405 traceability rows reviewed by Claude in a second pass (2026-12-21), 23 reassigned. The owner delegated sign-off and did not read the rows. Owners were judged from entry text, with code checks on doubtful ones | — |
-| WP-003 — Fixture extraction | IN PROGRESS | 244 snapshots, 8 APNG byte arrays, 5 DGG frame inputs, 70 link-parser cases; SHA-256 manifest; deterministic exporter and CI comparison | Export additional inline vectors as their owning port WPs identify them; current generated set matches the source archive |
-| WP-004 — GPUI validation | IN PROGRESS | Spike in `app-ui` (`cargo run --release -p app -- --spike`); gate 7 passes locally on Linux; test script in `WP-004-TEST-SCRIPT.md` | Gates 1–6 on real machines; gates 4–6 also need spike work |
-| WP-005 — Settings spec | DONE | ADR-003 and `SETTINGS_COMPATIBILITY.md` specify paths, migrations, unknown-key preservation, backups and account fields | Implementation remains WP-108/WP-308, outside M0 |
-| WP-006 — C++ freeze + baseline | DONE | `FREEZE.md`, `BASELINE.md`; pinned commit built in the `C++ baseline` workflow, CTest 970/970 passed, image digest recorded | — |
-| WP-007 — Regex decision | DONE | ADR-004 selects PCRE2 semantics; 11-case compatibility corpus records UTF/UCP/case/backreference/lookaround behavior | Regex integration remains WP-304, outside M0 |
+| WP | Status | Evidence |
+|---|---|---|
+| WP-001 — Workspace + CI | DONE | All eight workflows passed on `main` at `77e74a3`, including build and test on Linux/macOS/Windows |
+| WP-002 — Parity checklist | DONE | `PARITY.md` current; coverage checker passes; all 1,405 traceability rows reviewed by Claude in a second pass (2026-12-21), 23 reassigned. The owner delegated sign-off and did not read the rows. Owners were judged from entry text, with code checks on doubtful ones |
+| WP-003 — Fixture extraction | DONE | 244 snapshots, 8 APNG byte arrays, 5 DGG frame inputs, 70 link-parser cases; SHA-256 manifest; deterministic exporter and CI comparison. Other inline vectors belong to the WPs that port their tests (owner approved, 2026-12-24) |
+| WP-004 — GPUI validation | DONE | Owner sign-off of the GPUI gates, 2026-12-21 (ADR-014). The spike code has since been removed |
+| WP-005 — Settings spec | DONE | ADR-003 and `SETTINGS_COMPATIBILITY.md`; implementation is WP-108/WP-308 |
+| WP-006 — C++ freeze + baseline | DONE | `FREEZE.md`, `BASELINE.md`; pinned commit built in the `C++ baseline` workflow, CTest 970/970 passed, image digest recorded |
+| WP-007 — Regex decision | DONE | ADR-004 selects PCRE2 semantics; 11-case compatibility corpus. Regex integration is WP-304 |
 
 ## Checks performed for the M0 update
 

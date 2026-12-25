@@ -1,0 +1,117 @@
+// SPDX-License-Identifier: MIT
+//! Ported from `tests/src/LinkParser.cpp`.
+
+//! The accepted links of the other two cases are in `link_parser.rs`.
+
+use chat_util::link_parser::parse;
+
+#[test]
+fn doesnt_parse_invalid_ipv4_links() {
+    for input in [
+        "196.162.a.1",
+        "٠.٠.٠.٠",
+        "https://127.0.0.",
+        "http://127.0.01",
+        "127.0.0000.1",
+        "1.",
+        ".127.0.0.1",
+        "1.2",
+        "1",
+        "1.2.3",
+        "htt://256.255.255.255",
+        "aliens://256.255.255.255",
+        "256.255.255.255",
+        "http://256.255.255.255",
+        "255.256.255.255",
+        "255.255.256.255",
+        "255.255.255.256",
+        ":127.0.0.1",
+        ">1.2.3.4",
+        "?196.162.8.1",
+        "!196.162.8.1",
+        ".196.162.8.1",
+        ",196.162.8.1",
+        ":196.162.8.1",
+        "+196.162.8.1",
+        "196.162.8.1<",
+        "196.162.8.1(())",
+        "196.162.8.1(",
+        "196.162.8.1(!",
+        "127.1.1;.com",
+        "127.0.-.1",
+        "127...",
+        "1.1.1.",
+        "1.1.1.:80",
+    ] {
+        assert!(parse(input).is_none(), "{input:?}");
+    }
+}
+
+#[test]
+fn doesnt_parse_invalid_links() {
+    for input in [
+        "h://foo.com",
+        "spotify:1234",
+        "ftp://chatterino.com",
+        "ftps://chatterino.com",
+        "spotify://chatterino.com",
+        "httpsx://chatterino.com",
+        "https:chatterino.com",
+        "https:/chatterino.com",
+        "http:/chatterino.com",
+        "htp://chatterino.com",
+        "/chatterino.com",
+        "word",
+        ".",
+        "/",
+        "#",
+        ":",
+        "?",
+        "a",
+        "://chatterino.com",
+        "//chatterino.com",
+        "http://pn.",
+        "http://pn./",
+        "https://pn./",
+        "pn./",
+        "pn.",
+        "pn.:80",
+        "pn./foo",
+        "pn.#foo",
+        "pn.?foo",
+        "http/chatterino.com",
+        "http/wiki.chatterino.com",
+        "http:cat.com",
+        "https:cat.com",
+        "http:/cat.com",
+        "http:/cat.com",
+        "https:/cat.com",
+        "chatterino.com-",
+        "<<>>",
+        ">><<",
+        "a.com>><<",
+        "~~a.com()",
+        "https://chatterino.com><https://chatterino.com",
+        "<https://chatterino.com><https://chatterino.com>",
+        "chatterino.com><chatterino.com",
+        "https://chatterino.com><chatterino.com",
+        "<chatterino.com><chatterino.com>",
+        "<https://chatterino.com><chatterino.com>",
+        "info@example.com",
+        "user:pass@example.com",
+        ":.com",
+        "a:.com",
+        "1:.com",
+        "[a].com",
+        "`a`.com",
+        "{a}.com",
+        "a.com:pass@example.com",
+        "@@@.com",
+        "%%%.com",
+        "*.com",
+        "example.com(foo)",
+        "example.com()",
+    ] {
+        assert!(parse(input).is_none(), "{input:?}");
+    }
+}
