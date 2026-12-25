@@ -1,6 +1,9 @@
 // SPDX-License-Identifier: MIT
 //! C++ `tests/src/Image.cpp`. The shared timer is a clock position passed to `Frames`.
 
+// helpers outside #[test] functions are test code too
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+
 use std::sync::Arc;
 
 use chat_images::{Bitmap, FRAME_LENGTH_MS, Frame, Frames};
