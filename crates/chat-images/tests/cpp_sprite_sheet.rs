@@ -1,6 +1,9 @@
 // SPDX-License-Identifier: MIT
 //! C++ `tests/src/SpriteSheet.cpp`.
 
+// helpers outside #[test] functions are test code too
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+
 use chat_images::{Bitmap, SpriteFrame, slice_sprite_sheet};
 use emote_css::{Point, Size, SpriteColorFilter, SpriteFilterKind, SpriteSheetSpec};
 
