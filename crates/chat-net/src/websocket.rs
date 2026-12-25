@@ -395,6 +395,11 @@ async fn run_connection(
             .map_err(|e| NetworkError::ConnectionError(format!("invalid header value: {e}")))?;
         request.headers_mut().insert(name, value);
     }
+    // C++ `WebSocketConnectionHelper` names itself unless the caller sets a `User-Agent`.
+    request
+        .headers_mut()
+        .entry(http::header::USER_AGENT)
+        .or_insert(http::HeaderValue::from_static("chatterino-rust/0.0.0"));
 
     // Establishing the connection is bounded by `connect_timeout` and can be
     // cancelled by `close()` / dropping the last handle. Without this, a peer

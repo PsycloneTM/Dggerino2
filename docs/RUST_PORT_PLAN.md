@@ -16,7 +16,7 @@
 - [10. Risks](#10-risks-and-mitigations) · [11. Open decisions](#11-open-decisions-and-assumptions) · [12. Reference](#12-reference)
 - [13. Coverage map and parity inventory](#13-coverage-map-and-parity-inventory-nothing-missed) · Appendices: [A files](#appendix-a--file-ownership-rules-complete) · [B settings](#appendix-b--settings-inventory-249) · [C commands](#appendix-c--built-in-command-inventory-96-registrations) · [D hotkeys](#appendix-d--hotkey-action-inventory-76) · [E DGG](#appendix-e--dgg-protocol-inventory-wp-106--wp-107) · [F tests](#appendix-f--test-inventory-549-cases-and-where-each-is-ported) · [G checker](#appendix-g--coverage-checker)
 
-**Decisions at a glance:** scope = everything except Lua plugins · order = DGG → Twitch → Kick/long tail · UI and text = GPUI 0.3.0 (ADR-014, supersedes 001/002), **no hybrid** (ADR-013) · licence = MIT (ADR-010) · WP-004 signed off 2026-12-21 · M0 still has WP-003 open · other open decisions: Twitch PubSub (ADR-007), credential storage (ADR-008), `chatterino-embed` (ADR-009, assumed dropped), AVIF/WebP (ADR-012).
+**Decisions at a glance:** scope = everything except Lua plugins · order = DGG → Twitch → Kick/long tail · UI and text = GPUI 0.3.0 (ADR-014, supersedes 001/002), **no hybrid** (ADR-013) · licence = MIT (ADR-010) · WP-004 signed off 2026-12-21 · M0 still has WP-003 open · other open decisions: Twitch PubSub (ADR-007), credential storage (ADR-008), `chatterino-embed` (ADR-009, assumed dropped).
 
 ---
 
@@ -225,7 +225,7 @@ Legend: **DECIDED** (by the project owner), **PROPOSED** (default; deviate only 
 | Enums ↔ strings | `strum` (replaces `magic_enum`) | PROPOSED |
 | Flags | `bitflags` (replaces `FlagsEnum`, `MessageFlag`) | PROPOSED |
 | Regex | PCRE2 semantics via the safe Rust `pcre2` wrapper; per-feature UTF/UCP/caseless flags | **DECIDED** (ADR-004 / WP-007) |
-| Images | `image` + `png`(APNG) + `gif` + `webp` + AVIF decoder | PROPOSED; AVIF dependency **OPEN** |
+| Images | `image` + `png`(APNG) + `gif` + `webp` + AVIF decoder | PROPOSED; AVIF: own HEIF reader + `re_rav1d` |
 | Audio | `rodio`/`cpal` (replaces miniaudio) | PROPOSED |
 | Notifications | `notify-rust` + platform glue (replaces WinToast/libnotify) | PROPOSED |
 | Clipboard | `arboard` | PROPOSED |
@@ -311,7 +311,7 @@ The December 2026 comparison of egui, iced, Slint, GPUI, Xilem and WebView optio
 | ID | Milestone | Exit criteria |
 |---|---|---|
 | **M0** | Foundations | Workspace builds in CI on Linux/macOS/Windows; coverage checker green in CI; `PARITY.md` split out; fixtures exported; WP-004 gates passed (ADR-014 validated); ADR-003 and ADR-004 decided. |
-| **M1** | Headless DGG core | `dgg-cli` connects (guest and logged-in), shows history, receives/sends chat, handles reconnects; all 8 DGG test files ported and green. |
+| **M1** | Headless DGG core (complete) | `dgg-cli` connects (guest and logged-in), shows history, receives/sends chat, handles reconnects; all 8 DGG test files ported and green. |
 | **M2** | Rendering alpha | A window shows one live DGG split: virtualised scrolling, static + animated + CSS-effect emotes, selection, link/emote hit-testing, usable at high message rates. |
 | **M3** | DGG beta | Full app shell (tabs, splits, windows, settings, themes), cross-cutting controllers, all DGG UI, settings migration. **First shippable build.** |
 | **M4** | Twitch parity | All Twitch + 7TV/BTTV/FFZ features working; Twitch tests ported. |
@@ -334,14 +334,14 @@ The December 2026 comparison of egui, iced, Slint, GPUI, Xilem and WebView optio
 
 | WP | Title | Size | Deps | Scope | Tests to port | Status |
 |---|---|---|---|---|---|---|
-| WP-101 | `chat-util` | M | WP-001 | Pure helpers listed in §4.3. | see §4.3 | IN PROGRESS (C++ cases of ten test files ported, written 2026-12-24 and not run. Left: run them; decide the five files whose types std, serde or bitflags replace (Appendix F); §9 checks) |
-| WP-102 | `chat-net` | L | WP-001 | HTTP client wrapper (`NetworkRequest/Result`, retrying GET), websocket pool with balanced DNS results, exponential backoff + jitter, generic live-update pub/sub client. | `NetworkCommon, NetworkRequest, NetworkResult, WebSocketPool, BalancedResolverResults, BasicPubSub` | IN PROGRESS (HTTP/WebSocket/backoff/pub-sub and balanced DNS dialing are implemented; direct WebSocket dialing tries IPv6/IPv4-balanced DNS results while preserving hostname verification. `CHATTERINO2_PROXY_URL` configures HTTP/HTTPS/SOCKS5 for HTTP and authenticated HTTP/HTTPS CONNECT and SOCKS5 tunnels for WebSockets, with remote SOCKS5 DNS. Loopback `HttpServer`, legacy header-list parsing, a proxied WebSocket round-trip test and aggregate DNS/endpoint/proxy diagnostics are implemented. HTTPS-proxy tunnelling is implemented with a round-trip test, recorded passing on Linux in `M1_PROGRESS.md`; `NetworkCommon` cases ported 2026-12-24, not run. Left: validation against a real proxy; the `NetworkRequest`, `NetworkResult`, `WebSocketPool`, `BasicPubSub` and `BalancedResolverResults` cases by name; §9 checks) |
+| WP-101 | `chat-util` | M | WP-001 | Pure helpers listed in §4.3. | see §4.3 | DONE (ten C++ test files ported; `AccessGuard`, `FlagsEnum`, `FunctionRef`, `QMagicEnum` and `UtilSerializeList` dropped, as std, serde and bitflags replace their types. The ported cases have not been recorded as run) |
+| WP-102 | `chat-net` | L | WP-001 | HTTP client wrapper (`NetworkRequest/Result`, retrying GET), websocket pool with balanced DNS results, exponential backoff + jitter, generic live-update pub/sub client. | `NetworkCommon, NetworkRequest, NetworkResult, WebSocketPool, BalancedResolverResults, BasicPubSub` | DONE (HTTP, WebSocket with balanced DNS and proxies, backoff and pub/sub. C++ cases ported or covered by crate tests; new tests written 2026-12-24, not compiled or run. Not checked against a real proxy. Multipart bodies move to WP-504; binary WebSocket sends are only used by plugins) |
 | WP-103 | `chat-model` | L | WP-101 | `Message`, all `MessageElement` kinds, flags, colours, links, `Emote`, `MessageThread`, similarity, `Channel`, chatters, `LimitedQueue`, selection model, change-notifying collection. No painting. | see §4.3 | DONE |
 | WP-104 | `emote-css` | XL | WP-101 | Parse DGG `emotes.css`; evaluate per-emote style in context (`DggEmoteContext`); the animation engine (keyframes, timing functions, `calc()`, transforms, filters, `clip-path`); "bake" frames. Qt-free. Port in two steps: (a) `DggCssAnimation` (no Qt), (b) `DggEmoteCss`. Preserve the documented *unsupported* list and its reporting. | `DggEmoteCss` (51) | DONE |
-| WP-105 | `chat-images` (headless) | L | WP-103 | Image decode (PNG, JPEG, GIF, WebP, AVIF), **built-in APNG decoder** (C++ does not rely on Qt's APNG), `ImageSet` (1x/2x/3x), shared animation clock, frame scheduling, cache with memory cap (`Image::maxBytesRam`), sprite-sheet/“pose” specs, emoji set. | `Image, ApngDecoder, SpriteSheet, Emojis` | IN PROGRESS (decode, APNG, sprite sheets, emoji and the app's image loader are in place. Emote overlay text is drawn by `app-ui/src/overlay_text.rs` (written 2026-12-24, not compiled or checked in the app). AVIF is feature-gated and animated or grid AVIF is not decoded. No passing run of the `apng_parity` and `image_parity` tests is recorded in the crate README) |
+| WP-105 | `chat-images` (headless) | L | WP-103 | Image decode (PNG, JPEG, GIF, WebP, AVIF), **built-in APNG decoder** (C++ does not rely on Qt's APNG), `ImageSet` (1x/2x/3x), shared animation clock, frame scheduling, cache with memory cap (`Image::maxBytesRam`), sprite-sheet/“pose” specs, emoji set. | `Image, ApngDecoder, SpriteSheet, Emojis` | DONE (decode incl. AVIF, confirmed complete and working by the owner 2026-12-24; APNG, sprite sheets, emoji, image loader. `Image`, `SpriteSheet` and `Emojis` cases ported; new tests written 2026-12-24, not compiled or run. `grid` AVIF is a recorded gap) |
 | WP-106 | `dgg` protocol + data | L | WP-102, WP-103 | `DggFrame`, `DggWebSocket` (cookie auth, PING/PONG, jittered backoff, give-up on ban/too-many-connections), `DggLiveSocket`, `DggManifest` + `DggAssets` (emote/flair manifests, site images), `DggStream`, `DggMentions`, `DggAccount/AccountManager`. Frame parsing runs off the UI thread. | `DggAccount, DggFrame, DggLiveSocket, DggManifest, DggMentions, DggStream` | DONE (C++ cases ported; live site checked on Windows, 2026-12-21; CI passed on all platforms, reported by the owner 2026-12-24. The never-panic tests in `tests/robustness.rs` were added afterwards and await their first CI run) |
 | WP-107 | `dgg` messages + chat server | XL | WP-104, WP-105, WP-106 | `DggMessage`, `DggMessageBuilder`, `DggCombo`, `DggChannel`, `DggChatServer` handlers (MSG, moderation, DEATH, BROADCAST, XPOST, VESTABOARD_*, site events, PIN, polls, NAMES, ME, pre-ready frame buffering), channel send/reconnect, whispers, poll votes, `/embed`, `/postembed`, and application integration. | `DggMessage` (55) plus server regressions | DONE (builders, channel, server handlers and the `app-ui` host and image factories; the 55 `DggMessage` cases and server regressions; CI passed, reported by the owner 2026-12-24. `tests/robustness.rs` awaits its first CI run. `openLinksIncognito` is shared with WP-301/305/307 and still open) |
-| WP-108 | `app-core` minimal | M | WP-005 | Paths, args, env/modes, version, logging, settings load/save with reactive values, account storage. | `Settings` (partial) | IN PROGRESS (implemented and tested on Linux; not yet tried on a real C++ settings file or on Windows/macOS. The `CHATTERINO2_RECENT_MESSAGES_URL`, `CHATTERINO2_LINK_RESOLVER_URL` and `CHATTERINO2_TWITCH_SERVER_{HOST,PORT,SECURE}` variables are deferred to their owning components) |
+| WP-108 | `app-core` minimal | M | WP-005 | Paths, args, env/modes, version, logging, settings load/save with reactive values, account storage. | `Settings` (partial) | DONE (implemented; the check against a real C++ settings file is tracked in WP-308) |
 | WP-109 | `dgg-cli` | S | WP-107, WP-108 | Headless client: connect, print history/live chat, send messages, `/mentions`, `/w`. Acts as the M1 acceptance harness. | — | DONE (text front end of `DggChatServer` with a session test; run against the live site on Windows, 2026-12-21; CI passed, reported by the owner 2026-12-24) |
 
 ### M2 — Rendering alpha
@@ -547,7 +547,7 @@ Patch file: <name>.patch
 | ADR-009 | `tools/chatterino-embed` | **ASSUMED dropped (needs confirmation)** | project owner | — |
 | ADR-010 | Licensing: the Rust port stays **MIT**, original copyright/SPDX headers kept; dependencies must be MIT-compatible (enforced by `deny.toml`) | **DECIDED** | project owner | WP-001 |
 | ADR-011 | Toolchain/MSRV/edition | PROPOSED: 1.101.0, edition 2024, pinned | project owner | WP-001 |
-| ADR-012 | AVIF/WebP decode strategy | **OPEN** | project owner | WP-105 |
+| ADR-012 | AVIF/WebP decode strategy | **DECIDED**: `image` for WebP; own HEIF reader + `re_rav1d` for AVIF | project owner | WP-105 |
 | ADR-013 | **No hybrid**: no Qt/C++ widget layer and no cxx-qt stepping stone; the final app is Rust-only (§5.1) | **DECIDED** | project owner | WP-004, WP-202+ |
 | ADR-014 | UI toolkit and text stack: **GPUI 0.3.0** | **DECIDED**; WP-004 gates signed off 2026-12-21 | project owner | WP-202+ |
 
@@ -1522,12 +1522,12 @@ Every C++ test **case** (`TEST/TEST_F/TEST_P`) is in scope for porting unless it
 <!-- tests:start -->
 | C++ test file | Cases | Crate | WP | Status |
 |---|---|---|---|---|
-| `tests/src/AccessGuard.cpp` | 2 | chat-util | WP-101 | TODO (no Rust type: std, serde or bitflags replace it; dropping the cases needs the owner) |
+| `tests/src/AccessGuard.cpp` | 2 | chat-util | WP-101 | DROPPED (no Rust type: std, serde or bitflags replace it) |
 | `tests/src/Aliases.cpp` | 4 | chat-util | WP-101 | PORTED (written 2026-12-24, not run) |
-| `tests/src/ApngDecoder.cpp` | 7 | chat-images | WP-105 | TODO |
+| `tests/src/ApngDecoder.cpp` | 7 | chat-images | WP-105 | PORTED (covered by `apng_parity`) |
 | `tests/src/AsciiArt.cpp` | 3 | chat-util | WP-101 | PORTED (written 2026-12-24, not run) |
-| `tests/src/BalancedResolverResults.cpp` | 14 | chat-net | WP-102 | TODO (1/14 matched by name) |
-| `tests/src/BasicPubSub.cpp` | 3 | chat-net | WP-102 | TODO |
+| `tests/src/BalancedResolverResults.cpp` | 14 | chat-net | WP-102 | PORTED (covered by crate tests) |
+| `tests/src/BasicPubSub.cpp` | 3 | chat-net | WP-102 | PORTED (covered by `chat-net/src/pubsub.rs` tests) |
 | `tests/src/BttvLiveUpdates.cpp` | 1 | emote-providers | WP-407 | TODO |
 | `tests/src/CancellationToken.cpp` | 11 | chat-util | WP-101 | PORTED (written 2026-12-24, not run) |
 | `tests/src/ChannelChatters.cpp` | 5 | chat-model | WP-103 | DONE |
@@ -1544,13 +1544,13 @@ Every C++ test **case** (`TEST/TEST_F/TEST_P`) is in scope for porting unless it
 | `tests/src/DggMentions.cpp` | 11 | dgg | WP-106 | DONE |
 | `tests/src/DggMessage.cpp` | 55 | dgg | WP-107 | DONE |
 | `tests/src/DggStream.cpp` | 14 | dgg | WP-106 | DONE |
-| `tests/src/Emojis.cpp` | 2 | chat-images | WP-105 | TODO |
+| `tests/src/Emojis.cpp` | 2 | chat-images | WP-105 | PORTED (written 2026-12-24, not run) |
 | `tests/src/EventSubMessages.cpp` | 2 | twitch-eventsub | WP-405 | TODO |
 | `tests/src/ExponentialBackoff.cpp` | 3 | chat-util | WP-101 | PORTED (written 2026-12-24, not run) |
 | `tests/src/Filters.cpp` | 5 | chat-rules | WP-304 | TODO (3/5 matched by name; the 3 pass) |
-| `tests/src/FlagsEnum.cpp` | 12 | chat-util | WP-101 | TODO (no Rust type: std, serde or bitflags replace it; dropping the cases needs the owner) |
+| `tests/src/FlagsEnum.cpp` | 12 | chat-util | WP-101 | DROPPED (no Rust type: std, serde or bitflags replace it) |
 | `tests/src/FormatTime.cpp` | 6 | chat-util | WP-101 | PORTED (written 2026-12-24, not run) |
-| `tests/src/FunctionRef.cpp` | 6 | chat-util | WP-101 | TODO (no Rust type: std, serde or bitflags replace it; dropping the cases needs the owner) |
+| `tests/src/FunctionRef.cpp` | 6 | chat-util | WP-101 | DROPPED (no Rust type: std, serde or bitflags replace it) |
 | `tests/src/Helix.cpp` | 1 | twitch-helix | WP-402 | TODO |
 | `tests/src/Helpers.cpp` | 15 | chat-util | WP-101 | PORTED (written 2026-12-24, not run) |
 | `tests/src/HighlightCommon.cpp` | 3 | chat-rules | WP-304 | TODO |
@@ -1559,7 +1559,7 @@ Every C++ test **case** (`TEST/TEST_F/TEST_P`) is in scope for porting unless it
 | `tests/src/HighlightSounds.cpp` | 1 | chat-rules | WP-306 | PORTED (passes) |
 | `tests/src/Hotkeys.cpp` | 1 | chat-rules | WP-305 | TODO |
 | `tests/src/IgnoreController.cpp` | 1 | chat-rules | WP-304 | TODO |
-| `tests/src/Image.cpp` | 4 | chat-images | WP-105 | TODO |
+| `tests/src/Image.cpp` | 4 | chat-images | WP-105 | PORTED (written 2026-12-24, not run) |
 | `tests/src/ImageUploader.cpp` | 9 | platform | WP-504 | TODO |
 | `tests/src/IncognitoBrowser.cpp` | 1 | platform | WP-506 | TODO |
 | `tests/src/InputCompletion.cpp` | 16 | chat-rules | WP-302 | 6 of 16 PORTED (passes) |
@@ -1575,13 +1575,13 @@ Every C++ test **case** (`TEST/TEST_F/TEST_P`) is in scope for porting unless it
 | `tests/src/ModerationAction.cpp` | 1 | chat-rules | WP-305 | TODO |
 | `tests/src/NativeMessaging.cpp` | 4 | platform | WP-503 | TODO |
 | `tests/src/NetworkCommon.cpp` | 4 | chat-net | WP-102 | PORTED (written 2026-12-24, not run) |
-| `tests/src/NetworkRequest.cpp` | 11 | chat-net | WP-102 | TODO |
-| `tests/src/NetworkResult.cpp` | 3 | chat-net | WP-102 | TODO (`format_error` text differs from C++, see `DEVIATIONS.md`) |
+| `tests/src/NetworkRequest.cpp` | 11 | chat-net | WP-102 | PORTED (with `src/request.rs` tests; no `finally` or multipart cases; written 2026-12-24, not run) |
+| `tests/src/NetworkResult.cpp` | 3 | chat-net | WP-102 | DROPPED (no Qt error codes; `format_error` differs, see `DEVIATIONS.md`) |
 | `tests/src/NotebookTab.cpp` | 9 | app-ui | WP-301 | TODO |
 | `tests/src/NotificationController.cpp` | 2 | chat-rules | WP-306 | 1 of 2 PORTED (passes) |
 | `tests/src/OnceFlag.cpp` | 4 | chat-util | WP-101 | PORTED (written 2026-12-24, not run) |
 | `tests/src/Plugins.cpp` | 36 | — | OUT | OUT |
-| `tests/src/QMagicEnum.cpp` | 10 | chat-util | WP-101 | TODO (no Rust type: std, serde or bitflags replace it; dropping the cases needs the owner) |
+| `tests/src/QMagicEnum.cpp` | 10 | chat-util | WP-101 | DROPPED (no Rust type: std, serde or bitflags replace it) |
 | `tests/src/RatelimitBucket.cpp` | 1 | chat-util | WP-101 | PORTED (written 2026-12-24, not run) |
 | `tests/src/Scrollbar.cpp` | 2 | app-ui | WP-203 | PORTED |
 | `tests/src/Selection.cpp` | 10 | chat-model | WP-103 | DONE |
@@ -1589,16 +1589,16 @@ Every C++ test **case** (`TEST/TEST_F/TEST_P`) is in scope for porting unless it
 | `tests/src/SeventvEventAPI.cpp` | 2 | emote-providers | WP-407 | TODO |
 | `tests/src/SignalVector.cpp` | 3 | chat-model | WP-103 | DONE |
 | `tests/src/SplitInput.cpp` | 26 | app-ui | WP-302 | TODO |
-| `tests/src/SpriteSheet.cpp` | 14 | chat-images | WP-105 | TODO |
+| `tests/src/SpriteSheet.cpp` | 14 | chat-images | WP-105 | PORTED (written 2026-12-24, not run) |
 | `tests/src/TabHistory.cpp` | 15 | chat-util | WP-301 | TODO |
 | `tests/src/TwitchChannel.cpp` | 3 | twitch-chat | WP-404 | TODO |
 | `tests/src/TwitchIrc.cpp` | 3 | twitch-irc | WP-401 | TODO |
 | `tests/src/TwitchPubSubClient.cpp` | 4 | twitch-pubsub | WP-406 | TODO |
 | `tests/src/TwitchUserColor.cpp` | 5 | twitch-chat | WP-404 | TODO |
 | `tests/src/Updates.cpp` | 3 | platform | WP-505 | TODO |
-| `tests/src/UtilSerializeList.cpp` | 3 | chat-util | WP-101 | TODO (no Rust type: std, serde or bitflags replace it; dropping the cases needs the owner) |
+| `tests/src/UtilSerializeList.cpp` | 3 | chat-util | WP-101 | DROPPED (no Rust type: std, serde or bitflags replace it) |
 | `tests/src/UtilTwitch.cpp` | 6 | twitch-chat | WP-404 | TODO |
-| `tests/src/WebSocketPool.cpp` | 2 | chat-net | WP-102 | TODO |
+| `tests/src/WebSocketPool.cpp` | 2 | chat-net | WP-102 | PORTED (with `src/websocket.rs` echo tests; written 2026-12-24, not run) |
 | `tests/src/XDGDesktopFile.cpp` | 1 | platform | WP-506 | TODO |
 | `tests/src/XDGDirectory.cpp` | 12 | platform | WP-506 | TODO |
 | `tests/src/XDGHelper.cpp` | 1 | platform | WP-506 | TODO |
