@@ -45,6 +45,8 @@ pub enum NetworkError {
     Cancelled,
     /// Failed to parse the response body.
     ParseError(String),
+    /// The response body was larger than this many bytes.
+    BodyTooLarge(usize),
 }
 
 impl std::fmt::Display for NetworkError {
@@ -56,6 +58,7 @@ impl std::fmt::Display for NetworkError {
             NetworkError::Timeout => write!(f, "Timeout"),
             NetworkError::Cancelled => write!(f, "Cancelled"),
             NetworkError::ParseError(msg) => write!(f, "ParseError: {msg}"),
+            NetworkError::BodyTooLarge(max) => write!(f, "BodyTooLarge: over {max} bytes"),
         }
     }
 }

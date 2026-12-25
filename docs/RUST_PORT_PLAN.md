@@ -411,7 +411,7 @@ Found by reading the code. None was reproduced in the running app. R1 (emote ove
 | # | Finding | Where | Owner | Suggested fix |
 |---|---|---|---|---|
 | R2 | `verify_login_key` is awaited inside the chat task's `select!` loop, so typed commands and pin, poll and stream updates wait until the check ends. New messages still arrive. | `app-ui/src/live.rs`, `serve` | WP-303 | Spawn the check and send its result back as an `Update`. |
-| R3 | HTTP bodies are read whole with `response.bytes()`; there is no size cap before the image RAM limits apply. | `chat-net/src/request.rs` | WP-102 | Compare with C++, then add a cap for image and page requests. |
+| R3 | Fixed, not yet compiled: HTTP bodies had no size cap. Every request now stops at 32 MiB unless it sets `max_body_bytes`. C++ (`NetworkTask.cpp`) reads the whole reply, so this is a deviation. | `chat-net/src/request.rs` | WP-102 | Compile and run the tests. |
 | R4 | Moderation actions, search predicates and channel action parsing have no caller; desktop notifications and chat logging are not connected. | `chat-rules`, `platform`, `app-core` | WP-305, WP-306 | Connect as the owning UI lands. |
 | R5 | `app-ui` is about 11k lines with 22 tests, and the WP-205 pixel harness does not exist, so UI rows marked `DONE` rest on compiling and owner sign-off. | `app-ui` | WP-205 | Build the harness before porting more UI. |
 | R6 | `app-core` depends on `dgg`, `chat-layout` and `chat-rules`, which the original diagram did not allow (§4.2 now shows the real edges). | `app-core/Cargo.toml` | project owner | Accept, or move the DGG-specific parts out. |
