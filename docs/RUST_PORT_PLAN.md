@@ -1542,7 +1542,7 @@ Every C++ test **case** (`TEST/TEST_F/TEST_P`) is in scope for porting unless it
 | `tests/src/DggLiveSocket.cpp` | 3 | dgg | WP-106 | DONE |
 | `tests/src/DggManifest.cpp` | 8 | dgg | WP-106 | DONE |
 | `tests/src/DggMentions.cpp` | 11 | dgg | WP-106 | DONE |
-| `tests/src/DggMessage.cpp` | 55 | dgg | WP-107 | PORTED (recorded passing, `M1_PROGRESS.md`) |
+| `tests/src/DggMessage.cpp` | 55 | dgg | WP-107 | DONE |
 | `tests/src/DggStream.cpp` | 14 | dgg | WP-106 | DONE |
 | `tests/src/Emojis.cpp` | 2 | chat-images | WP-105 | TODO |
 | `tests/src/EventSubMessages.cpp` | 2 | twitch-eventsub | WP-405 | TODO |
