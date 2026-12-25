@@ -80,7 +80,7 @@ jobs:
           persist-credentials: false
 
       - name: Build in FreeBSD 14.4
-        uses: vmactions/freebsd-vm@v1.5.9
+        uses: vmactions/freebsd-vm@v1.6.1
         with:
           release: "14.4"
           arch: x86_64
