@@ -1977,13 +1977,23 @@ pub(crate) fn open_chat(saved: Option<Saved>, replaced: Option<AnyWindowHandle>,
     let rules = Arc::new(saved.as_ref().map(rules).unwrap_or_default());
     let tabs = tabs::load(saved.as_ref());
     let placement = geometry::saved(saved.as_ref());
+    // `/cache/path`, or the `Cache` folder beside `Themes`.
+    let cache_directory =
+        saved
+            .as_ref()
+            .and_then(|saved| match saved.settings.value("/cache/path") {
+                Some(serde_json::Value::String(path)) if !path.is_empty() => {
+                    Some(PathBuf::from(path))
+                }
+                _ => saved.themes.parent().map(|root| root.join("Cache")),
+            });
     let settings_file = saved.and_then(|saved| saved.file);
     let sounds = SoundPlayer::start(rules.keep_sound_open)
         .inspect_err(|error| tracing::warn!(%error, "could not start the sound thread"))
         .ok();
     // Before the chat connects, so that no image is asked for without a loader.
     let dirty = Arc::new(AtomicBool::new(false));
-    let clock = emotes::start(dirty.clone());
+    let clock = emotes::start(dirty.clone(), cache_directory);
     let (bounds, display_id) = geometry::opening(placement, cx);
     let options = WindowOptions {
         titlebar: Some(TitlebarOptions {

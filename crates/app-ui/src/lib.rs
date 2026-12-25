@@ -8,6 +8,7 @@ pub mod channel_view;
 mod emotes;
 pub mod fonts;
 mod icons;
+mod image_cache;
 pub mod images;
 mod input;
 mod live;

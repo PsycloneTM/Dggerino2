@@ -1,0 +1,20 @@
+2026-12-25T23:05:43.531707Z  INFO gpui_platform_windows::direct_write: Use Segoe UI as UI font.
+2026-12-25T23:05:43.557070Z  INFO gpui_renderer_d3d11::directx_devices: Using GPU: NVIDIA GeForce RTX 3080
+2026-12-25T23:05:43.731386Z  INFO gpui_renderer_d3d11::directx_devices: Created device with Direct3D 11.1 feature level.
+2026-12-25T23:05:44.331759Z  WARN fontdb: Failed to load a font face 0 from 'C:\WINDOWS\Fonts\mstmc.ttf' cause malformed font.
+2026-12-25T23:05:44.795157Z  INFO perf: 255 msg/s · 49 paints/s · 0.8 ms average · 4.4 ms slowest · 0 over 16.7 ms · 207 animated
+2026-12-25T23:05:45.853941Z  INFO perf: 199 msg/s · 68 paints/s · 0.8 ms average · 2.0 ms slowest · 0 over 16.7 ms · 207 animated
+2026-12-25T23:05:46.950438Z  INFO perf: 201 msg/s · 53 paints/s · 0.9 ms average · 1.9 ms slowest · 0 over 16.7 ms · 207 animated
+2026-12-25T23:05:47.983275Z  INFO perf: 203 msg/s · 47 paints/s · 0.9 ms average · 2.0 ms slowest · 0 over 16.7 ms · 207 animated
+2026-12-25T23:05:49.014645Z  INFO perf: 204 msg/s · 34 paints/s · 1.0 ms average · 2.5 ms slowest · 0 over 16.7 ms · 207 animated
+2026-12-25T23:05:50.118158Z  INFO perf: 187 msg/s · 30 paints/s · 1.0 ms average · 1.5 ms slowest · 0 over 16.7 ms · 207 animated
+2026-12-25T23:05:51.203159Z  INFO perf: 205 msg/s · 31 paints/s · 1.1 ms average · 2.7 ms slowest · 0 over 16.7 ms · 207 animated
+2026-12-25T23:05:52.315480Z  INFO perf: 205 msg/s · 26 paints/s · 1.2 ms average · 2.7 ms slowest · 0 over 16.7 ms · 207 animated
+2026-12-25T23:05:53.388633Z  INFO perf: 205 msg/s · 34 paints/s · 1.0 ms average · 2.4 ms slowest · 0 over 16.7 ms · 207 animated
+2026-12-25T23:05:54.445889Z  INFO perf: 194 msg/s · 27 paints/s · 1.2 ms average · 3.0 ms slowest · 0 over 16.7 ms · 207 animated
+2026-12-25T23:05:55.504992Z  INFO perf: 194 msg/s · 21 paints/s · 2.0 ms average · 13.1 ms slowest · 0 over 16.7 ms · 207 animated
+2026-12-25T23:05:56.511592Z  INFO perf: 199 msg/s · 27 paints/s · 1.1 ms average · 2.4 ms slowest · 0 over 16.7 ms · 207 animated
+2026-12-25T23:05:57.580785Z  INFO perf: 204 msg/s · 31 paints/s · 1.0 ms average · 1.7 ms slowest · 0 over 16.7 ms · 207 animated
+2026-12-25T23:05:58.658119Z  INFO perf: 202 msg/s · 30 paints/s · 1.1 ms average · 2.6 ms slowest · 0 over 16.7 ms · 207 animated
+2026-12-25T23:05:59.715129Z  INFO perf: 197 msg/s · 33 paints/s · 1.0 ms average · 2.5 ms slowest · 0 over 16.7 ms · 207 animated
+2026-12-25T23:06:00.788593Z  INFO perf: 190 msg/s · 28 paints/s · 1.0 ms average · 2.3 ms slowest · 0 over 16.7 ms · 207 animated

@@ -2,9 +2,14 @@
 //! Emote and badge images for the live chat: fetches them, and turns the DGG assets into
 //! `chat-images` images.
 
-use std::sync::{
-    Arc,
-    atomic::{AtomicBool, Ordering},
+use std::{
+    collections::HashMap,
+    path::PathBuf,
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    },
+    time::{Duration, SystemTime},
 };
 
 use chat_images::{
@@ -27,10 +32,13 @@ use tokio::sync::{
     mpsc::{UnboundedSender, unbounded_channel},
 };
 
-use crate::overlay_text::OverlayText;
+use crate::{image_cache::ImageCache, overlay_text::OverlayText};
 
 /// Images fetched and decoded at the same time.
 const PARALLEL_LOADS: usize = 8;
+
+/// How long after the start the old cached images are removed, as in C++.
+const CLEANUP_DELAY: Duration = Duration::from_secs(60);
 
 type Done = Box<dyn FnOnce(Option<Vec<u8>>) + Send>;
 
@@ -61,10 +69,34 @@ async fn fetch(network: &NetworkClient, url: &str) -> Option<Vec<u8>> {
     }
 }
 
+/// The image at `url`, from the cache or else from the network.
+async fn load(network: &NetworkClient, cache: Option<ImageCache>, url: String) -> Option<Vec<u8>> {
+    let Some(cache) = cache else {
+        return fetch(network, &url).await;
+    };
+    let (reader, wanted) = (cache.clone(), url.clone());
+    let cached = tokio::task::spawn_blocking(move || reader.read(&wanted)).await;
+    if let Ok(Some(data)) = cached {
+        return Some(data);
+    }
+    let data = fetch(network, &url).await?;
+    let written = tokio::task::spawn_blocking(move || {
+        if let Err(error) = cache.write(&url, &data) {
+            tracing::warn!(%error, "could not cache an image");
+        }
+        data
+    });
+    written.await.ok()
+}
+
 /// Starts the image thread and installs the image runtime. Call once, before any image is used.
 ///
-/// `dirty` is set whenever layouts have to be redone because an image arrived.
-pub(crate) fn start(dirty: Arc<AtomicBool>) -> Arc<AnimationClock> {
+/// `dirty` is set whenever layouts have to be redone because an image arrived. Without a
+/// `cache_directory`, nothing is kept on disk.
+pub(crate) fn start(
+    dirty: Arc<AtomicBool>,
+    cache_directory: Option<PathBuf>,
+) -> Arc<AnimationClock> {
     let (requests, mut received) = unbounded_channel::<(String, Done)>();
     std::thread::spawn(move || {
         let runtime = match tokio::runtime::Builder::new_current_thread()
@@ -86,13 +118,31 @@ pub(crate) fn start(dirty: Arc<AtomicBool>) -> Arc<AnimationClock> {
                 }
             };
             let slots = Arc::new(Semaphore::new(PARALLEL_LOADS));
+            let cache = cache_directory.map(ImageCache::new);
+            if let Some(cache) = cache.clone() {
+                tokio::spawn(async move {
+                    tokio::time::sleep(CLEANUP_DELAY).await;
+                    let removed =
+                        tokio::task::spawn_blocking(move || cache.remove_old(SystemTime::now()));
+                    if let Err(error) = removed.await {
+                        tracing::warn!(%error, "could not clean up the image cache");
+                    }
+                });
+            }
+            // Several images can want one address at once: the first fetches it, the rest
+            // then find it in the cache.
+            let mut fetching: HashMap<String, Arc<tokio::sync::Mutex<()>>> = HashMap::new();
             while let Some((url, done)) = received.recv().await {
                 let network = network.clone();
                 let slots = slots.clone();
+                let cache = cache.clone();
+                let turn = fetching.entry(url.clone()).or_default().clone();
                 tokio::spawn(async move {
+                    let turn = turn.lock_owned().await;
                     // The semaphore is never closed.
                     let _slot = slots.acquire_owned().await;
-                    let data = fetch(&network, &url).await;
+                    let data = load(&network, cache, url).await;
+                    drop(turn);
                     // `done` decodes, which must not hold up the other downloads.
                     if let Err(error) = tokio::task::spawn_blocking(move || done(data)).await {
                         tracing::warn!(%error, "decoding an image failed");
