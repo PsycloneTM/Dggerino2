@@ -17,7 +17,8 @@
 //! `DGG_PAUSE_KEY=ctrl` (or `shift`, `alt`) pauses while that key is held.
 //!
 //! For the performance check, `DGG_PERF=1` shows paint times in that bar, and `DGG_STRESS=200`
-//! also repeats recent messages 200 times a second.
+//! also repeats recent messages 200 times a second. With `DGG_STRESS_TEXT` as well, the load is
+//! that text in made-up messages instead (see `live/stress.rs`). The figures are logged too.
 
 use std::{
     collections::{HashMap, VecDeque},
@@ -42,6 +43,7 @@ mod popup;
 mod resize;
 mod settings;
 mod splits;
+mod stress;
 mod tab_look;
 mod tabs;
 
@@ -159,7 +161,11 @@ impl Perf {
             return None;
         }
         Some(Self {
-            stress: stress.unwrap_or(0.0).min(5000.0),
+            // A made-up load comes from the chat thread, so nothing is repeated here.
+            stress: match stress::Load::from_env() {
+                Some(_) => 0.0,
+                None => stress.unwrap_or(0.0).min(5000.0),
+            },
             due: 0.0,
             recent: VecDeque::new(),
             next: 0,
@@ -521,8 +527,19 @@ async fn serve(
     let (socket, live_socket) = server.start();
     let mut check = tokio::time::interval(CONNECTION_CHECK);
     let mut connection = Connection::Connecting;
+    let mut load = stress::Load::from_env();
+    let mut load_tick = tokio::time::interval(stress::TICK);
+    load_tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
     loop {
         tokio::select! {
+            _ = load_tick.tick(), if load.is_some() => {
+                // Not before the emotes are known, or they would queue up as text.
+                if let Some(load) = load.as_mut().filter(|_| server.manifests_loaded()) {
+                    for frame in load.frames(jiff::Timestamp::now().as_millisecond()) {
+                        server.receive(frame.as_bytes());
+                    }
+                }
+            }
             command = typed.recv() => {
                 match command {
                     None => break,
@@ -1081,11 +1098,15 @@ impl ChatWindow {
         let stats = self.view.update(cx, |view, _| view.take_paint_stats());
         let average = stats.total.as_secs_f64() * 1000.0 / f64::from(stats.frames.max(1));
         perf.report = format!(
-            "{:.0} msg/s · {:.0} paints/s · {average:.1} ms average · {:.1} ms slowest",
+            "{:.0} msg/s · {:.0} paints/s · {average:.1} ms average · {:.1} ms slowest · \
+             {} over 16.7 ms · {} animated",
             f64::from(perf.received) / seconds,
             f64::from(stats.frames) / seconds,
             stats.slowest.as_secs_f64() * 1000.0,
+            stats.slow,
+            stats.animated,
         );
+        tracing::info!(target: "perf", "{}", perf.report);
         perf.received = 0;
         perf.since = now;
         cx.notify();
