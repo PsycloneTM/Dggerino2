@@ -89,6 +89,7 @@ impl NetworkResult {
             NetworkError::Timeout => "Request timed out".to_string(),
             NetworkError::Cancelled => "Request cancelled".to_string(),
             NetworkError::ParseError(msg) => msg.clone(),
+            NetworkError::BodyTooLarge(max) => format!("Response larger than {max} bytes"),
         }
     }
 }

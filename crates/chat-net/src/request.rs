@@ -5,6 +5,7 @@
 use std::str::FromStr;
 use std::time::Duration;
 
+use bytes::Bytes;
 use reqwest::header::{HeaderMap, HeaderName, HeaderValue};
 use url::Url;
 
@@ -12,6 +13,10 @@ use crate::diagnostics::NetworkDiagnostics;
 use crate::proxy::NetworkProxyConfig;
 use crate::result::NetworkResult;
 use crate::types::{NetworkError, NetworkRequestType};
+
+/// The largest response body a request accepts unless it sets
+/// [`RequestBuilder::max_body_bytes`]. C++ has no such limit.
+pub const DEFAULT_MAX_BODY_BYTES: usize = 32 * 1024 * 1024;
 
 /// An asynchronous HTTP client.
 ///
@@ -173,6 +178,25 @@ impl NetworkClient {
     }
 }
 
+/// Reads the response body, giving up as soon as it is known to exceed `max` bytes.
+async fn read_body(response: &mut reqwest::Response, max: usize) -> Result<Bytes, NetworkError> {
+    // Refuse a declared size up front; a chunked response declares none.
+    if response
+        .content_length()
+        .is_some_and(|length| length > max as u64)
+    {
+        return Err(NetworkError::BodyTooLarge(max));
+    }
+    let mut body = Vec::new();
+    while let Some(chunk) = response.chunk().await.map_err(map_reqwest_error)? {
+        if chunk.len() > max - body.len() {
+            return Err(NetworkError::BodyTooLarge(max));
+        }
+        body.extend_from_slice(&chunk);
+    }
+    Ok(Bytes::from(body))
+}
+
 /// Maps a [`reqwest::Error`] to the matching [`NetworkError`], so that timeouts
 /// are reported as [`NetworkError::Timeout`] rather than a generic
 /// connection error.
@@ -210,6 +234,7 @@ pub struct RequestBuilder {
     timeout: Option<Duration>,
     json_body: Option<Result<serde_json::Value, String>>,
     diagnostics: NetworkDiagnostics,
+    max_body_bytes: usize,
 }
 
 impl RequestBuilder {
@@ -228,6 +253,7 @@ impl RequestBuilder {
             timeout: None,
             json_body: None,
             diagnostics,
+            max_body_bytes: DEFAULT_MAX_BODY_BYTES,
         }
     }
 
@@ -269,6 +295,13 @@ impl RequestBuilder {
         self
     }
 
+    /// Sets the largest response body to accept. A larger one makes
+    /// [`RequestBuilder::send`] fail with [`NetworkError::BodyTooLarge`].
+    pub fn max_body_bytes(mut self, max: usize) -> Self {
+        self.max_body_bytes = max;
+        self
+    }
+
     /// Executes the request and returns the result.
     pub async fn send(self) -> Result<NetworkResult, NetworkError> {
         let parsed_url = Url::parse(&self.url)
@@ -303,7 +336,7 @@ impl RequestBuilder {
         }
 
         self.diagnostics.http_started();
-        let response = match req.send().await {
+        let mut response = match req.send().await {
             Ok(response) => response,
             Err(error) => {
                 let mapped = map_reqwest_error(error);
@@ -321,10 +354,9 @@ impl RequestBuilder {
             .get(reqwest::header::RETRY_AFTER)
             .and_then(|v| v.to_str().ok())
             .and_then(|v| parse_retry_after(v, std::time::SystemTime::now()));
-        let data = match response.bytes().await {
+        let data = match read_body(&mut response, self.max_body_bytes).await {
             Ok(data) => data,
-            Err(error) => {
-                let mapped = map_reqwest_error(error);
+            Err(mapped) => {
                 self.diagnostics.http_failed();
                 if matches!(mapped, NetworkError::Timeout) {
                     self.diagnostics.http_timed_out();
@@ -575,6 +607,41 @@ mod tests {
             .send()
             .await;
         assert!(matches!(r, Err(NetworkError::ParseError(_))), "{r:?}");
+    }
+
+    #[tokio::test]
+    async fn a_body_over_the_limit_is_refused() {
+        let url = serve(200, "12345", 0).await;
+        let c = NetworkClient::new_without_proxy().unwrap();
+        let get = |max| c.request(NetworkRequestType::Get, &url).max_body_bytes(max);
+        assert_eq!(get(5).send().await.unwrap().get_data(), b"12345");
+        assert_eq!(
+            get(4).send().await.unwrap_err(),
+            NetworkError::BodyTooLarge(4)
+        );
+    }
+
+    #[tokio::test]
+    async fn a_chunked_body_over_the_limit_is_refused() {
+        let l = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}/", l.local_addr().unwrap());
+        tokio::spawn(async move {
+            if let Ok((mut s, _)) = l.accept().await {
+                let mut b = [0u8; 2048];
+                let _ = s.read(&mut b).await;
+                let r =
+                    b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\nConnection: close\r\n\r\n\
+                          3\r\nabc\r\n3\r\ndef\r\n0\r\n\r\n";
+                let _ = s.write_all(r).await;
+            }
+        });
+        let c = NetworkClient::new_without_proxy().unwrap();
+        let result = c
+            .request(NetworkRequestType::Get, &url)
+            .max_body_bytes(5)
+            .send()
+            .await;
+        assert_eq!(result.unwrap_err(), NetworkError::BodyTooLarge(5));
     }
 
     #[tokio::test]
