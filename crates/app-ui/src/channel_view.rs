@@ -177,6 +177,9 @@ fn is_clickable(link: &Link) -> bool {
     }
 }
 
+/// One frame at 60 per second.
+const SLOW_PAINT: Duration = Duration::from_micros(16_667);
+
 /// How long painting took since the last [`ChannelView::take_paint_stats`].
 #[derive(Debug, Clone, Copy, Default)]
 pub struct PaintStats {
@@ -186,6 +189,10 @@ pub struct PaintStats {
     pub total: Duration,
     /// The slowest one.
     pub slowest: Duration,
+    /// Frames that took longer than [`SLOW_PAINT`].
+    pub slow: u32,
+    /// The most animated images painted in one frame.
+    pub animated: u32,
 }
 
 /// The text of a tooltip given as the small HTML subset of the emote manifests.
@@ -291,6 +298,8 @@ pub struct ChannelView<Img, Set> {
     generation: u64,
     /// An animated image was on screen at the last paint.
     animating: bool,
+    /// The animated images painted in messages at the last paint.
+    animated_images: u32,
     /// The pointer, while it is over the view.
     pointer: Option<gpui::Point<Pixels>>,
     /// The pointer is on the scrollbar, or drags it, so the thumb is drawn wide.
@@ -392,6 +401,7 @@ impl<Img: Clone + PaintImage + 'static, Set: ImageLinks + 'static> ChannelView<I
             over_link: false,
             generation: 0,
             animating: false,
+            animated_images: 0,
             pointer: None,
             over_bar: false,
             hovered: None,
@@ -1265,6 +1275,7 @@ impl<Img: Clone + PaintImage + 'static, Set: ImageLinks + 'static> ChannelView<I
         let height = f64::from(f32::from(bounds.size.height));
         self.rows.clear();
         self.animating = false;
+        self.animated_images = 0;
         while index < self.layouts.len() && y < height {
             self.rows.push((index, y));
             let row = self.layout(index, window);
@@ -1299,6 +1310,8 @@ impl<Img: Clone + PaintImage + 'static, Set: ImageLinks + 'static> ChannelView<I
         self.stats.frames += 1;
         self.stats.total += took;
         self.stats.slowest = self.stats.slowest.max(took);
+        self.stats.slow += u32::from(took > SLOW_PAINT);
+        self.stats.animated = self.stats.animated.max(self.animated_images);
     }
 
     /// The highlights of all messages, and the thumb over them.
@@ -1488,6 +1501,7 @@ impl<Img: Clone + PaintImage + 'static, Set: ImageLinks + 'static> ChannelView<I
             let at = origin + point(px(element.rect.x as f32), px(element.rect.y as f32));
             if let Paint::Image(image) = &element.paint {
                 self.animating |= image.animated();
+                self.animated_images += u32::from(image.animated());
                 let area = size(
                     px(element.rect.width as f32),
                     px(element.rect.height as f32),

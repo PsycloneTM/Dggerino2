@@ -486,6 +486,16 @@ impl<Img: 'static + Send + Sync, Set: 'static + Send + Sync> DggChatServer<Img, 
         }
     }
 
+    /// Handles `raw` as if the chat socket had received it, for the performance check's made-up
+    /// load. `false` if it is not a frame.
+    pub fn receive(&self, raw: &[u8]) -> bool {
+        let Some(frame) = crate::frame::parse_frame(raw) else {
+            return false;
+        };
+        self.handle_frame(&frame);
+        true
+    }
+
     /// Dispatches one frame to the right handler. The pending-frame mutex also serializes the
     /// transition from buffered history to live events, so a new frame cannot overtake the queue.
     fn handle_frame(&self, frame: &DggFrame) {

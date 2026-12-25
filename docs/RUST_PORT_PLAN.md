@@ -351,8 +351,7 @@ The December 2026 comparison of egui, iced, Slint, GPUI, Xilem and WebView optio
 | WP-201 | `chat-layout` | XL | WP-103, WP-105 | Port `MessageLayout`, `MessageLayoutContainer` (word wrap, line breaking, element placement, overflow/“collapse”, badges, timestamps, last-read/separator lines), `MessageLayoutElement` hit regions, behind a `TextMeasurer` trait; `f64` geometry. Port `MessageLayout*` tests with a fake deterministic measurer. | DONE (compiles; owner sign-off) |
 | WP-202 | `app-ui` skeleton | L | WP-004, WP-108 | Window, event loop, theme (colours/themes JSON, `docs/ChatterinoTheme.schema.json`), fonts, scaling/DPI, resources (icons, emoji, badges), tooltip widget. | DONE (builds. Always-on-top can't be asked for on Wayland. Applying settings changes while running moved to WP-303) |
 | WP-203 | `ChannelView` | XL | WP-201, WP-202 | Virtualised list, scrollbar (+highlights on the bar), selection across elements, link/emote/user hit-testing, hover tooltips, animated-image repaint scheduling, “scroll lock”, message limits/overflow, context menus. Port `Scrollbar`, `Selection` UI tests. | DONE (compiles; owner sign-off. Expanding collapsed messages moved to WP-303, the user card to WP-307, `SearchPopup` to WP-301) |
-| WP-204 | DGG split alpha | L | WP-107, WP-203 | One split bound to the DGG channel: input box + send, connection state, reconnect button, basic banners. Performance check at high message rate with many animated emotes. | IN PROGRESS (live chat, input box, connection bar, reconnect button, performance counters, pinned message banner with emotes and links, and poll banner. PageUp/PageDown, poll emotes and countdown bar. The poll size setting and remembering a dismissed pin. The pin button closes and reopens the banner. Compiles. Missing: the performance check itself) |
-| WP-205 | Pixel parity harness and audit | L | WP-006, WP-203 | §8.5: capture reference images from the C++ build, render the same scenes in Rust, compare them in CI, and audit the UI that already exists (title bar, header, chat, banners, input, lists, menus). | IN PROGRESS (`tools/compare_pixels.py` compares captures and has tests; see `fixtures/pixel/README.md`. From a source audit, tab geometry and colours and the scrollbar's background, hover width and pressed colour were changed to match the C++ (written 2026-12-24, **not compiled**). Missing: captures, a Rust capture runner, a way to replay one chat scene to both applications (needs owner approval for a C++ hook), the CI comparison, and the audit of the title bar, header, chat, banners, input, lists and menus) |
+| WP-204 | DGG split alpha | L | WP-107, WP-203 | One split bound to the DGG channel: input box + send, connection state, reconnect button, basic banners. Performance check at high message rate with many animated emotes. | IN PROGRESS (live chat, input box, connection bar, reconnect button, performance counters, pinned message banner with emotes and links, and poll banner. PageUp/PageDown, poll emotes and countdown bar. The poll size setting and remembering a dismissed pin. The pin button closes and reopens the banner. Compiles. The check has a fixed load and logged figures, see `docs/rust-port/M2_PERF_CHECK.md` (written 2026-12-25, **not compiled**). Missing: the owner's run of it) |
 
 ### M3 — App shell, cross-cutting features, DGG beta
 
@@ -400,6 +399,7 @@ The December 2026 comparison of egui, iced, Slint, GPUI, Xilem and WebView optio
 
 | WP | Title | Size | Deps | Scope | Status |
 |---|---|---|---|---|---|
+| WP-205 | Pixel parity harness and audit | L | WP-006, WP-203 | §8.5: capture reference images from the C++ build, render the same scenes in Rust, compare them in CI, and audit the UI that already exists (title bar, header, chat, banners, input, lists, menus). | IN PROGRESS (`tools/compare_pixels.py` compares captures and has tests; see `fixtures/pixel/README.md`. From a source audit, tab geometry and colours and the scrollbar's background, hover width and pressed colour were changed to match the C++ (written 2026-12-24, **not compiled**). Missing: captures, a Rust capture runner, a way to replay one chat scene to both applications (needs owner approval for a C++ hook), the CI comparison, and the audit of the title bar, header, chat, banners, input, lists and menus) |
 | WP-601 | Parity audit | M | all | Appendix G checker is green against the frozen C++ tree, **and** every row in §13/Appendices B–F is `DONE` or has an accepted deviation, **and** the pixel comparisons of §8.5 pass. | TODO |
 | WP-602 | RC channel + docs | M | WP-601 | Release candidate, migration guide (call out that plugins no longer work), updated README/BUILDING docs. | TODO |
 | WP-603 | Retire C++ | S | WP-602 | Archive or remove the C++ tree; keep a tag for reference. | TODO |
@@ -413,7 +413,7 @@ Found by reading the code. None was reproduced in the running app. R1 (emote ove
 | R2 | `verify_login_key` is awaited inside the chat task's `select!` loop, so typed commands and pin, poll and stream updates wait until the check ends. New messages still arrive. | `app-ui/src/live.rs`, `serve` | WP-303 | Spawn the check and send its result back as an `Update`. |
 | R3 | Fixed, not yet compiled: HTTP bodies had no size cap. Every request now stops at 32 MiB unless it sets `max_body_bytes`. C++ (`NetworkTask.cpp`) reads the whole reply, so this is a deviation. | `chat-net/src/request.rs` | WP-102 | Compile and run the tests. |
 | R4 | Moderation actions, search predicates and channel action parsing have no caller; desktop notifications and chat logging are not connected. | `chat-rules`, `platform`, `app-core` | WP-305, WP-306 | Connect as the owning UI lands. |
-| R5 | `app-ui` is about 11k lines with 22 tests, and the WP-205 pixel harness does not exist, so UI rows marked `DONE` rest on compiling and owner sign-off. | `app-ui` | WP-205 | Build the harness before porting more UI. |
+| R5 | `app-ui` is about 11k lines with 22 tests, and the WP-205 pixel harness does not exist, so UI rows marked `DONE` rest on compiling and owner sign-off. | `app-ui` | WP-205 | Accepted until M6 (owner, 2026-12-25): differences are found and fixed there. |
 | R6 | `app-core` depends on `dgg`, `chat-layout` and `chat-rules`, which the original diagram did not allow (§4.2 now shows the real edges). | `app-core/Cargo.toml` | project owner | Accept, or move the DGG-specific parts out. |
 | R7 | Tab rename is an inline box, which §8.6 does not allow without a deviation. It does not select the old name, and its placeholder is not the default title (C++: `NotebookTab::showRenameDialog`). | `app-ui/src/live/tabs.rs` | WP-301 | Port the dialog, or record a deviation. |
 | R8 | There is no "Windows out of bounds" question; such a window is centred (C++: `WindowManager.cpp`). | `app-ui/src/live/geometry.rs` | WP-301 | Add the dialog, or record a deviation. |
@@ -425,7 +425,7 @@ Checked and found sound: settings are written through a synced temporary file wi
 
 ### Parallelism hints
 - **WP-401, WP-402, WP-405, WP-407** can run in parallel on `chat-net`, using fixture tests, though M3 comes first in the agreed order.
-- **WP-205** should precede further UI work.
+- **WP-205** (pixel parity) comes at the end, in M6, before the parity audit (owner, 2026-12-25). It does not block earlier work.
 
 ---
 
@@ -471,7 +471,7 @@ The Rust UI must look like the C++ application, pixel for pixel. The C++ build i
 - The comparison masks glyph edges only, and writes a difference image for every failure.
 - A difference that can't be removed is recorded in `DEVIATIONS.md` with both captures, and the owner accepts or rejects it.
 
-**Existing UI.** UI work marked `DONE` or built before this rule is not yet verified for pixel parity. WP-205 audits it.
+**Existing UI.** UI work marked `DONE` or built before this rule is not yet verified for pixel parity. WP-205 audits it in M6.
 
 ### 8.6 No additions
 The Rust application does only what the C++ application does. Do not add a button, menu item, shortcut, setting or behaviour that the C++ build does not have. Before adding a control, find it in the C++ source and cite that path. Anything else needs the owner's approval first and is then recorded in `DEVIATIONS.md`.
@@ -491,7 +491,7 @@ A WP may be marked `DONE` only if **all** hold:
 - [ ] Public API documented; crate README updated (what it owns, which C++ paths it replaces, owner).
 - [ ] Every ported item cites its C++ source path.
 - [ ] Deviations recorded in `DEVIATIONS.md`; parity rows updated in `PARITY.md`.
-- [ ] For UI work: the pixel comparison of §8.5 passes, or each difference has an accepted deviation.
+- [ ] For UI work: match the C++ source. The pixel comparison of §8.5 is done for all UI in WP-205 (M6), not per WP.
 - [ ] No UI-toolkit types in core-crate public APIs.
 - [ ] WP status updated in §7.
 - [ ] The changes are also delivered as a `.patch` file that applies with `git apply` from the repository root.
@@ -514,8 +514,8 @@ Patch file: <name>.patch
 
 | # | Risk | Impact | Mitigation |
 |---|---|---|---|
-| 0 | **Pixel parity** across two UI toolkits (Qt and GPUI differ in text shaping, rounding and image scaling) | High | Build the WP-205 harness before more UI is ported; compare advance widths early; record what can't match as a deviation. |
-| 1 | **Text rendering quality** (colour emoji, font fallback, IME, selection) differs by OS | High | Keep `chat-layout` behind `TextMeasurer`; WP-205 screenshot comparisons; record limits in `DEVIATIONS.md`. |
+| 0 | **Pixel parity** across two UI toolkits (Qt and GPUI differ in text shaping, rounding and image scaling) | High | Port sizes and colours from the C++ source; WP-205 compares captures in M6, so rework found there is an accepted risk. |
+| 1 | **Text rendering quality** (colour emoji, font fallback, IME, selection) differs by OS | High | Keep `chat-layout` behind `TextMeasurer`; WP-205 screenshot comparisons in M6; record limits in `DEVIATIONS.md`. |
 | 2 | **Animated-emote performance** (hundreds of animated images, CSS-baked frames, memory cap) | High | Shared animation clock; frame cache with byte cap (mirror `Image::maxBytesRam`); soak tests in WP-204. |
 | 3 | **CSS emote engine fidelity** (≈8k lines written against browser behaviour) | High | Port as isolated crate; 51 existing tests + differential tests; keep the “unsupported” reporting. |
 | 4 | **Regex semantic drift** for user highlight/ignore/filter patterns | Medium | ADR-004 with corpus; prefer PCRE-compatible engine if the corpus needs it. |
