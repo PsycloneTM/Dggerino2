@@ -147,7 +147,7 @@ impl ChatWindow {
                 let found = self
                     .emotes
                     .iter()
-                    .filter(|(name, _, locked)| (!subs || *locked) && matches(name));
+                    .filter(|(name, _, locked)| *locked == subs && matches(name));
                 (
                     "Destiny.gg",
                     grid(found.map(|(name, emote, _)| (name.as_str(), emote))),
