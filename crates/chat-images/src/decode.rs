@@ -6,8 +6,8 @@
 //! decoded frame is a full-canvas premultiplied [`Bitmap`]. The loop count of an animation is
 //! ignored on purpose: the caller loops.
 //!
-//! AVIF stills are decoded by [`avif`] when the `avif` cargo feature is on (it links libdav1d).
-//! Without the feature an AVIF file is unreadable, like the C++ client built without its AVIF
+//! Still and animated AVIF are decoded by [`avif`] when the `avif` cargo feature is on (the
+//! default). Without the feature an AVIF file is unreadable, like the C++ client built without its AVIF
 //! plugin.
 
 #[cfg(feature = "avif")]
@@ -98,7 +98,7 @@ pub fn normalize_duration_ms(duration_ms: u32) -> u32 {
     duration.max(20)
 }
 
-/// Decodes `data`, a PNG/APNG/JPEG/GIF/WebP file.
+/// Decodes `data`, a PNG/APNG/JPEG/GIF/WebP/AVIF file.
 pub fn decode_image(data: &[u8], options: DecodeOptions) -> Result<DecodedImage, DecodeError> {
     // Qt's PNG handler only returns the default image of an APNG, so decode those ourselves and
     // treat the result like any other animated image. An APNG that can't be decoded, or that has

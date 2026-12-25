@@ -1,22 +1,27 @@
 // SPDX-License-Identifier: MIT
-//! AVIF stills (C++ uses an optional Qt image-format plugin built on libavif).
+//! Still and animated AVIF (C++ uses an optional Qt image-format plugin built on libavif).
 //!
 //! A small reader for the HEIF container (`meta` with `pitm`, `iinf`, `iloc`, `iprp`, `iref`)
-//! finds the primary AV1 item and its alpha plane; `dav1d` decodes the AV1 data; the YUV planes
+//! finds the primary AV1 item and its alpha plane; for animations, `moov` gives the colour and
+//! alpha tracks. `re_rav1d` decodes the AV1 data; the YUV planes
 //! become straight RGBA8 here. The `image` crate's own AVIF decoder is not used because it
 //! pulls in `mp4parse` (MPL-2.0), which `deny.toml` does not allow (ADR-010).
 //!
 //! Supported: 8, 10 and 12 bit; 4:0:0, 4:2:0, 4:2:2 and 4:4:4; limited and full range; the
 //! matrices BT.601, BT.709, BT.2020 (non-constant), FCC, SMPTE 240M and identity (GBR); an
 //! alpha plane (`auxl` item); `irot` and `imir`. Not supported (the image is unreadable or the
-//! property is ignored, as noted): derived `grid` images, `clap` (cropping, ignored), animated
-//! AVIF sequences (only the primary item is decoded), colour management and film grain
-//! synthesis is whatever dav1d does by default (on).
+//! property is ignored, as noted): derived `grid` images, `clap` (cropping, ignored), edit
+//! lists (ignored) and colour management. Film grain synthesis is the decoder's default (on).
 
-use dav1d::pixel::{MatrixCoefficients, YUVRange};
-use dav1d::{Decoder, Error as Dav1dError, Picture, PixelLayout, PlanarImageComponent, Settings};
+use re_rav1d::dav1d::pixel::{MatrixCoefficients, YUVRange};
+use re_rav1d::dav1d::{
+    Decoder, Error as Dav1dError, Picture, PixelLayout, PlanarImageComponent, Settings,
+};
 
-use super::{DecodeError, DecodeOptions, DecodedImage, FrameSink, MAX_DIMENSION, check_ram};
+use super::{
+    DecodeError, DecodeOptions, DecodedImage, FrameSink, MAX_DIMENSION, MAX_UNCOUNTED_FRAMES,
+    check_ram,
+};
 use crate::bitmap::limited_autoscale_size;
 
 /// Whether `data` starts with an `ftyp` box that names an AVIF brand.
@@ -419,13 +424,17 @@ fn parse_property(b: &BoxRef<'_>) -> Option<Property> {
 // AV1 and colour conversion
 // ---------------------------------------------------------------------------------------------
 
-fn decode_av1(data: &[u8], max_pixels: u64) -> Result<Picture, DecodeError> {
+fn new_decoder(max_pixels: u64) -> Result<Decoder, DecodeError> {
     let mut settings = Settings::new();
     settings.set_n_threads(1);
     settings.set_max_frame_delay(1);
     settings.set_frame_size_limit(u32::try_from(max_pixels).unwrap_or(u32::MAX));
-    let mut decoder = Decoder::with_settings(&settings).map_err(|_| DecodeError::Unreadable)?;
-    match decoder.send_data(data.to_vec(), None, None, None) {
+    Decoder::with_settings(&settings).map_err(|_| DecodeError::Unreadable)
+}
+
+/// Sends one temporal unit and returns its picture.
+fn decode_sample(decoder: &mut Decoder, data: Vec<u8>) -> Result<Picture, DecodeError> {
+    match decoder.send_data(data, None, None, None) {
         Ok(()) | Err(Dav1dError::Again) => {}
         Err(_) => return Err(DecodeError::Unreadable),
     }
@@ -441,6 +450,10 @@ fn decode_av1(data: &[u8], max_pixels: u64) -> Result<Picture, DecodeError> {
         }
     }
     Err(DecodeError::NoFrames)
+}
+
+fn decode_av1(data: &[u8], max_pixels: u64) -> Result<Picture, DecodeError> {
+    decode_sample(&mut new_decoder(max_pixels)?, data.to_vec())
 }
 
 /// One sample of a plane (8 bit planes are bytes, deeper ones native-endian `u16`).
@@ -685,11 +698,308 @@ fn mirror(rgba: &mut [u8], w: usize, h: usize, axis: u8) {
     }
 }
 
-/// Decodes the primary item of an AVIF file.
+// ---------------------------------------------------------------------------------------------
+// Image sequences (animated AVIF)
+// ---------------------------------------------------------------------------------------------
+
+/// One AV1 track of a `moov` box.
+#[derive(Default)]
+struct Track {
+    id: u32,
+    /// The tracks this one is auxiliary to (`tref`/`auxl`).
+    aux_for: Vec<u32>,
+    /// Whether the sample entry's `auxi` names something other than alpha.
+    other_aux: bool,
+    width: u32,
+    height: u32,
+    /// Properties of the `av01` sample entry (`av1C`, `colr`, `irot`, `imir`).
+    props: Vec<Property>,
+    /// (offset, length) of each sample in the file, at most [`MAX_UNCOUNTED_FRAMES`].
+    samples: Vec<(u64, u32)>,
+    /// Display time of each sample in milliseconds.
+    durations_ms: Vec<u32>,
+}
+
+impl Track {
+    fn config(&self) -> &[u8] {
+        self.props
+            .iter()
+            .find_map(|p| match p {
+                Property::Av1c(obus) => Some(obus.as_slice()),
+                _ => None,
+            })
+            .unwrap_or_default()
+    }
+
+    /// The bytes to send for sample `index`. The first one gets the `av1C` OBUs in front,
+    /// because the sequence header may live there only.
+    fn sample_data(&self, file: &[u8], index: usize) -> Option<Vec<u8>> {
+        let &(offset, length) = self.samples.get(index)?;
+        let start = usize::try_from(offset).ok()?;
+        let end = start.checked_add(usize::try_from(length).ok()?)?;
+        let sample = file.get(start..end)?;
+        let mut data = if index == 0 {
+            self.config().to_vec()
+        } else {
+            Vec::new()
+        };
+        data.extend_from_slice(sample);
+        Some(data)
+    }
+}
+
+fn child<'a>(data: &'a [u8], kind: &[u8; 4]) -> Option<&'a [u8]> {
+    boxes(data).find(|b| &b.kind == kind).map(|b| b.body)
+}
+
+/// The AV1 tracks of the file. Tracks that can't be read are left out.
+fn parse_tracks(file: &[u8]) -> Vec<Track> {
+    let Some(moov) = child(file, b"moov") else {
+        return Vec::new();
+    };
+    boxes(moov)
+        .filter(|b| &b.kind == b"trak")
+        .filter_map(|b| parse_track(b.body))
+        .collect()
+}
+
+fn parse_track(trak: &[u8]) -> Option<Track> {
+    let mut track = Track::default();
+
+    let mut r = Reader::new(child(trak, b"tkhd")?);
+    let (version, _) = r.full_box()?;
+    r.take(if version == 1 { 16 } else { 8 })?; // creation and modification time
+    track.id = r.u32()?;
+
+    if let Some(auxl) = child(trak, b"tref").and_then(|tref| child(tref, b"auxl")) {
+        track.aux_for = auxl
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .map(|id| u32::from_be_bytes(*id))
+            .collect();
+    }
+
+    let mdia = child(trak, b"mdia")?;
+    let mut r = Reader::new(child(mdia, b"mdhd")?);
+    let (version, _) = r.full_box()?;
+    r.take(if version == 1 { 16 } else { 8 })?;
+    let timescale = u64::from(r.u32()?);
+    if timescale == 0 {
+        return None;
+    }
+
+    let stbl = child(child(mdia, b"minf")?, b"stbl")?;
+
+    let mut r = Reader::new(child(stbl, b"stsd")?);
+    r.full_box()?;
+    r.u32()?; // entry count
+    let entry = child(r.rest(), b"av01")?;
+    let mut r = Reader::new(entry);
+    r.take(24)?;
+    track.width = u32::from(r.u16()?);
+    track.height = u32::from(r.u16()?);
+    r.take(50)?; // the rest of the visual sample entry
+    for b in boxes(r.rest()) {
+        if &b.kind == b"auxi" {
+            let name = String::from_utf8_lossy(b.body).to_lowercase();
+            track.other_aux = !name.contains("alpha");
+        } else {
+            track.props.push(parse_property(&b)?);
+        }
+    }
+
+    // sample sizes
+    let mut r = Reader::new(child(stbl, b"stsz")?);
+    r.full_box()?;
+    let uniform = r.u32()?;
+    let count = usize::try_from(r.u32()?).ok()?.min(MAX_UNCOUNTED_FRAMES);
+    let mut sizes = Vec::with_capacity(count);
+    for _ in 0..count {
+        sizes.push(if uniform == 0 { r.u32()? } else { uniform });
+    }
+
+    // (first chunk, samples per chunk)
+    let mut r = Reader::new(child(stbl, b"stsc")?);
+    r.full_box()?;
+    let mut runs = Vec::new();
+    for _ in 0..r.u32()? {
+        let run = (r.u32()?, r.u32()?);
+        r.u32()?; // sample description index
+        runs.push(run);
+    }
+
+    // chunk offsets, then the samples one after the other inside each chunk
+    let (table, offset_size) = match child(stbl, b"stco") {
+        Some(stco) => (stco, 4),
+        None => (child(stbl, b"co64")?, 8),
+    };
+    let mut r = Reader::new(table);
+    r.full_box()?;
+    let chunk_count = r.u32()?;
+    let mut next = sizes.iter();
+    'chunks: for chunk in 1..=chunk_count {
+        let mut offset = r.uint(offset_size)?;
+        let per_chunk = runs
+            .iter()
+            .rev()
+            .find(|(first, _)| *first <= chunk)
+            .map_or(0, |run| run.1);
+        for _ in 0..per_chunk {
+            let Some(&size) = next.next() else {
+                break 'chunks;
+            };
+            track.samples.push((offset, size));
+            offset = offset.checked_add(u64::from(size))?;
+        }
+    }
+
+    // durations
+    let mut r = Reader::new(child(stbl, b"stts")?);
+    r.full_box()?;
+    for _ in 0..r.u32()? {
+        let n = usize::try_from(r.u32()?).ok()?;
+        let delta = u64::from(r.u32()?);
+        let ms = u32::try_from(delta * 1000 / timescale).unwrap_or(u32::MAX);
+        let room = MAX_UNCOUNTED_FRAMES - track.durations_ms.len();
+        track
+            .durations_ms
+            .extend(std::iter::repeat_n(ms, n.min(room)));
+    }
+
+    Some(track)
+}
+
+/// Decodes the image sequence of an AVIF file. `None` if there is no animation to show (no
+/// sequence, a single frame, or nothing decodable), so the caller shows the primary item.
+fn decode_sequence(data: &[u8], options: DecodeOptions) -> Option<DecodedImage> {
+    let tracks = parse_tracks(data);
+    let colour = tracks
+        .iter()
+        .find(|t| t.aux_for.is_empty() && t.samples.len() >= 2)?;
+    let alpha = tracks
+        .iter()
+        .find(|t| t.aux_for.contains(&colour.id) && !t.other_aux);
+
+    let size = (colour.width, colour.height);
+    if size.0 == 0 || size.1 == 0 || size.0 > MAX_DIMENSION || size.1 > MAX_DIMENSION {
+        return None;
+    }
+    check_ram(size, 1, options.max_bytes).ok()?;
+    let max_pixels = options.max_bytes / 4;
+
+    let nclx = colour.props.iter().find_map(|p| match p {
+        Property::Nclx { matrix } => Some(*matrix),
+        _ => None,
+    });
+
+    // Each track is one AV1 stream: frames refer to earlier ones, so the decoders are kept.
+    let mut colour_decoder = new_decoder(max_pixels).ok()?;
+    let mut alpha_decoder = match alpha {
+        Some(_) => Some(new_decoder(max_pixels).ok()?),
+        None => None,
+    };
+
+    let mut native = None;
+    let mut sink = FrameSink {
+        rescale: None,
+        max_bytes: options.max_bytes,
+        decoded_bytes: 0,
+        frames: Vec::new(),
+    };
+    // A broken frame ends the animation but keeps what was read.
+    for index in 0..colour.samples.len() {
+        let Some(sample) = colour.sample_data(data, index) else {
+            break;
+        };
+        let Ok(picture) = decode_sample(&mut colour_decoder, sample) else {
+            break;
+        };
+        let Some(mut planes) = picture_to_rgba(&picture, nclx) else {
+            break;
+        };
+        if let (Some(track), Some(decoder)) = (alpha, alpha_decoder.as_mut()) {
+            let Some(sample) = track.sample_data(data, index) else {
+                break;
+            };
+            let Ok(picture) = decode_sample(decoder, sample) else {
+                break;
+            };
+            if !apply_alpha(&mut planes, &picture) {
+                break;
+            }
+        }
+        let Some(image) = finish_frame(planes, &colour.props) else {
+            break;
+        };
+        match native {
+            None => {
+                let dimensions = image.dimensions();
+                let (target, needs_limit) = limited_autoscale_size(dimensions, options.auto_scale);
+                sink.rescale = needs_limit.then_some(target);
+                native = Some(dimensions);
+            }
+            Some(dimensions) if dimensions != image.dimensions() => break,
+            Some(_) => {}
+        }
+        let duration = colour.durations_ms.get(index).copied().unwrap_or(0);
+        if !sink.push(image, duration) {
+            break;
+        }
+    }
+
+    (sink.frames.len() >= 2).then_some(DecodedImage {
+        native_size: native?,
+        frames: sink.frames,
+    })
+}
+
+/// Puts the luma of `alpha` into the alpha channel. `false` if the sizes differ.
+fn apply_alpha(planes: &mut Planes, alpha: &Picture) -> bool {
+    if (alpha.width() as usize, alpha.height() as usize) != (planes.width, planes.height) {
+        return false;
+    }
+    for (px, a) in planes
+        .rgba
+        .as_chunks_mut::<4>()
+        .0
+        .iter_mut()
+        .zip(alpha_values(alpha))
+    {
+        px[3] = a;
+    }
+    true
+}
+
+/// Applies `irot` and `imir`, in the order they are listed.
+fn finish_frame(planes: Planes, props: &[Property]) -> Option<image::RgbaImage> {
+    let Planes {
+        mut width,
+        mut height,
+        mut rgba,
+    } = planes;
+    for prop in props {
+        match prop {
+            Property::Irot(turns) => (rgba, width, height) = rotate(rgba, width, height, *turns),
+            Property::Imir(axis) => mirror(&mut rgba, width, height, *axis),
+            _ => {}
+        }
+    }
+    image::RgbaImage::from_raw(
+        u32::try_from(width).ok()?,
+        u32::try_from(height).ok()?,
+        rgba,
+    )
+}
+
+/// Decodes an AVIF file: its animation if it has one, else the primary item.
 pub(super) fn decode_avif(
     data: &[u8],
     options: DecodeOptions,
 ) -> Result<DecodedImage, DecodeError> {
+    if let Some(animation) = decode_sequence(data, options) {
+        return Ok(animation);
+    }
     let heif = Heif::parse(data).ok_or(DecodeError::Unreadable)?;
     let primary = heif
         .item(heif.primary.ok_or(DecodeError::Unreadable)?)
@@ -750,42 +1060,17 @@ pub(super) fn decode_avif(
             })
             .unwrap_or_default();
         match decode_item(alpha_item, &alpha_config) {
-            Ok(alpha)
-                if (alpha.width() as usize, alpha.height() as usize)
-                    == (planes.width, planes.height) =>
-            {
-                for (px, a) in planes
-                    .rgba
-                    .as_chunks_mut::<4>()
-                    .0
-                    .iter_mut()
-                    .zip(alpha_values(&alpha))
-                {
-                    px[3] = a;
+            Ok(alpha) => {
+                if !apply_alpha(&mut planes, &alpha) {
+                    tracing::debug!("AVIF alpha plane has another size, ignored");
                 }
             }
-            Ok(_) => tracing::debug!("AVIF alpha plane has another size, ignored"),
             Err(error) => tracing::debug!(%error, "AVIF alpha plane could not be decoded, ignored"),
         }
     }
 
-    let Planes {
-        mut width,
-        mut height,
-        mut rgba,
-    } = planes;
-    for transform in transforms {
-        match transform {
-            Property::Irot(turns) => (rgba, width, height) = rotate(rgba, width, height, turns),
-            Property::Imir(axis) => mirror(&mut rgba, width, height, axis),
-            _ => {}
-        }
-    }
-
-    let native = (
-        u32::try_from(width).map_err(|_| DecodeError::BadSize)?,
-        u32::try_from(height).map_err(|_| DecodeError::BadSize)?,
-    );
+    let image = finish_frame(planes, &transforms).ok_or(DecodeError::BadSize)?;
+    let native = image.dimensions();
     let (target, needs_limit) = limited_autoscale_size(native, options.auto_scale);
     let mut sink = FrameSink {
         rescale: needs_limit.then_some(target),
@@ -793,7 +1078,6 @@ pub(super) fn decode_avif(
         decoded_bytes: 0,
         frames: Vec::new(),
     };
-    let image = image::RgbaImage::from_raw(native.0, native.1, rgba).ok_or(DecodeError::BadSize)?;
     sink.push(image, 0);
     if sink.frames.is_empty() {
         return Err(DecodeError::NoFrames);
@@ -844,6 +1128,26 @@ mod tests {
         // AVIF is lossy, so allow a small tolerance.
         for (got, want) in px.iter().zip([128, 0, 0, 128]) {
             assert!((*got as i32 - want).abs() <= 4, "channel {got} != {want}");
+        }
+    }
+
+    #[test]
+    fn avif_decodes_animation_with_alpha_and_durations() {
+        // 8x8, three solid frames: red, half transparent green, blue.
+        let data = fixture("animated.avif");
+        assert!(is_avif(&data));
+        let decoded = decode_avif(&data, options()).expect("decode animated avif");
+        assert_eq!(decoded.native_size, (8, 8));
+        let durations: Vec<u32> = decoded.frames.iter().map(|f| f.duration_ms).collect();
+        assert_eq!(durations, [100, 200, 300]);
+        let expected = [[255, 0, 0, 255], [0, 128, 0, 128], [0, 0, 255, 255]];
+        for (frame, want) in decoded.frames.iter().zip(expected) {
+            for (got, want) in frame.bitmap.data()[0..4].iter().zip(want) {
+                assert!(
+                    (i32::from(*got) - want).abs() <= 4,
+                    "channel {got} != {want}"
+                );
+            }
         }
     }
 }

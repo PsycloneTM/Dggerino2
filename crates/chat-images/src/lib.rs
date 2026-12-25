@@ -10,7 +10,7 @@
 //!
 //! Sprite sheets: the slicing and drawing functions are in [`sprite`], including overlays (text
 //! through an [`OverlayTextRenderer`]), image layers and the radial mask. [`load_pixmap`] is
-//! `util/LoadPixmap`. AVIF stills decode with the `avif` cargo feature.
+//! `util/LoadPixmap`. AVIF decodes with the `avif` cargo feature (default).
 
 pub mod apng;
 pub mod bitmap;
