@@ -9,7 +9,7 @@ Image decode (PNG/JPEG/GIF/WebP/APNG), built-in APNG decoder, shared images with
 - **Owning WP:** WP-105
 - **Tests to port:** `Image`, `ApngDecoder` (+fixtures), `SpriteSheet`, `Emojis`
 - **Dependencies:** `chat-util`, and `chat-model` (for `Emote<ImageSet>` in the emoji set) and `emote-css` (the `SpriteSheetSpec` data types; the plan lists only `chat-util`, so section 4.2 needs both edges added). Third party: `image` (png, jpeg, gif, webp), `png`, `crc32fast`, `bitflags`, `serde`, `serde_json`, `tracing`.
-- **Status:** IN PROGRESS. Core decode, APNG, sprite-sheet and emoji implementations are present. Committed regression tests now compare all four original C++ APNG fixture animations pixel-for-pixel and cover static PNG decode, RAM limits, sprite slicing/durations and emoji short codes. Tests have not been run in this environment. Overlay text is drawn by the renderer `app-ui` installs (`overlay_text.rs`). Open: AVIF remains feature-gated; animated AVIF and `grid` AVIF are not decoded.
+- **Status:** IN PROGRESS. Core decode, APNG, sprite-sheet and emoji implementations are present. Committed regression tests now compare all four original C++ APNG fixture animations pixel-for-pixel and cover static PNG decode, RAM limits, sprite slicing/durations and emoji short codes. Tests have not been run in this environment. Overlay text is drawn by the renderer `app-ui` installs (`overlay_text.rs`). Animated AVIF decoding was added and has not been compiled or tested yet. Open: `grid` AVIF is not decoded.
 
 ## Modules
 
@@ -28,7 +28,7 @@ Image decode (PNG/JPEG/GIF/WebP/APNG), built-in APNG decoder, shared images with
 | `sprite/layers.rs` | `composeImageLayers` | image layers (size, position, tiling, filters, opacity) and the radial mask |
 | `sprite/text.rs` | `overlayFont`, `wrapText` | `OverlayTextRenderer` trait (`metrics`, `advance`, `draw`), `OverlayFont`, `overlay_font` |
 | `load_pixmap.rs` | `util/LoadPixmap` | `load_bitmap_from_url`: first frame of an image through the `ImageLoader` |
-| `decode/avif.rs` | Qt AVIF plugin | AVIF stills (feature `avif`) |
+| `decode/avif.rs` | Qt AVIF plugin | Still and animated AVIF (feature `avif`, default) |
 | `emoji.rs` | `providers/emoji/Emojis`, `EmojiStyle` | table from `data/emoji.json`, `parse`, `replace_short_codes`, `set_emoji_set` |
 
 ## How the app wires it up
@@ -50,7 +50,7 @@ Image decode (PNG/JPEG/GIF/WebP/APNG), built-in APNG decoder, shared images with
 - `data/emoji.json` and its licence (`data/emoji-data-source.txt`) are copied from `resources/`; REUSE annotations for them are not added.
 - Overlay text goes through `OverlayTextRenderer` (C++ used `QPainter`/`QFont`). Without one, overlays keep their shadows but lose their text (one `tracing` warning). Font sizes are fractional px; the C++ 8x text scale trick for Qt's whole-pixel sizes is not needed and not ported.
 - Image layers: tiling uses a tile rounded to whole pixels, indexed per pixel (the C++ brush path), also for the few-tiles case; boxes over 16M px and overlay layers over 128 MiB are skipped. Animated images with image layers are composed per native frame, as in C++.
-- AVIF: own HEIF reader + `dav1d` instead of `image/avif-native`, because `mp4parse` is MPL-2.0 (ADR-010, `deny.toml`).
+- AVIF: own HEIF reader + `re_rav1d` instead of `image/avif-native`, because `mp4parse` is MPL-2.0 (ADR-010, `deny.toml`).
 - Sprite sheets: working buffers are straight RGBA8 internally and converted to premultiplied at the end (Qt used `ARGB32`). Poses are drawn with an inverse-mapped bilinear sampler and a 4x4 sample polygon clip, not Qt's rasteriser, so edge pixels can differ slightly. `slice_sprite_sheet` returns nothing when a single frame is bigger than `max_bytes` (C++ built it anyway). `emote_css::drop_shadow_reach` caps at 1024 px (C++ 4096).
 - A sprite image never has an autoscale.
 - `Image` is `Arc`-based and thread safe; frames are guarded by a mutex instead of "GUI thread only".
