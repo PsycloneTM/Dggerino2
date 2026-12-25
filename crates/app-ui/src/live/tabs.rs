@@ -15,13 +15,15 @@ use app_core::{
     },
 };
 use chat_images::{ImagePtr, ImageSet};
+use chat_model::font_style::FontStyle;
 use dgg::channel::DggChannel;
 use gpui::prelude::*;
 use gpui::{
-    ClickEvent, Context, Entity, Focusable, KeyDownEvent, PromptLevel, SharedString, Window, div,
+    ClickEvent, Context, Entity, Focusable, KeyDownEvent, PathBuilder, PromptLevel, SharedString,
+    TextRun, Window, canvas, div, px,
 };
 
-use super::{ChatWindow, geometry::Placement, input_style};
+use super::{ChatWindow, geometry::Placement, input_style, tab_look::TabLook};
 use crate::{appearance::Saved, input};
 
 pub(super) const LAYOUT_FILE: &str = "window-layout.json";
@@ -421,57 +423,202 @@ impl ChatWindow {
         .detach();
     }
 
-    pub(super) fn tab_strip(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+    pub(super) fn tab_strip(
+        &self,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement + use<> {
         let selected = self.tabs.selected();
+        let position = self.appearance.tabs.position;
+        let scale = self.appearance.scale;
+        let has_close = self.appearance.tabs.close_button;
+        let (font, font_size) = self.appearance.fonts.resolve(FontStyle::UiTabs, scale);
+        // The C++ measures every title, then sizes the tab to it.
+        let mut measured: Vec<(SharedString, f32, f32)> = self
+            .tabs
+            .tabs()
+            .iter()
+            .map(|tab| {
+                let name = SharedString::from(title(&tab.content));
+                let run = TextRun {
+                    len: name.len(),
+                    font: font.clone(),
+                    color: self.color("tabs.regular.text").into(),
+                    background_color: None,
+                    underline: None,
+                    strikethrough: None,
+                };
+                let line =
+                    window
+                        .text_system()
+                        .shape_line(name.clone(), px(font_size), &[run], None);
+                let advance = f32::from(line.width());
+                let look = TabLook::new(selected == Some(tab.id), scale);
+                (name, advance, look.width(advance, has_close, scale))
+            })
+            .collect();
+        // tabs in a column are all as wide as the widest
+        if position.is_side() {
+            let widest = measured.iter().map(|m| m.2).fold(0.0, f32::max);
+            for tab in &mut measured {
+                tab.2 = widest;
+            }
+        }
+        let focused = window.is_window_active();
         let tabs: Vec<_> = self
             .tabs
             .tabs()
             .iter()
+            .zip(measured)
             .enumerate()
-            .map(|(index, tab)| {
+            .map(|(index, (tab, (name, advance, width)))| {
                 let id = tab.id;
-                let close = div()
-                    .id(("close-tab", index))
-                    .child("×")
-                    .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
-                        // not also a click on the tab
-                        cx.stop_propagation();
-                        this.confirm_close_tab(id, window, cx);
-                    }));
-                let (line, background, text) = if selected == Some(id) {
-                    (
-                        "tabs.selected.line.regular",
-                        "tabs.selected.backgrounds.regular",
-                        "tabs.selected.text",
-                    )
+                let is_selected = selected == Some(id);
+                let look = TabLook::new(is_selected, scale);
+                let state = if focused { "regular" } else { "unfocused" };
+                let kind = if is_selected { "selected" } else { "regular" };
+                let line = self.color(&format!("tabs.{kind}.line.{state}"));
+                let line_hover = self.color(&format!("tabs.{kind}.line.hover"));
+                let background = self.color(&format!("tabs.{kind}.backgrounds.{state}"));
+                let text = self.color(&format!("tabs.{kind}.text"));
+
+                // the part that is filled: the tab less the inset on the line's side
+                let (box_width, box_height) = if position.is_side() {
+                    (width - look.inset, look.height)
                 } else {
-                    (
-                        "tabs.regular.line.regular",
-                        "tabs.regular.backgrounds.regular",
-                        "tabs.regular.text",
-                    )
+                    (width, look.height - look.inset)
                 };
-                let renaming = self.renaming.as_ref().filter(|rename| rename.id == id);
                 let element = div()
                     .id(("tab", index))
+                    .group("tab")
+                    .relative()
+                    .flex_none()
                     .cursor_pointer()
-                    .flex()
-                    .gap(self.scaled(6.0))
-                    .px(self.scaled(10.0))
-                    .py(self.scaled(2.0))
-                    .border_t_2()
-                    .border_color(self.color(line))
-                    .bg(self.color(background))
-                    .text_color(self.color(text));
+                    .w(px(box_width))
+                    .h(px(box_height))
+                    .map(|filled| match position {
+                        TabPosition::Top => filled.mt(px(look.inset)),
+                        TabPosition::Bottom => filled.mb(px(look.inset)),
+                        TabPosition::Left => filled.ml(px(look.inset)),
+                        TabPosition::Right => filled.mr(px(look.inset)),
+                    })
+                    .bg(background)
+                    .text_color(text)
+                    .font(font.clone())
+                    .text_size(px(font_size));
+                let indicator = div()
+                    .absolute()
+                    .bg(line)
+                    .group_hover("tab", move |style| style.bg(line_hover))
+                    .map(|bar| match position {
+                        TabPosition::Top => bar.top_0().left_0().right_0().h(px(look.line)),
+                        TabPosition::Bottom => bar.bottom_0().left_0().right_0().h(px(look.line)),
+                        TabPosition::Left => bar.left_0().top_0().bottom_0().w(px(look.line)),
+                        TabPosition::Right => bar.right_0().top_0().bottom_0().w(px(look.line)),
+                    });
+                let renaming = self.renaming.as_ref().filter(|rename| rename.id == id);
                 if let Some(rename) = renaming {
                     return element
                         .w(self.scaled(160.0))
                         .on_key_down(cx.listener(Self::rename_key))
-                        .child(rename.input.clone());
+                        .child(indicator)
+                        .child(
+                            div()
+                                .px(px(10.0 * scale))
+                                .py(px(4.0 * scale))
+                                .child(rename.input.clone()),
+                        );
                 }
+
+                // Where the full tab's left and top are, seen from the filled part.
+                let (full_x, full_y) = match position {
+                    TabPosition::Top => (0.0, -look.inset),
+                    TabPosition::Left => (-look.inset, 0.0),
+                    TabPosition::Bottom | TabPosition::Right => (0.0, 0.0),
+                };
+                let (move_x, move_y) = match position {
+                    TabPosition::Top => (0.0, look.shift),
+                    TabPosition::Bottom => (0.0, -look.shift),
+                    TabPosition::Left => (look.shift, 0.0),
+                    TabPosition::Right => (-look.shift, 0.0),
+                };
+                // A title of `close_shown` tabs leaves room for the button.
+                let label = |close_shown: bool| {
+                    let (left, right) = look.text_margins(close_shown);
+                    let room = width - left - right;
+                    div()
+                        .absolute()
+                        .left(px(full_x + move_x + left))
+                        .top(px(full_y + move_y))
+                        .w(px(room.max(0.0)))
+                        .h(px(look.height))
+                        .flex()
+                        .items_center()
+                        .overflow_hidden()
+                        .whitespace_nowrap()
+                        // a title that doesn't fit shows its start
+                        .when(advance <= room, |label| label.justify_center())
+                        .child(name.clone())
+                };
+                // The button shows on the selected tab, and on the one under the pointer.
+                let labels = if !has_close {
+                    vec![label(false)]
+                } else if is_selected {
+                    vec![label(true)]
+                } else {
+                    vec![
+                        label(false).group_hover("tab", |style| style.invisible()),
+                        label(true)
+                            .invisible()
+                            .group_hover("tab", |style| style.visible()),
+                    ]
+                };
+                let close = has_close.then(|| {
+                    let (x, y) = look.close_origin(position, width, is_selected, scale);
+                    let cross = (4.0 * scale).floor();
+                    div()
+                        .id(("close-tab", index))
+                        .absolute()
+                        .left(px(full_x + x))
+                        .top(px(full_y + y))
+                        .size(px(look.close_size))
+                        .hover(|style| style.bg(gpui::rgba(0x00_00_00_40)))
+                        .active(|style| style.bg(gpui::rgba(0x00_00_00_80)))
+                        .child(
+                            canvas(
+                                |_, _, _| {},
+                                move |bounds, (), window, _| {
+                                    let inner = bounds.dilate(px(-cross));
+                                    for (from, to) in [
+                                        (inner.origin, inner.bottom_right()),
+                                        (inner.top_right(), inner.bottom_left()),
+                                    ] {
+                                        let mut path = PathBuilder::stroke(px(1.0));
+                                        path.move_to(from);
+                                        path.line_to(to);
+                                        if let Ok(path) = path.build() {
+                                            window.paint_path(path, text);
+                                        }
+                                    }
+                                },
+                            )
+                            .size_full(),
+                        )
+                        .when(!is_selected, |close| {
+                            close
+                                .invisible()
+                                .group_hover("tab", |style| style.visible())
+                        })
+                        .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
+                            // not also a click on the tab
+                            cx.stop_propagation();
+                            this.confirm_close_tab(id, window, cx);
+                        }))
+                });
                 element
-                    .child(SharedString::from(title(&tab.content)))
-                    .children(self.appearance.tabs.close_button.then_some(close))
+                    .child(indicator)
+                    .children(labels)
+                    .children(close)
                     .on_aux_click(cx.listener(move |this, event: &ClickEvent, window, cx| {
                         if event.is_middle_click() {
                             this.confirm_close_tab(id, window, cx);
@@ -504,7 +651,6 @@ impl ChatWindow {
         };
         let add = button("add-tab", "+")
             .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.add_tab(cx)));
-        let position = self.appearance.tabs.position;
         div()
             .id("tab-strip")
             .flex()

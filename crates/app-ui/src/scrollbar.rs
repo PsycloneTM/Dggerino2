@@ -298,6 +298,11 @@ impl<H: Clone> Scrollbar<H> {
         }
     }
 
+    /// True while the button is held that went down on the thumb.
+    pub fn is_thumb_pressed(&self) -> bool {
+        self.pressed == MouseLocation::InsideThumb
+    }
+
     /// Mouse button down at `y`.
     pub fn press(&mut self, y: i32, height: i32) {
         self.pressed = self.location(y, height);

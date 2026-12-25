@@ -42,6 +42,7 @@ mod popup;
 mod resize;
 mod settings;
 mod splits;
+mod tab_look;
 mod tabs;
 
 use complete::{NameList, Names};
@@ -1853,7 +1854,7 @@ fn session(
 
 impl ChatWindow {
     /// The tabs, at the chosen edge, and what the selected one holds.
-    fn notebook(&self, handles: bool, cx: &mut Context<Self>) -> Div {
+    fn notebook(&self, handles: bool, window: &Window, cx: &mut Context<Self>) -> Div {
         let position = self.appearance.tabs.position;
         let page = div()
             .flex()
@@ -1864,7 +1865,7 @@ impl ChatWindow {
             .child(self.split_area(handles, cx))
             // as in C++, the input box belongs to a tab's split
             .children(self.shows_chat().then(|| self.input_row(cx)));
-        let tabs = self.tab_strip(cx);
+        let tabs = self.tab_strip(window, cx);
         let notebook = div().flex().flex_1().min_h_0();
         match position {
             TabPosition::Top => notebook.flex_col().child(tabs).child(page),
@@ -1901,7 +1902,7 @@ impl Render for ChatWindow {
             .line_height(px(18.0 * self.appearance.scale))
             .on_modifiers_changed(cx.listener(Self::modifiers_changed))
             .child(self.title_bar(window, cx))
-            .child(self.notebook(handles, cx))
+            .child(self.notebook(handles, window, cx))
             .children(self.menu_layer(cx))
             .children(self.resize_tracker(cx))
     }

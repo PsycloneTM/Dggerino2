@@ -293,6 +293,8 @@ pub struct ChannelView<Img, Set> {
     animating: bool,
     /// The pointer, while it is over the view.
     pointer: Option<gpui::Point<Pixels>>,
+    /// The pointer is on the scrollbar, or drags it, so the thumb is drawn wide.
+    over_bar: bool,
     /// The emote or badge the tooltip was last painted for: message and element.
     hovered: Option<(usize, usize)>,
     stats: PaintStats,
@@ -391,6 +393,7 @@ impl<Img: Clone + PaintImage + 'static, Set: ImageLinks + 'static> ChannelView<I
             generation: 0,
             animating: false,
             pointer: None,
+            over_bar: false,
             hovered: None,
             stats: PaintStats::default(),
             focus: None,
@@ -1100,6 +1103,13 @@ impl<Img: Clone + PaintImage + 'static, Set: ImageLinks + 'static> ChannelView<I
         } else {
             self.unpause(PauseReason::Mouse, cx);
         }
+        // A drag that began in the chat isn't the scrollbar's.
+        let over_bar = (self.dragging_bar && event.dragging())
+            || (!self.selecting && self.pointer.is_some_and(|p| self.over_scrollbar(p)));
+        if over_bar != self.over_bar {
+            self.over_bar = over_bar;
+            cx.notify();
+        }
         if self.dragging_bar {
             if event.dragging() {
                 let (y, height) = self.bar_position(event.position);
@@ -1143,6 +1153,7 @@ impl<Img: Clone + PaintImage + 'static, Set: ImageLinks + 'static> ChannelView<I
             self.dragging_bar = false;
             let (y, height) = self.bar_position(event.position);
             self.scrollbar.release(y, height);
+            self.over_bar = self.over_scrollbar(event.position);
             cx.notify();
             return;
         }
@@ -1213,6 +1224,7 @@ impl<Img: Clone + PaintImage + 'static, Set: ImageLinks + 'static> ChannelView<I
     fn hover_changed(&mut self, inside: &bool, _: &mut Window, cx: &mut Context<Self>) {
         if !*inside {
             self.pointer = None;
+            self.over_bar = self.dragging_bar;
             self.unpause(PauseReason::Mouse, cx);
             cx.notify();
         }
@@ -1292,6 +1304,14 @@ impl<Img: Clone + PaintImage + 'static, Set: ImageLinks + 'static> ChannelView<I
     /// The highlights of all messages, and the thumb over them.
     fn paint_scrollbar(&self, window: &mut Window) {
         let bounds = self.bounds;
+        let width = px(self.scrollbar_width());
+        window.paint_quad(fill(
+            Bounds::new(
+                bounds.origin + point(bounds.size.width - width, px(0.0)),
+                size(width, bounds.size.height),
+            ),
+            color(self.theme.color("scrollbars.background")),
+        ));
         let highlights = self.scrollbar.highlights();
         let step = f32::from(bounds.size.height) / highlights.len().max(1) as f32;
         let mark = step.max(2.0).ceil();
@@ -1321,14 +1341,21 @@ impl<Img: Clone + PaintImage + 'static, Set: ImageLinks + 'static> ChannelView<I
         }
         let track = f32::from(bounds.size.height) as i32;
         let (top, thumb) = self.scrollbar.thumb(track);
-        let at = bounds.origin
-            + point(
-                bounds.size.width - px(THUMB_WIDTH * self.scale),
-                px(top as f32),
-            );
+        // the whole bar under the pointer, else a strip at the right edge
+        let thumb_width = if self.over_bar {
+            self.scrollbar_width()
+        } else {
+            (THUMB_WIDTH * self.scale).floor()
+        };
+        let thumb_color = if self.scrollbar.is_thumb_pressed() {
+            "scrollbars.thumbSelected"
+        } else {
+            "scrollbars.thumb"
+        };
+        let at = bounds.origin + point(bounds.size.width - px(thumb_width), px(top as f32));
         window.paint_quad(fill(
-            Bounds::new(at, size(px(THUMB_WIDTH * self.scale), px(thumb as f32))),
-            color(self.theme.color("scrollbars.thumb")),
+            Bounds::new(at, size(px(thumb_width), px(thumb as f32))),
+            color(self.theme.color(thumb_color)),
         ));
     }
 
