@@ -65,3 +65,4 @@
 | `src/controllers/hotkeys/HotkeyController.cpp` `tryAddDefault` | Suspected C++ bug, copied: Shift+Return and Ctrl+Shift+Return are not bound, as their default names are already taken | plan section 3.1 | `keymap::tests::a_default_name_is_added_only_once` |
 | `src/widgets/helper/ResizingTextEdit.cpp` key handling | A hotkey on a key the input box binds itself (arrows, Backspace, Delete, Ctrl+A, C, V, X) loses to the input box | GPUI runs key bindings before key listeners | none yet |
 | `src/widgets/splits/SplitContainer.cpp` `ResizeHandle` | The new sizes are saved when the drag ends; saved shares are not rewritten to add up to the number of splits | the layout is only written after a change; the shares are relative either way | `app-core` `split_tree` tests |
+| `cmake/AVIF.cmake` (Qt AVIF plugin) | `grid` AVIF images are not decoded | own HEIF reader, chosen to avoid MPL-2.0 `mp4parse` (ADR-010) | none |

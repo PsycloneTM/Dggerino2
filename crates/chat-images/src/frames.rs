@@ -383,6 +383,8 @@ impl Frames {
             .map_or(0, |frame| u64::from(frame.duration_ms))
     }
 
+    /// A frame changes once its duration is exceeded, not when it is reached (C++
+    /// `CachedFrames::processOffset`).
     fn process_offset(&mut self) {
         if self.items.is_empty() {
             return;
@@ -390,7 +392,7 @@ impl Frames {
         if self.one_shot {
             // never wraps: the last frame stays
             while self.index + 1 < self.items.len()
-                && self.duration_offset >= self.duration_at(self.index)
+                && self.duration_offset > self.duration_at(self.index)
             {
                 self.duration_offset -= self.duration_at(self.index);
                 self.index += 1;
@@ -404,7 +406,7 @@ impl Frames {
         loop {
             self.index %= self.items.len();
             let duration = self.duration_at(self.index);
-            if self.duration_offset >= duration {
+            if self.duration_offset > duration {
                 self.duration_offset -= duration;
                 self.index = (self.index + 1) % self.items.len();
             } else {

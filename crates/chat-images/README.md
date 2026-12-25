@@ -9,7 +9,7 @@ Image decode (PNG/JPEG/GIF/WebP/APNG), built-in APNG decoder, shared images with
 - **Owning WP:** WP-105
 - **Tests to port:** `Image`, `ApngDecoder` (+fixtures), `SpriteSheet`, `Emojis`
 - **Dependencies:** `chat-util`, and `chat-model` (for `Emote<ImageSet>` in the emoji set) and `emote-css` (the `SpriteSheetSpec` data types; the plan lists only `chat-util`, so section 4.2 needs both edges added). Third party: `image` (png, jpeg, gif, webp), `png`, `crc32fast`, `bitflags`, `serde`, `serde_json`, `tracing`.
-- **Status:** IN PROGRESS. Core decode, APNG, sprite-sheet and emoji implementations are present. Committed regression tests now compare all four original C++ APNG fixture animations pixel-for-pixel and cover static PNG decode, RAM limits, sprite slicing/durations and emoji short codes. Tests have not been run in this environment. Overlay text is drawn by the renderer `app-ui` installs (`overlay_text.rs`). Animated AVIF decoding was added and has not been compiled or tested yet. Open: `grid` AVIF is not decoded.
+- **Status:** DONE. Decode (incl. still and animated AVIF), APNG, sprite sheets and emoji are in place. The C++ `Image` and `SpriteSheet` cases are ported (not yet compiled or run). Gap: `grid` AVIF is not decoded.
 
 ## Modules
 

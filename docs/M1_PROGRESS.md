@@ -2,6 +2,19 @@
 
 Updated 2026-12-21 from the Rust project and original C++ reference. The WP-107 repair edits in this update have not yet been compiled or run because this environment has no Rust toolchain; older validation results below refer to the previous snapshot.
 
+## 2026-12-24: M1 closed
+
+- WP-101, WP-102, WP-105 and WP-108 marked done in the plan. AVIF is complete and working
+  (reported by the owner).
+- Added: `chat-images/tests/cpp_image.rs`, `cpp_sprite_sheet.rs`, `cpp_emojis.rs`; `chat-net/tests/cpp_network_request.rs`,
+  `cpp_websocket_pool.rs`. **Not compiled or run.**
+- Fixed: animation frames now change once their duration is exceeded, not when it is reached (C++).
+- Fixed: WebSocket handshakes now send a `User-Agent` when the caller sets none (C++).
+- Carried forward: real C++ settings file (WP-308), real proxy check, multipart bodies (WP-504),
+  `grid` AVIF.
+
+The sections below are the history up to this point.
+
 ## 2026-12-21: `dgg-cli` moved to `DggChatServer`
 
 - `dgg-cli` is now a text front end of `DggChatServer`. It checks `DGG_LOGIN_KEY` through `ME`, like
