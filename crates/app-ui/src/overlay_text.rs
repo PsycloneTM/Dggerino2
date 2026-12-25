@@ -182,12 +182,12 @@ impl OverlayTextRenderer for OverlayText {
                         }
                         // a colour emoji keeps its own colours
                         SwashContent::Color => {
-                            for (i, pixel) in image.data.chunks_exact(4).enumerate() {
+                            for (i, pixel) in image.data.as_chunks::<4>().0.iter().enumerate() {
                                 blend(
                                     canvas,
                                     left + (i % width) as i64,
                                     top + (i / width) as i64,
-                                    [pixel[0], pixel[1], pixel[2], pixel[3]],
+                                    *pixel,
                                 );
                             }
                         }
