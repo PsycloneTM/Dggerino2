@@ -27,6 +27,8 @@ use tokio::sync::{
     mpsc::{UnboundedSender, unbounded_channel},
 };
 
+use crate::overlay_text::OverlayText;
+
 /// Images fetched and decoded at the same time.
 const PARALLEL_LOADS: usize = 8;
 
@@ -100,11 +102,13 @@ pub(crate) fn start(dirty: Arc<AtomicBool>) -> Arc<AnimationClock> {
         });
     });
     let clock = Arc::new(AnimationClock::new());
-    install_runtime(Arc::new(ImageRuntime::new(
+    let images = ImageRuntime::new(
         Arc::new(Loader { requests }),
         clock.clone(),
         Arc::new(move || dirty.store(true, Ordering::Relaxed)),
-    )));
+    );
+    images.set_text_renderer(Some(Arc::new(OverlayText::new())));
+    install_runtime(Arc::new(images));
     clock
 }
 

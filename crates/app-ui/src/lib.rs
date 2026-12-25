@@ -11,6 +11,7 @@ mod icons;
 pub mod images;
 mod input;
 mod live;
+mod overlay_text;
 mod poll_banner;
 mod restore;
 mod saved;

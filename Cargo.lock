@@ -231,6 +231,7 @@ dependencies = [
  "chat-net",
  "chat-rules",
  "chat-util",
+ "cosmic-text",
  "dgg",
  "gpui",
  "gpui_platform",
