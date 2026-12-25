@@ -58,6 +58,8 @@ pub struct Image {
     state: Mutex<State>,
     /// If set, `url` is a sprite sheet that is cut into frames on load.
     sprite: Option<Arc<SpriteSheetSpec>>,
+    /// Keeps the frames this image shares with others alive.
+    shared: Mutex<Option<Arc<SharedFrames>>>,
 }
 
 /// How far a sprite's canvas reaches beyond the layout size of the image on each side, in
@@ -75,6 +77,19 @@ pub struct MarginsF {
 }
 
 type UrlCache = Mutex<HashMap<Url, Weak<Image>>>;
+
+/// The frames cut from a sheet, for all the images that show them.
+#[derive(Debug)]
+struct SharedFrames {
+    frames: Vec<Frame>,
+    one_shot: bool,
+}
+
+/// Held weakly: the frames go with the last image that shows them.
+fn shared_frames() -> MutexGuard<'static, HashMap<String, Weak<SharedFrames>>> {
+    static CACHE: OnceLock<Mutex<HashMap<String, Weak<SharedFrames>>>> = OnceLock::new();
+    lock(CACHE.get_or_init(Mutex::default))
+}
 
 fn url_cache() -> &'static UrlCache {
     static CACHE: OnceLock<UrlCache> = OnceLock::new();
@@ -105,6 +120,7 @@ impl Image {
             url: url.clone(),
             empty: AtomicBool::new(false),
             sprite: None,
+            shared: Mutex::default(),
             state: Mutex::new(State {
                 scale,
                 expected_size: expected,
@@ -150,6 +166,7 @@ impl Image {
             url: url.clone(),
             empty: AtomicBool::new(false),
             sprite: Some(Arc::new(spec.clone())),
+            shared: Mutex::default(),
             state: Mutex::new(State {
                 scale: 1.0,
                 expected_size: (
@@ -189,6 +206,7 @@ impl Image {
             url: Url::default(),
             empty: AtomicBool::new(false),
             sprite: None,
+            shared: Mutex::default(),
             state: Mutex::new(State {
                 scale,
                 expected_size: (16, 16),
@@ -208,6 +226,7 @@ impl Image {
                 url: Url::default(),
                 empty: AtomicBool::new(true),
                 sprite: None,
+                shared: Mutex::default(),
                 state: Mutex::new(State {
                     scale: 1.0,
                     expected_size: (16, 16),
@@ -344,6 +363,7 @@ impl Image {
             return;
         };
         frames.clear();
+        *lock(&self.shared) = None;
         // Mark as needing load again
         state.should_load = true;
     }
@@ -354,6 +374,10 @@ impl Image {
             lock(&self.state).should_load = true;
             return;
         };
+        // Another message already has these frames: no need to fetch or decode.
+        if self.take_shared_frames() {
+            return;
+        }
         let weak = Arc::downgrade(self);
         runtime.loader.load(
             &self.url,
@@ -394,6 +418,10 @@ impl Image {
     /// Decodes a sprite sheet and builds the frames its spec describes (the sprite branch of
     /// C++ `Image::actuallyLoad`).
     fn finish_load_sprite(&self, bytes: &[u8], spec: &Arc<SpriteSheetSpec>) {
+        // Loads that started together: only the first has to decode.
+        if self.take_shared_frames() {
+            return;
+        }
         let options = DecodeOptions {
             auto_scale: None,
             max_bytes: MAX_BYTES_RAM,
@@ -438,7 +466,7 @@ impl Image {
                     }
                 }
             }
-            self.assign_frames(native, false);
+            self.share_frames(native, false);
             return;
         }
 
@@ -483,7 +511,7 @@ impl Image {
                     frame.bitmap = Arc::new(apply_sprite_filters(&padded, &spec.filters));
                 }
             }
-            self.assign_frames(frames, false);
+            self.share_frames(frames, false);
             return;
         }
 
@@ -532,6 +560,44 @@ impl Image {
             one_shot,
             "sprite sheet sliced"
         );
+        self.share_frames(frames, one_shot);
+    }
+
+    /// Under which this image shares its frames. Only images that play on their own need to:
+    /// all others are already one image for each URL and spec.
+    fn frames_key(&self) -> Option<String> {
+        let spec = self.sprite.as_ref().filter(|spec| spec.instance_id != 0)?;
+        let mut spec = SpriteSheetSpec::clone(spec);
+        spec.instance_id = 0;
+        Some(format!("{}#{}", self.url.as_str(), spec.cache_key()))
+    }
+
+    /// Shows the frames another image has cut already, from their start. `false` if none has.
+    fn take_shared_frames(&self) -> bool {
+        let Some(key) = self.frames_key() else {
+            return false;
+        };
+        let Some(shared) = shared_frames().get(&key).and_then(Weak::upgrade) else {
+            return false;
+        };
+        let (frames, one_shot) = (shared.frames.clone(), shared.one_shot);
+        *lock(&self.shared) = Some(shared);
+        self.assign_frames(frames, one_shot);
+        true
+    }
+
+    /// [`Self::assign_frames`], and keeps the frames for the images still to come.
+    fn share_frames(&self, frames: Vec<Frame>, one_shot: bool) {
+        if let Some(key) = self.frames_key() {
+            let shared = Arc::new(SharedFrames {
+                frames: frames.clone(),
+                one_shot,
+            });
+            let mut cache = shared_frames();
+            cache.retain(|_, weak| weak.strong_count() > 0);
+            cache.insert(key, Arc::downgrade(&shared));
+            *lock(&self.shared) = Some(shared);
+        }
         self.assign_frames(frames, one_shot);
     }
 
@@ -651,5 +717,51 @@ pub fn free_all_images() {
 pub fn advance_animations(position: u64) {
     for (_, image) in pool().snapshot() {
         image.advance(position);
+    }
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used)]
+mod tests {
+    use std::io::Cursor;
+    use std::sync::Arc;
+
+    use chat_util::aliases::Url;
+    use emote_css::{Point, Size, SpriteSheetSpec};
+
+    use super::{Image, ImagePtr, lock};
+
+    fn current(image: &ImagePtr) -> Arc<crate::Bitmap> {
+        lock(&image.state)
+            .frames
+            .as_ref()
+            .and_then(crate::Frames::current)
+            .unwrap()
+    }
+
+    #[test]
+    fn plays_of_one_emote_share_their_frames() {
+        let mut png = Cursor::new(Vec::new());
+        image::RgbaImage::from_pixel(4, 2, image::Rgba([9, 9, 9, 255]))
+            .write_to(&mut png, image::ImageFormat::Png)
+            .unwrap();
+        let mut spec = SpriteSheetSpec {
+            frame_size: Size { w: 2, h: 2 },
+            offsets: vec![Point { x: 0, y: 0 }, Point { x: 2, y: 0 }],
+            durations_ms: vec![100, 100],
+            loop_count: 1,
+            instance_id: 1,
+            ..SpriteSheetSpec::default()
+        };
+        let url = Url::from("https://example.invalid/shared-frames.png");
+        let first = Image::from_sprite_sheet(&url, &spec);
+        spec.instance_id = 2;
+        let second = Image::from_sprite_sheet(&url, &spec);
+        assert!(!Arc::ptr_eq(&first, &second));
+        assert!(!second.take_shared_frames());
+
+        first.finish_load(png.get_ref());
+        assert!(second.take_shared_frames());
+        assert!(Arc::ptr_eq(&current(&first), &current(&second)));
     }
 }
