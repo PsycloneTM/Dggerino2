@@ -503,14 +503,14 @@ Every C++ test **case** (`TEST/TEST_F/TEST_P`) is in scope for porting unless it
 <!-- tests:start -->
 | C++ test file | Cases | Crate | WP | Status |
 |---|---|---|---|---|
-| `tests/src/AccessGuard.cpp` | 2 | chat-util | WP-101 | TODO |
-| `tests/src/Aliases.cpp` | 4 | chat-util | WP-101 | TODO |
+| `tests/src/AccessGuard.cpp` | 2 | chat-util | WP-101 | TODO (no Rust type: std, serde or bitflags replace it; dropping the cases needs the owner) |
+| `tests/src/Aliases.cpp` | 4 | chat-util | WP-101 | PORTED (written 2026-12-24, not run) |
 | `tests/src/ApngDecoder.cpp` | 7 | chat-images | WP-105 | TODO |
-| `tests/src/AsciiArt.cpp` | 3 | chat-util | WP-101 | TODO |
+| `tests/src/AsciiArt.cpp` | 3 | chat-util | WP-101 | PORTED (written 2026-12-24, not run) |
 | `tests/src/BalancedResolverResults.cpp` | 14 | chat-net | WP-102 | TODO (1/14 matched by name) |
 | `tests/src/BasicPubSub.cpp` | 3 | chat-net | WP-102 | TODO |
 | `tests/src/BttvLiveUpdates.cpp` | 1 | emote-providers | WP-407 | TODO |
-| `tests/src/CancellationToken.cpp` | 11 | chat-util | WP-101 | TODO |
+| `tests/src/CancellationToken.cpp` | 11 | chat-util | WP-101 | PORTED (written 2026-12-24, not run) |
 | `tests/src/ChannelChatters.cpp` | 5 | chat-model | WP-103 | DONE |
 | `tests/src/ChannelHelpers.cpp` | 2 | chat-model | WP-103 | DONE |
 | `tests/src/ChatterSet.cpp` | 3 | chat-model | WP-103 | DONE |
@@ -527,13 +527,13 @@ Every C++ test **case** (`TEST/TEST_F/TEST_P`) is in scope for porting unless it
 | `tests/src/DggStream.cpp` | 14 | dgg | WP-106 | DONE |
 | `tests/src/Emojis.cpp` | 2 | chat-images | WP-105 | TODO |
 | `tests/src/EventSubMessages.cpp` | 2 | twitch-eventsub | WP-405 | TODO |
-| `tests/src/ExponentialBackoff.cpp` | 3 | chat-util | WP-101 | TODO |
+| `tests/src/ExponentialBackoff.cpp` | 3 | chat-util | WP-101 | PORTED (written 2026-12-24, not run) |
 | `tests/src/Filters.cpp` | 5 | chat-rules | WP-304 | TODO (3/5 matched by name; the 3 pass) |
-| `tests/src/FlagsEnum.cpp` | 12 | chat-util | WP-101 | TODO |
-| `tests/src/FormatTime.cpp` | 6 | chat-util | WP-101 | TODO |
-| `tests/src/FunctionRef.cpp` | 6 | chat-util | WP-101 | TODO |
+| `tests/src/FlagsEnum.cpp` | 12 | chat-util | WP-101 | TODO (no Rust type: std, serde or bitflags replace it; dropping the cases needs the owner) |
+| `tests/src/FormatTime.cpp` | 6 | chat-util | WP-101 | PORTED (written 2026-12-24, not run) |
+| `tests/src/FunctionRef.cpp` | 6 | chat-util | WP-101 | TODO (no Rust type: std, serde or bitflags replace it; dropping the cases needs the owner) |
 | `tests/src/Helix.cpp` | 1 | twitch-helix | WP-402 | TODO |
-| `tests/src/Helpers.cpp` | 15 | chat-util | WP-101 | TODO |
+| `tests/src/Helpers.cpp` | 15 | chat-util | WP-101 | PORTED (written 2026-12-24, not run) |
 | `tests/src/HighlightCommon.cpp` | 3 | chat-rules | WP-304 | TODO |
 | `tests/src/HighlightController.cpp` | 3 | chat-rules | WP-304 | TODO |
 | `tests/src/HighlightOutcome.cpp` | 6 | chat-rules | WP-304 | TODO |
@@ -545,25 +545,25 @@ Every C++ test **case** (`TEST/TEST_F/TEST_P`) is in scope for porting unless it
 | `tests/src/IncognitoBrowser.cpp` | 1 | platform | WP-506 | TODO |
 | `tests/src/InputCompletion.cpp` | 16 | chat-rules | WP-302 | 6 of 16 PORTED (passes) |
 | `tests/src/InputHighlighter.cpp` | 3 | app-ui | WP-302 | TODO |
-| `tests/src/IrcHelpers.cpp` | 1 | chat-util | WP-101 | TODO |
+| `tests/src/IrcHelpers.cpp` | 1 | chat-util | WP-101 | PORTED (written 2026-12-24, not run) |
 | `tests/src/IrcMessageHandler.cpp` | 4 | twitch-irc | WP-401 | TODO |
 | `tests/src/LimitedQueue.cpp` | 6 | chat-model | WP-103 | DONE |
 | `tests/src/LinkInfo.cpp` | 3 | emote-providers | WP-408 | TODO |
-| `tests/src/LinkParser.cpp` | 4 | chat-util | WP-101 | TODO |
+| `tests/src/LinkParser.cpp` | 4 | chat-util | WP-101 | PORTED (written 2026-12-24, not run) |
 | `tests/src/MessageLayout.cpp` | 1 | chat-layout | WP-201 | PORTED |
 | `tests/src/MessageLayoutContainer.cpp` | 4 | chat-layout | WP-201 | TODO (3/4 matched by name) |
 | `tests/src/MessageSimilarity.cpp` | 1 | chat-model | WP-103 | DONE |
 | `tests/src/ModerationAction.cpp` | 1 | chat-rules | WP-305 | TODO |
 | `tests/src/NativeMessaging.cpp` | 4 | platform | WP-503 | TODO |
-| `tests/src/NetworkCommon.cpp` | 4 | chat-net | WP-102 | TODO |
+| `tests/src/NetworkCommon.cpp` | 4 | chat-net | WP-102 | PORTED (written 2026-12-24, not run) |
 | `tests/src/NetworkRequest.cpp` | 11 | chat-net | WP-102 | TODO |
-| `tests/src/NetworkResult.cpp` | 3 | chat-net | WP-102 | TODO |
+| `tests/src/NetworkResult.cpp` | 3 | chat-net | WP-102 | TODO (`format_error` text differs from C++, see `DEVIATIONS.md`) |
 | `tests/src/NotebookTab.cpp` | 9 | app-ui | WP-301 | TODO |
 | `tests/src/NotificationController.cpp` | 2 | chat-rules | WP-306 | 1 of 2 PORTED (passes) |
-| `tests/src/OnceFlag.cpp` | 4 | chat-util | WP-101 | TODO |
+| `tests/src/OnceFlag.cpp` | 4 | chat-util | WP-101 | PORTED (written 2026-12-24, not run) |
 | `tests/src/Plugins.cpp` | 36 | — | OUT | OUT |
-| `tests/src/QMagicEnum.cpp` | 10 | chat-util | WP-101 | TODO |
-| `tests/src/RatelimitBucket.cpp` | 1 | chat-util | WP-101 | TODO |
+| `tests/src/QMagicEnum.cpp` | 10 | chat-util | WP-101 | TODO (no Rust type: std, serde or bitflags replace it; dropping the cases needs the owner) |
+| `tests/src/RatelimitBucket.cpp` | 1 | chat-util | WP-101 | PORTED (written 2026-12-24, not run) |
 | `tests/src/Scrollbar.cpp` | 2 | app-ui | WP-203 | PORTED |
 | `tests/src/Selection.cpp` | 10 | chat-model | WP-103 | DONE |
 | `tests/src/Settings.cpp` | 5 | app-core | WP-308 | PORTED (passes) |
@@ -577,7 +577,7 @@ Every C++ test **case** (`TEST/TEST_F/TEST_P`) is in scope for porting unless it
 | `tests/src/TwitchPubSubClient.cpp` | 4 | twitch-pubsub | WP-406 | TODO |
 | `tests/src/TwitchUserColor.cpp` | 5 | twitch-chat | WP-404 | TODO |
 | `tests/src/Updates.cpp` | 3 | platform | WP-505 | TODO |
-| `tests/src/UtilSerializeList.cpp` | 3 | chat-util | WP-101 | TODO |
+| `tests/src/UtilSerializeList.cpp` | 3 | chat-util | WP-101 | TODO (no Rust type: std, serde or bitflags replace it; dropping the cases needs the owner) |
 | `tests/src/UtilTwitch.cpp` | 6 | twitch-chat | WP-404 | TODO |
 | `tests/src/WebSocketPool.cpp` | 2 | chat-net | WP-102 | TODO |
 | `tests/src/XDGDesktopFile.cpp` | 1 | platform | WP-506 | TODO |

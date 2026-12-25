@@ -72,4 +72,4 @@ from real user settings only after redacting private data.
 - WP-304 must implement the per-feature flag mapping above.
 - The regex compatibility corpus is required before marking regex-related parity rows `DONE`.
 - `regex` may still be used for fixed internal patterns where its behavior is proven equivalent.
-- Link parsing remains owned by `chat-util` and is tested against the exported 67-case C++ corpus.
+- Link parsing remains owned by `chat-util` and is tested against the exported 70-case C++ corpus.

@@ -9,6 +9,10 @@ Small pure helpers: runtime-free and toolkit-free.
 - **Owning WP:** WP-101
 - **Status:** implementation first pass is complete for the currently allocated helpers; 14 committed regression tests now cover key helper contracts. Full source-test traceability and execution on the pinned toolchain remain outstanding.
 
+2026-12-24: the cases of `Aliases, AsciiArt, CancellationToken, ExponentialBackoff, FormatTime,
+Helpers, IrcHelpers, LinkParser, OnceFlag, RatelimitBucket` are in `tests/` (`cpp_*.rs`, and the
+existing `format_time.rs` and `link_parser.rs`). The new files have not been run.
+
 ## Ported
 
 `aliases`, `ascii_art`, `backoff` (ExponentialBackoff), `badge_registry`, `cancellation`,
