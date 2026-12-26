@@ -23,6 +23,28 @@ pub(crate) fn native_handle(_window: &Window) -> Option<isize> {
     None
 }
 
+/// Whether `window` has the keyboard. GPUI also says so of a window that Windows opened behind
+/// another one, as happens when the terminal that started the app stays in front: that window
+/// is never told that it lost what it never had.
+pub(crate) fn is_active(window: &Window) -> bool {
+    window.is_window_active() && native_handle(window).is_none_or(is_foreground)
+}
+
+#[cfg(windows)]
+#[allow(unsafe_code)]
+fn is_foreground(window: isize) -> bool {
+    use windows_sys::Win32::UI::WindowsAndMessaging::GetForegroundWindow;
+
+    // SAFETY: the call takes nothing, and returns a handle or null.
+    let front = unsafe { GetForegroundWindow() };
+    front as isize == window
+}
+
+#[cfg(not(windows))]
+fn is_foreground(_window: isize) -> bool {
+    true
+}
+
 /// Gives the window `owned` to `owner`. The window must not be shown yet, or its taskbar
 /// button stays, and this must not be called during a GPUI update, as it sends messages to
 /// the window.

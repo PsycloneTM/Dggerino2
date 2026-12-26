@@ -8,8 +8,8 @@
 //! an option votes. A bar counts its time down.
 //! Hotkeys are those of `/hotkeys` in the settings, or the C++ defaults.
 //!
-//! The header shows the stream and has buttons for the pin, the viewer list, the bigscreen and
-//! reconnecting. Beside the input box are the emote list and send buttons. A click in either list
+//! The header shows the stream and has buttons for the pin, the viewer list and the split's menu.
+//! Beside the input box are the emote list and send buttons. A click in either list
 //! puts the name into the input box. Both lists and the settings open in windows of their own.
 //!
 //! Pausing is off by default, as in the C++. Until there are settings, `DGG_PAUSE_HOVER=2`
@@ -70,6 +70,7 @@ use chat_images::{
     AnimationClock, FRAME_LENGTH_MS, ImagePtr, ImageSet,
     image::{IMAGE_POOL_CLEANUP_INTERVAL, advance_animations, free_old_images},
 };
+use chat_layout::time_format::format_time;
 use chat_model::{
     channel::{ChannelEvent, ChannelMessages},
     color::MessageColor,
@@ -92,13 +93,12 @@ use dgg::{
     DggStreamInfo, DggUser, VERIFY_TIMEOUT,
     builder::chat::{ChatHost, Highlight, HighlightAlert, HighlightArgs},
     channel::DggChannelEvent,
-    site::{bigscreen_url, site_url},
     socket::DggWebSocketConfig,
     verify_login_key,
 };
 use gpui::prelude::*;
 use gpui::{
-    AnyWindowHandle, App, ClickEvent, ClipboardItem, Context, Div, Entity, FocusHandle,
+    AnyWindowHandle, App, ClickEvent, ClipboardItem, Context, Div, Entity, FocusHandle, FontWeight,
     KeyDownEvent, Modifiers, ModifiersChangedEvent, MouseButton, MouseDownEvent, Stateful,
     Subscription, Task, TitlebarOptions, Window, WindowAppearance, WindowHandle, WindowOptions,
     div, px, relative, rgb, svg,
@@ -237,12 +237,28 @@ enum Update {
     Quit,
 }
 
+/// `PIN_EMOTE_HEIGHT`
+const PIN_EMOTE_HEIGHT: f32 = 32.0;
+
+/// A `+` of two lines one pixel thick, `size` wide and high.
+fn plus(size: gpui::Pixels, color: gpui::Rgba) -> Div {
+    let middle = ((size - px(1.0)) / 2.0).floor();
+    let line = || div().absolute().bg(color);
+    div()
+        .relative()
+        .flex_none()
+        .size(size)
+        .child(line().left_0().top(middle).w(size).h(px(1.0)))
+        .child(line().top_0().left(middle).w(px(1.0)).h(size))
+}
+
 /// What the pinned message banner shows.
 struct PinnedBanner {
     uuid: String,
     /// Tells one pin from the next: the uuid, or the text of a pin without one.
     id: String,
     nick: String,
+    timestamp_ms: i64,
     message: ChatMessage,
 }
 
@@ -375,6 +391,19 @@ impl ChannelMessages<ImagePtr, ImageSet> for Messages {
     }
 }
 
+/// The local time of day of a Unix time in milliseconds.
+fn local_time(timestamp_ms: i64) -> TimeOfDay {
+    let Ok(timestamp) = jiff::Timestamp::from_millisecond(timestamp_ms) else {
+        return TimeOfDay::default();
+    };
+    let local = timestamp.to_zoned(jiff::tz::TimeZone::system());
+    TimeOfDay {
+        hour: local.hour().unsigned_abs(),
+        minute: local.minute().unsigned_abs(),
+        second: local.second().unsigned_abs(),
+    }
+}
+
 struct Host {
     updates: UnboundedSender<Update>,
     /// As the settings were when the window opened.
@@ -384,15 +413,7 @@ struct Host {
 
 impl ChatHost<ImagePtr, ImageSet> for Host {
     fn time_of_day(&self, timestamp_ms: i64) -> TimeOfDay {
-        let Ok(timestamp) = jiff::Timestamp::from_millisecond(timestamp_ms) else {
-            return TimeOfDay::default();
-        };
-        let local = timestamp.to_zoned(jiff::tz::TimeZone::system());
-        TimeOfDay {
-            hour: local.hour().unsigned_abs(),
-            minute: local.minute().unsigned_abs(),
-            second: local.second().unsigned_abs(),
-        }
+        local_time(timestamp_ms)
     }
 
     fn nickname(&self, nick: &str) -> Option<String> {
@@ -624,6 +645,7 @@ async fn serve(
                         },
                         uuid: pin.uuid,
                         nick: pin.user.nick,
+                        timestamp_ms: pin.timestamp_ms,
                     });
                     let _ = updates.send(Update::Pinned(pin));
                 }
@@ -734,6 +756,8 @@ fn is_dark(appearance: WindowAppearance) -> bool {
 
 struct ChatWindow {
     appearance: Appearance,
+    /// Whether the window had the keyboard when it was last drawn.
+    window_active: bool,
     /// Where a dismissed pin is remembered.
     settings_file: Option<PathBuf>,
     /// Kept for the chat thread of the next account.
@@ -1274,13 +1298,14 @@ impl ChatWindow {
         }
     }
 
-    /// An icon with a tooltip. The caller adds what a click does.
-    fn icon_button(
+    /// An icon `size` wide and high with a tooltip. The caller adds what a click does.
+    fn sized_icon_button(
         &self,
         id: &'static str,
         path: &'static str,
         tip: &'static str,
         tint: gpui::Rgba,
+        size: f32,
     ) -> Stateful<Div> {
         let background = self.color("splits.background");
         let foreground = self.color("messages.textColors.regular");
@@ -1289,7 +1314,7 @@ impl ChatWindow {
             .flex_none()
             .cursor_pointer()
             .p(self.scaled(3.0))
-            .child(svg().path(path).size(self.scaled(16.0)).text_color(tint))
+            .child(svg().path(path).size(self.scaled(size)).text_color(tint))
             .tooltip(move |_, cx| {
                 cx.new(|_| Tip {
                     text: tip,
@@ -1307,15 +1332,6 @@ impl ChatWindow {
         self.open_popup(PopupKind::List(kind), cx);
     }
 
-    /// The stream on the bigscreen, or the bigscreen itself while offline.
-    fn open_bigscreen(&mut self, _: &ClickEvent, _: &mut Window, cx: &mut Context<Self>) {
-        let url = match self.stream.streams.first() {
-            Some(stream) if self.stream.is_live => bigscreen_url(&stream.platform, &stream.id),
-            _ => site_url("/bigscreen"),
-        };
-        cx.open_url(url.as_str());
-    }
-
     /// The bar with the stream's state and the buttons.
     fn header(&self, selected: bool, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let tint = self.icon_tint();
@@ -1326,16 +1342,18 @@ impl ChatWindow {
             } else {
                 self.color("accent")
             };
-            self.icon_button(
+            self.sized_icon_button(
                 "toggle-pin",
                 "buttons/pinnedMessage-chat.svg",
                 "Pinned message",
                 tint,
+                18.0,
             )
+            .p(self.scaled(2.0))
             .on_click(cx.listener(Self::toggle_pin))
         });
         let viewers = self
-            .icon_button(
+            .sized_icon_button(
                 "viewers",
                 self.themed_icon(
                     "buttons/chatters-darkMode.svg",
@@ -1343,29 +1361,73 @@ impl ChatWindow {
                 ),
                 "Viewer list",
                 tint,
+                20.0,
             )
+            .p(self.scaled(1.0))
             .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
                 this.open_list(PanelKind::Viewers, cx);
             }));
-        let bigscreen = self
-            .icon_button("bigscreen", "switcher/popup.svg", "Open bigscreen", tint)
-            .on_click(cx.listener(Self::open_bigscreen));
-        let reload = self
-            .icon_button(
-                "reload",
-                self.themed_icon("buttons/reloadDark.svg", "buttons/reloadLight.svg"),
-                "Reconnect",
-                tint,
-            )
-            .on_click(cx.listener(Self::reconnect));
         let menu = div()
             .id("split-menu")
             .flex_none()
             .cursor_pointer()
-            .px(self.scaled(4.0))
-            .child("⋮")
+            .w(self.scaled(16.0))
+            .pl(self.scaled(2.0))
+            .flex()
+            .flex_col()
+            .items_center()
+            .gap(self.scaled(2.0))
+            .children((0..3).map(|_| div().size(self.scaled(2.0)).bg(tint)))
             .on_click(cx.listener(|this, event: &ClickEvent, window, cx| {
                 this.open_split_menu(event.position(), window, cx);
+            }));
+        // `SplitHeader::paintEvent` borders the whole header, but the `+` covers the right end, so
+        // there is no right edge. The padding on that side makes up for the missing pixel.
+        let bar = div()
+            .flex_1()
+            .min_w_0()
+            .flex()
+            .items_center()
+            .gap(self.scaled(4.0))
+            .pl(self.scaled(6.0))
+            .pr(self.scaled(6.0) + px(1.0))
+            .pt(self.scaled(2.0))
+            .pb(self.scaled(1.0))
+            // a row of the background shows under the border
+            .mb(self.scaled(1.0))
+            .border_t_1()
+            .border_b_1()
+            .border_l_1()
+            .border_color(self.color(header_color(selected, "border")))
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .pr(self.scaled(7.0))
+                    .truncate()
+                    .text_center()
+                    .child(title),
+            )
+            .children(pin.map(|pin| div().mr(self.scaled(2.0)).child(pin)))
+            .child(div().mr(self.scaled(4.0)).child(viewers))
+            .child(menu);
+        let add = div()
+            .id("split-add")
+            .flex()
+            .flex_none()
+            .items_start()
+            .w(self.scaled(16.0))
+            .pl(self.scaled(4.0))
+            .pt(self.scaled(9.0))
+            .cursor_pointer()
+            // `themeChangedEvent`: the `+` keeps the unfocused background in a focused split
+            .bg(self.color("splits.header.background"))
+            .child(plus(
+                self.scaled(9.0),
+                self.color("messages.textColors.system"),
+            ))
+            .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
+                this.add_split(window, cx);
             }));
         div()
             .on_mouse_down(
@@ -1375,38 +1437,26 @@ impl ChatWindow {
                 }),
             )
             .flex()
-            .items_center()
-            .gap(self.scaled(4.0))
-            .px(self.scaled(8.0))
-            .py(self.scaled(2.0))
-            .border_b_1()
-            .border_color(self.color(header_color(selected, "border")))
             .bg(self.color(header_color(selected, "background")))
             .text_color(self.color(header_color(selected, "text")))
-            .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .truncate()
-                    .text_center()
-                    .child(title),
-            )
-            .children(pin)
-            .child(viewers)
-            .child(bigscreen)
-            .child(reload)
-            .child(menu)
+            .child(bar)
+            .child(add)
     }
 
     /// A split's input box with the emote and send buttons.
     fn input_row(&self, pane: &panes::Pane, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let searching = self.searching.as_ref().filter(|_| pane.input == self.input);
         let emotes = self
-            .icon_button(
+            .sized_icon_button(
                 "emotes",
                 self.themed_icon("buttons/emote.svg", "buttons/emoteDark.svg"),
                 "Emotes",
-                self.icon_tint(),
+                if self.appearance.theme.is_light() {
+                    self.icon_tint()
+                } else {
+                    rgb(0xff_ff_ff)
+                },
+                12.0,
             )
             .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
                 this.open_list(PanelKind::Emotes, cx);
@@ -1422,10 +1472,18 @@ impl ChatWindow {
             .flex()
             .items_center()
             .gap(self.scaled(6.0))
-            .px(self.scaled(8.0))
-            .py(self.scaled(4.0))
-            .border_t_1()
-            .border_color(self.color("splits.messageSeperator"))
+            .pl(self.scaled(4.0))
+            .pr(self.scaled(3.0))
+            .pt(self.scaled(3.0))
+            .pb(self.scaled(13.0))
+            .min_h(self.scaled(37.0))
+            .bg(self.color("splits.input.background"))
+            .border_1()
+            .border_color(if self.appearance.theme.is_light() {
+                rgb(0xcc_cc_cc)
+            } else {
+                rgb(0x33_33_33)
+            })
             .on_key_down(cx.listener(Self::key_down))
             .child(
                 div()
@@ -1442,40 +1500,82 @@ impl ChatWindow {
                     }))
                     .child(pane.input.clone()),
             )
-            .child(send)
-            .child(div().flex_none().self_end().child(emotes))
+            .children(self.appearance.send_button.then_some(send))
+            .child(
+                div()
+                    .flex_none()
+                    .self_end()
+                    .mb(self.scaled(-13.0))
+                    .child(emotes),
+            )
     }
 
     /// The pinned message above the chat.
     fn pin_banner(&self, cx: &mut Context<Self>) -> Option<impl IntoElement + use<>> {
         let pin = self.pin.as_ref().filter(|_| !self.pin_closed)?;
         let title = if pin.nick.is_empty() {
-            "Pinned".to_owned()
+            div().child("Pinned message")
         } else {
-            format!("Pinned by {}", pin.nick)
+            div()
+                .flex()
+                .gap(self.scaled(3.0))
+                .child("Pinned by")
+                .child(div().font_weight(FontWeight::BOLD).child(pin.nick.clone()))
         };
+        let footer = format!(
+            "Pinned {}",
+            format_time(
+                local_time(pin.timestamp_ms),
+                &self.appearance.elements.timestamp_format,
+            )
+        );
+        let under = if self.appearance.theme.is_light() {
+            self.color("splits.messageSeperator")
+        } else {
+            rgb(0x28_28_28)
+        };
+        let content = div()
+            .flex()
+            .flex_col()
+            .gap(self.scaled(3.0))
+            .px(self.scaled(8.0))
+            .py(self.scaled(5.0))
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .text_size(self.scaled(13.0))
+                    .child(title)
+                    .child(
+                        div()
+                            .id("dismiss-pin")
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .size(self.scaled(28.0))
+                            .text_size(self.scaled(12.0))
+                            .cursor_pointer()
+                            .child("✕")
+                            .on_click(cx.listener(Self::dismiss_pin)),
+                    ),
+            )
+            .child(banner_text(&self.pin_view, cx))
+            .child(
+                div()
+                    .pt(self.scaled(1.0))
+                    .text_size(self.scaled(12.0))
+                    .text_color(rgb(0xad_ad_b8))
+                    .child(footer),
+            );
+        // the two lines have different colours, so only one can be a border
         Some(
             div()
-                .px(self.scaled(8.0))
-                .py(self.scaled(4.0))
-                .border_b_1()
-                .border_color(self.color("splits.messageSeperator"))
-                .child(
-                    div()
-                        .flex()
-                        .justify_between()
-                        .text_color(self.color("messages.textColors.system"))
-                        .child(title)
-                        .child(
-                            div()
-                                .id("dismiss-pin")
-                                .cursor_pointer()
-                                .text_color(self.color("messages.textColors.link"))
-                                .child("Dismiss")
-                                .on_click(cx.listener(Self::dismiss_pin)),
-                        ),
-                )
-                .child(banner_text(&self.pin_view, cx)),
+                .border_t_1()
+                .border_color(self.color("splits.header.border"))
+                .bg(self.color("splits.header.background"))
+                .child(content)
+                .child(div().h(px(1.0)).bg(under)),
         )
     }
 
@@ -1936,6 +2036,7 @@ impl ChatWindow {
 
 impl Render for ChatWindow {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.window_active = owned::is_active(window);
         self.native_window = owned::native_handle(window);
         self.clear_marks();
         self.sync_panes(window, cx);
@@ -2084,7 +2185,11 @@ pub(crate) fn open_chat(saved: Option<Saved>, replaced: Option<AnyWindowHandle>,
                 .detach();
             // stands in until the first split has its own
             let (view, _) = chat_view(&appearance, window, cx);
-            let pin_view = cx.new(|_| banner_view(&appearance, 1.0));
+            let pin_view = cx.new(|_| {
+                let mut view = banner_view(&appearance, 1.0);
+                view.set_emote_height(PIN_EMOTE_HEIGHT);
+                view
+            });
             cx.observe_window_appearance(window, ChatWindow::system_appearance_changed)
                 .detach();
             let emoji_set = appearance.emoji_set.clone();
@@ -2244,6 +2349,7 @@ pub(crate) fn open_chat(saved: Option<Saved>, replaced: Option<AnyWindowHandle>,
                 perf: Perf::from_env(),
                 pin: None,
                 dismissed_pin: dismissed,
+                window_active: false,
                 pin_closed: false,
                 pin_view,
                 poll: PollState::default(),

@@ -319,12 +319,15 @@ impl ChatWindow {
     ) -> Div {
         let active = pane.input == self.input;
         div()
+            // `Split` keeps its parts 1 px in from its edges
+            .p(px(1.0))
             .flex()
             .flex_col()
             .flex_1()
             .min_w_0()
             .min_h_0()
-            .child(self.header(selected, cx))
+            // Without the keyboard no split looks focused, as in C++.
+            .child(self.header(selected && self.window_active, cx))
             .children(self.status_bar(cx))
             .children(banners.then(|| self.pin_banner(cx)).flatten())
             .children(banners.then(|| self.poll_banner(cx)).flatten())
@@ -343,6 +346,7 @@ impl ChatWindow {
     fn other_split(&self, split: &SplitDescriptor, selected: bool) -> Div {
         let reason = "Only destiny.gg chat can be shown so far.";
         div()
+            .p(px(1.0))
             .flex()
             .flex_col()
             .flex_1()

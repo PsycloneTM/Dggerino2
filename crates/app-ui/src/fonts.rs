@@ -122,8 +122,8 @@ impl FontSettings {
         if style == S::TimestampMedium {
             resolved.features = FontFeatures(Arc::new(vec![("tnum".to_owned(), 1)]));
         }
-        // C++ truncates the scaled point size to an `int`.
-        (resolved, (points * scale).trunc() * PX_PER_POINT)
+        // C++ truncates the scaled point size to an `int`, and Qt draws a whole number of pixels.
+        (resolved, ((points * scale).trunc() * PX_PER_POINT).round())
     }
 }
 
@@ -188,6 +188,6 @@ mod tests {
             ..FontSettings::default()
         };
         let (_, size) = settings.resolve(FontStyle::ChatSmall, 1.0);
-        assert!((size - 6.0 * PX_PER_POINT).abs() < f32::EPSILON);
+        assert!((size - (6.0 * PX_PER_POINT).round()).abs() < f32::EPSILON);
     }
 }

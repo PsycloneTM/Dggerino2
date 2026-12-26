@@ -69,6 +69,40 @@ pub(super) enum Menu {
     },
 }
 
+/// The icon of a button of the frame, as `TitleBarButton` paints it: lines one pixel thick in
+/// a button 46 wide and 29 high.
+fn caption_lines(
+    area: WindowControlArea,
+    maximized: bool,
+    scale: f32,
+    color: gpui::Rgba,
+    background: gpui::Rgba,
+) -> Vec<Div> {
+    let at = |x: f32, y: f32, width: f32, height: f32| {
+        div()
+            .absolute()
+            .left(px(x * scale))
+            .top(px(y * scale))
+            .w(px(width * scale))
+            .h(px(height * scale))
+    };
+    let outline = |x, y, size| at(x, y, size, size).border_1().border_color(color);
+    match area {
+        WindowControlArea::Min => vec![at(18.0, 14.0, 10.0, 1.0).bg(color)],
+        WindowControlArea::Max if maximized => vec![
+            outline(20.0, 9.0, 9.0),
+            outline(18.0, 11.0, 9.0).bg(background),
+        ],
+        WindowControlArea::Max => vec![outline(18.0, 9.0, 10.0)],
+        _ => (0..9_u8)
+            .flat_map(|step| {
+                let step = f32::from(step);
+                [18.0 + step, 26.0 - step].map(|x| at(x, 9.0 + step, 1.0, 1.0).bg(color))
+            })
+            .collect(),
+    }
+}
+
 impl ChatWindow {
     /// Opens the menu of the tab `id` at the pointer, kept inside the window.
     pub(super) fn open_tab_menu(
@@ -438,31 +472,40 @@ impl ChatWindow {
             .occlude()
             .flex_none()
             .cursor_pointer()
-            .px(self.scaled(8.0))
+            .pl(self.scaled(10.0))
+            .pr(self.scaled(6.0))
             .child(self.user_name.clone())
             .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
                 this.toggle_menu(Menu::Account, cx);
             }));
         let settings = self
-            .icon_button(
+            .sized_icon_button(
                 "settings",
                 self.themed_icon(
                     "buttons/settings-darkMode.svg",
                     "buttons/settings-lightMode.svg",
                 ),
                 "Settings",
-                self.icon_tint(),
+                if self.appearance.theme.is_light() {
+                    self.icon_tint()
+                } else {
+                    gpui::rgb(0xaa_aa_aa)
+                },
+                22.0,
             )
+            .p(self.scaled(4.0))
             .occlude()
             .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
                 this.menu = None;
                 this.open_popup(PopupKind::Settings, cx);
                 cx.notify();
             }));
-        let maximize = if window.is_maximized() {
-            "\u{e923}"
+        let maximized = window.is_maximized();
+        // `BaseWindow` greys the title a little
+        let title_color = if self.appearance.theme.is_light() {
+            gpui::rgb(0x33_33_33)
         } else {
-            "\u{e922}"
+            gpui::rgb(0xcc_cc_cc)
         };
         div()
             .window_control_area(WindowControlArea::Drag)
@@ -470,9 +513,9 @@ impl ChatWindow {
             .flex_none()
             .items_center()
             .h(self.scaled(BAR_HEIGHT))
-            .bg(self.color("splits.header.background"))
-            .border_b_1()
-            .border_color(self.color("splits.messageSeperator"))
+            .pt(self.scaled(1.0))
+            .bg(self.color("window.background"))
+            .text_color(self.color("window.text"))
             // Room for the traffic lights.
             .when(cfg!(target_os = "macos"), |bar| bar.pl(px(78.0)))
             .child(
@@ -481,14 +524,15 @@ impl ChatWindow {
                     .min_w_0()
                     .truncate()
                     .px(self.scaled(8.0))
+                    .text_color(title_color)
                     .child("Dggerino DGG"),
             )
             .child(user)
             .child(settings)
             .when(cfg!(target_os = "windows"), |bar| {
-                bar.child(self.caption_button("min", "\u{e921}", WindowControlArea::Min))
-                    .child(self.caption_button("max", maximize, WindowControlArea::Max))
-                    .child(self.caption_button("close", "\u{e8bb}", WindowControlArea::Close))
+                bar.child(self.caption_button("min", WindowControlArea::Min, maximized))
+                    .child(self.caption_button("max", WindowControlArea::Max, maximized))
+                    .child(self.caption_button("close", WindowControlArea::Close, maximized))
             })
     }
 
@@ -496,28 +540,33 @@ impl ChatWindow {
     fn caption_button(
         &self,
         id: &'static str,
-        glyph: &'static str,
         area: WindowControlArea,
+        maximized: bool,
     ) -> Stateful<Div> {
         let hover = if area == WindowControlArea::Close {
             gpui::rgb(0xc4_2b_1c)
         } else {
             self.color("splits.messageSeperator")
         };
+        let mut color = self.color("window.text");
+        color.a *= 0.7;
+        let background = self.color("window.background");
         div()
             .id(id)
             .occlude()
             .window_control_area(area)
-            .flex()
+            .relative()
             .flex_none()
-            .items_center()
-            .justify_center()
-            .w(self.scaled(40.0))
+            .w(self.scaled(46.0))
             .h_full()
-            .font_family("Segoe MDL2 Assets")
-            .text_size(self.scaled(10.0))
             .hover(move |style| style.bg(hover))
-            .child(glyph)
+            .children(caption_lines(
+                area,
+                maximized,
+                self.appearance.scale,
+                color,
+                background,
+            ))
     }
 
     /// A line of the account popup. The caller adds what a click does.

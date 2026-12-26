@@ -823,7 +823,7 @@ impl ChatWindow {
                 tab.2 = widest;
             }
         }
-        let focused = window.is_window_active();
+        let focused = crate::owned::is_active(window);
         let tabs: Vec<_> = self
             .tabs
             .tabs()
@@ -986,9 +986,9 @@ impl ChatWindow {
                 let dot = live.then(|| {
                     div()
                         .absolute()
-                        .left(px(3.0 * scale))
+                        .right(px(3.0 * scale))
                         .top(px(4.0 * scale))
-                        .size(px(6.0 * scale))
+                        .size(px(4.0 * scale))
                         .rounded_full()
                         .bg(self.color("tabs.liveIndicator"))
                 });
@@ -1033,16 +1033,18 @@ impl ChatWindow {
                     }))
             })
             .collect();
-        let button = |name: &'static str, label: &'static str| {
-            div()
-                .id(name)
-                .cursor_pointer()
-                .px(self.scaled(8.0))
-                .py(self.scaled(2.0))
-                .text_color(self.color("tabs.regular.text"))
-                .child(label)
-        };
-        let add = button("add-tab", "+")
+        let add = div()
+            .id("add-tab")
+            .flex()
+            .items_center()
+            .justify_center()
+            .w(self.scaled(28.0))
+            .h(self.scaled(28.0))
+            .cursor_pointer()
+            .child(super::plus(
+                self.scaled(13.0),
+                self.color("messages.textColors.system"),
+            ))
             .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.add_tab(cx)));
         div()
             .id("tab-strip")
@@ -1050,13 +1052,16 @@ impl ChatWindow {
             .flex_none()
             .gap(self.scaled(1.0))
             .border_color(self.color("tabs.dividerLine"))
+            .bg(self.color("window.background"))
             // a column at a side, else a row that wraps
             .when(position.is_side(), |strip| {
                 strip.flex_col().overflow_y_scroll()
             })
-            .when(!position.is_side(), |strip| strip.flex_wrap())
+            .when(!position.is_side(), |strip| {
+                strip.flex_wrap().pl(self.scaled(2.0))
+            })
             .map(|strip| match position {
-                TabPosition::Top => strip.border_b_1(),
+                TabPosition::Top => strip.border_b_2(),
                 TabPosition::Bottom => strip.border_t_1(),
                 TabPosition::Left => strip.border_r_1(),
                 TabPosition::Right => strip.border_l_1(),

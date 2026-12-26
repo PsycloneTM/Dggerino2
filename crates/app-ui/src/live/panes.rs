@@ -20,7 +20,7 @@ pub(super) struct Pane {
 /// The input box's hint for the account `name`.
 pub(super) fn placeholder(name: &str) -> String {
     if name == "anonymous" {
-        "Send a message".to_owned()
+        "Log in to send messages...".to_owned()
     } else {
         format!("Send message as {name}...")
     }
