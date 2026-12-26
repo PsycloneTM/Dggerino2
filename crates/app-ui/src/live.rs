@@ -1028,7 +1028,16 @@ impl ChatWindow {
     /// One step of the animation clock.
     fn tick(&mut self, cx: &mut Context<Self>) {
         let now = Instant::now();
+        thread_local!(static LAST_TICK: std::cell::Cell<Option<Instant>> = const { std::cell::Cell::new(None) });
+        if let Some(last) = LAST_TICK.replace(Some(now))
+            && now.duration_since(last).as_millis() > 200
+        {
+            tracing::info!(target: "diag", "ui_stall: gap_ms={}", now.duration_since(last).as_millis());
+        }
         advance_animations(self.clock.tick(now));
+        if now.elapsed().as_millis() > 50 {
+            tracing::info!(target: "diag", "slow_step: step=advance_animations ms={}", now.elapsed().as_millis());
+        }
         self.view.update(cx, |view, cx| view.expire_pauses(now, cx));
         let dirty = self.dirty.swap(false, Ordering::Relaxed);
         for view in [&self.emote_view, &self.user_view] {
@@ -1074,7 +1083,9 @@ impl ChatWindow {
         }
         if now.duration_since(self.cleaned) >= IMAGE_POOL_CLEANUP_INTERVAL {
             self.cleaned = now;
+            let start = Instant::now();
             free_old_images();
+            tracing::info!(target: "diag", "slow_step: step=free_old_images ms={}", start.elapsed().as_millis());
         }
         self.measure(now, cx);
     }

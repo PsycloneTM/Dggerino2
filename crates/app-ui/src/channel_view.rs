@@ -1304,9 +1304,19 @@ impl<Img: Clone + PaintImage + 'static, Set: ImageLinks + 'static> ChannelView<I
         self.paint_paused(window, cx);
         self.paint_tooltip(window, cx);
         self.paint_menu(window, cx);
+        let before_sweep = started.elapsed();
         self.rendered.sweep(window);
 
         let took = started.elapsed();
+        if took > Duration::from_millis(100) {
+            tracing::info!(
+                target: "diag",
+                "slow_paint: total_ms={} sweep_ms={} animated={}",
+                took.as_millis(),
+                (took - before_sweep).as_millis(),
+                self.animated_images,
+            );
+        }
         self.stats.frames += 1;
         self.stats.total += took;
         self.stats.slowest = self.stats.slowest.max(took);

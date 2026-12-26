@@ -8,8 +8,8 @@
 //! The CSS "poses" storage (`PosedLiveFrames`: a slide, a shake or a flip drawn over the current
 //! frame) is the second kind of storage, made by [`Frames::new_posed`].
 
-use std::collections::HashMap;
-use std::sync::Arc;
+use std::collections::{HashMap, VecDeque};
+use std::sync::{Arc, Mutex, PoisonError};
 
 use chat_util::debug_count::{self, DebugObject};
 
@@ -23,10 +23,7 @@ use crate::sprite::{apply_sprite_pose, pad_sprite_frame};
 /// A sprite animation that plays this often or more is cut off here (C++ `MAX_SPRITE_PLAYS`).
 pub(crate) const MAX_SPRITE_PLAYS: i32 = 50;
 
-/// Poses shown this often are kept; the cache is dropped when it grows past this.
-const MAX_POSE_CACHE: usize = 600;
-
-/// The Posed pose cache is kept under this many bytes; oldest entries are evicted first.
+/// The pose cache of one emote is kept under this many bytes; oldest entries are evicted first.
 const MAX_POSE_CACHE_BYTES: i64 = 50 * 1024 * 1024;
 
 /// The offset a looping animation starts at is capped at a minute.
@@ -48,75 +45,119 @@ pub struct Frames {
     posed: Option<Posed>,
 }
 
-/// The image's own frames (an APNG or GIF) and the CSS poses of its emote (a slide in, a shake, a
-/// flip) as two separate animations (C++ `PosedLiveFrames`). The image loops on the shared clock
-/// like any animated image; the poses run on their own clock, from the moment this copy starts.
-/// What is on screen is the current image frame with the current pose applied. Each pair is drawn
-/// once and kept.
+/// What all copies of one posed emote have in common: the image's frames and the pictures drawn
+/// from them so far. Every copy runs on its own clock, but a pose of a frame is drawn only once,
+/// so it is also uploaded to the GPU only once, however many messages show the emote.
 #[derive(Debug)]
-struct Posed {
-    spec: Arc<SpriteSheetSpec>,
+pub(crate) struct PosedArt {
     /// The image's frames, padded with the glow margin.
     sources: Vec<Arc<Bitmap>>,
     durations: Vec<u64>,
-    pose_durations: Vec<u64>,
     native_total: u64,
-    pose_total: u64,
     bytes: i64,
-    cache_bytes: i64,
-    start_position: u64,
-    cache: HashMap<(usize, usize), Arc<Bitmap>>,
-    cache_order: Vec<(usize, usize)>,
-    current_key: Option<(usize, usize)>,
-    current: Option<Arc<Bitmap>>,
+    drawn: Mutex<Drawn>,
 }
 
-impl Posed {
-    fn new(native: &[Frame], spec: Arc<SpriteSheetSpec>) -> Self {
-        let mut posed = Self {
+/// The pictures drawn so far, by frame and pose.
+#[derive(Debug, Default)]
+struct Drawn {
+    cache: HashMap<(usize, usize), Arc<Bitmap>>,
+    order: VecDeque<(usize, usize)>,
+    bytes: i64,
+}
+
+impl PosedArt {
+    pub(crate) fn new(native: &[Frame], glow_margin: i32) -> Self {
+        let mut art = Self {
             sources: Vec::with_capacity(native.len()),
             durations: Vec::with_capacity(native.len()),
-            pose_durations: Vec::with_capacity(spec.durations_ms.len()),
             native_total: 0,
-            pose_total: 0,
             bytes: 0,
-            cache_bytes: 0,
-            start_position: 0,
-            cache: HashMap::new(),
-            cache_order: Vec::new(),
-            current_key: None,
-            current: None,
-            spec,
+            drawn: Mutex::default(),
         };
         for frame in native {
-            let source = pad_sprite_frame(&frame.bitmap, posed.spec.glow_margin);
-            posed.bytes += source.byte_len() as i64;
-            posed.sources.push(Arc::new(source));
+            let source = pad_sprite_frame(&frame.bitmap, glow_margin);
+            art.bytes += source.byte_len() as i64;
+            art.sources.push(Arc::new(source));
             let d = if frame.duration_ms > 0 {
                 u64::from(frame.duration_ms)
             } else {
                 100
             };
-            posed.durations.push(d.max(20));
-            posed.native_total += d.max(20);
+            art.durations.push(d.max(20));
+            art.native_total += d.max(20);
         }
+        art
+    }
+
+    /// Frame `ni` in pose `pi` (one past the last pose is the rest pose), drawn on first use.
+    fn picture(&self, spec: &SpriteSheetSpec, ni: usize, pi: usize) -> Option<Arc<Bitmap>> {
+        let mut drawn = self.drawn.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some(cached) = drawn.cache.get(&(ni, pi)) {
+            return Some(Arc::clone(cached));
+        }
+        let source = self.sources.get(ni)?;
+        let pose = spec.poses.get(pi).unwrap_or(&spec.rest_pose);
+        let picture = Arc::new(apply_sprite_pose(source, pose, spec.glow_margin));
+        drawn.bytes += picture.byte_len() as i64;
+        drawn.cache.insert((ni, pi), Arc::clone(&picture));
+        drawn.order.push_back((ni, pi));
+        // Evict oldest entries while the cache is over its byte budget.
+        while drawn.bytes > MAX_POSE_CACHE_BYTES {
+            let Some(old) = drawn.order.pop_front() else {
+                break;
+            };
+            if let Some(bitmap) = drawn.cache.remove(&old) {
+                drawn.bytes -= bitmap.byte_len() as i64;
+            }
+        }
+        Some(picture)
+    }
+}
+
+/// The image's own frames (an APNG or GIF) and the CSS poses of its emote (a slide in, a shake, a
+/// flip) as two separate animations (C++ `PosedLiveFrames`). The image loops on the shared clock
+/// like any animated image; the poses run on their own clock, from the moment this copy starts.
+/// What is on screen is the current image frame with the current pose applied.
+#[derive(Debug)]
+struct Posed {
+    spec: Arc<SpriteSheetSpec>,
+    art: Arc<PosedArt>,
+    pose_durations: Vec<u64>,
+    pose_total: u64,
+    start_position: u64,
+    current_key: Option<(usize, usize)>,
+    current: Option<Arc<Bitmap>>,
+}
+
+impl Posed {
+    fn new(art: Arc<PosedArt>, spec: Arc<SpriteSheetSpec>) -> Self {
+        let mut posed = Self {
+            pose_durations: Vec::with_capacity(spec.durations_ms.len()),
+            pose_total: 0,
+            start_position: 0,
+            current_key: None,
+            current: None,
+            art,
+            spec,
+        };
         for &ms in &posed.spec.durations_ms {
             let d = u64::try_from(ms).unwrap_or(0).max(20);
             posed.pose_durations.push(d);
             posed.pose_total += d;
         }
-        if !posed.sources.is_empty() && !posed.spec.poses.is_empty() {
+        if !posed.art.sources.is_empty() && !posed.spec.poses.is_empty() {
             posed.show(0, 0);
         }
         posed
     }
 
     fn is_empty(&self) -> bool {
-        self.sources.is_empty() || self.spec.poses.is_empty()
+        self.art.sources.is_empty() || self.spec.poses.is_empty()
     }
 
     fn animated(&self) -> bool {
-        self.sources.len() > 1 || self.spec.poses.len() > 1
+        self.art.sources.len() > 1 || self.spec.poses.len() > 1
     }
 
     fn start(&mut self, position: u64) {
@@ -128,10 +169,10 @@ impl Posed {
         // the image: its phase is read off the shared clock, so it is in step with every other
         // copy of it, whatever the poses do
         let mut ni = 0;
-        if self.native_total > 0 {
-            let mut phase = position % self.native_total;
-            while ni + 1 < self.sources.len() && phase >= self.durations[ni] {
-                phase -= self.durations[ni];
+        if self.art.native_total > 0 {
+            let mut phase = position % self.art.native_total;
+            while ni + 1 < self.art.sources.len() && phase >= self.art.durations[ni] {
+                phase -= self.art.durations[ni];
                 ni += 1;
             }
         }
@@ -163,39 +204,11 @@ impl Posed {
         if self.current_key == Some(key) {
             return;
         }
-        let bitmap = if let Some(cached) = self.cache.get(&key) {
-            Arc::clone(cached)
-        } else {
-            // Evict oldest entries while the cache is over its byte budget.
-            while self.cache_bytes > MAX_POSE_CACHE_BYTES && !self.cache_order.is_empty() {
-                let old = self.cache_order.remove(0);
-                if let Some(bmp) = self.cache.remove(&old) {
-                    self.cache_bytes -= bmp.byte_len() as i64;
-                }
-            }
-            // Safety net: never let the entry count grow without bound.
-            if self.cache.len() > MAX_POSE_CACHE {
-                self.cache.clear();
-                self.cache_order.clear();
-                self.cache_bytes = 0;
-            }
-            let pose = if pi == self.spec.poses.len() {
-                &self.spec.rest_pose
-            } else {
-                &self.spec.poses[pi]
-            };
-            let Some(source) = self.sources.get(ni) else {
-                return;
-            };
-            let drawn = Arc::new(apply_sprite_pose(source, pose, self.spec.glow_margin));
-            let drawn_len = drawn.byte_len() as i64;
-            self.cache.insert(key, Arc::clone(&drawn));
-            self.cache_order.push(key);
-            self.cache_bytes += drawn_len;
-            drawn
+        let Some(picture) = self.art.picture(&self.spec, ni, pi) else {
+            return;
         };
         self.current_key = Some(key);
-        self.current = Some(bitmap);
+        self.current = Some(picture);
     }
 }
 
@@ -221,14 +234,14 @@ impl Frames {
 
     /// The image's own frames with the CSS poses of `spec` drawn over the current one (C++
     /// `PosedLiveFrames`). The frames loop on the shared clock; the poses start at `position`.
-    pub fn new_posed(native: Vec<Frame>, spec: Arc<SpriteSheetSpec>, position: u64) -> Self {
+    pub(crate) fn new_posed(art: Arc<PosedArt>, spec: Arc<SpriteSheetSpec>, position: u64) -> Self {
         Self {
             items: Vec::new(),
             index: 0,
             duration_offset: 0,
             last_position: 0,
             one_shot: false,
-            posed: Some(Posed::new(&native, spec)),
+            posed: Some(Posed::new(art, spec)),
         }
         .registered(position)
     }
@@ -282,16 +295,16 @@ impl Frames {
     /// The size of the first frame, if one has been loaded.
     pub fn frame_size(&self) -> Option<(u32, u32)> {
         if let Some(posed) = &self.posed {
-            return posed.sources.first().map(|source| source.size());
+            return posed.art.sources.first().map(|source| source.size());
         }
         self.items.first().map(|frame| frame.bitmap.size())
     }
 
-    /// Bytes of RAM all frames take, including cached pose-rendered bitmaps.
+    /// Bytes of RAM all frames take. With poses, those of the image's frames only.
     pub fn memory_usage(&self) -> i64 {
         if let Some(posed) = &self.posed {
             // constant: the debug counters add it on creation and take it off again on drop
-            return posed.bytes + posed.cache_bytes;
+            return posed.art.bytes;
         }
         self.items
             .iter()

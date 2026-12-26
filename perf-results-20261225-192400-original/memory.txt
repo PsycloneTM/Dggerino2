@@ -1,0 +1,4 @@
+run1: 1.0 min, 160 MB
+run1: 2.0 min, 160 MB
+run1: 3.0 min, 162 MB
+run2: 1.0 min, 162 MB

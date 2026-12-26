@@ -21,7 +21,7 @@ use emote_css::SpriteSheetSpec;
 
 use crate::bitmap::Bitmap;
 use crate::decode::{DecodeError, DecodeOptions, Frame, MAX_BYTES_RAM, decode_image};
-use crate::frames::{Frames, MAX_SPRITE_PLAYS};
+use crate::frames::{Frames, MAX_SPRITE_PLAYS, PosedArt};
 use crate::runtime::runtime;
 use crate::sprite::{
     apply_sprite_filters, compose_image_layers_bitmap, pad_sprite_frame, slice_sprite_sheet_with,
@@ -83,6 +83,8 @@ type UrlCache = Mutex<HashMap<Url, Weak<Image>>>;
 struct SharedFrames {
     frames: Vec<Frame>,
     one_shot: bool,
+    /// Set instead of `frames` for frames with CSS poses.
+    posed: Option<Arc<PosedArt>>,
 }
 
 /// Held weakly: the frames go with the last image that shows them.
@@ -404,7 +406,10 @@ impl Image {
             max_bytes: MAX_BYTES_RAM,
         };
         match decode_image(bytes, options) {
-            Ok(decoded) => self.assign_frames(decoded.frames, false),
+            Ok(decoded) => {
+                tracing::info!(target: "diag", "load: kind=plain frames={} url={}", decoded.frames.len(), self.url);
+                self.assign_frames(decoded.frames, false);
+            }
             Err(error) => {
                 tracing::debug!(url = %self.url, %error, "image could not be decoded");
                 self.empty.store(true, Ordering::Relaxed);
@@ -436,6 +441,14 @@ impl Image {
         };
         let size = decoded.native_size;
         let animated = decoded.frames.len() > 1;
+        tracing::info!(
+            target: "diag",
+            "load: kind=sprite posed={} once={} frames={} url={}",
+            spec.has_poses(),
+            spec.instance_id != 0,
+            decoded.frames.len(),
+            self.url,
+        );
         let frame_size = (
             u32::try_from(spec.frame_size.w).ok(),
             u32::try_from(spec.frame_size.h).ok(),
@@ -484,12 +497,9 @@ impl Image {
                 self.empty.store(true, Ordering::Relaxed);
                 return;
             }
-            let position = runtime().map_or(0, |runtime| runtime.clock.position());
-            self.store_frames(Frames::new_posed(
-                decoded.frames,
-                Arc::clone(spec),
-                position,
-            ));
+            let art = Arc::new(PosedArt::new(&decoded.frames, spec.glow_margin));
+            self.share_posed(&art);
+            self.store_posed(art, spec);
             return;
         }
 
@@ -580,25 +590,61 @@ impl Image {
         let Some(shared) = shared_frames().get(&key).and_then(Weak::upgrade) else {
             return false;
         };
+        if let Some(art) = &shared.posed
+            && let Some(spec) = &self.sprite
+        {
+            *lock(&self.shared) = Some(Arc::clone(&shared));
+            self.store_posed(Arc::clone(art), spec);
+            return true;
+        }
         let (frames, one_shot) = (shared.frames.clone(), shared.one_shot);
         *lock(&self.shared) = Some(shared);
         self.assign_frames(frames, one_shot);
+        tracing::info!(target: "diag", "load: kind=shared url={}", self.url);
         true
     }
 
     /// [`Self::assign_frames`], and keeps the frames for the images still to come.
     fn share_frames(&self, frames: Vec<Frame>, one_shot: bool) {
         if let Some(key) = self.frames_key() {
-            let shared = Arc::new(SharedFrames {
-                frames: frames.clone(),
-                one_shot,
-            });
-            let mut cache = shared_frames();
-            cache.retain(|_, weak| weak.strong_count() > 0);
-            cache.insert(key, Arc::downgrade(&shared));
-            *lock(&self.shared) = Some(shared);
+            self.keep_shared(
+                key,
+                SharedFrames {
+                    frames: frames.clone(),
+                    one_shot,
+                    posed: None,
+                },
+            );
         }
         self.assign_frames(frames, one_shot);
+    }
+
+    /// Keeps the frames and poses of a posed emote for the images still to come.
+    fn share_posed(&self, art: &Arc<PosedArt>) {
+        if let Some(key) = self.frames_key() {
+            self.keep_shared(
+                key,
+                SharedFrames {
+                    frames: Vec::new(),
+                    one_shot: false,
+                    posed: Some(Arc::clone(art)),
+                },
+            );
+        }
+    }
+
+    fn keep_shared(&self, key: String, shared: SharedFrames) {
+        let shared = Arc::new(shared);
+        let mut cache = shared_frames();
+        cache.retain(|_, weak| weak.strong_count() > 0);
+        cache.insert(key, Arc::downgrade(&shared));
+        *lock(&self.shared) = Some(shared);
+    }
+
+    /// Shows `art` with the poses of `spec`, which start now.
+    fn store_posed(&self, art: Arc<PosedArt>, spec: &Arc<SpriteSheetSpec>) {
+        let position = runtime().map_or(0, |runtime| runtime.clock.position());
+        self.store_frames(Frames::new_posed(art, Arc::clone(spec), position));
     }
 
     /// Stores decoded frames and asks for a new layout. With `one_shot` they play once.
@@ -727,7 +773,7 @@ mod tests {
     use std::sync::Arc;
 
     use chat_util::aliases::Url;
-    use emote_css::{Point, Size, SpriteSheetSpec};
+    use emote_css::{Point, Size, SpritePose, SpriteSheetSpec};
 
     use super::{Image, ImagePtr, lock};
 
@@ -761,6 +807,35 @@ mod tests {
         assert!(!second.take_shared_frames());
 
         first.finish_load(png.get_ref());
+        assert!(second.take_shared_frames());
+        assert!(Arc::ptr_eq(&current(&first), &current(&second)));
+    }
+
+    #[test]
+    fn copies_of_a_posed_emote_share_their_poses() {
+        let mut gif = Vec::new();
+        {
+            let mut encoder = image::codecs::gif::GifEncoder::new(&mut gif);
+            for shade in [10, 200] {
+                let picture = image::RgbaImage::from_pixel(2, 2, image::Rgba([shade, 9, 9, 255]));
+                encoder.encode_frame(image::Frame::new(picture)).unwrap();
+            }
+        }
+        let mut spec = SpriteSheetSpec {
+            frame_size: Size { w: 2, h: 2 },
+            offsets: vec![Point { x: 0, y: 0 }, Point { x: 0, y: 0 }],
+            durations_ms: vec![100, 100],
+            poses: vec![SpritePose::default(), SpritePose::default()],
+            loop_count: 1,
+            instance_id: 1,
+            ..SpriteSheetSpec::default()
+        };
+        let url = Url::from("https://example.invalid/shared-poses.gif");
+        let first = Image::from_sprite_sheet(&url, &spec);
+        spec.instance_id = 2;
+        let second = Image::from_sprite_sheet(&url, &spec);
+
+        first.finish_load(&gif);
         assert!(second.take_shared_frames());
         assert!(Arc::ptr_eq(&current(&first), &current(&second)));
     }
