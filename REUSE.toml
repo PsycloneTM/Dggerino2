@@ -455,3 +455,9 @@ SPDX-License-Identifier = "LGPL-3.0-only"
 path = "resources/licenses/unicode.txt"
 SPDX-FileCopyrightText = "1991-2025 Unicode, Inc."
 SPDX-License-Identifier = "Unicode-3.0"
+
+[[annotations]]
+# Zed's Windows platform crate for GPUI, vendored.
+path = "vendor/gpui_platform_windows/**"
+SPDX-FileCopyrightText = "2022 - 2025 Zed Industries, Inc."
+SPDX-License-Identifier = "Apache-2.0"
