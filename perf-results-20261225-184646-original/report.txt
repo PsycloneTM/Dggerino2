@@ -1,0 +1,185 @@
+﻿Date: 2026-12-25T18:54:43
+Mode: original
+Checks: skipped
+Emotes: monkaSMEGA GIGACHAD RapThis Sippy GSN NoTears monkaSMEGA GIGACHAD RapThis Sippy
+Stutter or lag: the second run was better 
+Commit: a2c171e
+CPU: AMD Ryzen 7 5800X 8-Core Processor             
+RAM: 32 GB
+GPU: Parsec Virtual Display Adapter, x
+GPU: NVIDIA GeForce RTX 3080, 2560x1440
+
+================ run1 ================
+most animated 216 (need 200), average paint 4.5 ms (under 8), slow paints 1.01% (under 1), slowest 1,910.1 ms
+ran 180.9 s; peak working set 1610 MB, private 1706 MB, GPU 191 MB; samples not responding: 0
+
+UI stalls over 200 ms: 30
+  longest 1931 ms, frozen 33.8 s in total, first at 37.0 s
+  30 of 30 happened together with a sweep that dropped images
+  first 20 (time s / ms): 37.0/1648  42.3/1931  46.9/1583  51.8/1455  56.9/1487  61.6/1273  66.6/1186  71.3/897  76.3/877  81.2/810  86.3/862  91.3/889  96.4/985  101.4/948  106.6/1093  111.5/1003  116.6/1094  121.7/1157  126.6/1026  131.6/985
+Paints over 100 ms: 30
+  33072 ms in total, of which 33035 ms in the image sweep
+Other steps over 50 ms: 19
+  45.2 s advance_animations 51 ms
+  68.4 s advance_animations 58 ms
+  72.2 s advance_animations 52 ms
+  76.3 s advance_animations 56 ms
+  78.3 s advance_animations 53 ms
+  97.7 s advance_animations 57 ms
+  98.4 s advance_animations 51 ms
+  118.3 s advance_animations 51 ms
+  121.8 s advance_animations 51 ms
+  124.4 s advance_animations 51 ms
+
+Image sweeps: 36
+  most images held 65372, uploaded 306108, dropped 257846, slowest drop 1,909 ms
+  time_s  view  held  new  dropped  drop_ms   (the 25 slowest, in time order)
+  37.0  0x2059139d650  64795  9550  10127  1,623.4
+  42.3  0x2059139d650  59907  6953  11841  1,908.9
+  46.9  0x2059139d650  55586  6434  10755  1,555.8
+  51.8  0x2059139d650  51430  6994  11150  1,443.4
+  56.8  0x2059139d650  47741  7252  10941  1,459.9
+  61.6  0x2059139d650  44266  6945  10420  1,234.1
+  66.6  0x2059139d650  42297  7601  9570  1,162.6
+  96.4  0x2059139d650  50033  8213  7604  957.6
+  101.4  0x2059139d650  50426  7828  7435  911.3
+  106.6  0x2059139d650  50325  8361  8462  1,086.5
+  111.5  0x2059139d650  50551  8304  8078  996.1
+  116.6  0x2059139d650  49916  8069  8704  1,069.9
+  121.7  0x2059139d650  48997  8127  9046  1,125.8
+  126.6  0x2059139d650  49066  8282  8213  994.9
+  131.6  0x2059139d650  49413  8138  7791  969.7
+  136.7  0x2059139d650  49755  8726  8384  1,071.7
+  141.6  0x2059139d650  49957  8505  8303  1,013.1
+  146.7  0x2059139d650  50227  8354  8084  1,048.7
+  151.7  0x2059139d650  50343  8235  8119  1,066.0
+  156.7  0x2059139d650  50453  8394  8284  1,024.2
+  161.7  0x2059139d650  50163  7833  8123  1,040.9
+  166.8  0x2059139d650  49135  7693  8721  1,052.3
+  171.8  0x2059139d650  48721  8089  8503  1,023.0
+  176.8  0x2059139d650  48321  7962  8362  1,003.3
+  181.8  0x2059139d650  48262  8194  8253  996.7
+Most common sizes of uploaded images:
+  28x28: 168764
+  30x30: 136047
+  32x32: 361
+  35x32: 125
+  43x32: 112
+  54x30: 62
+  76x30: 60
+  34x34: 56
+
+Image loads by kind:
+  shared: 17747
+  sprite posed=true once=true: 14177
+  plain: 86
+  sprite posed=false once=true: 26
+  sprite posed=false once=false: 3
+  sprite posed=true once=false: 2
+Most often loaded:
+  7087 x 61b7498e79481.png  [shared]
+  7078 x 66937d4109172.png  [sprite posed=true once=true]
+  7078 x 674bf93a9f0cb.png  [sprite posed=true once=true]
+  7077 x 5fc85dcdd13ff.png  [shared]
+  3536 x 6a3f4852ed9ff.png  [shared]
+  19 x 5fcef037bdbf6.png  [shared]
+  8 x 5fd49e18d7318.png  [sprite posed=true once=true]
+  8 x 6567d97bd8a44.png  [shared]
+  8 x 6b18824861ed5.png  [shared]
+  6 x 5fdbae3aa1eb5.png  [shared]
+  4 x 61b7498e79481.png  [sprite posed=true once=true]
+  3 x 5fcaed1116502.png  [sprite posed=false once=true]
+  3 x 66937d4109172.png  [plain]
+  3 x 6a3f4852ed9ff.png  [sprite posed=false once=true]
+  3 x 674bec114e53b.png  [sprite posed=false once=true]
+  3 x 668264ab2fb2a.png  [plain]
+  3 x 674d12f01b1e6.png  [plain]
+  3 x 6b18824861ed5.png  [sprite posed=false once=true]
+  2 x 5de179a2345ca.png  [plain]
+  2 x 6567d97bd8a44.png  [sprite posed=true once=true]
+
+Warnings and errors (first 15):
+2026-12-25T23:47:06.005972Z  WARN fontdb: Failed to load a font face 0 from 'C:\WINDOWS\Fonts\mstmc.ttf' cause malformed font.
+
+================ run2 ================
+most animated 225 (need 200), average paint 13.6 ms (under 8), slow paints 37.41% (under 1), slowest 815.1 ms
+ran 59 s; peak working set 943 MB, private 1034 MB, GPU 191 MB; samples not responding: 0
+
+UI stalls over 200 ms: 5
+  longest 941 ms, frozen 3.5 s in total, first at 36.5 s
+  5 of 5 happened together with a sweep that dropped images
+  first 20 (time s / ms): 36.5/941  41.3/588  46.5/762  51.4/606  56.4/554
+Paints over 100 ms: 5
+  2988 ms in total, of which 2927 ms in the image sweep
+Other steps over 50 ms: 439
+  3.4 s advance_animations 51 ms
+  3.7 s advance_animations 52 ms
+  3.8 s advance_animations 52 ms
+  4.0 s advance_animations 56 ms
+  4.1 s advance_animations 60 ms
+  4.3 s advance_animations 59 ms
+  4.4 s advance_animations 59 ms
+  4.6 s advance_animations 61 ms
+  4.7 s advance_animations 61 ms
+  4.8 s advance_animations 61 ms
+
+Image sweeps: 17
+  most images held 39044, uploaded 66363, dropped 30291, slowest drop 814 ms
+  time_s  view  held  new  dropped  drop_ms   (the 25 slowest, in time order)
+  5.3  0x2933628f7e0  8944  8944  0  0.1
+  5.9  0x2933c3a1630  0  0  0  0.0
+  5.9  0x2933c39e8b0  0  0  0  0.0
+  5.9  0x2933c3a0bb0  0  0  0  0.0
+  10.4  0x2933628f7e0  13250  4306  0  0.1
+  10.9  0x2933c3a1630  0  0  0  0.0
+  10.9  0x2933c39e8b0  0  0  0  0.0
+  10.9  0x2933c3a0bb0  0  0  0  0.0
+  15.5  0x2933628f7e0  19468  6218  0  0.1
+  20.5  0x2933628f7e0  25022  5554  0  0.2
+  25.6  0x2933628f7e0  30123  5101  0  0.4
+  30.7  0x2933628f7e0  38259  8136  0  0.2
+  36.5  0x2933628f7e0  37321  8225  9163  814.3
+  41.3  0x2933628f7e0  39044  6033  4310  489.1
+  46.5  0x2933628f7e0  37090  4410  6364  617.1
+  51.4  0x2933628f7e0  36266  4869  5693  524.1
+  56.4  0x2933628f7e0  36072  4567  4761  483.9
+Most common sizes of uploaded images:
+  30x30: 33151
+  28x28: 33050
+  32x32: 50
+  43x32: 27
+  20x30: 16
+  16x16: 11
+  18x18: 6
+  75x32: 3
+
+Image loads by kind:
+  shared: 54102
+  sprite posed=true once=true: 43285
+  plain: 76
+  sprite posed=false once=true: 19
+  sprite posed=true once=false: 2
+Most often loaded:
+  21641 x 61b7498e79481.png  [shared]
+  21640 x 674bf93a9f0cb.png  [sprite posed=true once=true]
+  21640 x 66937d4109172.png  [sprite posed=true once=true]
+  21639 x 5fc85dcdd13ff.png  [shared]
+  10813 x 6a3f4852ed9ff.png  [shared]
+  7 x 6a3f4852ed9ff.png  [sprite posed=false once=true]
+  5 x 5fcef037bdbf6.png  [shared]
+  4 x protected.png  [plain]
+  4 x 5de179a2345ca.png  [plain]
+  4 x moderator.png  [plain]
+  4 x 6ad2fa78d17d1.png  [plain]
+  4 x 672494bab9694.png  [plain]
+  4 x 674bf85c43257.png  [plain]
+  4 x 674d12f01b1e6.png  [plain]
+  3 x 638af3cbaf0a6.png  [plain]
+  3 x 5fc9873def006.png  [shared]
+  3 x 5fcef037bdbf6.png  [sprite posed=false once=true]
+  3 x 5fc9873def006.png  [sprite posed=false once=true]
+  3 x 6b0e5563cc0ad.gif  [plain]
+  2 x 674bec114e53b.png  [sprite posed=false once=true]
+
+Warnings and errors (first 15):
+2026-12-25T23:51:08.074390Z  WARN fontdb: Failed to load a font face 0 from 'C:\WINDOWS\Fonts\mstmc.ttf' cause malformed font.

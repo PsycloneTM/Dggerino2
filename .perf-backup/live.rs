@@ -1,0 +1,2203 @@
+// SPDX-License-Identifier: MIT
+//! The destiny.gg chat window: the live chat in a [`ChannelView`] above an input box.
+//!
+//! First part of WP-204. The chat server runs on its own thread with a Tokio runtime and
+//! talks to the window over two queues. A timer drives the animations and redoes the layout when
+//! images arrive. A bar above the chat shows a lost connection, with a button to reconnect.
+//! The pinned message is shown there too, until dismissed, and so is a running poll: a click on
+//! an option votes. A bar counts its time down.
+//! Hotkeys are those of `/hotkeys` in the settings, or the C++ defaults.
+//!
+//! The header shows the stream and has buttons for the pin, the viewer list, the bigscreen and
+//! reconnecting. Beside the input box are the emote list and send buttons. A click in either list
+//! puts the name into the input box. Both lists and the settings open in windows of their own.
+//!
+//! Pausing is off by default, as in the C++. Until there are settings, `DGG_PAUSE_HOVER=2`
+//! pauses for 2 seconds after a mouse move (`-1`: while the pointer is over the chat) and
+//! `DGG_PAUSE_KEY=ctrl` (or `shift`, `alt`) pauses while that key is held.
+//!
+//! For the performance check, `DGG_PERF=1` shows paint times in that bar, and `DGG_STRESS=200`
+//! also repeats recent messages 200 times a second. With `DGG_STRESS_TEXT` as well, the load is
+//! that text in made-up messages instead (see `live/stress.rs`). The figures are logged too.
+
+use std::{
+    collections::{HashMap, VecDeque},
+    path::PathBuf,
+    sync::{
+        Arc, PoisonError,
+        atomic::{AtomicBool, Ordering},
+    },
+    time::{Duration, Instant},
+};
+
+mod alerts;
+mod chrome;
+mod commands_page;
+mod complete;
+mod geometry;
+mod history_search;
+mod hotkeys;
+mod lists;
+mod nicknames_page;
+mod popup;
+mod resize;
+mod settings;
+mod splits;
+mod stress;
+mod tab_look;
+mod tabs;
+
+use complete::{NameList, Names};
+use history_search::HistorySearch;
+use lists::EmoteTab;
+use nicknames_page::Cell;
+use popup::PopupKind;
+use settings::{Page, Snapshot};
+
+use crate::appearance::TabPosition;
+use app_core::closed_splits::ClosedSplits;
+use app_core::completion::{Cycle, NameKind, Options as CompletionOptions};
+use app_core::input_history::InputHistory;
+use app_core::notebook::{Notebook, TabId};
+use app_core::split_tree::SplitSelection;
+use app_core::window_layout::TabDescriptor;
+use chat_images::{
+    AnimationClock, FRAME_LENGTH_MS, ImagePtr, ImageSet,
+    image::{IMAGE_POOL_CLEANUP_INTERVAL, advance_animations, free_old_images},
+};
+use chat_model::{
+    channel::{ChannelEvent, ChannelMessages},
+    color::MessageColor,
+    element::{MessageElement, TimeOfDay},
+    element_flags::MessageElementFlags as Flags,
+    font_style::FontStyle,
+    message::Message,
+    message_sink::{ModerationMessages, TimeoutStackStyle},
+};
+use chat_net::NetworkClient;
+use chat_rules::{
+    builtins::{self, Builtin},
+    commands::Variables,
+    filters::Subject,
+    highlights::{Highlights, Line},
+    nicknames::nickname_for,
+};
+use dgg::{
+    AccountManager, DggAccount, DggAccountData, DggChatHost, DggChatServer, DggPin, DggPoll,
+    DggStreamInfo, DggUser, VERIFY_TIMEOUT,
+    builder::chat::{ChatHost, Highlight, HighlightAlert, HighlightArgs},
+    channel::DggChannelEvent,
+    site::{bigscreen_url, site_url},
+    socket::DggWebSocketConfig,
+    verify_login_key,
+};
+use gpui::prelude::*;
+use gpui::{
+    AnyWindowHandle, App, ClickEvent, ClipboardItem, Context, Div, Entity, FocusHandle,
+    KeyDownEvent, Modifiers, ModifiersChangedEvent, MouseDownEvent, Stateful, Subscription, Task,
+    TitlebarOptions, Window, WindowAppearance, WindowHandle, WindowOptions, div, px, relative, rgb,
+    svg,
+};
+use platform::sound::SoundPlayer;
+use tokio::sync::{
+    broadcast::error::RecvError,
+    mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel},
+};
+
+use crate::{
+    appearance::{Appearance, HeaderParts, Saved},
+    channel_view::{ChannelView, ViewEvent, color},
+    emotes::{self, Factory},
+    fonts::PX_PER_POINT,
+    icons::Icons,
+    images::ImageSetSource,
+    input,
+    poll_banner::{PollState, all_votes},
+    restore::{self, Start},
+    saved::{Rules, dismissed_pin, rules, save_dismissed_pin},
+    topmost,
+};
+
+/// Messages kept in the channel and in the view.
+const SCROLLBACK: usize = 1000;
+
+type ChatMessage = Arc<Message<ImagePtr, ImageSet>>;
+
+/// How often the chat thread looks at the connection.
+const CONNECTION_CHECK: Duration = Duration::from_millis(500);
+/// Messages kept to be repeated by the stress mode.
+const STRESS_SAMPLE: usize = 200;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Connection {
+    Connecting,
+    Connected,
+    Lost,
+    /// Refused for good: only an explicit reconnect tries again.
+    Refused,
+}
+
+/// The performance check, on if `DGG_PERF` or `DGG_STRESS` is set.
+struct Perf {
+    /// Messages repeated a second.
+    stress: f64,
+    /// Messages still to repeat, fractions included.
+    due: f64,
+    recent: VecDeque<ChatMessage>,
+    next: usize,
+    received: u32,
+    since: Instant,
+    ticked: Instant,
+    report: String,
+}
+
+impl Perf {
+    fn from_env() -> Option<Self> {
+        let stress = std::env::var("DGG_STRESS")
+            .ok()
+            .and_then(|rate| rate.parse::<f64>().ok())
+            .filter(|rate| *rate > 0.0);
+        if stress.is_none() && std::env::var_os("DGG_PERF").is_none() {
+            return None;
+        }
+        Some(Self {
+            // A made-up load comes from the chat thread, so nothing is repeated here.
+            stress: match stress::Load::from_env() {
+                Some(_) => 0.0,
+                None => stress.unwrap_or(0.0).min(5000.0),
+            },
+            due: 0.0,
+            recent: VecDeque::new(),
+            next: 0,
+            received: 0,
+            since: Instant::now(),
+            ticked: Instant::now(),
+            report: "Measuring...".to_owned(),
+        })
+    }
+
+    /// The messages to repeat now.
+    fn repeats(&mut self, now: Instant) -> Vec<ChatMessage> {
+        // A stalled window must not answer with a flood.
+        let passed = now.duration_since(self.ticked).as_secs_f64().min(0.1);
+        self.ticked = now;
+        if self.recent.is_empty() {
+            return Vec::new();
+        }
+        self.due += self.stress * passed;
+        let mut out = Vec::new();
+        while self.due >= 1.0 {
+            self.due -= 1.0;
+            self.next = (self.next + 1) % self.recent.len();
+            out.extend(self.recent.get(self.next).cloned());
+        }
+        out
+    }
+}
+
+/// What the chat thread tells the window.
+enum Update {
+    Add(ChatMessage),
+    Replace {
+        previous: ChatMessage,
+        replacement: ChatMessage,
+    },
+    OpenUrl(String),
+    /// A new message asks for a sound or a window alert.
+    Alert(HighlightAlert),
+    Connection(Connection),
+    /// The pinned message changed.
+    Pinned(Option<PinnedBanner>),
+    Poll(Option<DggPoll>),
+    /// The question and the numbered options of a new poll, ready to draw.
+    PollTexts(Vec<ChatMessage>),
+    /// What Tab can complete to, with the box as it was when asked.
+    Completion {
+        text: String,
+        cursor: usize,
+        emotes: Vec<String>,
+        nicks: Vec<String>,
+    },
+    /// The names a list opened with `:` or `@` picks from.
+    Names(NameKind, Names),
+    Stream(DggStreamInfo),
+    /// The name the chat is connected as.
+    Account(String),
+    LoggedIn(DggAccountData),
+    Emotes(
+        Vec<(String, chat_model::emote::EmotePtr<ImageSet>)>,
+        Vec<String>,
+    ),
+    Users(Vec<DggUser>),
+    Quit,
+}
+
+/// What the pinned message banner shows.
+struct PinnedBanner {
+    uuid: String,
+    /// Tells one pin from the next: the uuid, or the text of a pin without one.
+    id: String,
+    nick: String,
+    message: ChatMessage,
+}
+
+/// The pause settings from the environment.
+fn pause_settings() -> (f32, Option<Modifiers>) {
+    let hover = std::env::var("DGG_PAUSE_HOVER")
+        .ok()
+        .and_then(|seconds| seconds.parse::<f32>().ok())
+        .filter(|seconds| seconds.is_finite())
+        .unwrap_or(0.0);
+    let none = Modifiers::default();
+    let key = match std::env::var("DGG_PAUSE_KEY").as_deref() {
+        Ok("ctrl") => Some(Modifiers {
+            control: true,
+            ..none
+        }),
+        Ok("shift") => Some(Modifiers {
+            shift: true,
+            ..none
+        }),
+        Ok("alt") => Some(Modifiers { alt: true, ..none }),
+        _ => None,
+    };
+    (hover, key)
+}
+
+type BannerView = ChannelView<ImagePtr, ImageSet>;
+
+/// A view for one line of banner text.
+fn banner_view(appearance: &Appearance, text_factor: f32) -> BannerView {
+    let theme = appearance.theme.clone();
+    let mut view = BannerView::new(1, theme, Box::new(ImageSetSource));
+    view.set_fonts(appearance.fonts.clone(), appearance.scale * text_factor);
+    view.set_elements(appearance.elements.clone());
+    view.set_flags(Flags::TEXT | Flags::EMOTE_IMAGE | Flags::EMOJI_TEXT | Flags::ALWAYS_SHOW);
+    view.set_banner();
+    view
+}
+
+/// The text of a banner, as tall as it is.
+fn banner_text(view: &Entity<BannerView>, cx: &App) -> impl IntoElement + use<> {
+    // Room for the first paint, which finds the real height.
+    let height = (view.read(cx).content_height() as f32).max(20.0);
+    div().h(px(height)).overflow_hidden().child(view.clone())
+}
+
+/// What the window asks of the chat thread.
+enum Command {
+    /// A line from the input box, or a vote.
+    Say(String),
+    Reconnect,
+    /// Check a login key with the site.
+    Login(String),
+    /// Send back the rows of this list.
+    List(PanelKind),
+    /// Send back the names of one list.
+    Names(NameKind),
+    /// Send back the names that Tab can complete to, for this text and cursor.
+    Complete {
+        text: String,
+        cursor: usize,
+    },
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum PanelKind {
+    Emotes,
+    Viewers,
+}
+
+/// Rows a list can hold.
+const PANEL_ROWS: usize = 20_000;
+
+/// The text shown when the pointer rests on a button.
+struct Tip {
+    text: &'static str,
+    background: gpui::Rgba,
+    foreground: gpui::Rgba,
+}
+
+impl Render for Tip {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        div()
+            .px_2()
+            .py_1()
+            .border_1()
+            .border_color(self.foreground)
+            .bg(self.background)
+            .text_color(self.foreground)
+            .text_size(px(12.0))
+            .child(self.text)
+    }
+}
+
+struct Messages;
+
+impl ModerationMessages<ImagePtr, ImageSet> for Messages {
+    fn timeout_stack_style(&self) -> TimeoutStackStyle {
+        TimeoutStackStyle::DontStackBeyondUserMessage
+    }
+
+    fn timeout_message(
+        &self,
+        original: &Message<ImagePtr, ImageSet>,
+        _count: u32,
+    ) -> Message<ImagePtr, ImageSet> {
+        self.system_message(&original.message_text)
+    }
+
+    fn clear_chat_message(
+        &self,
+        original: &Message<ImagePtr, ImageSet>,
+        _count: u32,
+    ) -> Message<ImagePtr, ImageSet> {
+        self.system_message(&original.message_text)
+    }
+}
+
+impl ChannelMessages<ImagePtr, ImageSet> for Messages {
+    fn system_message(&self, contents: &str) -> Message<ImagePtr, ImageSet> {
+        let mut message = Message::new();
+        message.message_text = contents.to_owned();
+        message.elements.push(MessageElement::text(
+            contents,
+            Flags::TEXT,
+            MessageColor::System,
+            FontStyle::ChatMedium,
+        ));
+        message
+    }
+}
+
+struct Host {
+    updates: UnboundedSender<Update>,
+    /// As the settings were when the window opened.
+    rules: Arc<Rules>,
+    highlights: Highlights,
+}
+
+impl ChatHost<ImagePtr, ImageSet> for Host {
+    fn time_of_day(&self, timestamp_ms: i64) -> TimeOfDay {
+        let Ok(timestamp) = jiff::Timestamp::from_millisecond(timestamp_ms) else {
+            return TimeOfDay::default();
+        };
+        let local = timestamp.to_zoned(jiff::tz::TimeZone::system());
+        TimeOfDay {
+            hour: local.hour().unsigned_abs(),
+            minute: local.minute().unsigned_abs(),
+            second: local.second().unsigned_abs(),
+        }
+    }
+
+    fn nickname(&self, nick: &str) -> Option<String> {
+        let nicknames = self.rules.nicknames.read();
+        nickname_for(&nicknames.unwrap_or_else(PoisonError::into_inner), nick)
+    }
+
+    fn check_highlights(
+        &self,
+        message: &Message<ImagePtr, ImageSet>,
+        args: HighlightArgs,
+    ) -> Option<Highlight> {
+        let found = self.highlights.check(&Line {
+            sender: &message.login_name,
+            text: &message.message_text,
+            flags: message.flags.get(),
+            is_self: args.is_self,
+            received_whisper: args.received_whisper,
+            subject: Subject::of(message),
+        })?;
+        Some(Highlight {
+            color: found.color,
+            show_in_mentions: found.show_in_mentions,
+            alert: HighlightAlert {
+                sound: found.sound,
+                window_alert: found.alert,
+            },
+        })
+    }
+}
+
+impl DggChatHost<ImagePtr, ImageSet> for Host {
+    fn trigger_highlights(&self, alert: &HighlightAlert) {
+        if *alert != HighlightAlert::default() {
+            let _ = self.updates.send(Update::Alert(alert.clone()));
+        }
+    }
+
+    fn open_url(&self, url: &str) {
+        // The window is gone only while shutting down.
+        let _ = self.updates.send(Update::OpenUrl(url.to_owned()));
+    }
+
+    fn quit(&self) {
+        let _ = self.updates.send(Update::Quit);
+    }
+}
+
+fn notice(updates: &UnboundedSender<Update>, text: &str) {
+    let _ = updates.send(Update::Add(Arc::new(Messages.system_message(text))));
+}
+
+/// The account of `DGG_LOGIN_KEY`, or the guest if there is none or it doesn't work.
+async fn account(updates: &UnboundedSender<Update>) -> DggAccount {
+    let key = std::env::var("DGG_LOGIN_KEY").unwrap_or_default();
+    if key.trim().is_empty() {
+        notice(
+            updates,
+            "Reading as a guest. Add an account from the name menu to send.",
+        );
+        return DggAccount::anonymous();
+    }
+    match verify_login_key(DggWebSocketConfig::default(), &key, VERIFY_TIMEOUT).await {
+        Ok(data) => DggAccount::new(&data),
+        Err(error) => {
+            notice(updates, &format!("{error} Reading as a guest."));
+            DggAccount::anonymous()
+        }
+    }
+}
+
+/// Runs the chat server until the window drops its end of `typed`.
+async fn serve(
+    mut typed: UnboundedReceiver<Command>,
+    updates: UnboundedSender<Update>,
+    emoji_set: String,
+    chosen: Option<DggAccountData>,
+    rules: Arc<Rules>,
+) {
+    let network = match NetworkClient::new() {
+        Ok(network) => network,
+        Err(error) => {
+            notice(&updates, &format!("Could not set up HTTP: {error}"));
+            return;
+        }
+    };
+    let account = match chosen {
+        Some(data) => DggAccount::new(&data),
+        None => account(&updates).await,
+    };
+    let name = if account.is_anonymous() {
+        "anonymous".to_owned()
+    } else {
+        account.display_name().to_owned()
+    };
+    let _ = updates.send(Update::Account(name));
+    // Starts looking for broadcasting software before the first highlight needs to know.
+    let _ = rules.mutes_for_streaming();
+    let highlights = Highlights::new(
+        (!account.is_anonymous()).then(|| account.username()),
+        &rules.highlights,
+        rules.blacklist.clone(),
+    );
+    let server = DggChatServer::new(
+        SCROLLBACK,
+        Arc::new(Messages),
+        Arc::new(account),
+        network,
+        Arc::new(Factory::new(&emoji_set)),
+        Arc::new(Host {
+            updates: updates.clone(),
+            rules,
+            highlights,
+        }),
+    );
+    let added = updates.clone();
+    server.channel().channel().subscribe(move |event| {
+        let update = match event {
+            ChannelEvent::MessageAppended { message, .. } => Update::Add(message.clone()),
+            ChannelEvent::MessageReplaced {
+                previous,
+                replacement,
+                ..
+            } => Update::Replace {
+                previous: previous.clone(),
+                replacement: replacement.clone(),
+            },
+            _ => return,
+        };
+        let _ = added.send(update);
+    });
+    // Before the connection starts, so that the first pin isn't missed.
+    let mut events = server.channel().subscribe();
+    let mut watching = true;
+    // The poll whose texts the window has.
+    let mut texts_of = String::new();
+    let (socket, live_socket) = server.start();
+    let mut check = tokio::time::interval(CONNECTION_CHECK);
+    let mut connection = Connection::Connecting;
+    let mut load = stress::Load::from_env();
+    let mut load_tick = tokio::time::interval(stress::TICK);
+    load_tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+    loop {
+        tokio::select! {
+            _ = load_tick.tick(), if load.is_some() => {
+                // Not before the emotes are known, or they would queue up as text.
+                if let Some(load) = load.as_mut().filter(|_| server.manifests_loaded()) {
+                    for frame in load.frames(jiff::Timestamp::now().as_millisecond()) {
+                        server.receive(frame.as_bytes());
+                    }
+                }
+            }
+            command = typed.recv() => {
+                match command {
+                    None => break,
+                    Some(Command::Reconnect) => server.channel().reconnect(),
+                    Some(Command::Say(line)) if line.trim() == "/reconnect" => {
+                        server.channel().reconnect();
+                    }
+                    Some(Command::Say(line)) => server.channel().send_message(&line),
+                    Some(Command::Login(key)) => {
+                        let config = DggWebSocketConfig::default();
+                        match verify_login_key(config, &key, VERIFY_TIMEOUT).await {
+                            Ok(data) => {
+                                let _ = updates.send(Update::LoggedIn(data));
+                            }
+                            Err(error) => notice(&updates, &error),
+                        }
+                    }
+                    Some(Command::List(kind)) => {
+                        let _ = updates.send(match kind {
+                            PanelKind::Emotes => Update::Emotes(
+                                server.emote_menu(),
+                                server.locked_menu_emotes(),
+                            ),
+                            PanelKind::Viewers => Update::Users(server.channel().online_users()),
+                        });
+                    }
+                    Some(Command::Names(kind)) => {
+                        let names: Names = match kind {
+                            NameKind::Emote => server
+                                .emote_menu()
+                                .into_iter()
+                                .map(|(name, emote)| (name, Some(emote)))
+                                .collect(),
+                            NameKind::User => {
+                                let mut nicks = server.channel().nicks();
+                                nicks.sort_by_cached_key(|nick| nick.to_lowercase());
+                                nicks.into_iter().map(|nick| (nick, None)).collect()
+                            }
+                        };
+                        let _ = updates.send(Update::Names(kind, names));
+                    }
+                    Some(Command::Complete { text, cursor }) => {
+                        let _ = updates.send(Update::Completion {
+                            text,
+                            cursor,
+                            emotes: server.emote_menu().into_iter().map(|(name, _)| name).collect(),
+                            nicks: server.channel().nicks(),
+                        });
+                    }
+                }
+            }
+            event = events.recv(), if watching => {
+                if matches!(
+                    &event,
+                    Ok(DggChannelEvent::StreamDataChanged) | Err(RecvError::Lagged(_))
+                ) {
+                    let _ = updates.send(Update::Stream(server.channel().stream_info()));
+                }
+                // After missing events both may have changed.
+                let (pin_changed, poll_changed) = match event {
+                    Ok(DggChannelEvent::PinnedMessageChanged) => (true, false),
+                    Ok(DggChannelEvent::PollChanged) => (false, true),
+                    Err(RecvError::Lagged(_)) => (true, true),
+                    Ok(_) => (false, false),
+                    Err(RecvError::Closed) => {
+                        watching = false;
+                        (false, false)
+                    }
+                };
+                if pin_changed {
+                    let pin = server.channel().pinned_message().map(|pin| PinnedBanner {
+                        message: Arc::new(server.pin_banner_message(&pin)),
+                        id: if pin.uuid.is_empty() {
+                            pin.text.clone()
+                        } else {
+                            pin.uuid.clone()
+                        },
+                        uuid: pin.uuid,
+                        nick: pin.user.nick,
+                    });
+                    let _ = updates.send(Update::Pinned(pin));
+                }
+                if poll_changed {
+                    let poll = server.channel().poll();
+                    // Votes come often: the texts are built only for a new poll.
+                    if let Some(poll) = poll.as_ref().filter(|poll| poll.id != texts_of) {
+                        texts_of.clone_from(&poll.id);
+                        let options = poll.options.iter().enumerate();
+                        let texts = std::iter::once(poll.question.clone())
+                            .chain(options.map(|(index, option)| format!("{} {option}", index + 1)))
+                            .map(|text| {
+                                let pin = DggPin {
+                                    text,
+                                    ..DggPin::default()
+                                };
+                                Arc::new(server.pin_banner_message(&pin))
+                            })
+                            .collect();
+                        let _ = updates.send(Update::PollTexts(texts));
+                    }
+                    let _ = updates.send(Update::Poll(poll));
+                }
+            }
+            _ = check.tick() => {
+                let now = if socket.is_open() {
+                    Connection::Connected
+                } else if socket.has_given_up() {
+                    Connection::Refused
+                } else if connection == Connection::Connecting {
+                    Connection::Connecting
+                } else {
+                    Connection::Lost
+                };
+                if now != connection {
+                    connection = now;
+                    let _ = updates.send(Update::Connection(now));
+                }
+            }
+        }
+    }
+    socket.stop();
+    live_socket.stop();
+}
+
+fn connect(
+    typed: UnboundedReceiver<Command>,
+    updates: UnboundedSender<Update>,
+    emoji_set: String,
+    account: Option<DggAccountData>,
+    rules: Arc<Rules>,
+) {
+    std::thread::spawn(move || {
+        match tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+        {
+            Ok(runtime) => {
+                runtime.block_on(serve(typed, updates, emoji_set, account, rules));
+            }
+            Err(error) => notice(&updates, &format!("Could not start the chat: {error}")),
+        }
+    });
+}
+
+/// The theme path of a split header's `part` (`SplitHeader::paintEvent`, `themeChangedEvent`).
+fn header_color(selected: bool, part: &str) -> &'static str {
+    match (selected, part) {
+        (true, "background") => "splits.header.focusedBackground",
+        (true, "border") => "splits.header.focusedBorder",
+        (true, _) => "splits.header.focusedText",
+        (false, "background") => "splits.header.background",
+        (false, "border") => "splits.header.border",
+        (false, _) => "splits.header.text",
+    }
+}
+
+fn input_style(appearance: &Appearance) -> input::InputStyle {
+    let themed = |path| color(appearance.theme.color(path));
+    input::InputStyle {
+        text: themed("splits.input.text"),
+        background: themed("splits.input.background"),
+        caret: themed("messages.textColors.caret"),
+        placeholder: themed("messages.textColors.chatPlaceholder"),
+        scale: appearance.scale,
+        size: 14.0 * appearance.scale,
+    }
+}
+
+/// The message box is written in the chat font, as in C++.
+fn chat_input_style(appearance: &Appearance) -> input::InputStyle {
+    let (_, size) = appearance.fonts.resolve(
+        chat_model::font_style::FontStyle::ChatMedium,
+        appearance.scale,
+    );
+    input::InputStyle {
+        size,
+        ..input_style(appearance)
+    }
+}
+
+fn is_dark(appearance: WindowAppearance) -> bool {
+    matches!(
+        appearance,
+        WindowAppearance::Dark | WindowAppearance::VibrantDark
+    )
+}
+
+struct ChatWindow {
+    appearance: Appearance,
+    /// Where a dismissed pin is remembered.
+    settings_file: Option<PathBuf>,
+    /// Kept for the chat thread of the next account.
+    rules: Arc<Rules>,
+    /// Plays highlight sounds; `None` if its thread could not be started.
+    sounds: Option<SoundPlayer>,
+    /// The list opened with `:` or `@`.
+    names: Option<NameList>,
+    /// The box's text and cursor when the list was last brought up to date.
+    names_for: (String, usize),
+    /// The completion that further Tabs go through.
+    cycle: Option<Cycle>,
+    completion: CompletionOptions,
+    /// What was sent from the input box, for Up and Down.
+    history: InputHistory,
+    history_search: Entity<input::TextInput>,
+    /// Set while the input history is being searched.
+    searching: Option<HistorySearch>,
+    view: Entity<ChannelView<ImagePtr, ImageSet>>,
+    /// The window's tabs.
+    tabs: Notebook<TabDescriptor>,
+    renaming: Option<tabs::Rename>,
+    closed_splits: ClosedSplits,
+    /// Where the window was last seen to be; `None` until it moves or is resized.
+    placement: Option<geometry::Placement>,
+    /// The wait before that is saved.
+    placement_save: Option<Task<()>>,
+    /// Whether each split shows the buttons that add one beside it.
+    adding: bool,
+    /// The split divider being dragged.
+    resizing: Option<resize::Drag>,
+    /// Where the cells of the split rows and columns are.
+    cells: resize::Cells,
+    /// The selected split of each tab.
+    selections: HashMap<TabId, SplitSelection>,
+    /// Focused while there is no input box.
+    focus: FocusHandle,
+    input: Entity<input::TextInput>,
+    typed: UnboundedSender<Command>,
+    stream: DggStreamInfo,
+    /// The chat's window, where account changes have to happen.
+    main: AnyWindowHandle,
+    emote_view: Entity<BannerView>,
+    user_view: Entity<BannerView>,
+    _list_events: [Subscription; 2],
+    /// Name, image and whether it is for subscribers only.
+    emotes: Vec<(String, chat_model::emote::EmotePtr<ImageSet>, bool)>,
+    /// Names and image, loaded when first shown.
+    emojis: Option<Vec<(String, String, chat_model::emote::EmotePtr<ImageSet>)>>,
+    users: Vec<DggUser>,
+    emote_tab: EmoteTab,
+    emote_search: Entity<input::TextInput>,
+    emote_query: String,
+    user_search: Entity<input::TextInput>,
+    user_query: String,
+    settings_search: Entity<input::TextInput>,
+    settings_query: String,
+    /// The text box of the table cell being edited.
+    cell_input: Entity<input::TextInput>,
+    cell: Option<Cell>,
+    settings_page: Page,
+    dropdown: Option<&'static str>,
+    /// The settings as they were when their window opened, for Cancel.
+    before: Option<Snapshot>,
+    /// The other windows. No handle yet while one is opening.
+    popups: Vec<(PopupKind, Option<WindowHandle<popup::Popup>>)>,
+    accounts: AccountManager,
+    /// Who the chat is connected as, for the title bar.
+    user_name: String,
+    theme_name: String,
+    menu: Option<chrome::Menu>,
+    _view_events: Subscription,
+    /// Applies what the chat thread sends. Dropped with the connection it belongs to.
+    _updates: Task<()>,
+    clock: Arc<AnimationClock>,
+    /// Set by the image runtime when an image arrived.
+    dirty: Arc<AtomicBool>,
+    cleaned: Instant,
+    connection: Connection,
+    perf: Option<Perf>,
+    pin: Option<PinnedBanner>,
+    /// The pin that was dismissed, not shown again until another replaces it.
+    dismissed_pin: String,
+    /// The banner of the current pin is closed; the pin button opens it again.
+    pin_closed: bool,
+    pin_view: Entity<ChannelView<ImagePtr, ImageSet>>,
+    poll: PollState,
+    /// The question, then the options.
+    poll_views: Vec<Entity<BannerView>>,
+}
+
+impl ChatWindow {
+    /// The system switched between light and dark.
+    fn system_appearance_changed(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.appearance.follow_system(is_dark(window.appearance())) {
+            return;
+        }
+        self.apply_theme(cx);
+    }
+
+    /// Gives every part of the window the current theme.
+    fn apply_theme(&mut self, cx: &mut Context<Self>) {
+        let banners = std::iter::once(&self.pin_view).chain(&self.poll_views);
+        for view in std::iter::once(&self.view).chain(banners) {
+            let theme = self.appearance.theme.clone();
+            view.update(cx, |view, cx| view.set_theme(theme, cx));
+        }
+        for view in [&self.emote_view, &self.user_view] {
+            let theme = self.appearance.theme.clone();
+            view.update(cx, |view, cx| view.set_theme(theme, cx));
+        }
+        let style = input_style(&self.appearance);
+        for input in [
+            &self.input,
+            &self.emote_search,
+            &self.user_search,
+            &self.settings_search,
+        ] {
+            input.update(cx, |input, cx| input.set_style(style, cx));
+        }
+        let chat_style = chat_input_style(&self.appearance);
+        self.input
+            .update(cx, |input, cx| input.set_style(chat_style, cx));
+        cx.notify();
+    }
+
+    /// Gives every part of the window the current UI scale.
+    fn apply_scale(&mut self, cx: &mut Context<Self>) {
+        let fonts = self.appearance.fonts.clone();
+        let scale = self.appearance.scale;
+        let factor = self.appearance.poll_size.metrics().text_factor;
+        let views = [
+            &self.view,
+            &self.pin_view,
+            &self.emote_view,
+            &self.user_view,
+        ];
+        let polls = self.poll_views.iter().map(|view| (view, scale * factor));
+        for (view, scale) in views.into_iter().map(|view| (view, scale)).chain(polls) {
+            view.update(cx, |view, cx| {
+                view.set_fonts(fonts.clone(), scale);
+                view.relayout(cx);
+            });
+        }
+        let style = input_style(&self.appearance);
+        for input in [
+            &self.input,
+            &self.emote_search,
+            &self.user_search,
+            &self.settings_search,
+        ] {
+            input.update(cx, |input, cx| input.set_style(style, cx));
+        }
+        let chat_style = chat_input_style(&self.appearance);
+        self.input
+            .update(cx, |input, cx| input.set_style(chat_style, cx));
+        cx.notify();
+    }
+
+    /// Drops the connection and starts again as `account`, with an empty chat.
+    fn restart(&mut self, account: DggAccountData, window: &mut Window, cx: &mut Context<Self>) {
+        let (view, view_events) = chat_view(&self.appearance, window, cx);
+        self.view = view;
+        self._view_events = view_events;
+        // Dropping the old sender ends the old chat thread.
+        let emoji_set = self.appearance.emoji_set.clone();
+        let rules = self.rules.clone();
+        (self.typed, self._updates) = session(emoji_set, Some(account), rules, window, cx);
+        self.connection = Connection::Connecting;
+        self.pin = None;
+        self.poll = PollState::default();
+        self.poll_views.clear();
+        self.close_lists(cx);
+        self.emotes.clear();
+        self.users.clear();
+        self.names = None;
+        cx.notify();
+    }
+
+    /// `value` pixels at the UI scale.
+    fn scaled(&self, value: f32) -> gpui::Pixels {
+        px(value * self.appearance.scale)
+    }
+
+    /// The theme's colour at `path`.
+    fn color(&self, path: &str) -> gpui::Rgba {
+        color(self.appearance.theme.color(path))
+    }
+
+    fn apply(&mut self, update: Update, window: &mut Window, cx: &mut Context<Self>) {
+        match update {
+            Update::Add(message) => {
+                if let Some(perf) = &mut self.perf {
+                    perf.received += 1;
+                    if perf.stress > 0.0 {
+                        if perf.recent.len() == STRESS_SAMPLE {
+                            perf.recent.pop_front();
+                        }
+                        perf.recent.push_back(message.clone());
+                    }
+                }
+                self.view.update(cx, |view, cx| view.push(message, cx));
+            }
+            Update::Replace {
+                previous,
+                replacement,
+            } => self
+                .view
+                .update(cx, |view, cx| view.replace(&previous, replacement, cx)),
+            Update::Alert(alert) => self.alert(&alert, window, cx),
+            Update::OpenUrl(url) => {
+                if url.starts_with("https://") {
+                    cx.open_url(&url);
+                }
+            }
+            Update::Connection(connection) => {
+                self.connection = connection;
+                cx.notify();
+            }
+            Update::Pinned(pin) => {
+                if let Some(pin) = &pin {
+                    let message = pin.message.clone();
+                    // The view holds one message.
+                    self.pin_view.update(cx, |view, cx| view.push(message, cx));
+                    // Another pin: what was done with the last one doesn't apply.
+                    if self.pin.as_ref().is_none_or(|old| old.id != pin.id) {
+                        self.pin_closed = !pin.uuid.is_empty() && pin.uuid == self.dismissed_pin;
+                    }
+                }
+                self.pin = pin;
+                cx.notify();
+            }
+            Update::PollTexts(texts) => {
+                self.poll_views = texts
+                    .into_iter()
+                    .enumerate()
+                    .map(|(index, message)| {
+                        let factor = self.appearance.poll_size.metrics().text_factor;
+                        let view = cx.new(|_| banner_view(&self.appearance, factor));
+                        view.update(cx, |view, cx| {
+                            // A click on an option is a vote.
+                            if index > 0 {
+                                view.set_passive();
+                            }
+                            view.push(message, cx);
+                        });
+                        view
+                    })
+                    .collect();
+            }
+            Update::Poll(poll) => {
+                self.poll.set(poll, Instant::now());
+                cx.notify();
+            }
+            Update::Stream(stream) => {
+                self.stream = stream;
+                cx.notify();
+            }
+            Update::Emotes(emotes, locked) => {
+                let locked: std::collections::HashSet<_> = locked.into_iter().collect();
+                self.emotes = emotes
+                    .into_iter()
+                    .map(|(name, emote)| {
+                        let locked = locked.contains(&name);
+                        (name, emote, locked)
+                    })
+                    .collect();
+                self.fill_emotes(cx);
+            }
+            Update::Completion {
+                text,
+                cursor,
+                emotes,
+                nicks,
+            } => self.start_completion(&text, cursor, &emotes, &nicks, window, cx),
+            Update::Names(kind, names) => self.names_arrived(kind, names, cx),
+            Update::Users(users) => {
+                self.users = users;
+                self.fill_users(cx);
+            }
+            Update::Account(name) => {
+                let hint = if name == "anonymous" {
+                    "Send a message".to_owned()
+                } else {
+                    format!("Send message as {name}...")
+                };
+                self.input
+                    .update(cx, |input, cx| input.set_placeholder(hint, cx));
+                self.user_name = name;
+                cx.notify();
+            }
+            Update::LoggedIn(data) => self.logged_in(&data, window, cx),
+            Update::Quit => cx.quit(),
+        }
+    }
+
+    /// One step of the animation clock.
+    fn tick(&mut self, cx: &mut Context<Self>) {
+        let now = Instant::now();
+        advance_animations(self.clock.tick(now));
+        self.view.update(cx, |view, cx| view.expire_pauses(now, cx));
+        let dirty = self.dirty.swap(false, Ordering::Relaxed);
+        for view in [&self.emote_view, &self.user_view] {
+            view.update(cx, |view, cx| {
+                if dirty {
+                    view.relayout(cx);
+                } else if view.is_animating() {
+                    cx.notify();
+                }
+            });
+        }
+        if dirty {
+            self.view.update(cx, |view, cx| view.relayout(cx));
+            let rows = self.names.iter().flat_map(NameList::rows);
+            for view in std::iter::once(&self.pin_view)
+                .chain(&self.poll_views)
+                .chain(rows)
+            {
+                view.update(cx, |view, cx| view.relayout(cx));
+            }
+        } else {
+            let rows = self.names.iter().flat_map(NameList::rows);
+            let banners = std::iter::once(&self.pin_view)
+                .chain(&self.poll_views)
+                .chain(rows);
+            for view in std::iter::once(&self.view).chain(banners) {
+                if view.read(cx).is_animating() {
+                    view.update(cx, |_, cx| cx.notify());
+                }
+            }
+        }
+        let rows = self.names.iter().flat_map(NameList::rows);
+        for view in std::iter::once(&self.pin_view)
+            .chain(&self.poll_views)
+            .chain(rows)
+        {
+            if view.update(cx, |view, _| view.take_resized()) {
+                cx.notify();
+            }
+        }
+        if self.poll.tick(now) {
+            cx.notify();
+        }
+        if now.duration_since(self.cleaned) >= IMAGE_POOL_CLEANUP_INTERVAL {
+            self.cleaned = now;
+            free_old_images();
+        }
+        self.measure(now, cx);
+    }
+
+    /// The stress messages and, once a second, the report of the performance check.
+    fn measure(&mut self, now: Instant, cx: &mut Context<Self>) {
+        let Some(perf) = &mut self.perf else {
+            return;
+        };
+        let repeats = perf.repeats(now);
+        perf.received += u32::try_from(repeats.len()).unwrap_or(u32::MAX);
+        self.view.update(cx, |view, cx| {
+            for message in repeats {
+                view.push(message, cx);
+            }
+        });
+        let seconds = now.duration_since(perf.since).as_secs_f64();
+        if seconds < 1.0 {
+            return;
+        }
+        let stats = self.view.update(cx, |view, _| view.take_paint_stats());
+        let average = stats.total.as_secs_f64() * 1000.0 / f64::from(stats.frames.max(1));
+        perf.report = format!(
+            "{:.0} msg/s · {:.0} paints/s · {average:.1} ms average · {:.1} ms slowest · \
+             {} over 16.7 ms · {} animated",
+            f64::from(perf.received) / seconds,
+            f64::from(stats.frames) / seconds,
+            stats.slowest.as_secs_f64() * 1000.0,
+            stats.slow,
+            stats.animated,
+        );
+        tracing::info!(target: "perf", "{}", perf.report);
+        perf.received = 0;
+        perf.since = now;
+        cx.notify();
+    }
+
+    fn view_event(&mut self, event: &ViewEvent, window: &mut Window, cx: &mut Context<Self>) {
+        match event {
+            ViewEvent::Insert(text) => {
+                let focus = self.input.read(cx).focus_handle.clone();
+                window.focus(&focus, cx);
+                self.input
+                    .update(cx, |input, cx| input.insert(text, window, cx));
+            }
+            ViewEvent::Reconnect => self.request_reconnect(cx),
+        }
+    }
+
+    fn reconnect(&mut self, _: &ClickEvent, _: &mut Window, cx: &mut Context<Self>) {
+        self.request_reconnect(cx);
+    }
+
+    fn request_reconnect(&mut self, cx: &mut Context<Self>) {
+        // Fails only if the chat thread is gone.
+        if self.typed.send(Command::Reconnect).is_ok() {
+            self.connection = Connection::Connecting;
+            cx.notify();
+        }
+    }
+
+    /// The bar above the chat, if there is something to say.
+    fn status_bar(&self, cx: &mut Context<Self>) -> Option<impl IntoElement + use<>> {
+        let state = match self.connection {
+            Connection::Connecting => Some("Connecting..."),
+            Connection::Connected => None,
+            Connection::Lost => Some("Disconnected, retrying..."),
+            Connection::Refused => Some("Disconnected"),
+        };
+        let report = self.perf.as_ref().map(|perf| perf.report.clone());
+        if state.is_none() && report.is_none() {
+            return None;
+        }
+        let offer = matches!(self.connection, Connection::Lost | Connection::Refused);
+        Some(
+            div()
+                .px(self.scaled(8.0))
+                .py(self.scaled(4.0))
+                .flex()
+                .justify_between()
+                .border_b_1()
+                .border_color(self.color("splits.messageSeperator"))
+                .child(div().children(state).children(report))
+                .when(offer, |bar| {
+                    bar.child(
+                        div()
+                            .id("reconnect")
+                            .cursor_pointer()
+                            .text_color(self.color("messages.textColors.link"))
+                            .child("Reconnect")
+                            .on_click(cx.listener(Self::reconnect)),
+                    )
+                }),
+        )
+    }
+
+    fn modifiers_changed(
+        &mut self,
+        event: &ModifiersChangedEvent,
+        _: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.view
+            .update(cx, |view, cx| view.modifiers_changed(event.modifiers, cx));
+        // letting go of the key ends a drag, as in C++
+        if !resize::shows_handles(event.modifiers, cx) {
+            self.finish_resize(cx);
+        }
+        // the split handles come and go with the key
+        cx.notify();
+    }
+
+    fn dismiss_pin(&mut self, _: &ClickEvent, _: &mut Window, cx: &mut Context<Self>) {
+        self.close_pin(cx);
+    }
+
+    /// Closes the pin's banner, and remembers that for the next start.
+    fn close_pin(&mut self, cx: &mut Context<Self>) {
+        let Some(uuid) = self.pin.as_ref().map(|pin| pin.uuid.clone()) else {
+            return;
+        };
+        self.pin_closed = true;
+        // A pin without an id is shown again anyway.
+        if let Some(file) = self.settings_file.as_ref().filter(|_| !uuid.is_empty()) {
+            save_dismissed_pin(file, &uuid);
+        }
+        self.dismissed_pin = uuid;
+        cx.notify();
+    }
+
+    /// `toggleUserPinned`.
+    fn toggle_pin(&mut self, _: &ClickEvent, _: &mut Window, cx: &mut Context<Self>) {
+        if !self.pin_closed {
+            self.close_pin(cx);
+            return;
+        }
+        self.pin_closed = false;
+        let dismissed = self
+            .pin
+            .as_ref()
+            .is_some_and(|pin| !pin.uuid.is_empty() && pin.uuid == self.dismissed_pin);
+        if dismissed {
+            // Opened again: it stays open after a restart too.
+            if let Some(file) = &self.settings_file {
+                save_dismissed_pin(file, "");
+            }
+            self.dismissed_pin.clear();
+        }
+        cx.notify();
+    }
+
+    /// A line in the chat from the window itself.
+    fn notice(&mut self, text: &str, cx: &mut Context<Self>) {
+        let message = Arc::new(Messages.system_message(text));
+        self.view.update(cx, |view, cx| view.push(message, cx));
+    }
+
+    /// The colour of a button's icon.
+    fn icon_tint(&self) -> gpui::Rgba {
+        if self.appearance.theme.is_light() {
+            rgb(0x42_42_42)
+        } else {
+            rgb(0xc0_c0_c0)
+        }
+    }
+
+    /// The path of the icon that suits the theme.
+    fn themed_icon(&self, dark: &'static str, light: &'static str) -> &'static str {
+        if self.appearance.theme.is_light() {
+            light
+        } else {
+            dark
+        }
+    }
+
+    /// An icon with a tooltip. The caller adds what a click does.
+    fn icon_button(
+        &self,
+        id: &'static str,
+        path: &'static str,
+        tip: &'static str,
+        tint: gpui::Rgba,
+    ) -> Stateful<Div> {
+        let background = self.color("splits.background");
+        let foreground = self.color("messages.textColors.regular");
+        div()
+            .id(id)
+            .flex_none()
+            .cursor_pointer()
+            .p(self.scaled(3.0))
+            .child(svg().path(path).size(self.scaled(16.0)).text_color(tint))
+            .tooltip(move |_, cx| {
+                cx.new(|_| Tip {
+                    text: tip,
+                    background,
+                    foreground,
+                })
+                .into()
+            })
+    }
+
+    /// Opens the list's window and asks for fresh rows.
+    fn open_list(&mut self, kind: PanelKind, cx: &mut Context<Self>) {
+        // Fails only if the chat thread is gone.
+        let _ = self.typed.send(Command::List(kind));
+        self.open_popup(PopupKind::List(kind), cx);
+    }
+
+    /// The stream on the bigscreen, or the bigscreen itself while offline.
+    fn open_bigscreen(&mut self, _: &ClickEvent, _: &mut Window, cx: &mut Context<Self>) {
+        let url = match self.stream.streams.first() {
+            Some(stream) if self.stream.is_live => bigscreen_url(&stream.platform, &stream.id),
+            _ => site_url("/bigscreen"),
+        };
+        cx.open_url(url.as_str());
+    }
+
+    /// The bar with the stream's state and the buttons.
+    fn header(&self, selected: bool, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        let tint = self.icon_tint();
+        let title = header_title(&self.stream, self.appearance.header);
+        let pin = self.pin.as_ref().map(|_| {
+            let tint = if self.pin_closed {
+                tint
+            } else {
+                self.color("accent")
+            };
+            self.icon_button(
+                "toggle-pin",
+                "buttons/pinnedMessage-chat.svg",
+                "Pinned message",
+                tint,
+            )
+            .on_click(cx.listener(Self::toggle_pin))
+        });
+        let viewers = self
+            .icon_button(
+                "viewers",
+                self.themed_icon(
+                    "buttons/chatters-darkMode.svg",
+                    "buttons/chatters-lightMode.svg",
+                ),
+                "Viewer list",
+                tint,
+            )
+            .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
+                this.open_list(PanelKind::Viewers, cx);
+            }));
+        let bigscreen = self
+            .icon_button("bigscreen", "switcher/popup.svg", "Open bigscreen", tint)
+            .on_click(cx.listener(Self::open_bigscreen));
+        let reload = self
+            .icon_button(
+                "reload",
+                self.themed_icon("buttons/reloadDark.svg", "buttons/reloadLight.svg"),
+                "Reconnect",
+                tint,
+            )
+            .on_click(cx.listener(Self::reconnect));
+        div()
+            .flex()
+            .items_center()
+            .gap(self.scaled(4.0))
+            .px(self.scaled(8.0))
+            .py(self.scaled(2.0))
+            .border_b_1()
+            .border_color(self.color(header_color(selected, "border")))
+            .bg(self.color(header_color(selected, "background")))
+            .text_color(self.color(header_color(selected, "text")))
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .truncate()
+                    .text_center()
+                    .child(title),
+            )
+            .children(pin)
+            .child(viewers)
+            .child(bigscreen)
+            .child(reload)
+    }
+
+    /// The input box with the emote and send buttons.
+    fn input_row(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        let emotes = self
+            .icon_button(
+                "emotes",
+                self.themed_icon("buttons/emote.svg", "buttons/emoteDark.svg"),
+                "Emotes",
+                self.icon_tint(),
+            )
+            .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
+                this.open_list(PanelKind::Emotes, cx);
+            }));
+        let send = div()
+            .id("send")
+            .flex_none()
+            .cursor_pointer()
+            .text_color(self.color("messages.textColors.link"))
+            .child("SEND")
+            .on_click(cx.listener(|this, _: &ClickEvent, window, cx| this.send(false, window, cx)));
+        div()
+            .flex()
+            .items_center()
+            .gap(self.scaled(6.0))
+            .px(self.scaled(8.0))
+            .py(self.scaled(4.0))
+            .border_t_1()
+            .border_color(self.color("splits.messageSeperator"))
+            .on_key_down(cx.listener(Self::key_down))
+            .capture_any_mouse_down(cx.listener(|this, _: &MouseDownEvent, _, cx| {
+                this.select_chat_split(cx);
+            }))
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .flex()
+                    .flex_col()
+                    .children(self.searching.as_ref().map(|search| {
+                        div()
+                            .flex()
+                            .gap(self.scaled(6.0))
+                            .child(div().flex_1().min_w_0().child(self.history_search.clone()))
+                            .child(search.status.clone())
+                    }))
+                    .child(self.input.clone()),
+            )
+            .child(send)
+            .child(div().flex_none().self_end().child(emotes))
+    }
+
+    /// The pinned message above the chat.
+    fn pin_banner(&self, cx: &mut Context<Self>) -> Option<impl IntoElement + use<>> {
+        let pin = self.pin.as_ref().filter(|_| !self.pin_closed)?;
+        let title = if pin.nick.is_empty() {
+            "Pinned".to_owned()
+        } else {
+            format!("Pinned by {}", pin.nick)
+        };
+        Some(
+            div()
+                .px(self.scaled(8.0))
+                .py(self.scaled(4.0))
+                .border_b_1()
+                .border_color(self.color("splits.messageSeperator"))
+                .child(
+                    div()
+                        .flex()
+                        .justify_between()
+                        .text_color(self.color("messages.textColors.system"))
+                        .child(title)
+                        .child(
+                            div()
+                                .id("dismiss-pin")
+                                .cursor_pointer()
+                                .text_color(self.color("messages.textColors.link"))
+                                .child("Dismiss")
+                                .on_click(cx.listener(Self::dismiss_pin)),
+                        ),
+                )
+                .child(banner_text(&self.pin_view, cx)),
+        )
+    }
+
+    fn toggle_poll(&mut self, _: &ClickEvent, _: &mut Window, cx: &mut Context<Self>) {
+        self.poll.collapsed = !self.poll.collapsed;
+        cx.notify();
+    }
+
+    /// Typing an option's number votes, so a click sends the same.
+    fn vote(&mut self, option: usize, cx: &mut Context<Self>) {
+        let open = self
+            .poll
+            .shown()
+            .is_some_and(|poll| !poll.ended && poll.can_vote);
+        // Fails only if the chat thread is gone.
+        if open && self.typed.send(Command::Say(option.to_string())).is_ok() {
+            cx.notify();
+        }
+    }
+
+    /// The running poll, or the result of the one that just ended.
+    fn poll_banner(&self, cx: &mut Context<Self>) -> Option<impl IntoElement + use<>> {
+        let poll = self.poll.shown()?;
+        let metrics = self.appearance.poll_size.metrics();
+        let scale = self.appearance.scale;
+        let header = px(metrics.header_points * PX_PER_POINT * scale);
+        let all = all_votes(poll);
+        let best = poll.totals.iter().copied().max().unwrap_or(0);
+        let mut kind = if poll.weighted {
+            "sub-weighted poll"
+        } else {
+            "poll"
+        }
+        .to_owned();
+        if poll.hidden {
+            kind = format!("hidden {kind}");
+        }
+        let status = if poll.ended {
+            format!("Poll ended · {} votes", poll.votes_cast)
+        } else {
+            let seconds = self.poll.seconds();
+            format!(
+                "{} votes · {}:{:02}",
+                poll.votes_cast,
+                seconds / 60,
+                seconds % 60
+            )
+        };
+        let rows: Vec<_> = if self.poll.collapsed {
+            Vec::new()
+        } else {
+            poll.options
+                .iter()
+                .enumerate()
+                .map(|(index, _)| {
+                    let number = index + 1;
+                    let votes = poll.totals.get(index).copied().unwrap_or(0);
+                    let share = if all > 0 {
+                        votes as f64 / all as f64
+                    } else {
+                        0.0
+                    };
+                    let shown = if poll.hidden {
+                        "?".to_owned()
+                    } else {
+                        format!("{:.0}% ({votes})", share * 100.0)
+                    };
+                    let leads = poll.ended && best > 0 && votes == best;
+                    let mine = usize::try_from(poll.my_vote).is_ok_and(|mine| mine == number);
+                    let width = if poll.hidden { 0.0 } else { share as f32 };
+                    div()
+                        .id(("poll-option", index))
+                        .relative()
+                        .mt(px(metrics.gap * scale))
+                        .border_1()
+                        .border_color(self.color(if mine {
+                            "accent"
+                        } else {
+                            "splits.messageSeperator"
+                        }))
+                        .when(!poll.ended && poll.can_vote, |row| row.cursor_pointer())
+                        .child(
+                            div()
+                                .absolute()
+                                .top_0()
+                                .left_0()
+                                .h_full()
+                                .w(relative(width.clamp(0.0, 1.0)))
+                                // See-through, so the text stays readable on a light theme.
+                                .bg(gpui::Rgba {
+                                    a: if leads { 0.55 } else { 0.3 },
+                                    ..self.color("accent")
+                                }),
+                        )
+                        .child(
+                            div()
+                                .relative()
+                                .px(px(metrics.text_padding * scale))
+                                .py(px(metrics.row_padding * scale))
+                                .text_size(px(metrics.option_points * PX_PER_POINT * scale))
+                                .flex()
+                                .justify_between()
+                                .gap_2()
+                                .child(
+                                    div().flex_1().children(
+                                        self.poll_views
+                                            .get(number)
+                                            .map(|view| banner_text(view, cx)),
+                                    ),
+                                )
+                                .child(shown),
+                        )
+                        .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                            this.vote(number, cx);
+                        }))
+                })
+                .collect()
+        };
+        Some(
+            div()
+                .px(self.scaled(8.0))
+                .py(self.scaled(4.0))
+                .border_b_1()
+                .border_color(self.color("splits.messageSeperator"))
+                .child(
+                    div()
+                        .flex()
+                        .justify_between()
+                        .text_color(self.color("messages.textColors.system"))
+                        .text_size(header)
+                        .child(format!("{kind} by {}", poll.nick))
+                        .child(status)
+                        .child(
+                            div()
+                                .id("toggle-poll")
+                                .cursor_pointer()
+                                .text_color(self.color("messages.textColors.link"))
+                                .child(if self.poll.collapsed { "Show" } else { "Hide" })
+                                .on_click(cx.listener(Self::toggle_poll)),
+                        ),
+                )
+                .children(self.poll_views.first().map(|view| banner_text(view, cx)))
+                .children(rows)
+                .when(!poll.ended, |banner| {
+                    banner.child(
+                        div()
+                            .mt(self.scaled(3.0))
+                            .h(self.scaled(3.0))
+                            .w(relative(self.poll.remaining()))
+                            .bg(self.color("accent")),
+                    )
+                }),
+        )
+    }
+
+    fn key_down(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        // From the input box too, which has the focus most of the time.
+        let key = event.keystroke.key.as_str();
+        let modifiers = event.keystroke.modifiers;
+        let modified = modifiers.control || modifiers.alt || modifiers.platform || modifiers.shift;
+        // Enter and Escape end a history search without sending.
+        if !modified && matches!(key, "enter" | "escape") && self.searching.is_some() {
+            cx.stop_propagation();
+            self.end_history_search(window, cx);
+            return;
+        }
+        if !modified && self.names_key(key, window, cx) {
+            cx.stop_propagation();
+            return;
+        }
+        if key == "tab" && !modifiers.control && !modifiers.alt && !modifiers.platform {
+            cx.stop_propagation();
+            self.complete(modifiers.shift, window, cx);
+            return;
+        }
+        // Anything else goes on to the split's and the window's hotkeys.
+        if self.input_hotkey(&event.keystroke, window, cx) {
+            cx.stop_propagation();
+        }
+    }
+
+    /// Tab in the input box: the next candidate, or else asks the chat thread for names.
+    /// Window hotkeys, from whatever has the focus.
+    fn window_key_down(
+        &mut self,
+        event: &KeyDownEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.window_key(&event.keystroke, window, cx) {
+            cx.stop_propagation();
+        }
+    }
+
+    /// Keys only arrive along the path to what has the focus. A tab without the chat has no
+    /// input box, so the window takes the focus there, and gives it back with the box.
+    fn place_focus(&self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.renaming.is_some() {
+            return;
+        }
+        if !self.shows_chat() {
+            window.focus(&self.focus, cx);
+        } else if self.focus.is_focused(window) {
+            let typing = self.input.read(cx).focus_handle.clone();
+            window.focus(&typing, cx);
+        }
+    }
+
+    fn complete(&mut self, backwards: bool, window: &mut Window, cx: &mut Context<Self>) {
+        let input = self.input.read(cx);
+        let Some(cursor) = input.cursor() else {
+            return;
+        };
+        let text = input.content.to_string();
+        match &mut self.cycle {
+            Some(cycle) if cycle.continues(&text, cursor) => {
+                cycle.step(backwards);
+                self.apply_completion(window, cx);
+            }
+            _ => {
+                self.cycle = None;
+                // Fails only if the chat thread is gone.
+                let _ = self.typed.send(Command::Complete { text, cursor });
+            }
+        }
+    }
+
+    /// The names have arrived. Ignored if the box has changed since Tab was pressed.
+    fn start_completion(
+        &mut self,
+        text: &str,
+        cursor: usize,
+        emotes: &[String],
+        nicks: &[String],
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let input = self.input.read(cx);
+        if input.cursor() != Some(cursor) || input.content.as_ref() != text {
+            return;
+        }
+        let emotes: Vec<&str> = emotes.iter().map(String::as_str).collect();
+        let nicks: Vec<&str> = nicks.iter().map(String::as_str).collect();
+        self.cycle = Cycle::start(text, cursor, &emotes, &nicks, self.completion);
+        // The first candidate, whether Tab or Shift+Tab asked.
+        self.apply_completion(window, cx);
+    }
+
+    fn apply_completion(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(cycle) = &mut self.cycle {
+            let (range, word) = cycle.apply();
+            self.input
+                .update(cx, |input, cx| input.replace(range, &word, window, cx));
+        }
+    }
+
+    /// Up and Down in the input box: an older or newer sent message.
+    fn recall(&mut self, older: bool, window: &mut Window, cx: &mut Context<Self>) {
+        let text = self.input.read(cx).content.clone();
+        let recalled = if older {
+            self.history.previous(&text)
+        } else {
+            self.history.next(&text)
+        };
+        if let Some(recalled) = recalled {
+            self.cycle = None;
+            self.input
+                .update(cx, |input, cx| input.set_text(recalled, window, cx));
+        }
+    }
+
+    /// Runs the command that `text` starts with, if it is the user's or built in
+    /// (`execCommand`). Returns what is left to send.
+    fn execute(&mut self, text: &str, cx: &mut Context<Self>) -> Option<String> {
+        let words: Vec<&str> = text.split(' ').filter(|word| !word.is_empty()).collect();
+        // A command of the user's goes before a built-in of the same name.
+        let own = words
+            .first()
+            .is_some_and(|name| self.commands().defines(name));
+        if !own && let Some(builtin) = builtins::run(&words) {
+            self.run_builtin(builtin, cx);
+            return None;
+        }
+        let line = self.expanded(text);
+        // The user's command may stand for a built-in.
+        if own {
+            let words: Vec<&str> = line.split(' ').filter(|word| !word.is_empty()).collect();
+            if let Some(builtin) = builtins::run(&words) {
+                self.run_builtin(builtin, cx);
+                return None;
+            }
+        }
+        Some(line)
+    }
+
+    fn run_builtin(&mut self, builtin: Builtin, cx: &mut Context<Self>) {
+        match builtin {
+            Builtin::Notice(text) => self.notice(&text, cx),
+            Builtin::OpenUrl(url) => cx.open_url(&url),
+            Builtin::Copy(text) => cx.write_to_clipboard(ClipboardItem::new_string(text)),
+            Builtin::ClearMessages => self.view.update(cx, |view, cx| view.clear_messages(cx)),
+            Builtin::Nothing => {}
+        }
+    }
+
+    /// `text` with the user's own command filled in, if it starts with one.
+    fn expanded(&self, text: &str) -> String {
+        let account = self.accounts.current();
+        let variables = Variables {
+            channel: "destiny.gg",
+            my_name: (!account.is_anonymous()).then(|| account.username()),
+            ..Default::default()
+        };
+        self.commands()
+            .run(text, &variables)
+            .unwrap_or_else(|| text.to_owned())
+    }
+
+    /// Sends what is in the input box, and empties it unless `keep`.
+    fn send(&mut self, keep: bool, window: &mut Window, cx: &mut Context<Self>) {
+        self.end_history_search(window, cx);
+        let text = self.input.read(cx).content.clone();
+        if text.is_empty() {
+            return;
+        }
+        // Kept in the box if the chat thread is gone.
+        let sent = match self.execute(&text, cx) {
+            Some(line) => self.typed.send(Command::Say(line)).is_ok(),
+            None => true,
+        };
+        if sent {
+            self.history.add(&text);
+            if !keep {
+                self.input.update(cx, |input, cx| input.reset(window, cx));
+            }
+        }
+    }
+}
+
+/// `formatTitle`: the channel, and for a live stream the parts chosen in the settings.
+fn header_title(stream: &DggStreamInfo, parts: HeaderParts) -> String {
+    let mut title = "destiny.gg".to_owned();
+    if !stream.is_live {
+        return title;
+    }
+    title.push_str(" (live)");
+    let words = |text: &str| text.split_whitespace().collect::<Vec<_>>().join(" ");
+    let chosen = [
+        parts.uptime.then(|| stream.uptime()),
+        parts.viewers.then(|| grouped(stream.viewers)),
+        parts.game.then(|| stream.game.clone()),
+        parts.title.then(|| words(&stream.title)),
+    ];
+    for part in chosen.into_iter().flatten() {
+        title.push_str(" - ");
+        title.push_str(&part);
+    }
+    title
+}
+
+/// `4995` as `4,995`.
+fn grouped(number: u64) -> String {
+    let digits = number.to_string();
+    let mut out = String::new();
+    for (index, digit) in digits.chars().enumerate() {
+        if index > 0 && (digits.len() - index).is_multiple_of(3) {
+            out.push(',');
+        }
+        out.push(digit);
+    }
+    out
+}
+
+/// The chat's own view, and the window's ear on it.
+fn chat_view(
+    appearance: &Appearance,
+    window: &Window,
+    cx: &mut Context<ChatWindow>,
+) -> (Entity<BannerView>, Subscription) {
+    let view = cx.new(|_| {
+        let mut view = BannerView::new(
+            SCROLLBACK,
+            appearance.theme.clone(),
+            Box::new(ImageSetSource),
+        );
+        view.set_fonts(appearance.fonts.clone(), appearance.scale);
+        view.set_elements(appearance.elements.clone());
+        view.set_scrolling(appearance.scrolling);
+        view.set_flags(
+            Flags::TIMESTAMP
+                | Flags::USERNAME
+                | Flags::TEXT
+                | Flags::EMOTE_IMAGE
+                | Flags::BADGE_VANITY
+                | Flags::EMOJI_TEXT
+                | Flags::ALWAYS_SHOW,
+        );
+        let (on_hover, modifiers) = pause_settings();
+        view.set_pause(on_hover, modifiers);
+        view
+    });
+    let events = cx.subscribe_in(
+        &view,
+        window,
+        |this: &mut ChatWindow, _, event, window, cx| {
+            this.view_event(event, window, cx);
+        },
+    );
+    (view, events)
+}
+
+/// Starts the chat thread and applies what it sends to the window.
+fn session(
+    emoji_set: String,
+    account: Option<DggAccountData>,
+    rules: Arc<Rules>,
+    window: &Window,
+    cx: &mut Context<ChatWindow>,
+) -> (UnboundedSender<Command>, Task<()>) {
+    let (typed, typed_lines) = unbounded_channel();
+    let (updates, mut received) = unbounded_channel();
+    connect(typed_lines, updates, emoji_set, account, rules);
+    let task = cx.spawn_in(window, async move |this, cx| {
+        while let Some(update) = received.recv().await {
+            let applied = this.update_in(cx, |this: &mut ChatWindow, window, cx| {
+                this.apply(update, window, cx);
+            });
+            if applied.is_err() {
+                break;
+            }
+        }
+    });
+    (typed, task)
+}
+
+impl ChatWindow {
+    /// The tabs, at the chosen edge, and what the selected one holds.
+    fn notebook(&self, handles: bool, window: &Window, cx: &mut Context<Self>) -> Div {
+        let position = self.appearance.tabs.position;
+        let page = div()
+            .flex()
+            .flex_col()
+            .flex_1()
+            .min_w_0()
+            .min_h_0()
+            .child(self.split_area(handles, cx))
+            // as in C++, the input box belongs to a tab's split
+            .children(self.shows_chat().then(|| self.input_row(cx)));
+        let tabs = self.tab_strip(window, cx);
+        let notebook = div().flex().flex_1().min_h_0();
+        match position {
+            TabPosition::Top => notebook.flex_col().child(tabs).child(page),
+            TabPosition::Bottom => notebook.flex_col().child(page).child(tabs),
+            TabPosition::Left => notebook.child(tabs).child(page),
+            TabPosition::Right => notebook.child(page).child(tabs),
+        }
+    }
+}
+
+impl Render for ChatWindow {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.place_focus(window, cx);
+        let handles = resize::shows_handles(window.modifiers(), cx);
+        self.adding = resize::shows_add_buttons(window.modifiers(), cx);
+        div()
+            .track_focus(&self.focus)
+            .on_key_down(cx.listener(Self::window_key_down))
+            .relative()
+            .size_full()
+            .flex()
+            .flex_col()
+            .bg(self.color("splits.background"))
+            .text_color(self.color("messages.textColors.regular"))
+            .font_family(self.appearance.fonts.family.clone())
+            .text_size(px(self
+                .appearance
+                .fonts
+                .resolve(
+                    chat_model::font_style::FontStyle::UiMedium,
+                    self.appearance.scale,
+                )
+                .1))
+            .line_height(px(18.0 * self.appearance.scale))
+            .on_modifiers_changed(cx.listener(Self::modifiers_changed))
+            .child(self.title_bar(window, cx))
+            .child(self.notebook(handles, window, cx))
+            .children(self.menu_layer(cx))
+            .children(self.resize_tracker(cx))
+    }
+}
+
+/// Opens the chat window, connects to destiny.gg and returns when the application quits.
+pub fn run_chat(start: Start) {
+    let application = gpui_platform::application().with_assets(Icons);
+    application.run(move |cx: &mut App| {
+        input::bind(cx);
+        match start {
+            Start::Chat(saved) => open_chat(saved, None, cx),
+            Start::Recover(recovery) => restore::open(recovery, cx),
+        }
+        cx.activate(true);
+    });
+}
+
+/// Opens the chat window, and then closes `replaced`: closing it first would leave no window,
+/// which quits the application.
+pub(crate) fn open_chat(saved: Option<Saved>, replaced: Option<AnyWindowHandle>, cx: &mut App) {
+    let dark_system = is_dark(cx.window_appearance());
+    let appearance = Appearance::load(saved.as_ref(), dark_system);
+    let dismissed = saved.as_ref().map(dismissed_pin).unwrap_or_default();
+    let accounts = saved.as_ref().map_or_else(AccountManager::new, |saved| {
+        app_core::accounts::load(&saved.settings)
+    });
+    let theme_name = match saved
+        .as_ref()
+        .and_then(|saved| saved.settings.value("/appearance/theme/name"))
+    {
+        Some(serde_json::Value::String(name)) => name,
+        _ => "Dark".to_owned(),
+    };
+    // `DGG_LOGIN_KEY` goes before the saved account.
+    let start_account = (std::env::var_os("DGG_LOGIN_KEY").is_none() && accounts.is_logged_in())
+        .then(|| accounts.current().to_data());
+    let flag = |path: &str, default: bool| {
+        saved
+            .as_ref()
+            .and_then(|saved| saved.settings.value(path))
+            .and_then(|value| value.as_bool())
+            .unwrap_or(default)
+    };
+    let completion = CompletionOptions {
+        prefix_only: flag("/behaviour/autocompletion/prefixOnlyCompletion", true),
+        smart: flag("/experiments/useSmartEmoteCompletion", false),
+        colon_popup: flag("/behaviour/autocompletion/emoteCompletionWithColon", true),
+        user_popup: flag("/behaviour/autocompletion/showUsernameCompletionMenu", true),
+    };
+    let rules = Arc::new(saved.as_ref().map(rules).unwrap_or_default());
+    let tabs = tabs::load(saved.as_ref());
+    let placement = geometry::saved(saved.as_ref());
+    // `/cache/path`, or the `Cache` folder beside `Themes`.
+    let cache_directory =
+        saved
+            .as_ref()
+            .and_then(|saved| match saved.settings.value("/cache/path") {
+                Some(serde_json::Value::String(path)) if !path.is_empty() => {
+                    Some(PathBuf::from(path))
+                }
+                _ => saved.themes.parent().map(|root| root.join("Cache")),
+            });
+    let settings_file = saved.and_then(|saved| saved.file);
+    let sounds = SoundPlayer::start(rules.keep_sound_open)
+        .inspect_err(|error| tracing::warn!(%error, "could not start the sound thread"))
+        .ok();
+    // Before the chat connects, so that no image is asked for without a loader.
+    let dirty = Arc::new(AtomicBool::new(false));
+    let clock = emotes::start(dirty.clone(), cache_directory);
+    let (bounds, display_id) = geometry::opening(placement, cx);
+    let options = WindowOptions {
+        titlebar: Some(TitlebarOptions {
+            title: Some("Dggerino".into()),
+            // The window draws its own title bar (Windows and macOS).
+            appears_transparent: true,
+            ..Default::default()
+        }),
+        window_bounds: Some(bounds),
+        display_id,
+        // Linux finds the icon through the desktop file of this name.
+        app_id: Some("com.chatterino.chatterino".to_owned()),
+        ..Default::default()
+    };
+    let opened = cx.open_window(options, move |window, cx| {
+        if appearance.always_on_top {
+            topmost::keep_on_top(window, cx);
+        }
+        let style = input_style(&appearance);
+        let input = input::new(
+            "",
+            "Send a message",
+            "Chat message",
+            chat_input_style(&appearance),
+            cx,
+        );
+        let focus = input.read(cx).focus_handle.clone();
+        window.focus(&focus, cx);
+        cx.new(|cx| {
+            // The other windows must not keep the application running.
+            let chat = cx.weak_entity();
+            window.on_window_should_close(cx, move |_, cx| {
+                // here, as the window may be gone when the quit observers run
+                let _ = chat.update(cx, |this: &mut ChatWindow, _| this.save_layout());
+                cx.quit();
+                true
+            });
+            // for quitting by other means
+            cx.on_app_quit(|this: &mut ChatWindow, _| {
+                this.save_layout();
+                std::future::ready(())
+            })
+            .detach();
+            cx.observe_window_bounds(window, ChatWindow::placement_changed)
+                .detach();
+            let (view, view_events) = chat_view(&appearance, window, cx);
+            let pin_view = cx.new(|_| banner_view(&appearance, 1.0));
+            cx.observe_window_appearance(window, ChatWindow::system_appearance_changed)
+                .detach();
+            let emoji_set = appearance.emoji_set.clone();
+            let (typed, updates) = session(emoji_set, start_account, rules.clone(), window, cx);
+            cx.spawn(async move |this, cx| {
+                loop {
+                    cx.background_executor()
+                        .timer(Duration::from_millis(FRAME_LENGTH_MS))
+                        .await;
+                    let ticked = this.update(cx, |this: &mut ChatWindow, cx| this.tick(cx));
+                    if ticked.is_err() {
+                        break;
+                    }
+                }
+            })
+            .detach();
+            let (emote_view, emote_events) = lists::list_view(&appearance, window, cx);
+            let (user_view, user_events) = lists::list_view(&appearance, window, cx);
+            let [emote_search, user_search, settings_search] = [
+                "Search all emotes...",
+                "Search User...",
+                "Find in settings...",
+            ]
+            .map(|hint| input::new("", hint, hint, style, cx));
+            cx.observe(&input, |this: &mut ChatWindow, _, cx| this.update_names(cx))
+                .detach();
+            // The inputs also notify to blink, so compare the text.
+            cx.observe(&emote_search, |this: &mut ChatWindow, input, cx| {
+                let text = input.read(cx).content.to_string();
+                if text != this.emote_query {
+                    this.emote_query = text;
+                    this.fill_emotes(cx);
+                }
+            })
+            .detach();
+            cx.observe(&user_search, |this: &mut ChatWindow, input, cx| {
+                let text = input.read(cx).content.to_string();
+                if text != this.user_query {
+                    this.user_query = text;
+                    this.fill_users(cx);
+                }
+            })
+            .detach();
+            cx.observe(&settings_search, |this: &mut ChatWindow, input, cx| {
+                let text = input.read(cx).content.to_string();
+                if text != this.settings_query {
+                    this.settings_query = text;
+                    cx.notify();
+                }
+            })
+            .detach();
+            let history_search = input::new(
+                "",
+                "Search input history...",
+                "Search input history...",
+                style,
+                cx,
+            );
+            cx.observe_in(
+                &history_search,
+                window,
+                |this: &mut ChatWindow, _, window, cx| {
+                    this.history_query_changed(window, cx);
+                },
+            )
+            .detach();
+            let search_focus = history_search.read(cx).focus_handle.clone();
+            cx.on_blur(
+                &search_focus,
+                window,
+                |this: &mut ChatWindow, window, cx| {
+                    this.end_history_search(window, cx);
+                },
+            )
+            .detach();
+            let cell_input = input::new("", "", "Table cell", style, cx);
+            cx.observe(&cell_input, |this: &mut ChatWindow, _, cx| {
+                this.cell_changed(cx)
+            })
+            .detach();
+            ChatWindow {
+                appearance,
+                settings_file,
+                tabs,
+                renaming: None,
+                closed_splits: ClosedSplits::default(),
+                adding: false,
+                placement: None,
+                placement_save: None,
+                selections: HashMap::new(),
+                resizing: None,
+                cells: resize::Cells::default(),
+                focus: cx.focus_handle(),
+                rules,
+                sounds,
+                names: None,
+                names_for: (String::new(), 0),
+                cycle: None,
+                completion,
+                history: InputHistory::default(),
+                history_search,
+                searching: None,
+                view,
+                input,
+                typed,
+                stream: DggStreamInfo::default(),
+                main: window.window_handle(),
+                emote_view,
+                user_view,
+                _list_events: [emote_events, user_events],
+                emotes: Vec::new(),
+                emojis: None,
+                users: Vec::new(),
+                emote_tab: EmoteTab::Channel,
+                emote_search,
+                emote_query: String::new(),
+                user_search,
+                user_query: String::new(),
+                settings_search,
+                settings_query: String::new(),
+                cell_input,
+                cell: None,
+                settings_page: Page::General,
+                dropdown: None,
+                before: None,
+                popups: Vec::new(),
+                accounts,
+                user_name: "anonymous".to_owned(),
+                theme_name,
+                menu: None,
+                _view_events: view_events,
+                _updates: updates,
+                clock,
+                dirty,
+                cleaned: Instant::now(),
+                connection: Connection::Connecting,
+                perf: Perf::from_env(),
+                pin: None,
+                dismissed_pin: dismissed,
+                pin_closed: false,
+                pin_view,
+                poll: PollState::default(),
+                poll_views: Vec::new(),
+            }
+        })
+    });
+    cx.spawn(async move |cx| match opened.await {
+        Ok(_) => {
+            if let Some(replaced) = replaced {
+                // Fails only if it is closed already.
+                let _ = replaced.update(cx, |_, window, _| window.remove_window());
+            }
+        }
+        Err(error) => {
+            tracing::error!(%error, "could not open the chat window");
+            cx.update(|cx| cx.quit());
+        }
+    })
+    .detach();
+}
