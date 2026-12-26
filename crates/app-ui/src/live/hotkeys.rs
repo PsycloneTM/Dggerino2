@@ -56,7 +56,7 @@ impl ChatWindow {
         cx: &mut Context<Self>,
     ) -> bool {
         // C++ renames in a dialog, so nothing else happens meanwhile.
-        if self.renaming.is_some() {
+        if self.renaming.is_some() || self.switcher.is_some() {
             return false;
         }
         self.bound(HotkeyCategory::Split, keystroke)
@@ -164,6 +164,7 @@ impl ChatWindow {
         match hotkey.action.as_str() {
             "openSettings" => self.open_popup(PopupKind::Settings, cx),
             "newSplit" => self.add_split(window, cx),
+            "openQuickSwitcher" => self.open_switcher(window, cx),
             "newTab" => self.add_tab(cx),
             "removeTab" => {
                 if let Some(id) = self.tabs.selected() {

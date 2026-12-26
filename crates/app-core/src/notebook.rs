@@ -130,6 +130,12 @@ impl<C> Notebook<C> {
         self.select_offset(self.tabs.len().saturating_sub(1));
     }
 
+    /// The tabs that going back would open, the latest first. A tab can be there twice.
+    #[must_use]
+    pub fn visited(&self) -> Vec<TabId> {
+        self.history.back_stack_most_recent_first()
+    }
+
     /// Goes back to the tab that was open before.
     pub fn go_back(&mut self) {
         if let Some(id) = self.history.go_back() {

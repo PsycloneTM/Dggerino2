@@ -46,6 +46,7 @@ mod search;
 mod settings;
 mod splits;
 mod stress;
+mod switcher;
 mod tab_look;
 mod tabs;
 
@@ -55,6 +56,7 @@ use lists::EmoteTab;
 use nicknames_page::Cell;
 use popup::PopupKind;
 use settings::{Page, Snapshot};
+use switcher::Switcher;
 
 use crate::appearance::TabPosition;
 use app_core::closed_splits::ClosedSplits;
@@ -747,6 +749,8 @@ struct ChatWindow {
     /// What was sent from the input box, for Up and Down.
     history: InputHistory,
     history_search: Entity<input::TextInput>,
+    /// Set while the quick switcher is open.
+    switcher: Option<Switcher>,
     /// Set while the input history is being searched.
     searching: Option<HistorySearch>,
     view: Entity<ChannelView<ImagePtr, ImageSet>>,
@@ -1664,7 +1668,7 @@ impl ChatWindow {
     /// Keys only arrive along the path to what has the focus. A tab without the chat has no
     /// input box, so the window takes the focus there, and gives it back with the box.
     fn place_focus(&self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.renaming.is_some() {
+        if self.renaming.is_some() || self.switcher.is_some() {
             return;
         }
         if !self.shows_chat() {
@@ -1957,6 +1961,7 @@ impl Render for ChatWindow {
             .child(self.title_bar(window, cx))
             .child(self.notebook(handles, window, cx))
             .children(self.menu_layer(cx))
+            .children(self.switcher_layer(cx))
             .children(self.resize_tracker(cx))
     }
 }
@@ -2188,6 +2193,7 @@ pub(crate) fn open_chat(saved: Option<Saved>, replaced: Option<AnyWindowHandle>,
                 completion,
                 history: InputHistory::default(),
                 history_search,
+                switcher: None,
                 searching: None,
                 view,
                 panes: HashMap::new(),

@@ -395,7 +395,12 @@ impl ChatWindow {
     }
 
     /// A line of the account popup. The caller adds what a click does.
-    fn account_row(&self, id: SharedString, label: String, selected: bool) -> Stateful<Div> {
+    pub(super) fn account_row(
+        &self,
+        id: SharedString,
+        label: String,
+        selected: bool,
+    ) -> Stateful<Div> {
         let accent = self.color("accent");
         let hover = self.color("splits.messageSeperator");
         div()
