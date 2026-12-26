@@ -11,7 +11,8 @@ use crate::lex::{
 };
 use crate::matching::{DggEmoteContext, build_dom, match_chain};
 use crate::props::{
-    Keyframes, MAX_GLOW_MARGIN, MAX_POSE_MARGIN, Props, finalize_animation_shorthand, set_property,
+    Keyframes, MAX_GLOW_MARGIN, MAX_POSE_MARGIN, Props, finalize_animation_shorthand, resolve_vars,
+    set_property,
 };
 use crate::pseudo::apply_pseudo_elements;
 use crate::selector::{KeyframeStop, Rule, analyse_selector};
@@ -293,17 +294,29 @@ impl DggEmoteCss {
             }
             reach = reach.max(drop_shadow_reach(&style.sprite.rest_pose.filters));
             let glow = reach.min(MAX_GLOW_MARGIN);
-            let moved = style
-                .sprite
-                .poses
-                .iter()
-                .chain(std::iter::once(&style.sprite.rest_pose))
+            // `overflow: hidden` cuts the pseudo-elements off at the box
+            let clips = props
+                .get("overflow")
+                .and_then(|raw| resolve_vars(raw, &props))
+                .is_some_and(|value| {
+                    let value = value.trim();
+                    value.eq_ignore_ascii_case("hidden") || value.eq_ignore_ascii_case("clip")
+                });
+            let poses = (!style.sprite.clip_to_frame).then(|| {
+                style
+                    .sprite
+                    .poses
+                    .iter()
+                    .chain(std::iter::once(&style.sprite.rest_pose))
+            });
+            let overlays = (!clips).then(|| style.sprite.overlays.iter().flatten());
+            let moved = poses
+                .into_iter()
+                .flatten()
                 .map(|pose| pose_reach(pose, style.frame_size))
                 .chain(
-                    style
-                        .sprite
-                        .overlays
-                        .iter()
+                    overlays
+                        .into_iter()
                         .flatten()
                         .map(|overlay| overlay_reach(overlay, style.frame_size)),
                 )

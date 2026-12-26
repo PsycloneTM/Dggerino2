@@ -250,6 +250,11 @@ pub(crate) fn overlay_of(props: &Props, state: &Computed, bx: &BoxSize) -> Sprit
     {
         o.color = color;
     }
+    o.behind = props
+        .get("z-index")
+        .and_then(|raw| resolve_vars(raw, props))
+        .and_then(|value| trim(&value).parse::<i32>().ok())
+        .is_some_and(|z| z < 0);
     o.letter_spacing_px = clamp_px(state.letter_spacing, MAX_PIXELS);
     if !state.line_height.is_auto {
         o.line_height_px = clamp_px(
