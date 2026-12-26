@@ -92,6 +92,17 @@ impl ChatWindow {
         }
     }
 
+    /// The tab's splits changed places; `order` has where each one was.
+    pub(super) fn panes_reordered(&mut self, tab: TabId, order: &[usize]) {
+        if let Some(panes) = self.panes.get_mut(&tab) {
+            let mut old = std::mem::take(panes);
+            *panes = order
+                .iter()
+                .map(|&at| old.get_mut(at).and_then(Option::take))
+                .collect();
+        }
+    }
+
     fn new_pane(&self, window: &mut Window, cx: &mut Context<Self>) -> Pane {
         let (view, view_events) = chat_view(&self.appearance, window, cx);
         view.update(cx, |view, cx| {

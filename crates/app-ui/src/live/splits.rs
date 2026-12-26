@@ -1,17 +1,45 @@
 // SPDX-License-Identifier: MIT
 //! The splits of the selected tab, laid out as saved. Each destiny.gg split shows the chat (see
 //! `panes`); the pin and poll banners are in the first. Others only show their names. One split is selected, by a click
-//! or with Alt and an arrow. With Ctrl+Alt held, arrows on a split add another beside it
-//! (`SplitOverlay`, without its move button).
+//! or with Alt and an arrow. With Ctrl+Alt held, arrows on a split add another beside it, and the
+//! button between them can be dragged onto an arrow of another split to move it there
+//! (`SplitOverlay`).
 
 use app_core::{
+    notebook::TabId,
     split_tree::{Direction, usable},
     window_layout::{LayoutNode, Node, SplitDescriptor},
 };
 use gpui::prelude::*;
-use gpui::{AnyElement, ClickEvent, Context, Div, MouseDownEvent, Stateful, div, img, px, rgba};
+use gpui::{
+    AnyElement, ClickEvent, Context, Div, MouseDownEvent, Rgba, Stateful, Window, div, img, px,
+    rgba,
+};
 
 use super::{ChatWindow, header_color, panes::Pane, tabs};
+
+/// The split being dragged.
+struct SplitDrag {
+    tab: TabId,
+    index: usize,
+}
+
+/// What follows the pointer while a split is dragged.
+struct DragLabel {
+    background: Rgba,
+    foreground: Rgba,
+}
+
+impl Render for DragLabel {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        div()
+            .px(px(8.0))
+            .py(px(4.0))
+            .bg(self.background)
+            .text_color(self.foreground)
+            .child("Move split")
+    }
+}
 
 fn has_chat(node: &LayoutNode) -> bool {
     match &node.node {
@@ -150,11 +178,31 @@ impl ChatWindow {
                 div()
                     .flex()
                     .child(left)
-                    // where the C++ has its move button
-                    .child(div().size(self.scaled(30.0)))
+                    .child(self.move_button(index))
                     .child(right),
             )
             .child(down)
+    }
+
+    /// The button that the split at `index` is dragged by.
+    fn move_button(&self, index: usize) -> Stateful<Div> {
+        let background = self.color("splits.background");
+        let foreground = self.color("messages.textColors.regular");
+        div()
+            .id(("move", index))
+            .flex_none()
+            .cursor_pointer()
+            .opacity(0.7)
+            .hover(|button| button.opacity(1.0))
+            .child(img("split/move.png").size(self.scaled(30.0)))
+            .when_some(self.tabs.selected(), |button, tab| {
+                button.on_drag(SplitDrag { tab, index }, move |_, _, _, cx| {
+                    cx.new(|_| DragLabel {
+                        background,
+                        foreground,
+                    })
+                })
+            })
     }
 
     fn add_button(
@@ -174,6 +222,10 @@ impl ChatWindow {
             .child(img(icon).size(self.scaled(30.0)))
             .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
                 this.add_split_beside(index, direction, window, cx);
+            }))
+            .drag_over::<SplitDrag>(|style, _, _, _| style.opacity(1.0))
+            .on_drop(cx.listener(move |this, drag: &SplitDrag, window, cx| {
+                this.move_split(drag.tab, drag.index, index, direction, window, cx);
             }))
     }
 
