@@ -34,6 +34,7 @@ mod alerts;
 mod chrome;
 mod commands_page;
 mod complete;
+mod confirm;
 mod geometry;
 mod history_search;
 mod hotkeys;

@@ -20,8 +20,8 @@ use chat_model::{flags::MessageFlags, font_style::FontStyle};
 use dgg::channel::DggChannel;
 use gpui::prelude::*;
 use gpui::{
-    ClickEvent, Context, Entity, Focusable, KeyDownEvent, PathBuilder, PromptLevel, SharedString,
-    TextRun, Window, canvas, div, px,
+    ClickEvent, Context, Entity, Focusable, KeyDownEvent, PathBuilder, SharedString, TextRun,
+    Window, canvas, div, px,
 };
 
 use super::{
@@ -628,11 +628,11 @@ impl ChatWindow {
         cx: &mut Context<Self>,
     ) {
         let position = self.appearance.tabs.position;
-        let answer = window.prompt(
-            PromptLevel::Warning,
+        let answer = self.ask(
             &which.title(position),
-            Some(&which.question(position)),
-            &["Yes", "Cancel"],
+            &which.question(position),
+            ["Yes", "Cancel"],
+            window,
             cx,
         );
         cx.spawn(async move |this, cx| {
@@ -655,11 +655,11 @@ impl ChatWindow {
     /// Closes a tab once the user agrees, for the × and the middle button
     /// (`NotebookTab::mouseReleaseEvent`). As in C++, the hotkey doesn't ask.
     fn confirm_close_tab(&mut self, id: TabId, window: &mut Window, cx: &mut Context<Self>) {
-        let answer = window.prompt(
-            PromptLevel::Warning,
+        let answer = self.ask(
             "Remove this tab",
-            Some("Are you sure that you want to remove this tab?"),
-            &["Yes", "Cancel"],
+            "Are you sure that you want to remove this tab?",
+            ["Yes", "Cancel"],
+            window,
             cx,
         );
         cx.spawn(async move |this, cx| {
@@ -763,11 +763,11 @@ impl ChatWindow {
         if !asks {
             return;
         }
-        let answer = window.prompt(
-            PromptLevel::Info,
+        let answer = self.ask(
             "Tabs hidden",
-            Some("Press the tab visibility hotkey (Ctrl+U by default) to show them again."),
-            &["OK", "Don't show again"],
+            "Press the tab visibility hotkey (Ctrl+U by default) to show them again.",
+            ["OK", "Don't show again"],
+            window,
             cx,
         );
         cx.spawn(async move |this, cx| {
