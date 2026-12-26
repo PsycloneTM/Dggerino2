@@ -387,9 +387,15 @@ pub(super) fn compose_frame(
     } else {
         (spec.canvas_image_pos.x, spec.canvas_image_pos.y)
     };
-    over(&mut canvas, &frame.premultiplied(), ox, oy);
-
-    if let Some(overlays) = overlays {
+    let frame = frame.premultiplied();
+    // The pieces with a negative `z-index` go under the picture, the others over it.
+    for behind in [true, false] {
+        if !behind {
+            over(&mut canvas, &frame, ox, oy);
+        }
+        let Some(overlays) = overlays else {
+            continue;
+        };
         // The overlays are laid out against the emote's box. That is the canvas, except for the
         // room around it (`frame` is padded then), which they may reach into.
         let pad = if spec.canvas_size.is_empty() {
@@ -399,7 +405,7 @@ pub(super) fn compose_frame(
         };
         if canvas_w > 2 * pad && canvas_h > 2 * pad {
             let mut layer = Raster::transparent(canvas_w, canvas_h);
-            for overlay in overlays {
+            for overlay in overlays.iter().filter(|overlay| overlay.behind == behind) {
                 draw_overlay(&mut layer, overlay, pad, text);
             }
             if spec.canvas_mirror {

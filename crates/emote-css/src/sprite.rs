@@ -200,6 +200,8 @@ impl Default for SpriteShadow {
 /// What the CSS `::before` or `::after` of an emote looks like at one moment.
 #[derive(Debug, Clone, PartialEq)]
 pub struct SpriteOverlay {
+    /// A negative `z-index`: drawn under the emote's picture instead of over it.
+    pub behind: bool,
     /// Empty if the box only has shadows.
     pub text: String,
     /// Font size in px.
@@ -245,6 +247,7 @@ pub struct SpriteOverlay {
 impl Default for SpriteOverlay {
     fn default() -> Self {
         Self {
+            behind: false,
             text: String::new(),
             font_px: 16.0,
             font_family: String::new(),
@@ -361,6 +364,9 @@ pub struct SpriteSheetSpec {
     pub image_layers: Vec<SpriteImageLayer>,
     /// A radial mask over the emote.
     pub mask: Option<SpriteRadialMask>,
+    /// The picture slides inside the emote's box, so a shifted pose is cut off at its edge. No
+    /// room is made around the frame for it.
+    pub clip_to_frame: bool,
     /// Keeps specs apart that are otherwise equal (animations that play once restart per image).
     pub instance_id: u64,
 }
@@ -602,6 +608,9 @@ fn num_tail(out: &mut String, v: f64) {
 }
 
 fn add_overlay(b: &mut String, o: &SpriteOverlay) {
+    if o.behind {
+        b.push('z');
+    }
     b.push_str(&o.text);
     b.push('\x1f');
     b.push_str(&o.font_family);

@@ -70,6 +70,7 @@ pub(crate) fn bake_animations(
     let mut approximations: Vec<String> = Vec::new();
 
     let mut animations: Vec<Animation> = Vec::new();
+    let mut slid = false;
     for spec in &specs {
         if spec.name.is_empty() || spec.name.eq_ignore_ascii_case("none") {
             continue;
@@ -162,6 +163,7 @@ pub(crate) fn bake_animations(
                 {
                     name = "translate".to_owned();
                     text = shifted;
+                    slid = true;
                     approximations.push(format!(
                         "animation {}: background-position played as a shift of the picture",
                         spec.name
@@ -281,6 +283,9 @@ pub(crate) fn bake_animations(
     if sprite_animated {
         return;
     }
+
+    // a moving background never leaves its box, unlike a `transform`
+    style.sprite.clip_to_frame = slid;
 
     let mut frames = baked.frames.clone();
     if frames.len() == 1 {
