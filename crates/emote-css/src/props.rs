@@ -51,6 +51,9 @@ pub(crate) const MAX_MATRIX_ENTRY: f64 = 1e6;
 /// A glow reaches this far out of an emote at most (px).
 pub(crate) const MAX_GLOW_MARGIN: i32 = 12;
 
+/// How far a moved, turned or scaled pose may reach beyond the emote.
+pub(crate) const MAX_POSE_MARGIN: i32 = 64;
+
 /// How far the frames of a sprite animation may reach beyond the emote.
 pub(crate) const MAX_OVERHANG_PX: f64 = 200.0;
 

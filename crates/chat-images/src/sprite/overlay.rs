@@ -214,10 +214,15 @@ fn intersection(a: &RectF, b: &RectF) -> Option<RectF> {
     })
 }
 
-/// Draws one overlay on `target` (premultiplied; the emote's box, or the canvas that the box is
-/// part of). Whatever sticks out of `target` is lost.
-fn draw_overlay(target: &mut Raster, o: &SpriteOverlay, text: Option<&dyn OverlayTextRenderer>) {
-    let (box_w, box_h) = (target.w as f64, target.h as f64);
+/// Draws one overlay on `target` (premultiplied). The emote's box is `target` without `pad`
+/// pixels on every side. Whatever sticks out of `target` is lost.
+fn draw_overlay(
+    target: &mut Raster,
+    o: &SpriteOverlay,
+    pad: usize,
+    text: Option<&dyn OverlayTextRenderer>,
+) {
+    let (box_w, box_h) = ((target.w - 2 * pad) as f64, (target.h - 2 * pad) as f64);
     let font = overlay_font(o);
     // without a renderer the text is left out; the shadows are still drawn
     let renderer = if o.text.is_empty() { None } else { text };
@@ -253,6 +258,8 @@ fn draw_overlay(target: &mut Raster, o: &SpriteOverlay, text: Option<&dyn Overla
         (None, Some(bottom)) => box_h - bottom - element_h,
         (None, None) => 0.0,
     };
+    // from the box to the target
+    let (x, y) = (x + pad as f64, y + pad as f64);
     if ![x, y, element_w, element_h].iter().all(|v| v.is_finite()) {
         return;
     }
@@ -282,14 +289,14 @@ fn draw_overlay(target: &mut Raster, o: &SpriteOverlay, text: Option<&dyn Overla
     let own_box = RectF {
         x: 0.0,
         y: 0.0,
-        w: box_w,
-        h: box_h,
+        w: target.w as f64,
+        h: target.h as f64,
     };
     let limit = RectF {
         x: -256.0,
         y: -256.0,
-        w: box_w + 512.0,
-        h: box_h + 512.0,
+        w: target.w as f64 + 512.0,
+        h: target.h as f64 + 512.0,
     };
     let Some(area) = intersection(&union(&own_box, &element_area), &limit) else {
         return;
@@ -384,21 +391,21 @@ pub(super) fn compose_frame(
 
     if let Some(overlays) = overlays {
         // The overlays are laid out against the emote's box. That is the canvas, except for the
-        // room around a glow: `frame` is padded then.
+        // room around it (`frame` is padded then), which they may reach into.
         let pad = if spec.canvas_size.is_empty() {
             dim(spec.glow_margin)
         } else {
             0
         };
         if canvas_w > 2 * pad && canvas_h > 2 * pad {
-            let mut layer = Raster::transparent(canvas_w - 2 * pad, canvas_h - 2 * pad);
+            let mut layer = Raster::transparent(canvas_w, canvas_h);
             for overlay in overlays {
-                draw_overlay(&mut layer, overlay, text);
+                draw_overlay(&mut layer, overlay, pad, text);
             }
             if spec.canvas_mirror {
                 mirror_horizontally(&mut layer);
             }
-            over(&mut canvas, &layer, pad as i32, pad as i32);
+            over(&mut canvas, &layer, 0, 0);
         }
     }
     canvas.straightened()

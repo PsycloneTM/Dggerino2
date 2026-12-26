@@ -12,8 +12,8 @@ use crate::geometry::matrix_without_origin;
 use crate::lex::{parse_length_px, split_whitespace, to_lower, trim};
 use crate::parse::parse_color_value;
 use crate::props::{
-    Keyframes, MAX_FONT_PX, MAX_PIXELS, Props, clamp_px, resolve_vars, round_to_int, sane_matrix,
-    to_sprite_filter,
+    Keyframes, MAX_FONT_PX, MAX_PIXELS, MAX_POSE_MARGIN, Props, clamp_px, resolve_vars,
+    round_to_int, sane_matrix, to_sprite_filter,
 };
 use crate::sprite::{Point, Size, SpriteOverlay, SpritePose, SpriteShadow};
 use crate::style::DggEmoteStyle;
@@ -297,7 +297,7 @@ pub(crate) fn overlay_of(props: &Props, state: &Computed, bx: &BoxSize) -> Sprit
 ///
 /// "Parked" is judged on where the box really is: its size is an upper bound (text that has a
 /// `width` wraps onto as many lines as it needs) and its `transform` / `translate` moves it.
-pub(crate) fn overlay_hidden(o: &SpriteOverlay, bx: &BoxSize) -> bool {
+pub(crate) fn overlay_hidden(o: &SpriteOverlay, bx: &BoxSize, around: f64) -> bool {
     if o.opacity <= 0.0 {
         return true;
     }
@@ -349,7 +349,7 @@ pub(crate) fn overlay_hidden(o: &SpriteOverlay, bx: &BoxSize) -> bool {
             min_y = min_y.min(y);
             max_y = max_y.max(y);
         }
-        if max_y <= 0.0 || min_y >= bx.height {
+        if max_y <= -around || min_y >= bx.height + around {
             return true;
         }
     }
@@ -360,6 +360,7 @@ fn overlays_of(
     layers: &[(&Props, Computed)],
     states: &[Computed],
     bx: &BoxSize,
+    around: f64,
 ) -> Vec<SpriteOverlay> {
     let mut list = Vec::new();
     for (i, state) in states.iter().enumerate() {
@@ -370,7 +371,7 @@ fn overlays_of(
             continue;
         };
         let overlay = overlay_of(props, state, bx);
-        if !overlay_hidden(&overlay, bx) {
+        if !overlay_hidden(&overlay, bx, around) {
             list.push(overlay);
         }
     }
@@ -496,6 +497,14 @@ pub(crate) fn apply_pseudo_elements(
         SpritePose::default()
     };
 
+    // How far outside of the box a moving piece is still drawn (Slumlord's money bags fall in
+    // from above). A widened canvas has no room around it, and a piece at rest stays hidden.
+    let around = if widened {
+        0.0
+    } else {
+        f64::from(MAX_POSE_MARGIN)
+    };
+
     let baked = bake_layers(&inputs, &bx, &BakeOptions::default());
     match baked {
         Ok(baked) if merge_own => {
@@ -567,10 +576,10 @@ pub(crate) fn apply_pseudo_elements(
                         .unwrap_or_else(|| rest_pose.clone())
                 });
                 overlays.push(if t >= overlay_total {
-                    overlays_of(&layers, &baked.rest, &bx)
+                    overlays_of(&layers, &baked.rest, &bx, 0.0)
                 } else {
                     let frame = &baked.frames[index_at(&overlay_start, t)];
-                    overlays_of(&layers, &frame.layers, &bx)
+                    overlays_of(&layers, &frame.layers, &bx, around)
                 });
                 durations.push(i32::try_from(w[1] - t).unwrap_or(i32::MAX));
             }
@@ -586,7 +595,7 @@ pub(crate) fn apply_pseudo_elements(
             sprite.durations_ms = durations;
             sprite.poses = poses;
             sprite.overlays = overlays;
-            sprite.rest_overlays = overlays_of(&layers, &baked.rest, &bx);
+            sprite.rest_overlays = overlays_of(&layers, &baked.rest, &bx, 0.0);
             sprite.rest_pose = rest_pose;
             sprite.loop_count = 1;
             sprite.rest_offset = offset;
@@ -608,9 +617,9 @@ pub(crate) fn apply_pseudo_elements(
                 sprite.durations_ms.push(frame.duration_ms);
                 sprite
                     .overlays
-                    .push(overlays_of(&layers, &frame.layers, &bx));
+                    .push(overlays_of(&layers, &frame.layers, &bx, around));
             }
-            sprite.rest_overlays = overlays_of(&layers, &baked.rest, &bx);
+            sprite.rest_overlays = overlays_of(&layers, &baked.rest, &bx, 0.0);
             sprite.loop_count = 1;
             sprite.rest_offset = offset;
             if sprite.has_poses() {
@@ -628,10 +637,11 @@ pub(crate) fn apply_pseudo_elements(
                 .map(|input| compute_at(&input.animations, &input.base, 0.0, &bx))
                 .collect();
             if merge_own {
-                sprite.overlays = vec![overlays_of(&layers, &states, &bx); sprite.offsets.len()];
-                sprite.rest_overlays = overlays_of(&layers, &states, &bx);
+                sprite.overlays =
+                    vec![overlays_of(&layers, &states, &bx, 0.0); sprite.offsets.len()];
+                sprite.rest_overlays = overlays_of(&layers, &states, &bx, 0.0);
             } else {
-                sprite.overlays = vec![overlays_of(&layers, &states, &bx)];
+                sprite.overlays = vec![overlays_of(&layers, &states, &bx, 0.0)];
             }
         }
         Err(problem) => {

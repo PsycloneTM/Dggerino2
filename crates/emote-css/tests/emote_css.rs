@@ -780,10 +780,11 @@ fn left_nudge_of_the_emote_is_played_as_a_shift() {
 }
 
 #[test]
-fn slide_in_of_the_emote_is_not_a_shake() {
+fn slide_in_of_the_emote_reaches_outside_its_box() {
     let style = NUDGE_PARSED.resolve("Slider", &user_context("someone"), Size::new(29, 30));
     assert!(style.valid);
-    assert!(!style.animated());
+    assert!(style.animated());
+    assert!(style.sprite.glow_margin > 0);
 }
 
 // NoTears exactly as on the site (copied from emotes.css, lines 1801-1809 and 6409-6544, including
@@ -1312,6 +1313,8 @@ fn contextual_animation_still_follows_the_stylesheet() {
     assert!(moving.animated());
     assert!(moving.sprite.has_poses());
     assert_eq!(total_ms(&moving), 1500);
+    // it starts 28px to the left, on top of GIGACHAD: the canvas has to reach that far
+    assert_eq!(moving.sprite.glow_margin, 28);
 
     let mut alone = user_context("someone");
     alone.elements = vec!["RapThis".to_owned()];
@@ -1319,6 +1322,7 @@ fn contextual_animation_still_follows_the_stylesheet() {
     let still = CALC_PARSED.resolve("RapThis", &alone, Size::new(28, 28));
     assert!(still.valid);
     assert!(!still.animated());
+    assert_eq!(still.sprite.glow_margin, 0);
     assert!(CALC_PARSED.depends_on_context("RapThis"));
 }
 
@@ -1638,4 +1642,33 @@ fn invalid_transform_origin_in_a_keyframe_only_drops_that_declaration() {
         .iter()
         .any(|pose| !SpritePose::is_identity(pose));
     assert!(swings);
+}
+
+#[test]
+fn a_slide_by_left_moves_the_picture_over_the_neighbour() {
+    let css = DggEmoteCss::parse(
+        ".emote.Sippy { height: 30px; width: 22px; }
+         @keyframes GIGASIP { 0% { left: -29px; } 100% { left: 0px; } }
+         .emote.GIGACHAD + .emote.Sippy { animation: GIGASIP 1.5s 1 ease-out; }",
+    );
+    let mut context = user_context("someone");
+    context.elements = vec!["GIGACHAD".to_owned(), "Sippy".to_owned()];
+    context.element_index = 1;
+    let style = css.resolve("Sippy", &context, Size::new(22, 30));
+    assert!(style.sprite.has_poses());
+    assert_eq!(style.sprite.glow_margin, 29);
+}
+
+#[test]
+fn a_pseudo_element_falling_in_from_above_gets_room() {
+    let css = DggEmoteCss::parse(
+        ".emote.Slumlord { height: 32px; width: 32px; }
+         @keyframes Slumlord-anim { 0% { top: -25px; } 100% { top: 30px; } }
+         .emote.Slumlord::before { content: \"$\"; position: absolute; font-size: 18px; top: -25px; animation: Slumlord-anim 0.5s 4; }",
+    );
+    let style = css.resolve("Slumlord", &user_context("someone"), Size::new(32, 32));
+    assert!(style.sprite.has_overlays());
+    assert!(style.sprite.glow_margin >= 25);
+    // at rest it is parked above the emote, and stays unseen
+    assert!(style.sprite.rest_overlays.is_empty());
 }
