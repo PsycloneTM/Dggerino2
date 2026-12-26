@@ -5,9 +5,16 @@
 use chat_rules::nicknames::Nickname;
 use dgg::site::{profile_url, site_url};
 use gpui::prelude::*;
-use gpui::{ClickEvent, Context, Div, SharedString, Stateful, Window, div, px};
+use gpui::{
+    ClickEvent, Context, Div, Hsla, SharedString, Stateful, Window, deferred, div, img, point, px,
+    rgb,
+};
 
-use super::ChatWindow;
+use super::{
+    ChatWindow,
+    general_rows::{GENERAL, Row},
+    is_dark,
+};
 use crate::{
     appearance::{HeaderParts, TabPosition, TabSettings},
     poll_banner::PollSize,
@@ -15,7 +22,9 @@ use crate::{
 };
 
 /// The themes built into the application.
-const THEMES: [&str; 4] = ["White", "Light", "Dark", "Black"];
+const THEMES: [&str; 5] = ["White", "Light", "Dark", "Black", "System"];
+/// The height of a row of an open dropdown.
+const CHOICE_HEIGHT: f32 = 27.0;
 /// The zoom levels offered, in percent.
 const ZOOMS: [u16; 8] = [80, 90, 100, 110, 125, 150, 175, 200];
 
@@ -25,8 +34,54 @@ pub(super) enum Page {
     Accounts,
     Nicknames,
     Commands,
+    Highlights,
+    Ignores,
+    Filters,
+    Hotkeys,
+    Moderation,
+    LiveNotifications,
+    ExternalTools,
+    Plugins,
     About,
 }
+
+/// The pages at the left as C++ has them (`SettingsDialog::addTabs`): name, icon, page, and
+/// whether a gap follows. About is apart, at the bottom.
+const PAGES: [(&str, &str, Page, bool); 13] = [
+    ("General", "settings/about.svg", Page::General, true),
+    ("Accounts", "settings/accounts.svg", Page::Accounts, false),
+    ("Nicknames", "settings/accounts.svg", Page::Nicknames, true),
+    ("Commands", "settings/commands.svg", Page::Commands, false),
+    (
+        "Highlights",
+        "settings/notifications.svg",
+        Page::Highlights,
+        false,
+    ),
+    ("Ignores", "settings/ignore.svg", Page::Ignores, false),
+    ("Filters", "settings/filters.svg", Page::Filters, true),
+    ("Hotkeys", "settings/keybinds.svg", Page::Hotkeys, false),
+    (
+        "Moderation",
+        "settings/moderation.svg",
+        Page::Moderation,
+        false,
+    ),
+    (
+        "Live Notifications",
+        "settings/notification2.svg",
+        Page::LiveNotifications,
+        false,
+    ),
+    (
+        "External tools",
+        "settings/externaltools.svg",
+        Page::ExternalTools,
+        false,
+    ),
+    ("Plugins", "settings/plugins.svg", Page::Plugins, false),
+    ("About", "settings/about.svg", Page::About, false),
+];
 
 /// What Cancel goes back to.
 #[derive(Clone)]
@@ -37,15 +92,16 @@ pub(super) struct Snapshot {
     header: HeaderParts,
     tabs: TabSettings,
     poll_size: PollSize,
+    live_only: bool,
     nicknames: Vec<Nickname>,
 }
 
 /// The checkboxes of the stream header: label and settings key.
 const HEADER_FLAGS: [(&str, &str); 4] = [
-    ("Show uptime", "showUptime"),
-    ("Show viewer count", "showViewerCount"),
-    ("Show category", "showGame"),
-    ("Show title", "showTitle"),
+    ("Uptime", "showUptime"),
+    ("Viewer count", "showViewerCount"),
+    ("Category", "showGame"),
+    ("Title", "showTitle"),
 ];
 
 fn header_flag<'a>(header: &'a mut HeaderParts, key: &str) -> &'a mut bool {
@@ -66,6 +122,7 @@ impl ChatWindow {
             header: self.appearance.header,
             tabs: self.appearance.tabs,
             poll_size: self.appearance.poll_size,
+            live_only: self.appearance.tabs.live_only,
             nicknames: self.nicknames(),
         }
     }
@@ -87,13 +144,20 @@ impl ChatWindow {
         self.set_tab_close_button(before.tabs.close_button, cx);
         self.set_tab_rename(before.tabs.rename_on_click, cx);
         self.set_poll_size(before.poll_size, cx);
+        if before.live_only != self.appearance.tabs.live_only {
+            self.set_live_tabs_only(before.live_only, cx);
+        }
         self.cell = None;
         self.set_nicknames(before.nicknames, cx);
     }
 
     fn choose_theme(&mut self, name: &str, cx: &mut Context<Self>) {
         name.clone_into(&mut self.theme_name);
-        self.appearance.set_theme(Theme::built_in(name));
+        if name == "System" {
+            self.appearance.set_system(is_dark(cx.window_appearance()));
+        } else {
+            self.appearance.set_theme(Theme::built_in(name));
+        }
         self.apply_theme(cx);
         self.save("/appearance/theme/name", name.into());
     }
@@ -139,6 +203,14 @@ impl ChatWindow {
         // The question's text follows the size of the poll.
         self.apply_scale(cx);
         self.save("/x-dggerino/poll-size", format!("{size:?}").into());
+    }
+
+    /// The "Tab visibility" dropdown. Choosing from it also brings back hidden tabs.
+    fn set_live_tabs_only(&mut self, live_only: bool, cx: &mut Context<Self>) {
+        self.tabs_hidden = false;
+        self.appearance.tabs.live_only = live_only;
+        self.save("/appearance/tabVisibility", u8::from(live_only).into());
+        cx.notify();
     }
 
     fn set_header_flag(&mut self, key: &str, on: bool, cx: &mut Context<Self>) {
@@ -187,6 +259,18 @@ impl ChatWindow {
             .child(text)
     }
 
+    fn check_box(&self, on: bool) -> Div {
+        div()
+            .flex()
+            .flex_none()
+            .justify_center()
+            .w(self.scaled(14.0))
+            .h(self.scaled(14.0))
+            .line_height(self.scaled(12.0))
+            .bg(self.color("splits.messageSeperator"))
+            .child(if on { "✓" } else { "" })
+    }
+
     fn checkbox(&self, id: &'static str, label: &'static str, on: bool) -> Stateful<Div> {
         div()
             .id(id)
@@ -195,59 +279,98 @@ impl ChatWindow {
             .gap(self.scaled(6.0))
             .py(self.scaled(3.0))
             .cursor_pointer()
-            .child(
-                div()
-                    .flex()
-                    .justify_center()
-                    .w(self.scaled(14.0))
-                    .h(self.scaled(14.0))
-                    .line_height(self.scaled(12.0))
-                    .bg(self.color("splits.messageSeperator"))
-                    .child(if on { "✓" } else { "" }),
-            )
+            .child(self.check_box(on))
             .child(label)
     }
 
-    /// A label with the current value at the right, which opens the choices below.
+    /// The info icon beside a label that C++ explains in a tooltip.
+    fn hint(&self) -> impl IntoElement + use<> {
+        img("settings/hint.svg")
+            .flex_none()
+            .w(self.scaled(14.0))
+            .h(self.scaled(14.0))
+    }
+
+    fn label(&self, text: &'static str, hint: bool) -> Div {
+        div()
+            .flex()
+            .items_center()
+            .gap(self.scaled(6.0))
+            .child(format!("{text}:"))
+            .children(hint.then(|| self.hint()))
+    }
+
+    /// The box of a dropdown or a field.
+    fn value_box(&self, value: String, arrow: bool) -> Div {
+        div()
+            .flex()
+            .justify_between()
+            .w(self.scaled(148.0))
+            .px(self.scaled(6.0))
+            .py(self.scaled(2.0))
+            .bg(self.color("splits.messageSeperator"))
+            .child(value)
+            .children(arrow.then_some("▾"))
+    }
+
+    fn row(&self) -> Div {
+        div()
+            .flex()
+            .justify_between()
+            .items_center()
+            .py(self.scaled(3.0))
+    }
+
+    /// A label with the current value at the right. The choices open over it, the current one
+    /// where the value was, as a `QComboBox` does.
     fn dropdown<T: Copy + 'static>(
         &self,
         name: &'static str,
+        hint: bool,
         value: String,
         choices: Vec<(String, T)>,
         choose: fn(&mut Self, T, &mut Context<Self>),
         cx: &mut Context<Self>,
     ) -> Div {
-        let open = self.dropdown == Some(name);
-        let line = self.color("splits.messageSeperator");
-        let button = div()
+        let selected = choices.iter().position(|(label, _)| *label == value);
+        let button = self
+            .value_box(value, true)
             .id(name)
-            .flex()
-            .justify_between()
-            .w(self.scaled(150.0))
-            .px(self.scaled(6.0))
-            .py(self.scaled(2.0))
-            .bg(line)
             .cursor_pointer()
-            .child(value)
-            .child("▾")
             .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
                 this.dropdown = (this.dropdown != Some(name)).then_some(name);
                 cx.notify();
             }));
         let list =
-            open.then(|| {
-                div().flex().justify_end().child(
+            (self.dropdown == Some(name)).then(|| {
+                let above = self.scaled(CHOICE_HEIGHT) * selected.unwrap_or(0) as f32;
+                deferred(
                     div()
-                        .w(self.scaled(150.0))
+                        .absolute()
+                        .top(-above)
+                        .right_0()
+                        .w(self.scaled(148.0))
+                        .occlude()
+                        // black with a blue edge whatever the theme, as the C++ style sheet has it
+                        .bg(rgb(0x00_00_00))
+                        .text_color(rgb(0xff_ff_ff))
                         .border_1()
-                        .border_color(line)
+                        .border_color(rgb(0x66_bc_ff))
+                        .on_mouse_down_out(cx.listener(|this, _, _, cx| {
+                            this.dropdown = None;
+                            cx.notify();
+                        }))
                         .children(choices.into_iter().enumerate().map(
                             |(index, (label, choice))| {
                                 div()
                                     .id((name, index))
+                                    .flex()
+                                    .items_center()
+                                    .h(self.scaled(CHOICE_HEIGHT))
                                     .px(self.scaled(6.0))
                                     .cursor_pointer()
-                                    .hover(move |style| style.bg(line))
+                                    .when(selected == Some(index), |row| row.bg(rgb(0x2a_82_da)))
+                                    .hover(|style| style.bg(rgb(0x2a_82_da)))
                                     .child(label)
                                     .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
                                         this.dropdown = None;
@@ -256,110 +379,176 @@ impl ChatWindow {
                             },
                         )),
                 )
+                .with_priority(1)
             });
-        div()
-            .py(self.scaled(3.0))
-            .child(
-                div()
-                    .flex()
-                    .justify_between()
-                    .items_center()
-                    .child(format!("{name}:"))
-                    .child(button),
-            )
-            .children(list)
+        self.row()
+            .child(self.label(name, hint))
+            .child(div().relative().child(button).children(list))
     }
 
-    fn general_page(&self, cx: &mut Context<Self>) -> Div {
+    /// The sections of the General page, one element each, so that the list at the right can
+    /// scroll to them.
+    fn general_sections(&self, cx: &mut Context<Self>) -> Vec<Div> {
         let query = self.settings_query.to_lowercase();
-        let shown = |label: &str| label.to_lowercase().contains(&query);
-        let mut page = div().child(self.heading("Interface:"));
-        if shown("Theme") {
-            let choices = THEMES.map(|name| (name.to_owned(), name)).to_vec();
-            page = page.child(self.dropdown(
-                "Theme",
-                self.theme_name.clone(),
-                choices,
-                |this, name, cx| this.choose_theme(name, cx),
-                cx,
-            ));
+        let mut sections: Vec<Div> = Vec::new();
+        let mut title = None;
+        for row in GENERAL {
+            let label = match *row {
+                Row::Title(text) => {
+                    sections.push(div());
+                    title = Some(text);
+                    continue;
+                }
+                Row::Sub(_) | Row::Note(_) if !query.is_empty() => continue,
+                Row::Sub(text)
+                | Row::Note(text)
+                | Row::Button(text)
+                | Row::Check(text, ..)
+                | Row::Pick(text, ..)
+                | Row::Field(text, ..) => text,
+            };
+            if !label.to_lowercase().contains(&query) {
+                continue;
+            }
+            let element = self.general_row(*row, cx);
+            if let Some(mut section) = sections.pop() {
+                // The heading comes with the first row shown under it.
+                if let Some(title) = title.take() {
+                    section = section.child(self.heading(title));
+                }
+                sections.push(section.child(element));
+            }
         }
-        if shown("Zoom") {
-            let choices = ZOOMS
-                .map(|percent| (format!("{percent}%"), f32::from(percent) / 100.0))
+        sections
+    }
+
+    /// One control: working if it is ported, else as C++ shows it by default.
+    fn general_row(&self, row: Row, cx: &mut Context<Self>) -> Div {
+        match row {
+            Row::Title(text) => self.heading(text),
+            Row::Sub(text) => div()
+                .py(self.scaled(4.0))
+                .text_size(self.scaled(16.0))
+                .text_color(self.color("accent"))
+                .child(text),
+            Row::Note(text) => div().py(self.scaled(3.0)).child(text),
+            Row::Button(text) => div()
+                .flex()
+                .py(self.scaled(3.0))
+                .child(self.button(text, text)),
+            Row::Field(label, value, hint) => self
+                .row()
+                .child(self.label(label, hint))
+                .child(self.value_box(value.to_owned(), false)),
+            Row::Pick(label, value, hint) => self.general_pick(label, value, hint, cx),
+            Row::Check(label, default, hint) => self.general_check(label, default, hint, cx),
+        }
+    }
+
+    fn general_pick(
+        &self,
+        label: &'static str,
+        default: &'static str,
+        hint: bool,
+        cx: &mut Context<Self>,
+    ) -> Div {
+        match label {
+            "Theme" => {
+                let choices = THEMES.map(|name| (name.to_owned(), name)).to_vec();
+                let choose = |this: &mut Self, name: &'static str, cx: &mut Context<Self>| {
+                    this.choose_theme(name, cx);
+                };
+                let value = self.theme_name.clone();
+                self.dropdown(label, hint, value, choices, choose, cx)
+            }
+            "Zoom" => {
+                let choices = ZOOMS
+                    .map(|percent| (format!("{percent}%"), f32::from(percent) / 100.0))
+                    .to_vec();
+                let value = format!("{:.0}%", self.appearance.scale * 100.0);
+                self.dropdown(label, hint, value, choices, Self::set_zoom, cx)
+            }
+            "Tab layout" => {
+                let choices = [
+                    ("Top", TabPosition::Top),
+                    ("Left", TabPosition::Left),
+                    ("Right", TabPosition::Right),
+                    ("Bottom", TabPosition::Bottom),
+                ]
+                .map(|(name, position)| (name.to_owned(), position))
                 .to_vec();
-            let value = format!("{:.0}%", self.appearance.scale * 100.0);
-            page = page.child(self.dropdown("Zoom", value, choices, Self::set_zoom, cx));
+                let value = format!("{:?}", self.appearance.tabs.position);
+                self.dropdown(label, hint, value, choices, Self::set_tab_position, cx)
+            }
+            "Tab visibility" => {
+                let choices = [("All tabs", false), ("Only live tabs", true)]
+                    .map(|(name, live_only)| (name.to_owned(), live_only))
+                    .to_vec();
+                let value = choices[usize::from(self.appearance.tabs.live_only)]
+                    .0
+                    .clone();
+                self.dropdown(label, hint, value, choices, Self::set_live_tabs_only, cx)
+            }
+            "Destiny.gg poll size" => {
+                let choices = [PollSize::Small, PollSize::Medium, PollSize::Large]
+                    .map(|size| (format!("{size:?}"), size))
+                    .to_vec();
+                let value = format!("{:?}", self.appearance.poll_size);
+                self.dropdown(label, hint, value, choices, Self::set_poll_size, cx)
+            }
+            _ => {
+                // Greyed in C++ too while the theme doesn't follow the system.
+                let greyed = matches!(label, "Dark system theme" | "Light system theme")
+                    && self.theme_name != "System";
+                let value = self.value_box(default.to_owned(), true);
+                self.row()
+                    .child(self.label(label, hint))
+                    .child(value.when(greyed, |value| value.opacity(0.5)))
+            }
         }
-        if shown("Always on top") {
-            let on = self.appearance.always_on_top;
-            page = page.child(
+    }
+
+    fn general_check(
+        &self,
+        label: &'static str,
+        default: bool,
+        hint: bool,
+        cx: &mut Context<Self>,
+    ) -> Div {
+        let row = match label {
+            "Show tab close button" => {
+                let on = self.appearance.tabs.close_button;
+                self.checkbox("tab-close", label, on).on_click(cx.listener(
+                    move |this, _: &ClickEvent, _, cx| this.set_tab_close_button(!on, cx),
+                ))
+            }
+            "Always on top" => {
+                let on = self.appearance.always_on_top;
                 self.checkbox("on-top", "Always on top (after restart)", on)
                     .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
                         this.set_on_top(!on, cx);
-                    })),
-            );
-        }
-        if shown("Tab layout") {
-            let choices = [
-                ("Top", TabPosition::Top),
-                ("Left", TabPosition::Left),
-                ("Right", TabPosition::Right),
-                ("Bottom", TabPosition::Bottom),
-            ]
-            .map(|(label, position)| (label.to_owned(), position))
-            .to_vec();
-            let value = format!("{:?}", self.appearance.tabs.position);
-            page =
-                page.child(self.dropdown("Tab layout", value, choices, Self::set_tab_position, cx));
-        }
-        if shown("Show tab close button") {
-            let on = self.appearance.tabs.close_button;
-            page = page.child(
-                self.checkbox("tab-close", "Show tab close button", on)
-                    .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
-                        this.set_tab_close_button(!on, cx);
-                    })),
-            );
-        }
-        if shown("Disable renaming of tabs on double-click") {
-            let on = self.appearance.tabs.rename_on_click;
-            page = page.child(
-                self.checkbox(
-                    "tab-rename",
-                    "Disable renaming of tabs on double-click",
-                    !on,
-                )
-                .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
-                    this.set_tab_rename(!on, cx);
-                })),
-            );
-        }
-        if shown("Destiny.gg poll size") {
-            let choices = [PollSize::Small, PollSize::Medium, PollSize::Large]
-                .map(|size| (format!("{size:?}"), size))
-                .to_vec();
-            let value = format!("{:?}", self.appearance.poll_size);
-            page = page.child(self.dropdown(
-                "Destiny.gg poll size",
-                value,
-                choices,
-                Self::set_poll_size,
-                cx,
-            ));
-        }
-        page = page.child(self.heading("Stream header:"));
-        let mut header = self.appearance.header;
-        for (label, key) in HEADER_FLAGS {
-            if !shown(label) {
-                continue;
+                    }))
             }
-            let on = *header_flag(&mut header, key);
-            page = page.child(self.checkbox(key, label, on).on_click(
-                cx.listener(move |this, _: &ClickEvent, _, cx| this.set_header_flag(key, !on, cx)),
-            ));
-        }
-        page
+            "Disable renaming of tabs on double-click" => {
+                let on = self.appearance.tabs.rename_on_click;
+                self.checkbox("tab-rename", label, !on).on_click(
+                    cx.listener(move |this, _: &ClickEvent, _, cx| this.set_tab_rename(!on, cx)),
+                )
+            }
+            _ => {
+                if let Some(&(_, key)) = HEADER_FLAGS.iter().find(|(name, _)| *name == label) {
+                    let mut header = self.appearance.header;
+                    let on = *header_flag(&mut header, key);
+                    self.checkbox(key, label, on).on_click(cx.listener(
+                        move |this, _: &ClickEvent, _, cx| this.set_header_flag(key, !on, cx),
+                    ))
+                } else {
+                    self.checkbox(label, label, default).cursor_default()
+                }
+            }
+        };
+        // The row's own element keeps the click area to the box and its label.
+        div().flex().child(row.children(hint.then(|| self.hint())))
     }
 
     fn accounts_page(&self, cx: &mut Context<Self>) -> Div {
@@ -439,41 +628,106 @@ impl ChatWindow {
         } else {
             Page::General
         };
-        let pages = [
-            ("page-general", "General", Page::General),
-            ("page-accounts", "Accounts", Page::Accounts),
-            ("page-nicknames", "Nicknames", Page::Nicknames),
-            ("page-commands", "Commands", Page::Commands),
-            ("page-about", "About", Page::About),
-        ]
-        .map(|(id, label, page)| {
+        let general = shown == Page::General;
+        let pages = PAGES
+            .iter()
+            .enumerate()
+            .map(|(index, &(label, icon, page, gap))| {
+                let item = div()
+                    .id(("page", index))
+                    .flex()
+                    .flex_none()
+                    .items_center()
+                    .gap(self.scaled(10.0))
+                    .h(self.scaled(30.0))
+                    .px(self.scaled(5.0))
+                    .cursor_pointer()
+                    .when(shown == page, |item| {
+                        item.bg(line).text_color(self.color("accent"))
+                    })
+                    .child(img(icon).w(self.scaled(20.0)).h(self.scaled(20.0)))
+                    .child(label)
+                    .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
+                        this.settings_page = page;
+                        this.dropdown = None;
+                        this.cell = None;
+                        this.settings_scroll.set_offset(point(px(0.0), px(0.0)));
+                        this.settings_search
+                            .update(cx, |input, cx| input.reset(window, cx));
+                        cx.notify();
+                    }));
+                div()
+                    .flex()
+                    .flex_col()
+                    .flex_none()
+                    .when(gap, |group| group.pb(self.scaled(16.0)))
+                    // About sits at the bottom
+                    .when(page == Page::About, |group| group.mt_auto())
+                    .child(item)
+            })
+            .collect::<Vec<_>>();
+        let mut content = div()
+            .id("settings-content")
+            .flex_1()
+            .min_w_0()
+            .overflow_y_scroll()
+            .px(self.scaled(12.0));
+        content = match shown {
+            Page::General => content
+                .track_scroll(&self.settings_scroll)
+                .children(self.general_sections(cx)),
+            Page::Accounts => content.child(self.accounts_page(cx)),
+            Page::Nicknames => content.child(self.nicknames_page(cx)),
+            Page::Commands => content.child(self.commands_page(cx)),
+            Page::About => content.child(
+                div()
+                    .child(self.heading("About:"))
+                    .child(format!("Dggerino DGG {}", env!("CARGO_PKG_VERSION"))),
+            ),
+            other => {
+                let name = PAGES
+                    .iter()
+                    .find(|(_, _, page, _)| *page == other)
+                    .map_or("", |(name, ..)| *name);
+                content.child(
+                    div()
+                        .child(self.heading(name))
+                        .child("This page isn't ported yet."),
+                )
+            }
+        };
+        // The list of sections at the right, the one at the top lit.
+        let sections = general.then(|| {
+            let top = self.settings_scroll.top_item();
+            let titles = GENERAL.iter().filter_map(|row| match row {
+                Row::Title(title) => Some(*title),
+                _ => None,
+            });
             div()
-                .id(id)
-                .px(self.scaled(10.0))
-                .py(self.scaled(5.0))
-                .cursor_pointer()
-                .when(shown == page, |item| {
-                    item.bg(line).text_color(self.color("accent"))
-                })
-                .child(label)
-                .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
-                    this.settings_page = page;
-                    this.dropdown = None;
-                    this.cell = None;
-                    this.settings_search
-                        .update(cx, |input, cx| input.reset(window, cx));
-                    cx.notify();
+                .flex_none()
+                .w(self.scaled(150.0))
+                .px(self.scaled(8.0))
+                .pt(self.scaled(6.0))
+                .children(titles.enumerate().map(|(index, title)| {
+                    let color: Hsla = if index == top {
+                        self.color("accent").into()
+                    } else {
+                        rgb(0xa6_dd_f4).into()
+                    };
+                    div()
+                        .id(("section", index))
+                        .py(self.scaled(3.0))
+                        // C++ leaves a gap before Beta
+                        .when(title == "Beta", |item| item.mt(self.scaled(20.0)))
+                        .cursor_pointer()
+                        .text_color(color)
+                        .child(title)
+                        .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                            this.settings_scroll.scroll_to_top_of_item(index);
+                            cx.notify();
+                        }))
                 }))
         });
-        let content = match shown {
-            Page::General => self.general_page(cx),
-            Page::Accounts => self.accounts_page(cx),
-            Page::Nicknames => self.nicknames_page(cx),
-            Page::Commands => self.commands_page(cx),
-            Page::About => div()
-                .child(self.heading("About:"))
-                .child(format!("Dggerino DGG {}", env!("CARGO_PKG_VERSION"))),
-        };
         div()
             .size_full()
             .flex()
@@ -484,16 +738,20 @@ impl ChatWindow {
                     .flex_1()
                     .min_h_0()
                     .flex()
-                    .child(div().flex_none().w(px(160.0)).px(px(8.0)).children(pages))
                     .child(
                         div()
-                            .id("settings-content")
-                            .flex_1()
-                            .min_w_0()
-                            .overflow_y_scroll()
+                            .id("settings-pages")
+                            .flex()
+                            .flex_col()
+                            .flex_none()
+                            .w(self.scaled(162.0))
                             .px(self.scaled(12.0))
-                            .child(content),
-                    ),
+                            .py(self.scaled(12.0))
+                            .overflow_y_scroll()
+                            .children(pages),
+                    )
+                    .child(content)
+                    .children(sections),
             )
             .child(
                 div()
@@ -502,18 +760,24 @@ impl ChatWindow {
                     .justify_end()
                     .gap(self.scaled(8.0))
                     .p(self.scaled(8.0))
-                    .child(self.button("ok", "Ok").on_click(cx.listener(
-                        |this, _: &ClickEvent, window, _| {
-                            this.before = None;
-                            window.remove_window();
-                        },
-                    )))
-                    .child(self.button("cancel", "Cancel").on_click(cx.listener(
-                        |this, _: &ClickEvent, window, cx| {
-                            this.revert(cx);
-                            window.remove_window();
-                        },
-                    ))),
+                    .child(
+                        self.button("ok", "Ok")
+                            .w(self.scaled(78.0))
+                            .bg(line)
+                            .on_click(cx.listener(|this, _: &ClickEvent, window, _| {
+                                this.before = None;
+                                window.remove_window();
+                            })),
+                    )
+                    .child(
+                        self.button("cancel", "Cancel")
+                            .w(self.scaled(78.0))
+                            .bg(line)
+                            .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
+                                this.revert(cx);
+                                window.remove_window();
+                            })),
+                    ),
             )
     }
 }

@@ -35,6 +35,7 @@ mod chrome;
 mod commands_page;
 mod complete;
 mod confirm;
+mod general_rows;
 mod geometry;
 mod history_search;
 mod hotkeys;
@@ -99,9 +100,9 @@ use dgg::{
 use gpui::prelude::*;
 use gpui::{
     AnyWindowHandle, App, ClickEvent, ClipboardItem, Context, Div, Entity, FocusHandle, FontWeight,
-    KeyDownEvent, Modifiers, ModifiersChangedEvent, MouseButton, MouseDownEvent, Stateful,
-    Subscription, Task, TitlebarOptions, Window, WindowAppearance, WindowHandle, WindowOptions,
-    div, px, relative, rgb, svg,
+    KeyDownEvent, Modifiers, ModifiersChangedEvent, MouseButton, MouseDownEvent, ScrollHandle,
+    Stateful, Subscription, Task, TitlebarOptions, Window, WindowAppearance, WindowHandle,
+    WindowOptions, div, px, relative, rgb, svg,
 };
 use platform::sound::SoundPlayer;
 use tokio::sync::{
@@ -833,6 +834,8 @@ struct ChatWindow {
     user_query: String,
     settings_search: Entity<input::TextInput>,
     settings_query: String,
+    /// How far the General page of the settings is scrolled.
+    settings_scroll: ScrollHandle,
     /// The text box of the table cell being edited.
     cell_input: Entity<input::TextInput>,
     cell: Option<Cell>,
@@ -2331,6 +2334,7 @@ pub(crate) fn open_chat(saved: Option<Saved>, replaced: Option<AnyWindowHandle>,
                 user_query: String::new(),
                 settings_search,
                 settings_query: String::new(),
+                settings_scroll: ScrollHandle::new(),
                 cell_input,
                 cell: None,
                 settings_page: Page::General,

@@ -36,7 +36,7 @@ impl PopupKind {
         match self {
             Self::List(PanelKind::Emotes) => (360.0, 500.0),
             Self::List(PanelKind::Viewers) => (300.0, 700.0),
-            Self::Settings => (720.0, 520.0),
+            Self::Settings => (915.0, 600.0),
             Self::Search => (500.0, 600.0),
         }
     }
