@@ -41,6 +41,22 @@ class Compare(unittest.TestCase):
         self.assertEqual(cp.differences(one, two, ALL), [])
         self.assertEqual(len(cp.differences(one, two)), 8)
 
+    def test_side_by_side(self):
+        result = cp.side_by_side(picture({3: FG}), picture({4: FG}), [(3, 0)])
+        self.assertEqual(result.size, (8 * 3 + 16 * 2, 8 + 20))
+        self.assertEqual(result.getpixel((2 * (8 + 16) + 3, 20)), (255, 0, 0))
+
+    def test_other_size(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = pathlib.Path(tmp)
+            (root / "a").mkdir()
+            picture({3: FG}).save(root / "a" / "cpp.png")
+            picture({3: FG}).crop((0, 0, 8, 6)).save(root / "a" / "rust.png")
+            entry = dict.fromkeys(cp.REQUIRED, "x") | {"name": "a"}
+            problem = cp.check(root, entry, root / "diff")
+            self.assertEqual(problem, "size: C++ (8, 8), Rust (8, 6)")
+            self.assertTrue((root / "diff" / "a.png").exists())
+
     def test_runner(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = pathlib.Path(tmp)
