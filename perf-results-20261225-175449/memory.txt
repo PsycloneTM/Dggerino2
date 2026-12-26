@@ -1,5 +1,0 @@
-run1: 1.0 min, 1,308 MB
-run1: 2.0 min, 2,261 MB
-run1: 3.0 min, 2,225 MB
-run1: 4.0 min, 2,146 MB
-run1: 5.0 min, 2,366 MB

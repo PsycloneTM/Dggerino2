@@ -1,5 +1,0 @@
-run1: 1.0 min, 1,738 MB
-run1: 2.0 min, 1,979 MB
-run1: 3.0 min, 1,875 MB
-run1: 4.0 min, 1,886 MB
-run1 : closed early
