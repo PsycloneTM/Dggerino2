@@ -95,9 +95,8 @@ use dgg::{
 use gpui::prelude::*;
 use gpui::{
     AnyWindowHandle, App, ClickEvent, ClipboardItem, Context, Div, Entity, FocusHandle,
-    KeyDownEvent, Modifiers, ModifiersChangedEvent, Stateful, Subscription, Task,
-    TitlebarOptions, Window, WindowAppearance, WindowHandle, WindowOptions, div, px, relative, rgb,
-    svg,
+    KeyDownEvent, Modifiers, ModifiersChangedEvent, Stateful, Subscription, Task, TitlebarOptions,
+    Window, WindowAppearance, WindowHandle, WindowOptions, div, px, relative, rgb, svg,
 };
 use platform::sound::SoundPlayer;
 use tokio::sync::{
@@ -851,11 +850,7 @@ impl ChatWindow {
 
     fn style_inputs(&self, cx: &mut Context<Self>) {
         let style = input_style(&self.appearance);
-        for input in [
-            &self.emote_search,
-            &self.user_search,
-            &self.settings_search,
-        ] {
+        for input in [&self.emote_search, &self.user_search, &self.settings_search] {
             input.update(cx, |input, cx| input.set_style(style, cx));
         }
         let chat_style = chat_input_style(&self.appearance);
@@ -870,11 +865,7 @@ impl ChatWindow {
         let scale = self.appearance.scale;
         let factor = self.appearance.poll_size.metrics().text_factor;
         let chats = self.chat_views();
-        let views = [
-            &self.pin_view,
-            &self.emote_view,
-            &self.user_view,
-        ];
+        let views = [&self.pin_view, &self.emote_view, &self.user_view];
         let polls = self.poll_views.iter().map(|view| (view, scale * factor));
         let views = chats.iter().chain(views).map(|view| (view, scale));
         for (view, scale) in views.chain(polls) {
