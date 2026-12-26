@@ -418,7 +418,6 @@ Found by reading the code. None was reproduced in the running app. R1 (emote ove
 | R7 | Tab rename is an inline box, which §8.6 does not allow without a deviation. It does not select the old name, and its placeholder is not the default title (C++: `NotebookTab::showRenameDialog`). | `app-ui/src/live/tabs.rs` | WP-301 | Port the dialog, or record a deviation. |
 | R8 | There is no "Windows out of bounds" question; such a window is centred (C++: `WindowManager.cpp`). | `app-ui/src/live/geometry.rs` | WP-301 | Add the dialog, or record a deviation. |
 | R9 | Window position on mixed-DPI monitors is unverified against a C++ layout file. | `app-ui/src/live/geometry.rs` | WP-301 | Open a C++ `window-layout.json` on such a setup. |
-| R10 | A duplicated tab also copies `always_show` (C++: `Notebook::duplicatePage`). | `app-ui/src/live/tabs.rs` | WP-301 | Clear it on the copy. |
 | R11 | An entry of `commands.json` that can't be read is dropped from the file at the next edit. | `app-ui/src/saved.rs` | WP-305 | Keep unread entries when saving. |
 
 Checked and found sound: settings are written through a synced temporary file with backups and owner-only permissions on Unix; the filter parser has a depth limit.

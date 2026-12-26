@@ -18,14 +18,14 @@ use gpui::{
 
 use url::Url;
 
-use super::{ChatWindow, PanelKind, popup::PopupKind, settings::Page};
+use super::{ChatWindow, PanelKind, popup::PopupKind, settings::Page, tabs::CloseTabs};
 use crate::saved::{save_accounts, save_value};
 
 /// The bar's height at scale 1.
 const BAR_HEIGHT: f32 = 30.0;
 /// The size of a tab's menu at scale 1.
-const TAB_MENU_WIDTH: f32 = 160.0;
-const TAB_MENU_HEIGHT: f32 = 88.0;
+const TAB_MENU_WIDTH: f32 = 210.0;
+const TAB_MENU_HEIGHT: f32 = 110.0;
 /// The size of a split's menu at scale 1.
 const SPLIT_MENU_WIDTH: f32 = 260.0;
 /// The height of one menu row and of the space around the rows, at scale 1.
@@ -38,6 +38,12 @@ pub(super) enum Menu {
     Account,
     /// The right-click menu of a tab, placed below the title bar.
     Tab {
+        id: TabId,
+        left: Pixels,
+        top: Pixels,
+    },
+    /// The \"Close Multiple Tabs\" entries of a tab's menu, in the menu's place.
+    CloseTabs {
         id: TabId,
         left: Pixels,
         top: Pixels,
@@ -128,6 +134,15 @@ impl ChatWindow {
                     this.close_tab(id, cx);
                 })),
             self.account_row(
+                "tab-close-many-item".into(),
+                "Close Multiple Tabs ▸".to_owned(),
+                false,
+            )
+            .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                this.menu = Some(Menu::CloseTabs { id, left, top });
+                cx.notify();
+            })),
+            self.account_row(
                 "tab-duplicate-item".into(),
                 "Duplicate Tab".to_owned(),
                 false,
@@ -142,6 +157,23 @@ impl ChatWindow {
                     this.toggle_highlights(id, cx);
                 })),
         ];
+        self.context_menu(left, top, TAB_MENU_WIDTH, rows, cx)
+    }
+
+    fn close_tabs_menu(&self, id: TabId, left: Pixels, top: Pixels, cx: &mut Context<Self>) -> Div {
+        let position = self.appearance.tabs.position;
+        let rows = CloseTabs::ALL
+            .into_iter()
+            .map(|which| {
+                let label = which.title(position);
+                self.account_row(label.clone().into(), label, false)
+                    .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
+                        this.menu = None;
+                        this.confirm_close_tabs(id, which, window, cx);
+                        cx.notify();
+                    }))
+            })
+            .collect();
         self.context_menu(left, top, TAB_MENU_WIDTH, rows, cx)
     }
 
@@ -380,6 +412,9 @@ impl ChatWindow {
     pub(super) fn menu_layer(&self, cx: &mut Context<Self>) -> Option<Div> {
         match self.menu? {
             Menu::Tab { id, left, top } => return Some(self.tab_menu(id, left, top, cx)),
+            Menu::CloseTabs { id, left, top } => {
+                return Some(self.close_tabs_menu(id, left, top, cx));
+            }
             Menu::Split { left, top } => return Some(self.split_menu(left, top, cx)),
             Menu::Account => {}
         }
