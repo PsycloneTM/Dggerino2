@@ -22,7 +22,7 @@ const TAB_MENU_WIDTH: f32 = 160.0;
 const TAB_MENU_HEIGHT: f32 = 88.0;
 /// The size of a split's menu at scale 1.
 const SPLIT_MENU_WIDTH: f32 = 160.0;
-const SPLIT_MENU_HEIGHT: f32 = 124.0;
+const SPLIT_MENU_HEIGHT: f32 = 142.0;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum Menu {
     Account,
@@ -131,6 +131,13 @@ impl ChatWindow {
                 |this, _: &ClickEvent, window, cx| {
                     this.menu = None;
                     this.add_split(window, cx);
+                },
+            )),
+            row("split-search-item", "Search").on_click(cx.listener(
+                |this, _: &ClickEvent, _, cx| {
+                    this.menu = None;
+                    this.open_popup(PopupKind::Search, cx);
+                    cx.notify();
                 },
             )),
             row("split-viewers-item", "Viewer List").on_click(cx.listener(

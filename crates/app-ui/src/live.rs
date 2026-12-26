@@ -42,6 +42,7 @@ mod nicknames_page;
 mod panes;
 mod popup;
 mod resize;
+mod search;
 mod settings;
 mod splits;
 mod stress;
@@ -782,7 +783,11 @@ struct ChatWindow {
     main: AnyWindowHandle,
     emote_view: Entity<BannerView>,
     user_view: Entity<BannerView>,
-    _list_events: [Subscription; 2],
+    _list_events: [Subscription; 3],
+    /// What the search popup found.
+    search_view: Entity<BannerView>,
+    search_input: Entity<input::TextInput>,
+    search_query: String,
     /// Name, image and whether it is for subscribers only.
     emotes: Vec<(String, chat_model::emote::EmotePtr<ImageSet>, bool)>,
     /// Names and image, loaded when first shown.
@@ -845,7 +850,7 @@ impl ChatWindow {
             let theme = self.appearance.theme.clone();
             view.update(cx, |view, cx| view.set_theme(theme, cx));
         }
-        for view in [&self.emote_view, &self.user_view] {
+        for view in [&self.emote_view, &self.user_view, &self.search_view] {
             let theme = self.appearance.theme.clone();
             view.update(cx, |view, cx| view.set_theme(theme, cx));
         }
@@ -855,7 +860,12 @@ impl ChatWindow {
 
     fn style_inputs(&self, cx: &mut Context<Self>) {
         let style = input_style(&self.appearance);
-        for input in [&self.emote_search, &self.user_search, &self.settings_search] {
+        for input in [
+            &self.emote_search,
+            &self.user_search,
+            &self.settings_search,
+            &self.search_input,
+        ] {
             input.update(cx, |input, cx| input.set_style(style, cx));
         }
         let chat_style = chat_input_style(&self.appearance);
@@ -870,7 +880,12 @@ impl ChatWindow {
         let scale = self.appearance.scale;
         let factor = self.appearance.poll_size.metrics().text_factor;
         let chats = self.chat_views();
-        let views = [&self.pin_view, &self.emote_view, &self.user_view];
+        let views = [
+            &self.pin_view,
+            &self.emote_view,
+            &self.user_view,
+            &self.search_view,
+        ];
         let polls = self.poll_views.iter().map(|view| (view, scale * factor));
         let views = chats.iter().chain(views).map(|view| (view, scale));
         for (view, scale) in views.chain(polls) {
@@ -889,6 +904,8 @@ impl ChatWindow {
             view.update(cx, |view, cx| view.clear_messages(cx));
         }
         self.backlog.clear();
+        self.search_view
+            .update(cx, |view, cx| view.clear_messages(cx));
         // Dropping the old sender ends the old chat thread.
         let emoji_set = self.appearance.emoji_set.clone();
         let rules = self.rules.clone();
@@ -1026,7 +1043,7 @@ impl ChatWindow {
             view.update(cx, |view, cx| view.expire_pauses(now, cx));
         }
         let dirty = self.dirty.swap(false, Ordering::Relaxed);
-        for view in [&self.emote_view, &self.user_view] {
+        for view in [&self.emote_view, &self.user_view, &self.search_view] {
             view.update(cx, |view, cx| {
                 if dirty {
                     view.relayout(cx);
@@ -2073,6 +2090,19 @@ pub(crate) fn open_chat(saved: Option<Saved>, replaced: Option<AnyWindowHandle>,
                 }
             })
             .detach();
+            let (search_view, search_events) = chat_view(&appearance, window, cx);
+            // results must not be held back by a pointer over them
+            search_view.update(cx, |view, _| view.set_pause(0.0, None));
+            let search_input =
+                input::new("", "Search messages...", "Search messages...", style, cx);
+            cx.observe(&search_input, |this: &mut ChatWindow, input, cx| {
+                let text = input.read(cx).content.to_string();
+                if text != this.search_query {
+                    this.search_query = text;
+                    this.fill_search(cx);
+                }
+            })
+            .detach();
             let (emote_view, emote_events) = lists::list_view(&appearance, window, cx);
             let (user_view, user_events) = lists::list_view(&appearance, window, cx);
             let [emote_search, user_search, settings_search] = [
@@ -2168,7 +2198,10 @@ pub(crate) fn open_chat(saved: Option<Saved>, replaced: Option<AnyWindowHandle>,
                 main: window.window_handle(),
                 emote_view,
                 user_view,
-                _list_events: [emote_events, user_events],
+                _list_events: [emote_events, user_events, search_events],
+                search_view,
+                search_input,
+                search_query: String::new(),
                 emotes: Vec::new(),
                 emojis: None,
                 users: Vec::new(),
