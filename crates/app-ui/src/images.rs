@@ -101,8 +101,6 @@ pub(crate) struct RenderCache {
     // The `Arc<Bitmap>` is kept so that its address, the key, is not reused.
     images: HashMap<usize, Cached>,
     swept: Instant,
-    diag_new: u32,
-    diag_sizes: HashMap<(u32, u32), u32>,
 }
 
 struct Cached {
@@ -116,8 +114,6 @@ impl Default for RenderCache {
         Self {
             images: HashMap::new(),
             swept: Instant::now(),
-            diag_new: 0,
-            diag_sizes: HashMap::new(),
         }
     }
 }
@@ -135,11 +131,6 @@ impl RenderCache {
             straight_bgra(bitmap.data()),
         )?;
         let image = Arc::new(RenderImage::new(vec![image::Frame::new(buffer)]));
-        self.diag_new += 1;
-        *self
-            .diag_sizes
-            .entry((bitmap.width(), bitmap.height()))
-            .or_default() += 1;
         self.images.insert(
             key,
             Cached {
@@ -158,7 +149,6 @@ impl RenderCache {
             return;
         }
         self.swept = now;
-        let before = self.images.len();
         self.images.retain(|_, cached| {
             let keep = now.duration_since(cached.used) < UNUSED_LIFETIME;
             if !keep && let Err(error) = window.drop_image(cached.image.clone()) {
@@ -166,18 +156,6 @@ impl RenderCache {
             }
             keep
         });
-        let drop_ms = now.elapsed().as_secs_f64() * 1000.0;
-        let mut sizes: Vec<_> = self.diag_sizes.drain().collect();
-        sizes.sort_unstable_by_key(|&(_, count)| std::cmp::Reverse(count));
-        sizes.truncate(5);
-        tracing::info!(
-            target: "diag",
-            "sweep: view={:p} held={} new={} dropped={} drop_ms={drop_ms:.1} sizes={sizes:?}",
-            std::ptr::from_ref(self),
-            self.images.len(),
-            std::mem::take(&mut self.diag_new),
-            before - self.images.len(),
-        );
     }
 }
 

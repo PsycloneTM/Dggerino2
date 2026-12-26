@@ -406,10 +406,7 @@ impl Image {
             max_bytes: MAX_BYTES_RAM,
         };
         match decode_image(bytes, options) {
-            Ok(decoded) => {
-                tracing::info!(target: "diag", "load: kind=plain frames={} url={}", decoded.frames.len(), self.url);
-                self.assign_frames(decoded.frames, false);
-            }
+            Ok(decoded) => self.assign_frames(decoded.frames, false),
             Err(error) => {
                 tracing::debug!(url = %self.url, %error, "image could not be decoded");
                 self.empty.store(true, Ordering::Relaxed);
@@ -441,14 +438,6 @@ impl Image {
         };
         let size = decoded.native_size;
         let animated = decoded.frames.len() > 1;
-        tracing::info!(
-            target: "diag",
-            "load: kind=sprite posed={} once={} frames={} url={}",
-            spec.has_poses(),
-            spec.instance_id != 0,
-            decoded.frames.len(),
-            self.url,
-        );
         let frame_size = (
             u32::try_from(spec.frame_size.w).ok(),
             u32::try_from(spec.frame_size.h).ok(),
@@ -600,7 +589,6 @@ impl Image {
         let (frames, one_shot) = (shared.frames.clone(), shared.one_shot);
         *lock(&self.shared) = Some(shared);
         self.assign_frames(frames, one_shot);
-        tracing::info!(target: "diag", "load: kind=shared url={}", self.url);
         true
     }
 
