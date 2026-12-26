@@ -34,6 +34,64 @@ use crate::{appearance::Saved, input};
 
 pub(super) const LAYOUT_FILE: &str = "window-layout.json";
 
+/// Which tabs an entry of \"Close Multiple Tabs\" closes, counted from the tab whose menu it is
+/// (`NotebookTab::recreateCloseMultipleTabsMenu`). Every tab is visible so far.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum CloseTabs {
+    All,
+    Before,
+    After,
+    Others,
+}
+
+impl CloseTabs {
+    pub(super) const ALL: [Self; 4] = [Self::All, Self::Before, Self::After, Self::Others];
+
+    /// The entry's text. The sides follow where the tab strip is.
+    pub(super) fn title(self, position: TabPosition) -> String {
+        let (before, after) = match position {
+            TabPosition::Top | TabPosition::Bottom => ("Left", "Right"),
+            TabPosition::Left | TabPosition::Right => ("Top", "Bottom"),
+        };
+        match self {
+            Self::All => "Close All Visible Tabs".to_owned(),
+            Self::Before => format!("Close Visible Tabs to {before}"),
+            Self::After => format!("Close Visible Tabs to {after}"),
+            Self::Others => "Close Other Visible Tabs".to_owned(),
+        }
+    }
+
+    /// The question asked before closing.
+    fn question(self, position: TabPosition) -> String {
+        let (before, after) = match position {
+            TabPosition::Top | TabPosition::Bottom => ("left", "right"),
+            TabPosition::Left | TabPosition::Right => ("top", "bottom"),
+        };
+        let what = match self {
+            Self::All => "all visible tabs".to_owned(),
+            Self::Before => format!("all visible tabs to the {before}"),
+            Self::After => format!("all visible tabs to the {after}"),
+            Self::Others => "all other visible tabs".to_owned(),
+        };
+        format!("Are you sure you want to close {what}?")
+    }
+
+    /// The tabs to close, last first as C++ removes them. None if `at` has gone.
+    fn targets(self, tabs: &[TabId], at: TabId) -> Vec<TabId> {
+        let Some(index) = tabs.iter().position(|&id| id == at) else {
+            return Vec::new();
+        };
+        let closes = |place: usize| match self {
+            Self::All => true,
+            Self::Before => place < index,
+            Self::After => place > index,
+            Self::Others => place != index,
+        };
+        let places = (0..tabs.len()).rev().filter(|&place| closes(place));
+        places.map(|place| tabs[place]).collect()
+    }
+}
+
 /// A tab without splits, as `Notebook::addPage` makes it.
 fn empty_tab() -> TabDescriptor {
     TabDescriptor {
@@ -493,9 +551,10 @@ impl ChatWindow {
     pub(super) fn duplicate_tab(&mut self, id: TabId, cx: &mut Context<Self>) {
         self.change_tabs(cx, |tabs| {
             let found = tabs.tabs().iter().enumerate().find(|(_, tab)| tab.id == id);
-            let Some((at, content)) = found.map(|(at, tab)| (at, tab.content.clone())) else {
+            let Some((at, mut content)) = found.map(|(at, tab)| (at, tab.content.clone())) else {
                 return;
             };
+            content.always_show = false;
             let copy = tabs.add(content);
             tabs.move_tab(copy, at + 1);
         });
@@ -503,6 +562,40 @@ impl ChatWindow {
 
     pub(super) fn close_tab(&mut self, id: TabId, cx: &mut Context<Self>) {
         self.change_tabs(cx, |tabs| tabs.close(id));
+    }
+
+    /// Closes several tabs once the user agrees. Which ones is decided after the answer, from
+    /// the tabs there are then.
+    pub(super) fn confirm_close_tabs(
+        &mut self,
+        at: TabId,
+        which: CloseTabs,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let position = self.appearance.tabs.position;
+        let answer = window.prompt(
+            PromptLevel::Warning,
+            &which.title(position),
+            Some(&which.question(position)),
+            &["Yes", "Cancel"],
+            cx,
+        );
+        cx.spawn(async move |this, cx| {
+            if matches!(answer.await, Ok(0)) {
+                // fails only once the window is gone
+                let _ = this.update(cx, |this: &mut Self, cx| {
+                    let ids: Vec<_> = this.tabs.tabs().iter().map(|tab| tab.id).collect();
+                    let closing = which.targets(&ids, at);
+                    this.change_tabs(cx, |tabs| {
+                        for id in closing {
+                            tabs.close(id);
+                        }
+                    });
+                });
+            }
+        })
+        .detach();
     }
 
     /// Closes a tab once the user agrees, for the × and the middle button
@@ -801,5 +894,23 @@ impl ChatWindow {
             })
             .children(tabs)
             .child(add)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn close_multiple_tabs_picks_by_the_menu_tab() {
+        let mut book = Notebook::default();
+        let ids = [1, 2, 3, 4].map(|content| book.add(content));
+        let [a, b, c, d] = ids;
+        let targets = |which: CloseTabs| which.targets(&ids, b);
+        assert_eq!(targets(CloseTabs::All), [d, c, b, a]);
+        assert_eq!(targets(CloseTabs::Before), [a]);
+        assert_eq!(targets(CloseTabs::After), [d, c]);
+        assert_eq!(targets(CloseTabs::Others), [d, c, a]);
+        assert!(CloseTabs::All.targets(&ids[2..], a).is_empty());
     }
 }
