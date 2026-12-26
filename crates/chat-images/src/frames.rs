@@ -239,11 +239,7 @@ impl Frames {
 
     /// A finite CSS animation whose start was captured when the message was built. If its image
     /// loads late, show the frame belonging to the current absolute timeline position immediately.
-    pub fn new_with_start(
-        items: Vec<Frame>,
-        start_position: u64,
-        current_position: u64,
-    ) -> Self {
+    pub fn new_with_start(items: Vec<Frame>, start_position: u64, current_position: u64) -> Self {
         let frames = Self {
             items,
             index: 0,
