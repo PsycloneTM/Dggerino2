@@ -13,7 +13,10 @@ use chat_rules::{
 };
 use gpui::{Context, Keystroke, Window};
 
-use super::{ChatWindow, Command, Notebook, PanelKind, PopupKind};
+use super::{
+    ChatWindow, Command, PanelKind, PopupKind,
+    tabs::{TabChoice, Visibility},
+};
 
 /// `keystroke` as the keymap reads it.
 pub(super) fn press(keystroke: &Keystroke) -> Press<'_> {
@@ -172,26 +175,23 @@ impl ChatWindow {
                 }
             }
             "reopenSplit" => self.reopen_split(cx),
-            "openTab" => match first {
-                Some("next") => self.switch_tab(cx, |tabs| {
-                    tabs.select_next();
-                }),
-                Some("previous") => self.switch_tab(cx, |tabs| {
-                    tabs.select_previous();
-                }),
-                Some("last") => self.switch_tab(cx, |tabs| {
-                    tabs.select_last();
-                }),
-                Some(number) => {
-                    let Ok(index) = number.parse::<usize>() else {
-                        return false;
-                    };
-                    self.switch_tab(cx, |tabs: &mut Notebook<_>| {
-                        tabs.select_index(index);
-                    });
-                }
-                None => return false,
-            },
+            "openTab" => {
+                let Some(choice) = first.and_then(TabChoice::parse) else {
+                    return false;
+                };
+                self.open_shown_tab(choice, cx);
+            }
+            "setTabVisibility" => {
+                let visibility = match first.unwrap_or("toggle") {
+                    "on" => Visibility::All,
+                    "off" => Visibility::Hidden,
+                    "liveOnly" => Visibility::LiveOnly,
+                    "toggle" if self.tabs_hidden => Visibility::All,
+                    "toggle" => Visibility::Hidden,
+                    _ => return false,
+                };
+                self.set_tab_visibility(visibility, window, cx);
+            }
             "zoom" => {
                 // `Settings::setClampedUiScale`
                 let scale = match first {

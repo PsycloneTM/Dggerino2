@@ -20,14 +20,19 @@ use platform::streamlink;
 use tokio::sync::oneshot;
 use url::Url;
 
-use super::{ChatWindow, PanelKind, popup::PopupKind, settings::Page, tabs::CloseTabs};
+use super::{
+    ChatWindow, PanelKind,
+    popup::PopupKind,
+    settings::Page,
+    tabs::{CloseTabs, Visibility},
+};
 use crate::saved::{save_accounts, save_value};
 
 /// The bar's height at scale 1.
 const BAR_HEIGHT: f32 = 30.0;
 /// The size of a tab's menu at scale 1.
 const TAB_MENU_WIDTH: f32 = 210.0;
-const TAB_MENU_HEIGHT: f32 = 110.0;
+const TAB_MENU_HEIGHT: f32 = 176.0;
 /// The size of a split's menu at scale 1.
 const SPLIT_MENU_WIDTH: f32 = 260.0;
 /// The height of one menu row and of the space around the rows, at scale 1.
@@ -47,6 +52,11 @@ pub(super) enum Menu {
     /// The \"Close Multiple Tabs\" entries of a tab's menu, in the menu's place.
     CloseTabs {
         id: TabId,
+        left: Pixels,
+        top: Pixels,
+    },
+    /// The \"Tab visibility\" entries of a tab's menu, in the menu's place.
+    Visibility {
         left: Pixels,
         top: Pixels,
     },
@@ -160,6 +170,11 @@ impl ChatWindow {
         } else {
             "Enable Highlights"
         };
+        let always = self
+            .tabs
+            .tabs()
+            .iter()
+            .any(|tab| tab.id == id && tab.content.always_show);
         let rows = vec![
             self.account_row("tab-rename-item".into(), "Rename Tab…".to_owned(), false)
                 .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
@@ -194,6 +209,33 @@ impl ChatWindow {
                     this.menu = None;
                     this.toggle_highlights(id, cx);
                 })),
+            self.account_row(
+                "tab-always-show-item".into(),
+                checked("Show tab while offline", always),
+                false,
+            )
+            .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                this.menu = None;
+                this.toggle_always_show(id, cx);
+            })),
+            self.account_row(
+                "tab-lock-item".into(),
+                checked("Lock Tab Layout", self.appearance.tabs.locked),
+                false,
+            )
+            .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
+                this.menu = None;
+                this.toggle_tab_lock(cx);
+            })),
+            self.account_row(
+                "tab-visibility-item".into(),
+                "Tab visibility ▸".to_owned(),
+                false,
+            )
+            .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                this.menu = Some(Menu::Visibility { left, top });
+                cx.notify();
+            })),
         ];
         self.context_menu(left, top, TAB_MENU_WIDTH, rows, cx)
     }
@@ -209,6 +251,22 @@ impl ChatWindow {
                         this.menu = None;
                         this.confirm_close_tabs(id, which, window, cx);
                         cx.notify();
+                    }))
+            })
+            .collect();
+        self.context_menu(left, top, TAB_MENU_WIDTH, rows, cx)
+    }
+
+    fn visibility_menu(&self, left: Pixels, top: Pixels, cx: &mut Context<Self>) -> Div {
+        let current = self.tab_visibility();
+        let rows = Visibility::ALL
+            .into_iter()
+            .map(|visibility| {
+                let label = checked(visibility.title(), visibility == current);
+                self.account_row(visibility.title().into(), label, false)
+                    .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
+                        this.menu = None;
+                        this.set_tab_visibility(visibility, window, cx);
                     }))
             })
             .collect();
@@ -463,6 +521,9 @@ impl ChatWindow {
             Menu::CloseTabs { id, left, top } => {
                 return Some(self.close_tabs_menu(id, left, top, cx));
             }
+            Menu::Visibility { left, top } => {
+                return Some(self.visibility_menu(left, top, cx));
+            }
             Menu::Split { left, top } => return Some(self.split_menu(left, top, cx)),
             Menu::Account => {}
         }
@@ -602,6 +663,15 @@ impl ChatWindow {
         if let Some(file) = &self.settings_file {
             save_value(file, path, value);
         }
+    }
+}
+
+/// A menu entry that is on or off.
+fn checked(label: &str, on: bool) -> String {
+    if on {
+        format!("✓ {label}")
+    } else {
+        label.to_owned()
     }
 }
 

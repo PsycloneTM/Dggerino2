@@ -84,6 +84,10 @@ pub(crate) struct TabSettings {
     pub rename_on_click: bool,
     /// `/appearance/tabDirection`.
     pub position: TabPosition,
+    /// `/appearance/tabVisibility`: only tabs that are live are shown.
+    pub live_only: bool,
+    /// `/misc/lockNotebookLayout`: tabs can't be dragged to another place.
+    pub locked: bool,
 }
 
 impl Default for TabSettings {
@@ -92,6 +96,8 @@ impl Default for TabSettings {
             close_button: true,
             rename_on_click: true,
             position: TabPosition::Top,
+            live_only: false,
+            locked: false,
         }
     }
 }
@@ -143,6 +149,11 @@ impl Appearance {
             emoji_set: text(settings, "/emotes/emojiSet", "Twitter"),
             always_on_top: flag(settings, "/appearance/windowAlwaysOnTop", false),
             tabs: TabSettings {
+                live_only: settings
+                    .value("/appearance/tabVisibility")
+                    .and_then(|value| value.as_u64())
+                    == Some(1),
+                locked: flag(settings, "/misc/lockNotebookLayout", false),
                 close_button: flag(settings, "/appearance/showTabCloseButton", true),
                 rename_on_click: !flag(settings, "/behaviour/disableTabRenamingOnClick", false),
                 position: TabPosition::from_number(
