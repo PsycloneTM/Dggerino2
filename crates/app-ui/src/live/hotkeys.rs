@@ -33,7 +33,7 @@ pub(super) fn press(keystroke: &Keystroke) -> Press<'_> {
 impl ChatWindow {
     fn bound(&self, category: HotkeyCategory, keystroke: &Keystroke) -> Vec<Hotkey> {
         self.rules
-            .hotkeys
+            .hotkeys()
             .pressed(category, press(keystroke), cfg!(target_os = "macos"))
             .cloned()
             .collect()

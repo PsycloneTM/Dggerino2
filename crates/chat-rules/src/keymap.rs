@@ -116,6 +116,24 @@ impl Keymap {
         Self { hotkeys }
     }
 
+    /// Every bound hotkey.
+    #[must_use]
+    pub fn hotkeys(&self) -> &[Hotkey] {
+        &self.hotkeys
+    }
+
+    /// The names of the defaults, as `addedDefaults` holds them.
+    #[must_use]
+    pub fn default_names(mac: bool) -> Vec<String> {
+        let mut names: Vec<String> = defaults(mac)
+            .into_iter()
+            .map(|hotkey| hotkey.name)
+            .collect();
+        let mut seen = HashSet::new();
+        names.retain(|name| seen.insert(name.clone()));
+        names
+    }
+
     /// The hotkeys of `category` on this key. There can be several, as Escape in a popup is
     /// both "close" and "cancel": the caller takes the first whose action it has.
     pub fn pressed<'a>(

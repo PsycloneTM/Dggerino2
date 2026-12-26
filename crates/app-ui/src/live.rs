@@ -24,7 +24,7 @@ use std::{
     collections::{HashMap, VecDeque},
     path::PathBuf,
     sync::{
-        Arc, PoisonError,
+        Arc, Mutex, PoisonError,
         atomic::{AtomicBool, Ordering},
     },
     time::{Duration, Instant},
@@ -32,7 +32,6 @@ use std::{
 
 mod alerts;
 mod chrome;
-mod commands_page;
 mod complete;
 mod confirm;
 mod general_rows;
@@ -40,7 +39,6 @@ mod geometry;
 mod history_search;
 mod hotkeys;
 mod lists;
-mod nicknames_page;
 mod panes;
 mod popup;
 mod resize;
@@ -50,15 +48,16 @@ mod splits;
 mod stress;
 mod switcher;
 mod tab_look;
+mod tables;
 mod tabs;
 
 use complete::{NameList, Names};
 use history_search::HistorySearch;
 use lists::EmoteTab;
-use nicknames_page::Cell;
 use popup::PopupKind;
 use settings::{Page, Snapshot};
 use switcher::Switcher;
+use tables::Cell;
 
 use crate::appearance::TabPosition;
 use app_core::closed_splits::ClosedSplits;
@@ -407,9 +406,11 @@ fn local_time(timestamp_ms: i64) -> TimeOfDay {
 
 struct Host {
     updates: UnboundedSender<Update>,
-    /// As the settings were when the window opened.
     rules: Arc<Rules>,
-    highlights: Highlights,
+    /// The account's name; `None` for a guest.
+    username: Option<String>,
+    /// Built from the rules, and again when the settings change them.
+    highlights: Mutex<(u64, Highlights)>,
 }
 
 impl ChatHost<ImagePtr, ImageSet> for Host {
@@ -427,7 +428,21 @@ impl ChatHost<ImagePtr, ImageSet> for Host {
         message: &Message<ImagePtr, ImageSet>,
         args: HighlightArgs,
     ) -> Option<Highlight> {
-        let found = self.highlights.check(&Line {
+        if self
+            .rules
+            .blocks(&message.login_name, &message.message_text)
+        {
+            return None;
+        }
+        let mut highlights = self
+            .highlights
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        let revision = self.rules.revision();
+        if highlights.0 != revision {
+            *highlights = (revision, self.rules.highlighter(self.username.as_deref()));
+        }
+        let found = highlights.1.check(&Line {
             sender: &message.login_name,
             text: &message.message_text,
             flags: message.flags.get(),
@@ -513,11 +528,8 @@ async fn serve(
     let _ = updates.send(Update::Account(name));
     // Starts looking for broadcasting software before the first highlight needs to know.
     let _ = rules.mutes_for_streaming();
-    let highlights = Highlights::new(
-        (!account.is_anonymous()).then(|| account.username()),
-        &rules.highlights,
-        rules.blacklist.clone(),
-    );
+    let username = (!account.is_anonymous()).then(|| account.username().to_owned());
+    let highlights = Mutex::new((rules.revision(), rules.highlighter(username.as_deref())));
     let server = DggChatServer::new(
         SCROLLBACK,
         Arc::new(Messages),
@@ -527,6 +539,7 @@ async fn serve(
         Arc::new(Host {
             updates: updates.clone(),
             rules,
+            username,
             highlights,
         }),
     );
@@ -736,6 +749,17 @@ fn input_style(appearance: &Appearance) -> input::InputStyle {
     }
 }
 
+/// The boxes of the settings window, which is dark whatever the theme.
+fn settings_input_style(appearance: &Appearance) -> input::InputStyle {
+    input::InputStyle {
+        text: rgb(0xff_ff_ff),
+        background: rgb(0x33_33_33),
+        caret: rgb(0xff_ff_ff),
+        placeholder: rgb(0x88_88_88),
+        ..input_style(appearance)
+    }
+}
+
 /// The message box is written in the chat font, as in C++.
 fn chat_input_style(appearance: &Appearance) -> input::InputStyle {
     let (_, size) = appearance.fonts.resolve(
@@ -839,6 +863,11 @@ struct ChatWindow {
     /// The text box of the table cell being edited.
     cell_input: Entity<input::TextInput>,
     cell: Option<Cell>,
+    /// What the table pages of the settings edit, by settings path.
+    tables: HashMap<&'static str, serde_json::Value>,
+    /// The selected row and tab of a table page.
+    table_row: Option<usize>,
+    settings_tab: usize,
     settings_page: Page,
     dropdown: Option<&'static str>,
     /// The settings as they were when their window opened, for Cancel.
@@ -896,13 +925,12 @@ impl ChatWindow {
 
     fn style_inputs(&self, cx: &mut Context<Self>) {
         let style = input_style(&self.appearance);
-        for input in [
-            &self.emote_search,
-            &self.user_search,
-            &self.settings_search,
-            &self.search_input,
-        ] {
+        for input in [&self.emote_search, &self.user_search, &self.search_input] {
             input.update(cx, |input, cx| input.set_style(style, cx));
+        }
+        let dark = settings_input_style(&self.appearance);
+        for input in [&self.settings_search, &self.cell_input] {
+            input.update(cx, |input, cx| input.set_style(dark, cx));
         }
         let chat_style = chat_input_style(&self.appearance);
         for input in self.chat_inputs() {
@@ -970,6 +998,12 @@ impl ChatWindow {
     fn apply(&mut self, update: Update, window: &mut Window, cx: &mut Context<Self>) {
         match update {
             Update::Add(message) => {
+                if self
+                    .rules
+                    .blocks(&message.login_name, &message.message_text)
+                {
+                    return;
+                }
                 if let Some(perf) = &mut self.perf {
                     perf.received += 1;
                     if perf.stress > 0.0 {
@@ -2279,7 +2313,9 @@ pub(crate) fn open_chat(saved: Option<Saved>, replaced: Option<AnyWindowHandle>,
                 },
             )
             .detach();
-            let cell_input = input::new("", "", "Table cell", style, cx);
+            let dark = settings_input_style(&appearance);
+            settings_search.update(cx, |input, cx| input.set_style(dark, cx));
+            let cell_input = input::new("", "", "Table cell", dark, cx);
             cx.observe(&cell_input, |this: &mut ChatWindow, _, cx| {
                 this.cell_changed(cx)
             })
@@ -2337,6 +2373,9 @@ pub(crate) fn open_chat(saved: Option<Saved>, replaced: Option<AnyWindowHandle>,
                 settings_scroll: ScrollHandle::new(),
                 cell_input,
                 cell: None,
+                tables: HashMap::new(),
+                table_row: None,
+                settings_tab: 0,
                 settings_page: Page::General,
                 dropdown: None,
                 before: None,
