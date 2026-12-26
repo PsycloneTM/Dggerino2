@@ -203,7 +203,7 @@ fn swatch(text: &str) -> Option<u32> {
     let number = u32::from_str_radix(hex, 16).ok()?;
     match hex.len() {
         6 => Some((number << 8) | 0xff),
-        8 => Some((number << 8) | (number >> 24)),
+        8 => Some(number.rotate_left(8)),
         _ => None,
     }
 }
