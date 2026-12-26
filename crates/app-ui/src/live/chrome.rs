@@ -4,10 +4,10 @@
 //! Windows draws nothing of its frame, so the bar has the minimize, maximize and close buttons.
 //! macOS keeps its traffic lights. Linux keeps the frame of the desktop above this bar.
 
-use app_core::notebook::TabId;
+use app_core::{notebook::TabId, settings::SettingsStore};
 use dgg::{
     DggAccountData, DggLiveStream,
-    links::{platform_name, platform_url},
+    links::{platform_name, platform_url, streamlink_url},
     site::{bigscreen_url, site_url},
 };
 use gpui::prelude::*;
@@ -16,6 +16,8 @@ use gpui::{
     WindowControlArea, div, px,
 };
 
+use platform::streamlink;
+use tokio::sync::oneshot;
 use url::Url;
 
 use super::{ChatWindow, PanelKind, popup::PopupKind, settings::Page, tabs::CloseTabs};
@@ -92,6 +94,42 @@ impl ChatWindow {
         } else {
             &[]
         }
+    }
+
+    /// Starts Streamlink as `/external/streamlink` says, read now so that edits to the file
+    /// count. A failure is told in the chat.
+    fn open_streamlink(&mut self, url: &Url, cx: &mut Context<Self>) {
+        let store = self
+            .settings_file
+            .as_ref()
+            .and_then(|file| SettingsStore::load(file).ok());
+        let value = |path: &str| store.as_ref().and_then(|store| store.value(path));
+        let text = |path: &str| {
+            let value = value(path);
+            value.and_then(|value| value.as_str().map(str::to_owned))
+        };
+        let custom = value("/external/streamlink/useCustomPath")
+            .and_then(|value| value.as_bool())
+            .unwrap_or(false);
+        let settings = streamlink::Settings {
+            custom_directory: custom
+                .then(|| text("/external/streamlink/customPath").unwrap_or_default()),
+            quality: text("/external/streamlink/quality").unwrap_or_default(),
+            options: text("/external/streamlink/options").unwrap_or_default(),
+        };
+        self.notice(&format!("Opening {url} in Streamlink ..."), cx);
+        let (failed, failure) = oneshot::channel();
+        streamlink::open(&settings, url.as_str(), move |message| {
+            // fails only once the window is gone
+            let _ = failed.send(message);
+        });
+        cx.spawn(async move |this, cx| {
+            // an error means Streamlink ended well
+            if let Ok(message) = failure.await {
+                let _ = this.update(cx, |this: &mut Self, cx| this.notice(&message, cx));
+            }
+        })
+        .detach();
     }
 
     /// Where a menu of this size goes, below the title bar and inside the window.
@@ -234,14 +272,19 @@ impl ChatWindow {
         let links = stream_links(self.live_streams())
             .into_iter()
             .enumerate()
-            .map(|(index, (label, url))| {
+            .map(|(index, (label, target))| {
                 let item = self.account_row(format!("split-stream-{index}").into(), label, false);
-                match url {
-                    Some(url) => item.on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
-                        this.menu = None;
-                        cx.open_url(url.as_str());
-                        cx.notify();
-                    })),
+                match target {
+                    Some(target) => {
+                        item.on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                            this.menu = None;
+                            match &target {
+                                Target::Browser(url) => cx.open_url(url.as_str()),
+                                Target::Streamlink(url) => this.open_streamlink(url, cx),
+                            }
+                            cx.notify();
+                        }))
+                    }
                     None => item.opacity(0.5).cursor_default(),
                 }
             })
@@ -562,12 +605,20 @@ impl ChatWindow {
     }
 }
 
-/// The split menu's links to the stream, as C++ `addDggStreamActions`: the label, and the
-/// address unless the row is disabled. `streams` is empty while offline. Where C++ opens a
+/// Where a link to the stream goes.
+#[derive(Debug, PartialEq, Eq)]
+enum Target {
+    Browser(Url),
+    Streamlink(Url),
+}
+
+/// The split menu's links to the stream, as C++ `addDggStreamActions`: the label, and what it
+/// opens unless the row is disabled. `streams` is empty while offline. Where C++ opens a
 /// submenu for several platforms, each platform has a row here.
-fn stream_links(streams: &[DggLiveStream]) -> Vec<(String, Option<Url>)> {
+fn stream_links(streams: &[DggLiveStream]) -> Vec<(String, Option<Target>)> {
     const BIGSCREEN: &str = "Open bigscreen in browser";
     const STREAM: &str = "Open stream in browser";
+    const STREAMLINK: &str = "Open in Streamlink";
     let label = |title: &str, stream: &DggLiveStream| {
         format!("{title} ({})", platform_name(&stream.platform))
     };
@@ -576,21 +627,31 @@ fn stream_links(streams: &[DggLiveStream]) -> Vec<(String, Option<Url>)> {
         .iter()
         .map(|stream| {
             let url = bigscreen_url(&stream.platform, &stream.id);
-            (label(BIGSCREEN, stream), Some(url))
+            (label(BIGSCREEN, stream), Some(Target::Browser(url)))
         })
         .collect();
     if links.is_empty() {
         // offline: the page still has the embeds bar and the chat
-        links.push((BIGSCREEN.to_owned(), Some(site_url("/bigscreen"))));
+        let url = site_url("/bigscreen");
+        links.push((BIGSCREEN.to_owned(), Some(Target::Browser(url))));
     }
 
     let before = links.len();
     links.extend(streams.iter().filter_map(|stream| {
         let url = platform_url(&stream.platform, &stream.id)?;
-        Some((label(STREAM, stream), Some(url)))
+        Some((label(STREAM, stream), Some(Target::Browser(url))))
     }));
     if links.len() == before {
         links.push((STREAM.to_owned(), None));
+    }
+
+    let before = links.len();
+    links.extend(streams.iter().filter_map(|stream| {
+        let url = streamlink_url(&stream.platform, &stream.id)?;
+        Some((label(STREAMLINK, stream), Some(Target::Streamlink(url))))
+    }));
+    if links.len() == before {
+        links.push((STREAMLINK.to_owned(), None));
     }
     links
 }
@@ -606,10 +667,10 @@ mod tests {
         }
     }
 
-    fn labels(links: &[(String, Option<Url>)]) -> Vec<(&str, bool)> {
+    fn labels(links: &[(String, Option<Target>)]) -> Vec<(&str, bool)> {
         links
             .iter()
-            .map(|(label, url)| (label.as_str(), url.is_some()))
+            .map(|(label, target)| (label.as_str(), target.is_some()))
             .collect()
     }
 
@@ -620,6 +681,7 @@ mod tests {
             [
                 ("Open bigscreen in browser", true),
                 ("Open stream in browser", false),
+                ("Open in Streamlink", false),
             ]
         );
     }
@@ -634,11 +696,15 @@ mod tests {
                 ("Open bigscreen in browser (YouTube)", true),
                 ("Open stream in browser (Kick)", true),
                 ("Open stream in browser (YouTube)", true),
+                ("Open in Streamlink (Kick)", true),
+                ("Open in Streamlink (YouTube)", true),
             ]
         );
         assert_eq!(
-            links[2].1.as_ref().map(Url::as_str),
-            Some("https://kick.com/destiny")
+            links[4].1,
+            Url::parse("https://kick.com/destiny")
+                .ok()
+                .map(Target::Streamlink)
         );
     }
 
@@ -649,6 +715,7 @@ mod tests {
             [
                 ("Open bigscreen in browser (Facebook)", true),
                 ("Open stream in browser", false),
+                ("Open in Streamlink", false),
             ]
         );
     }
