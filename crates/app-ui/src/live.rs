@@ -39,6 +39,7 @@ mod history_search;
 mod hotkeys;
 mod lists;
 mod nicknames_page;
+mod panes;
 mod popup;
 mod resize;
 mod settings;
@@ -94,7 +95,7 @@ use dgg::{
 use gpui::prelude::*;
 use gpui::{
     AnyWindowHandle, App, ClickEvent, ClipboardItem, Context, Div, Entity, FocusHandle,
-    KeyDownEvent, Modifiers, ModifiersChangedEvent, MouseDownEvent, Stateful, Subscription, Task,
+    KeyDownEvent, Modifiers, ModifiersChangedEvent, Stateful, Subscription, Task,
     TitlebarOptions, Window, WindowAppearance, WindowHandle, WindowOptions, div, px, relative, rgb,
     svg,
 };
@@ -748,6 +749,10 @@ struct ChatWindow {
     /// Set while the input history is being searched.
     searching: Option<HistorySearch>,
     view: Entity<ChannelView<ImagePtr, ImageSet>>,
+    /// The view and input box of each split, in the order of the tab's splits.
+    panes: HashMap<TabId, Vec<Option<panes::Pane>>>,
+    /// The latest messages, for splits added later.
+    backlog: VecDeque<ChatMessage>,
     /// The window's tabs.
     tabs: Notebook<TabDescriptor>,
     renaming: Option<tabs::Rename>,
@@ -800,7 +805,6 @@ struct ChatWindow {
     user_name: String,
     theme_name: String,
     menu: Option<chrome::Menu>,
-    _view_events: Subscription,
     /// Applies what the chat thread sends. Dropped with the connection it belongs to.
     _updates: Task<()>,
     clock: Arc<AnimationClock>,
@@ -831,8 +835,9 @@ impl ChatWindow {
 
     /// Gives every part of the window the current theme.
     fn apply_theme(&mut self, cx: &mut Context<Self>) {
+        let chats = self.chat_views();
         let banners = std::iter::once(&self.pin_view).chain(&self.poll_views);
-        for view in std::iter::once(&self.view).chain(banners) {
+        for view in chats.iter().chain(banners) {
             let theme = self.appearance.theme.clone();
             view.update(cx, |view, cx| view.set_theme(theme, cx));
         }
@@ -840,9 +845,13 @@ impl ChatWindow {
             let theme = self.appearance.theme.clone();
             view.update(cx, |view, cx| view.set_theme(theme, cx));
         }
+        self.style_inputs(cx);
+        cx.notify();
+    }
+
+    fn style_inputs(&self, cx: &mut Context<Self>) {
         let style = input_style(&self.appearance);
         for input in [
-            &self.input,
             &self.emote_search,
             &self.user_search,
             &self.settings_search,
@@ -850,9 +859,9 @@ impl ChatWindow {
             input.update(cx, |input, cx| input.set_style(style, cx));
         }
         let chat_style = chat_input_style(&self.appearance);
-        self.input
-            .update(cx, |input, cx| input.set_style(chat_style, cx));
-        cx.notify();
+        for input in self.chat_inputs() {
+            input.update(cx, |input, cx| input.set_style(chat_style, cx));
+        }
     }
 
     /// Gives every part of the window the current UI scale.
@@ -860,39 +869,30 @@ impl ChatWindow {
         let fonts = self.appearance.fonts.clone();
         let scale = self.appearance.scale;
         let factor = self.appearance.poll_size.metrics().text_factor;
+        let chats = self.chat_views();
         let views = [
-            &self.view,
             &self.pin_view,
             &self.emote_view,
             &self.user_view,
         ];
         let polls = self.poll_views.iter().map(|view| (view, scale * factor));
-        for (view, scale) in views.into_iter().map(|view| (view, scale)).chain(polls) {
+        let views = chats.iter().chain(views).map(|view| (view, scale));
+        for (view, scale) in views.chain(polls) {
             view.update(cx, |view, cx| {
                 view.set_fonts(fonts.clone(), scale);
                 view.relayout(cx);
             });
         }
-        let style = input_style(&self.appearance);
-        for input in [
-            &self.input,
-            &self.emote_search,
-            &self.user_search,
-            &self.settings_search,
-        ] {
-            input.update(cx, |input, cx| input.set_style(style, cx));
-        }
-        let chat_style = chat_input_style(&self.appearance);
-        self.input
-            .update(cx, |input, cx| input.set_style(chat_style, cx));
+        self.style_inputs(cx);
         cx.notify();
     }
 
     /// Drops the connection and starts again as `account`, with an empty chat.
     fn restart(&mut self, account: DggAccountData, window: &mut Window, cx: &mut Context<Self>) {
-        let (view, view_events) = chat_view(&self.appearance, window, cx);
-        self.view = view;
-        self._view_events = view_events;
+        for view in self.chat_views() {
+            view.update(cx, |view, cx| view.clear_messages(cx));
+        }
+        self.backlog.clear();
         // Dropping the old sender ends the old chat thread.
         let emoji_set = self.appearance.emoji_set.clone();
         let rules = self.rules.clone();
@@ -930,14 +930,12 @@ impl ChatWindow {
                         perf.recent.push_back(message.clone());
                     }
                 }
-                self.view.update(cx, |view, cx| view.push(message, cx));
+                self.push_message(message, cx);
             }
             Update::Replace {
                 previous,
                 replacement,
-            } => self
-                .view
-                .update(cx, |view, cx| view.replace(&previous, replacement, cx)),
+            } => self.replace_message(&previous, replacement, cx),
             Update::Alert(alert) => self.alert(&alert, window, cx),
             Update::OpenUrl(url) => {
                 if url.starts_with("https://") {
@@ -1010,13 +1008,10 @@ impl ChatWindow {
                 self.fill_users(cx);
             }
             Update::Account(name) => {
-                let hint = if name == "anonymous" {
-                    "Send a message".to_owned()
-                } else {
-                    format!("Send message as {name}...")
-                };
-                self.input
-                    .update(cx, |input, cx| input.set_placeholder(hint, cx));
+                for input in self.chat_inputs() {
+                    let hint = panes::placeholder(&name);
+                    input.update(cx, |input, cx| input.set_placeholder(hint, cx));
+                }
                 self.user_name = name;
                 cx.notify();
             }
@@ -1029,7 +1024,10 @@ impl ChatWindow {
     fn tick(&mut self, cx: &mut Context<Self>) {
         let now = Instant::now();
         advance_animations(self.clock.tick(now));
-        self.view.update(cx, |view, cx| view.expire_pauses(now, cx));
+        let chats = self.chat_views();
+        for view in &chats {
+            view.update(cx, |view, cx| view.expire_pauses(now, cx));
+        }
         let dirty = self.dirty.swap(false, Ordering::Relaxed);
         for view in [&self.emote_view, &self.user_view] {
             view.update(cx, |view, cx| {
@@ -1041,9 +1039,10 @@ impl ChatWindow {
             });
         }
         if dirty {
-            self.view.update(cx, |view, cx| view.relayout(cx));
             let rows = self.names.iter().flat_map(NameList::rows);
-            for view in std::iter::once(&self.pin_view)
+            for view in chats
+                .iter()
+                .chain(std::iter::once(&self.pin_view))
                 .chain(&self.poll_views)
                 .chain(rows)
             {
@@ -1054,7 +1053,7 @@ impl ChatWindow {
             let banners = std::iter::once(&self.pin_view)
                 .chain(&self.poll_views)
                 .chain(rows);
-            for view in std::iter::once(&self.view).chain(banners) {
+            for view in chats.iter().chain(banners) {
                 if view.read(cx).is_animating() {
                     view.update(cx, |_, cx| cx.notify());
                 }
@@ -1086,11 +1085,12 @@ impl ChatWindow {
         };
         let repeats = perf.repeats(now);
         perf.received += u32::try_from(repeats.len()).unwrap_or(u32::MAX);
-        self.view.update(cx, |view, cx| {
-            for message in repeats {
-                view.push(message, cx);
-            }
-        });
+        for message in repeats {
+            self.push_message(message, cx);
+        }
+        let Some(perf) = &mut self.perf else {
+            return;
+        };
         let seconds = now.duration_since(perf.since).as_secs_f64();
         if seconds < 1.0 {
             return;
@@ -1177,8 +1177,9 @@ impl ChatWindow {
         _: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.view
-            .update(cx, |view, cx| view.modifiers_changed(event.modifiers, cx));
+        for view in self.chat_views() {
+            view.update(cx, |view, cx| view.modifiers_changed(event.modifiers, cx));
+        }
         // letting go of the key ends a drag, as in C++
         if !resize::shows_handles(event.modifiers, cx) {
             self.finish_resize(cx);
@@ -1229,7 +1230,7 @@ impl ChatWindow {
     /// A line in the chat from the window itself.
     fn notice(&mut self, text: &str, cx: &mut Context<Self>) {
         let message = Arc::new(Messages.system_message(text));
-        self.view.update(cx, |view, cx| view.push(message, cx));
+        self.push_message(message, cx);
     }
 
     /// The colour of a button's icon.
@@ -1358,8 +1359,9 @@ impl ChatWindow {
             .child(reload)
     }
 
-    /// The input box with the emote and send buttons.
-    fn input_row(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+    /// A split's input box with the emote and send buttons.
+    fn input_row(&self, pane: &panes::Pane, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        let searching = self.searching.as_ref().filter(|_| pane.input == self.input);
         let emotes = self
             .icon_button(
                 "emotes",
@@ -1386,23 +1388,20 @@ impl ChatWindow {
             .border_t_1()
             .border_color(self.color("splits.messageSeperator"))
             .on_key_down(cx.listener(Self::key_down))
-            .capture_any_mouse_down(cx.listener(|this, _: &MouseDownEvent, _, cx| {
-                this.select_chat_split(cx);
-            }))
             .child(
                 div()
                     .flex_1()
                     .min_w_0()
                     .flex()
                     .flex_col()
-                    .children(self.searching.as_ref().map(|search| {
+                    .children(searching.map(|search| {
                         div()
                             .flex()
                             .gap(self.scaled(6.0))
                             .child(div().flex_1().min_w_0().child(self.history_search.clone()))
                             .child(search.status.clone())
                     }))
-                    .child(self.input.clone()),
+                    .child(pane.input.clone()),
             )
             .child(send)
             .child(div().flex_none().self_end().child(emotes))
@@ -1842,7 +1841,8 @@ fn chat_view(
     let events = cx.subscribe_in(
         &view,
         window,
-        |this: &mut ChatWindow, _, event, window, cx| {
+        |this: &mut ChatWindow, view, event, window, cx| {
+            this.select_view(view, window, cx);
             this.view_event(event, window, cx);
         },
     );
@@ -1883,9 +1883,7 @@ impl ChatWindow {
             .flex_1()
             .min_w_0()
             .min_h_0()
-            .child(self.split_area(handles, cx))
-            // as in C++, the input box belongs to a tab's split
-            .children(self.shows_chat().then(|| self.input_row(cx)));
+            .child(self.split_area(handles, cx));
         let tabs = self.tab_strip(window, cx);
         let notebook = div().flex().flex_1().min_h_0();
         match position {
@@ -1899,6 +1897,7 @@ impl ChatWindow {
 
 impl Render for ChatWindow {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.sync_panes(window, cx);
         self.place_focus(window, cx);
         let handles = resize::shows_handles(window.modifiers(), cx);
         self.adding = resize::shows_add_buttons(window.modifiers(), cx);
@@ -2039,7 +2038,8 @@ pub(crate) fn open_chat(saved: Option<Saved>, replaced: Option<AnyWindowHandle>,
             .detach();
             cx.observe_window_bounds(window, ChatWindow::placement_changed)
                 .detach();
-            let (view, view_events) = chat_view(&appearance, window, cx);
+            // stands in until the first split has its own
+            let (view, _) = chat_view(&appearance, window, cx);
             let pin_view = cx.new(|_| banner_view(&appearance, 1.0));
             cx.observe_window_appearance(window, ChatWindow::system_appearance_changed)
                 .detach();
@@ -2065,8 +2065,6 @@ pub(crate) fn open_chat(saved: Option<Saved>, replaced: Option<AnyWindowHandle>,
                 "Find in settings...",
             ]
             .map(|hint| input::new("", hint, hint, style, cx));
-            cx.observe(&input, |this: &mut ChatWindow, _, cx| this.update_names(cx))
-                .detach();
             // The inputs also notify to blink, so compare the text.
             cx.observe(&emote_search, |this: &mut ChatWindow, input, cx| {
                 let text = input.read(cx).content.to_string();
@@ -2144,6 +2142,8 @@ pub(crate) fn open_chat(saved: Option<Saved>, replaced: Option<AnyWindowHandle>,
                 history_search,
                 searching: None,
                 view,
+                panes: HashMap::new(),
+                backlog: VecDeque::new(),
                 input,
                 typed,
                 stream: DggStreamInfo::default(),
@@ -2171,7 +2171,6 @@ pub(crate) fn open_chat(saved: Option<Saved>, replaced: Option<AnyWindowHandle>,
                 user_name: "anonymous".to_owned(),
                 theme_name,
                 menu: None,
-                _view_events: view_events,
                 _updates: updates,
                 clock,
                 dirty,

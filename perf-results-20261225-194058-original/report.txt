@@ -1,0 +1,165 @@
+﻿Date: 2026-12-25T19:53:55
+Mode: original
+Checks: format ok, clippy ok, tests ok
+Emotes: monkaSMEGA GIGACHAD RapThis Sippy GSN NoTears monkaSMEGA GIGACHAD RapThis Sippy
+Stutter or lag: none
+Commit: ab631b4
+CPU: AMD Ryzen 7 5800X 8-Core Processor             
+RAM: 32 GB
+GPU: Parsec Virtual Display Adapter, x
+GPU: NVIDIA GeForce RTX 3080, 2560x1440
+
+================ run1 ================
+most animated 216 (need 200), average paint 0.7 ms (under 8), slow paints 0.00% (under 1), slowest 6.5 ms
+ran 600.7 s; peak working set 168 MB, private 194 MB, GPU 131 MB; samples not responding: 0
+
+UI stalls over 200 ms: 0
+Paints over 100 ms: 0
+Other steps over 50 ms: 0
+
+Image sweeps: 119
+  most images held 967, uploaded 2352, dropped 1470, slowest drop 1 ms
+  time_s  view  held  new  dropped  drop_ms   (the 25 slowest, in time order)
+  35.3  0x1dfab325ca0  732  1  236  0.5
+  60.4  0x1dfab325ca0  688  2  58  0.1
+  130.5  0x1dfab325ca0  736  2  56  0.1
+  140.6  0x1dfab325ca0  688  5  50  0.1
+  145.6  0x1dfab325ca0  664  3  27  0.1
+  190.7  0x1dfab325ca0  719  0  26  0.1
+  210.7  0x1dfab325ca0  702  14  31  0.1
+  215.7  0x1dfab325ca0  673  0  29  0.1
+  240.8  0x1dfab325ca0  756  12  14  0.1
+  260.9  0x1dfab325ca0  771  5  31  0.1
+  285.9  0x1dfab325ca0  705  9  38  0.1
+  306.0  0x1dfab325ca0  706  1  28  0.1
+  321.0  0x1dfab325ca0  675  12  26  0.1
+  371.2  0x1dfab325ca0  729  4  32  0.1
+  381.2  0x1dfab325ca0  710  31  50  0.1
+  406.3  0x1dfab325ca0  737  6  9  0.1
+  416.3  0x1dfab325ca0  735  26  34  0.1
+  421.4  0x1dfab325ca0  779  73  29  0.1
+  441.4  0x1dfab325ca0  767  1  15  0.1
+  451.4  0x1dfab325ca0  670  1  94  0.2
+  486.5  0x1dfab325ca0  784  77  37  0.1
+  511.6  0x1dfab325ca0  788  1  33  0.1
+  516.6  0x1dfab325ca0  708  0  80  0.2
+  521.6  0x1dfab325ca0  673  2  37  0.1
+  596.8  0x1dfab325ca0  882  61  55  0.2
+Most common sizes of uploaded images:
+  28x28: 495
+  32x32: 493
+  30x30: 235
+  54x30: 208
+  43x32: 178
+  59x32: 67
+  73x32: 53
+  90x30: 52
+
+Image loads by kind:
+  shared: 60023
+  plain: 116
+  sprite posed=true once=true: 35
+  sprite posed=false once=true: 17
+  sprite posed=false once=false: 2
+  sprite posed=true once=false: 1
+Most often loaded:
+  24005 x 61b7498e79481.png  [shared]
+  23999 x 5fc85dcdd13ff.png  [shared]
+  11997 x 6a3f4852ed9ff.png  [shared]
+  15 x 6567d97bd8a44.png  [shared]
+  7 x 61b7498e79481.png  [sprite posed=true once=true]
+  6 x 674bf1a1ce166.png  [sprite posed=true once=true]
+  5 x 6ad2fa78d17d1.png  [plain]
+  4 x 5de17f76088e7.png  [plain]
+  4 x 6567d97bd8a44.png  [sprite posed=true once=true]
+  4 x 674bf85c43257.png  [plain]
+  3 x 674c014510983.gif  [plain]
+  3 x 66fb8048f2d07.png  [plain]
+  3 x 5fc949918d597.png  [shared]
+  3 x 5de177bf9f36b.png  [sprite posed=true once=true]
+  3 x 692db0427a141.png  [plain]
+  3 x 674bfc2b3992a.png  [plain]
+  3 x 6a3f4852ed9ff.png  [sprite posed=false once=true]
+  3 x 6b13a503b24f4.png  [plain]
+  2 x protected.png  [plain]
+  2 x 674d12f01b1e6.png  [plain]
+
+Warnings and errors (first 15):
+2026-12-26T00:41:26.723934Z  WARN fontdb: Failed to load a font face 0 from 'C:\WINDOWS\Fonts\mstmc.ttf' cause malformed font.
+
+================ run2 ================
+most animated 216 (need 200), average paint 5.6 ms (under 8), slow paints 0.00% (under 1), slowest 13.8 ms
+ran 120.5 s; peak working set 170 MB, private 192 MB, GPU 127 MB; samples not responding: 0
+
+UI stalls over 200 ms: 0
+Paints over 100 ms: 0
+Other steps over 50 ms: 0
+
+Image sweeps: 23
+  most images held 149, uploaded 180, dropped 62, slowest drop 0 ms
+  time_s  view  held  new  dropped  drop_ms   (the 25 slowest, in time order)
+  5.3  0x25a302cd280  145  145  0  0.0
+  10.3  0x25a302cd280  146  1  0  0.0
+  15.3  0x25a302cd280  146  0  0  0.0
+  20.3  0x25a302cd280  149  3  0  0.0
+  25.4  0x25a302cd280  149  0  0  0.0
+  30.4  0x25a302cd280  149  0  0  0.0
+  35.4  0x25a302cd280  108  0  41  0.0
+  40.4  0x25a302cd280  108  0  0  0.0
+  45.4  0x25a302cd280  108  0  0  0.0
+  50.4  0x25a302cd280  105  0  3  0.0
+  55.4  0x25a302cd280  105  0  0  0.0
+  60.5  0x25a302cd280  105  0  0  0.0
+  65.5  0x25a302cd280  106  1  0  0.0
+  70.5  0x25a302cd280  116  11  1  0.0
+  75.5  0x25a302cd280  117  1  0  0.0
+  80.5  0x25a302cd280  121  4  0  0.0
+  85.6  0x25a302cd280  122  1  0  0.0
+  90.6  0x25a302cd280  122  0  0  0.0
+  95.6  0x25a302cd280  124  3  1  0.0
+  100.6  0x25a302cd280  116  3  11  0.0
+  105.7  0x25a302cd280  116  0  0  0.0
+  110.7  0x25a302cd280  112  0  4  0.0
+  115.7  0x25a302cd280  118  7  1  0.0
+Most common sizes of uploaded images:
+  28x28: 59
+  30x30: 45
+  43x32: 11
+  32x32: 11
+  16x16: 7
+  41x35: 5
+  54x30: 4
+  42x29: 4
+
+Image loads by kind:
+  shared: 119345
+  plain: 45
+  sprite posed=true once=true: 13
+  sprite posed=false once=true: 13
+  sprite posed=true once=false: 1
+  sprite posed=false once=false: 1
+Most often loaded:
+  47741 x 5fc85dcdd13ff.png  [shared]
+  47740 x 61b7498e79481.png  [shared]
+  23863 x 6a3f4852ed9ff.png  [shared]
+  8 x 6a3f4852ed9ff.png  [sprite posed=false once=true]
+  3 x 6567d97bd8a44.png  [sprite posed=true once=true]
+  3 x moderator.png  [plain]
+  3 x protected.png  [plain]
+  3 x 61b7498e79481.png  [sprite posed=true once=true]
+  3 x 674d12f01b1e6.png  [plain]
+  2 x 672494bab9694.png  [plain]
+  2 x 66937d4109172.png  [sprite posed=true once=true]
+  2 x 674bf93a9f0cb.png  [sprite posed=true once=true]
+  2 x 674bf85c43257.png  [plain]
+  2 x 61a8ddb559d84.gif  [plain]
+  1 x 5de17e7e72d13.png  [plain]
+  1 x 692dae1769f35.gif  [plain]
+  1 x 692dacfe9c571.png  [plain]
+  1 x 5de179a2345ca.png  [plain]
+  1 x 6b0e5563cc0ad.gif  [plain]
+  1 x 670299048680f.png  [plain]
+
+Warnings and errors (first 15):
+2026-12-26T00:51:51.526493Z  WARN fontdb: Failed to load a font face 0 from 'C:\WINDOWS\Fonts\mstmc.ttf' cause malformed font.
+2026-12-26T00:53:51.339454Z ERROR : Invalid window handle. (0x80070578)

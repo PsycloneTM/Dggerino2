@@ -328,6 +328,7 @@ impl ChatWindow {
         if let Some(index) = added {
             self.select_split(index, cx);
         }
+        self.sync_panes(window, cx);
         let focus = self.input.focus_handle(cx);
         window.focus(&focus, cx);
     }
@@ -362,8 +363,10 @@ impl ChatWindow {
         });
         if let Some((tab, place)) = added {
             self.selections.entry(tab).or_default().inserted(place);
+            self.pane_inserted(tab, place);
             self.select_split(place, cx);
         }
+        self.sync_panes(window, cx);
         let focus = self.input.focus_handle(cx);
         window.focus(&focus, cx);
     }
@@ -385,6 +388,7 @@ impl ChatWindow {
         if let Some((split, tab)) = closed {
             self.closed_splits.push(&split, tab);
             self.selections.entry(tab).or_default().removed(index);
+            self.pane_removed(tab, index);
         }
     }
 
