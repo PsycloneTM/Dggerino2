@@ -763,6 +763,8 @@ struct ChatWindow {
     placement_save: Option<Task<()>>,
     /// Whether each split shows the buttons that add one beside it.
     adding: bool,
+    /// Set from when a split is dragged until it is let go.
+    moving_split: bool,
     /// The split divider being dragged.
     resizing: Option<resize::Drag>,
     /// Where the cells of the split rows and columns are.
@@ -1908,8 +1910,9 @@ impl Render for ChatWindow {
         self.sync_panes(window, cx);
         self.place_focus(window, cx);
         let handles = resize::shows_handles(window.modifiers(), cx);
+        self.moving_split &= cx.has_active_drag();
         // stays up while a split is being dragged, as those buttons are where it is dropped
-        self.adding = resize::shows_add_buttons(window.modifiers(), cx) || cx.has_active_drag();
+        self.adding = resize::shows_add_buttons(window.modifiers(), cx) || self.moving_split;
         div()
             .track_focus(&self.focus)
             .on_key_down(cx.listener(Self::window_key_down))
@@ -2135,6 +2138,7 @@ pub(crate) fn open_chat(saved: Option<Saved>, replaced: Option<AnyWindowHandle>,
                 renaming: None,
                 closed_splits: ClosedSplits::default(),
                 adding: false,
+                moving_split: false,
                 placement: None,
                 placement_save: None,
                 selections: HashMap::new(),

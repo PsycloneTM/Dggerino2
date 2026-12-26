@@ -23,7 +23,7 @@ use gpui::{
     TextRun, Window, canvas, div, px,
 };
 
-use super::{ChatWindow, geometry::Placement, input_style, tab_look::TabLook};
+use super::{ChatWindow, geometry::Placement, input_style, splits::DragLabel, tab_look::TabLook};
 use crate::{appearance::Saved, input};
 
 pub(super) const LAYOUT_FILE: &str = "window-layout.json";
@@ -207,6 +207,9 @@ fn title(tab: &TabDescriptor) -> String {
         names.join(", ")
     }
 }
+
+/// The tab being dragged.
+struct TabDrag(TabId);
 
 /// The box in place of the title of the tab being renamed.
 pub(super) struct Rename {
@@ -655,10 +658,24 @@ impl ChatWindow {
                             this.confirm_close_tab(id, window, cx);
                         }))
                 });
+                let drag_name = name.clone();
                 element
                     .child(indicator)
                     .children(labels)
                     .children(close)
+                    .on_drag(TabDrag(id), move |_, _, _, cx| {
+                        cx.new(|_| DragLabel {
+                            text: drag_name.clone(),
+                            background,
+                            foreground: text,
+                        })
+                    })
+                    .drag_over::<TabDrag>(move |style, _, _, _| style.bg(line_hover))
+                    // the dragged tab takes this one's place, and this one moves over
+                    .on_drop(cx.listener(move |this, drag: &TabDrag, _, cx| {
+                        let dragged = drag.0;
+                        this.change_tabs(cx, |tabs| tabs.move_tab(dragged, index));
+                    }))
                     .on_aux_click(cx.listener(move |this, event: &ClickEvent, window, cx| {
                         if event.is_middle_click() {
                             this.confirm_close_tab(id, window, cx);
