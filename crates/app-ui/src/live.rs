@@ -95,8 +95,9 @@ use dgg::{
 use gpui::prelude::*;
 use gpui::{
     AnyWindowHandle, App, ClickEvent, ClipboardItem, Context, Div, Entity, FocusHandle,
-    KeyDownEvent, Modifiers, ModifiersChangedEvent, Stateful, Subscription, Task, TitlebarOptions,
-    Window, WindowAppearance, WindowHandle, WindowOptions, div, px, relative, rgb, svg,
+    KeyDownEvent, Modifiers, ModifiersChangedEvent, MouseButton, MouseDownEvent, Stateful,
+    Subscription, Task, TitlebarOptions, Window, WindowAppearance, WindowHandle, WindowOptions,
+    div, px, relative, rgb, svg,
 };
 use platform::sound::SoundPlayer;
 use tokio::sync::{
@@ -1326,7 +1327,22 @@ impl ChatWindow {
                 tint,
             )
             .on_click(cx.listener(Self::reconnect));
+        let menu = div()
+            .id("split-menu")
+            .flex_none()
+            .cursor_pointer()
+            .px(self.scaled(4.0))
+            .child("⋮")
+            .on_click(cx.listener(|this, event: &ClickEvent, window, cx| {
+                this.open_split_menu(event.position(), window, cx);
+            }));
         div()
+            .on_mouse_down(
+                MouseButton::Right,
+                cx.listener(|this, event: &MouseDownEvent, window, cx| {
+                    this.open_split_menu(event.position, window, cx);
+                }),
+            )
             .flex()
             .items_center()
             .gap(self.scaled(4.0))
@@ -1348,6 +1364,7 @@ impl ChatWindow {
             .child(viewers)
             .child(bigscreen)
             .child(reload)
+            .child(menu)
     }
 
     /// A split's input box with the emote and send buttons.
