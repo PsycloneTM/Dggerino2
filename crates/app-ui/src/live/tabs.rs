@@ -257,7 +257,7 @@ fn channel_names(node: &LayoutNode, names: &mut Vec<String>) {
 }
 
 /// The user's title, or one made of the channel names (`refreshTabTitle`).
-fn title(tab: &TabDescriptor) -> String {
+pub(super) fn title(tab: &TabDescriptor) -> String {
     if let Some(title) = tab.custom_title.as_ref().filter(|title| !title.is_empty()) {
         return title.clone();
     }
