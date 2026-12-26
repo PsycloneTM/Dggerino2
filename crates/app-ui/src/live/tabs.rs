@@ -705,6 +705,15 @@ impl ChatWindow {
         });
     }
 
+    /// \"Sort Tabs Alphabetically\", by title and ignoring case. Not while the layout is locked.
+    pub(super) fn sort_tabs(&mut self, cx: &mut Context<Self>) {
+        if !self.appearance.tabs.locked {
+            self.change_tabs(cx, |tabs| {
+                tabs.sort_by_key(|tab| title(&tab.content).to_lowercase());
+            });
+        }
+    }
+
     pub(super) fn toggle_tab_lock(&mut self, cx: &mut Context<Self>) {
         let locked = !self.appearance.tabs.locked;
         self.appearance.tabs.locked = locked;

@@ -32,7 +32,7 @@ use crate::saved::{save_accounts, save_value};
 const BAR_HEIGHT: f32 = 30.0;
 /// The size of a tab's menu at scale 1.
 const TAB_MENU_WIDTH: f32 = 210.0;
-const TAB_MENU_HEIGHT: f32 = 176.0;
+const TAB_MENU_HEIGHT: f32 = 198.0;
 /// The size of a split's menu at scale 1.
 const SPLIT_MENU_WIDTH: f32 = 260.0;
 /// The height of one menu row and of the space around the rows, at scale 1.
@@ -226,6 +226,18 @@ impl ChatWindow {
             .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
                 this.menu = None;
                 this.toggle_tab_lock(cx);
+            })),
+            self.account_row(
+                "tab-sort-item".into(),
+                "Sort Tabs Alphabetically".to_owned(),
+                false,
+            )
+            .when(self.appearance.tabs.locked, |row| {
+                row.opacity(0.5).cursor_default()
+            })
+            .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
+                this.menu = None;
+                this.sort_tabs(cx);
             })),
             self.account_row(
                 "tab-visibility-item".into(),

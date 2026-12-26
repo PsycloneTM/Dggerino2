@@ -120,6 +120,12 @@ impl<C> Notebook<C> {
         self.select(id);
     }
 
+    /// Puts the tabs in the order of their keys, keeping the order of equal ones. The open tab
+    /// stays open.
+    pub fn sort_by_key<K: Ord>(&mut self, key: impl Fn(&Tab<C>) -> K) {
+        self.tabs.sort_by_cached_key(key);
+    }
+
     /// Opens the next tab.
     pub fn select_next(&mut self) {
         self.select_offset(1);
@@ -203,6 +209,17 @@ mod tests {
         book.close(a);
         assert!(!book.contains(a));
         assert!(book.contains(c));
+    }
+
+    #[test]
+    fn sorting_keeps_the_open_tab() {
+        let mut book = Notebook::default();
+        let [b, c, a] = ["b", "C", "a"].map(|name| book.add(name));
+        book.select(c);
+        book.sort_by_key(|tab| tab.content.to_lowercase());
+        let order: Vec<_> = book.tabs().iter().map(|tab| tab.id).collect();
+        assert_eq!(order, [a, b, c]);
+        assert_eq!(book.selected(), Some(c));
     }
 
     #[test]
