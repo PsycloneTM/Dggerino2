@@ -1,1 +1,12 @@
-{ "captures": [] }
+{
+  "captures": [
+    {
+      "name": "tabs",
+      "scale": "100%",
+      "os": "Windows build 26300",
+      "font": "Segoe UI 10",
+      "cpp_commit": "unknown",
+      "rust_commit": "8a3025b"
+    }
+  ]
+}

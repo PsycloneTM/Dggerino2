@@ -123,6 +123,8 @@ pub(crate) struct Appearance {
     pub tabs: TabSettings,
     /// The light and the dark theme, if the theme follows the system.
     system_themes: Option<(Theme, Theme)>,
+    /// The themes `System` stands for.
+    system_pair: (Theme, Theme),
 }
 
 impl Appearance {
@@ -142,6 +144,7 @@ impl Appearance {
                 send_button: false,
                 tabs: TabSettings::default(),
                 system_themes: None,
+                system_pair: (Theme::built_in("Light"), Theme::built_in("Dark")),
             };
         };
         let settings = &saved.settings;
@@ -167,6 +170,16 @@ impl Appearance {
                 ),
             },
             system_themes: follows.then(|| (theme(false), theme(true))),
+            system_pair: (
+                Theme::load(
+                    &text(settings, "/appearance/theme/lightSystem", "Light"),
+                    &saved.themes,
+                ),
+                Theme::load(
+                    &text(settings, "/appearance/theme/darkSystem", "Dark"),
+                    &saved.themes,
+                ),
+            ),
             fonts: fonts(settings),
             elements: elements(settings),
             scale: scale(settings),
@@ -180,6 +193,12 @@ impl Appearance {
     pub fn set_theme(&mut self, theme: Theme) {
         self.theme = theme;
         self.system_themes = None;
+    }
+
+    /// Makes the theme follow the system from now on.
+    pub fn set_system(&mut self, dark: bool) {
+        self.system_themes = Some(self.system_pair.clone());
+        self.follow_system(dark);
     }
 
     /// Takes the theme for the system's appearance. False if the theme doesn't follow it.
