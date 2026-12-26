@@ -8,7 +8,9 @@ use crate::combine::{
     parse_animations_of, scan_two_px, slide_stays_in_frame,
 };
 use crate::lex::{from_bytes, parse_length_px, to_lower, trim};
-use crate::props::{Keyframes, Props, is_pose_property, pose_of, resolve_vars, to_anim_filter};
+use crate::props::{
+    Keyframes, MAX_POSE_MARGIN, Props, is_pose_property, pose_of, resolve_vars, to_anim_filter,
+};
 use crate::sprite::Size;
 use crate::style::DggEmoteStyle;
 use crate::values::{BoxSize, Computed};
@@ -87,7 +89,7 @@ pub(crate) fn bake_animations(
                 || slide_stays_in_frame(found, spec, props, offset, style, sheet_size));
 
         let mut frames: Vec<Keyframe> = Vec::new();
-        // `left` / `top` of the stops, and whether all of them can be played as a small shift
+        // `left` / `top` of the stops, and whether all of them can be played as a shift
         let mut nudges: Vec<(Option<f64>, Option<f64>)> = Vec::new();
         let mut nudgeable = true;
         let mut nudged = false;
@@ -126,14 +128,10 @@ pub(crate) fn bake_animations(
                     let base_text = props.get(&lower).and_then(|v| resolve_vars(v, props));
                     let base = base_text.and_then(|t| parse_length_px(&t));
                     let px = parse_length_px(&text);
-                    let limit = 0.25
-                        * if lower == "left" {
-                            f64::from(style.frame_size.w)
-                        } else {
-                            f64::from(style.frame_size.h)
-                        };
                     match px {
-                        Some(px) if (px - base.unwrap_or(0.0)).abs() <= limit => {
+                        Some(px)
+                            if (px - base.unwrap_or(0.0)).abs() <= f64::from(MAX_POSE_MARGIN) =>
+                        {
                             let shift = px - base.unwrap_or(0.0);
                             if lower == "left" {
                                 nudge.0 = Some(shift);
@@ -143,7 +141,7 @@ pub(crate) fn bake_animations(
                             nudged = true;
                         }
                         _ => {
-                            // a slide: a box that moves, not a nudge
+                            // farther than a pose can reach outside the emote
                             nudgeable = false;
                         }
                     }

@@ -678,3 +678,70 @@ pub fn drop_shadow_reach(filters: &[SpriteColorFilter]) -> i32 {
         (reach.ceil().min(1024.0)) as i32
     }
 }
+
+/// How many pixels `pose` puts a `frame` sized picture outside of its box, on the worst side.
+pub(crate) fn pose_reach(pose: &SpritePose, frame: Size) -> i32 {
+    if pose.opacity <= 0.0 {
+        return 0;
+    }
+    let [a, b, c, d, e, f] = pose.matrix;
+    let (w, h) = (f64::from(frame.w), f64::from(frame.h));
+    let mut reach: f64 = 0.0;
+    for (x, y) in [(0.0, 0.0), (w, 0.0), (0.0, h), (w, h)] {
+        let (px, py) = (a * x + c * y + e, b * x + d * y + f);
+        reach = reach.max(-px).max(px - w).max(-py).max(py - h);
+    }
+    // ignore rounding noise; `as` saturates
+    (reach - 0.01).ceil().max(0.0) as i32
+}
+
+/// How many pixels an overlay reaches outside of a `frame` sized box, on the worst side. The size
+/// of its text is an estimate (no font is loaded here).
+pub(crate) fn overlay_reach(o: &SpriteOverlay, frame: Size) -> i32 {
+    if o.opacity <= 0.0 {
+        return 0;
+    }
+    let (box_w, box_h) = (f64::from(frame.w), f64::from(frame.h));
+    let line_h = if o.line_height_px > 0.0 {
+        o.line_height_px
+    } else {
+        o.font_px * 1.3
+    };
+    // an emoji is about a quarter wider than the font size
+    let glyphs = o.text.chars().count() as f64;
+    let w = o.width.unwrap_or(glyphs * o.font_px * 1.25);
+    let h = o
+        .height
+        .unwrap_or(if o.text.is_empty() { 0.0 } else { line_h });
+    let x = o
+        .left
+        .unwrap_or_else(|| o.right.map_or(0.0, |right| box_w - right - w));
+    let y = o
+        .top
+        .unwrap_or_else(|| o.bottom.map_or(0.0, |bottom| box_h - bottom - h));
+    let origin_x = x + if o.origin_x_percent {
+        o.origin_x * w / 100.0
+    } else {
+        o.origin_x
+    };
+    let origin_y = y + if o.origin_y_percent {
+        o.origin_y * h / 100.0
+    } else {
+        o.origin_y
+    };
+    let shadow = o.shadows.iter().filter(|s| !s.inset).fold(0.0f64, |m, s| {
+        m.max(s.blur + s.spread + s.x.abs().max(s.y.abs()))
+    });
+    let [a, b, c, d, e, f] = o.matrix;
+    let mut reach: f64 = 0.0;
+    for (cx, cy) in [(x, y), (x + w, y), (x, y + h), (x + w, y + h)] {
+        let (dx, dy) = (cx - origin_x, cy - origin_y);
+        let px = a * dx + c * dy + e + origin_x;
+        let py = b * dx + d * dy + f + origin_y;
+        reach = reach.max(-px).max(px - box_w).max(-py).max(py - box_h);
+    }
+    if reach > 0.0 {
+        reach += shadow;
+    }
+    (reach - 0.01).ceil().max(0.0) as i32
+}

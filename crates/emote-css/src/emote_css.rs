@@ -10,10 +10,12 @@ use crate::lex::{
     trim,
 };
 use crate::matching::{DggEmoteContext, build_dom, match_chain};
-use crate::props::{Keyframes, MAX_GLOW_MARGIN, Props, finalize_animation_shorthand, set_property};
+use crate::props::{
+    Keyframes, MAX_GLOW_MARGIN, MAX_POSE_MARGIN, Props, finalize_animation_shorthand, set_property,
+};
 use crate::pseudo::apply_pseudo_elements;
 use crate::selector::{KeyframeStop, Rule, analyse_selector};
-use crate::sprite::{Margins, Point, Size, drop_shadow_reach};
+use crate::sprite::{Margins, Point, Size, drop_shadow_reach, overlay_reach, pose_reach};
 use crate::style::DggEmoteStyle;
 
 /// Counts of what [`DggEmoteCss::parse`] made of a stylesheet.
@@ -283,13 +285,35 @@ impl DggEmoteCss {
             apply_pseudo_elements(&props, before, after, &self.keyframes, &mut style);
         }
         if style.valid && style.sprite.canvas_size.is_empty() {
-            // room around the frame for the glow of a drop-shadow()
+            // room around the frame for the glow of a drop-shadow(), and for poses that move
+            // the picture out of the emote's box (GIGARAP slides RapThis across GIGACHAD)
             let mut reach = drop_shadow_reach(&style.sprite.filters);
             for pose in &style.sprite.poses {
                 reach = reach.max(drop_shadow_reach(&pose.filters));
             }
             reach = reach.max(drop_shadow_reach(&style.sprite.rest_pose.filters));
-            style.sprite.glow_margin = reach.min(MAX_GLOW_MARGIN);
+            let glow = reach.min(MAX_GLOW_MARGIN);
+            let moved = style
+                .sprite
+                .poses
+                .iter()
+                .chain(std::iter::once(&style.sprite.rest_pose))
+                .map(|pose| pose_reach(pose, style.frame_size))
+                .chain(
+                    style
+                        .sprite
+                        .overlays
+                        .iter()
+                        .flatten()
+                        .map(|overlay| overlay_reach(overlay, style.frame_size)),
+                )
+                .max()
+                .unwrap_or(0);
+            style.sprite.glow_margin = if moved > 0 {
+                moved.saturating_add(glow).min(MAX_POSE_MARGIN)
+            } else {
+                glow
+            };
         }
         if style.valid
             && style.sheet_overhang != Margins::default()
