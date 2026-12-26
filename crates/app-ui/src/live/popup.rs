@@ -175,7 +175,7 @@ impl ChatWindow {
         let opened = cx.open_window(options, move |window: &mut Window, cx: &mut App| {
             // Otherwise it would open behind the chat.
             if on_top {
-                topmost::keep_on_top(window, cx);
+                topmost::set_on_top(window, true, cx);
             }
             let focus = cx.focus_handle();
             // A new window starts with an empty search.

@@ -100,7 +100,7 @@ impl ChatWindow {
         self.save("/appearance/uiScale2", f64::from(scale).into());
     }
 
-    fn set_on_top(&mut self, on: bool, cx: &mut Context<Self>) {
+    pub(super) fn set_on_top(&mut self, on: bool, cx: &mut Context<Self>) {
         self.appearance.always_on_top = on;
         self.save("/appearance/windowAlwaysOnTop", on.into());
         cx.notify();

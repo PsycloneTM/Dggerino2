@@ -2049,7 +2049,7 @@ pub(crate) fn open_chat(saved: Option<Saved>, replaced: Option<AnyWindowHandle>,
     };
     let opened = cx.open_window(options, move |window, cx| {
         if appearance.always_on_top {
-            topmost::keep_on_top(window, cx);
+            topmost::set_on_top(window, true, cx);
         }
         let style = input_style(&appearance);
         let input = input::new(
