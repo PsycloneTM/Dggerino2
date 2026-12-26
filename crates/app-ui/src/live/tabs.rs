@@ -8,6 +8,7 @@ use std::{io::ErrorKind, path::Path};
 use app_core::{
     closed_splits::ClosedSplit,
     notebook::{Notebook, TabId},
+    settings::SettingsStore,
     split_tree::{Direction, SplitTree},
     window_layout::{
         LayoutNode, Node, Rect, SplitDescriptor, TabDescriptor, WindowDescriptor, WindowLayout,
@@ -35,7 +36,7 @@ use crate::{appearance::Saved, input};
 pub(super) const LAYOUT_FILE: &str = "window-layout.json";
 
 /// Which tabs an entry of \"Close Multiple Tabs\" closes, counted from the tab whose menu it is
-/// (`NotebookTab::recreateCloseMultipleTabsMenu`). Every tab is visible so far.
+/// (`NotebookTab::recreateCloseMultipleTabsMenu`). Only tabs that are shown count.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum CloseTabs {
     All,
@@ -89,6 +90,59 @@ impl CloseTabs {
         };
         let places = (0..tabs.len()).rev().filter(|&place| closes(place));
         places.map(|place| tabs[place]).collect()
+    }
+}
+
+/// Which tabs the strip shows (`Window`'s `setTabVisibility`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Visibility {
+    All,
+    LiveOnly,
+    Hidden,
+}
+
+impl Visibility {
+    pub(super) const ALL: [Self; 3] = [Self::All, Self::LiveOnly, Self::Hidden];
+
+    pub(super) fn title(self) -> &'static str {
+        match self {
+            Self::All => "Show all tabs",
+            Self::LiveOnly => "Only show live tabs",
+            Self::Hidden => "Hide all tabs",
+        }
+    }
+}
+
+/// The argument of the `openTab` hotkey.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum TabChoice {
+    Next,
+    Previous,
+    Last,
+    /// Counted from 0.
+    At(usize),
+}
+
+impl TabChoice {
+    pub(super) fn parse(argument: &str) -> Option<Self> {
+        match argument {
+            "next" => Some(Self::Next),
+            "previous" => Some(Self::Previous),
+            "last" => Some(Self::Last),
+            number => number.parse().ok().map(Self::At),
+        }
+    }
+
+    /// The tab among those `shown`, when `current` is open.
+    fn pick(self, shown: &[TabId], current: Option<TabId>) -> Option<TabId> {
+        let at = || shown.iter().position(|&id| Some(id) == current);
+        let place = match self {
+            Self::Next => (at()? + 1) % shown.len(),
+            Self::Previous => (at()? + shown.len() - 1) % shown.len(),
+            Self::Last => shown.len().checked_sub(1)?,
+            Self::At(place) => place,
+        };
+        shown.get(place).copied()
     }
 }
 
@@ -585,7 +639,7 @@ impl ChatWindow {
             if matches!(answer.await, Ok(0)) {
                 // fails only once the window is gone
                 let _ = this.update(cx, |this: &mut Self, cx| {
-                    let ids: Vec<_> = this.tabs.tabs().iter().map(|tab| tab.id).collect();
+                    let ids = this.shown_tabs();
                     let closing = which.targets(&ids, at);
                     this.change_tabs(cx, |tabs| {
                         for id in closing {
@@ -617,11 +671,113 @@ impl ChatWindow {
         .detach();
     }
 
+    fn is_live(&self, tab: &TabDescriptor) -> bool {
+        self.stream.is_live && tab.root.as_ref().is_some_and(has_chat)
+    }
+
+    /// Whether the strip shows the tab. The open one always is.
+    fn is_shown(&self, id: TabId, tab: &TabDescriptor) -> bool {
+        !self.appearance.tabs.live_only
+            || self.tabs.selected() == Some(id)
+            || tab.always_show
+            || self.is_live(tab)
+    }
+
+    fn shown_tabs(&self) -> Vec<TabId> {
+        let tabs = self.tabs.tabs().iter();
+        let shown = tabs.filter(|tab| self.is_shown(tab.id, &tab.content));
+        shown.map(|tab| tab.id).collect()
+    }
+
+    /// Opens a tab by its place among those shown, as C++ skips hidden ones.
+    pub(super) fn open_shown_tab(&mut self, choice: TabChoice, cx: &mut Context<Self>) {
+        if let Some(id) = choice.pick(&self.shown_tabs(), self.tabs.selected()) {
+            self.switch_tab(cx, |tabs| tabs.select(id));
+        }
+    }
+
+    /// \"Show tab while offline\", saved with the tab.
+    pub(super) fn toggle_always_show(&mut self, id: TabId, cx: &mut Context<Self>) {
+        self.change_tabs(cx, |tabs| {
+            if let Some(tab) = tabs.content_mut(id) {
+                tab.always_show = !tab.always_show;
+            }
+        });
+    }
+
+    pub(super) fn toggle_tab_lock(&mut self, cx: &mut Context<Self>) {
+        let locked = !self.appearance.tabs.locked;
+        self.appearance.tabs.locked = locked;
+        self.save("/misc/lockNotebookLayout", locked.into());
+        cx.notify();
+    }
+
+    pub(super) fn tab_visibility(&self) -> Visibility {
+        if self.tabs_hidden {
+            Visibility::Hidden
+        } else if self.appearance.tabs.live_only {
+            Visibility::LiveOnly
+        } else {
+            Visibility::All
+        }
+    }
+
+    pub(super) fn set_tab_visibility(
+        &mut self,
+        visibility: Visibility,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let newly_hidden = visibility == Visibility::Hidden && !self.tabs_hidden;
+        self.tabs_hidden = visibility == Visibility::Hidden;
+        self.appearance.tabs.live_only = visibility == Visibility::LiveOnly;
+        // As in C++, hiding all tabs is saved as showing all.
+        let saved = u8::from(self.appearance.tabs.live_only);
+        self.save("/appearance/tabVisibility", saved.into());
+        if newly_hidden {
+            self.explain_hidden_tabs(window, cx);
+        }
+        cx.notify();
+    }
+
+    /// Says how to get the tabs back (`SplitNotebook::showTabVisibilityInfoPopup`), unless
+    /// the user has had enough of that.
+    fn explain_hidden_tabs(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        const ASK: &str = "/misc/askOnTabVisibilityToggle";
+        let asks = self
+            .settings_file
+            .as_ref()
+            .and_then(|file| SettingsStore::load(file).ok())
+            .and_then(|store| store.value(ASK))
+            .and_then(|value| value.as_bool())
+            .unwrap_or(true);
+        if !asks {
+            return;
+        }
+        let answer = window.prompt(
+            PromptLevel::Info,
+            "Tabs hidden",
+            Some("Press the tab visibility hotkey (Ctrl+U by default) to show them again."),
+            &["OK", "Don't show again"],
+            cx,
+        );
+        cx.spawn(async move |this, cx| {
+            if matches!(answer.await, Ok(1)) {
+                // fails only once the window is gone
+                let _ = this.update(cx, |this: &mut Self, _| this.save(ASK, false.into()));
+            }
+        })
+        .detach();
+    }
+
     pub(super) fn tab_strip(
         &self,
         window: &Window,
         cx: &mut Context<Self>,
     ) -> impl IntoElement + use<> {
+        if self.tabs_hidden {
+            return div().id("tab-strip");
+        }
         let selected = self.tabs.selected();
         let position = self.appearance.tabs.position;
         let scale = self.appearance.scale;
@@ -665,6 +821,8 @@ impl ChatWindow {
             .iter()
             .zip(measured)
             .enumerate()
+            // the place among all the tabs stays, for dropping a dragged one
+            .filter(|(_, (tab, _))| self.is_shown(tab.id, &tab.content))
             .map(|(index, (tab, (name, advance, width)))| {
                 let id = tab.id;
                 let is_selected = selected == Some(id);
@@ -815,7 +973,7 @@ impl ChatWindow {
                         }))
                 });
                 let drag_name = name.clone();
-                let live = self.stream.is_live && tab.content.root.as_ref().is_some_and(has_chat);
+                let live = self.is_live(&tab.content);
                 let dot = live.then(|| {
                     div()
                         .absolute()
@@ -841,7 +999,9 @@ impl ChatWindow {
                     // the dragged tab takes this one's place, and this one moves over
                     .on_drop(cx.listener(move |this, drag: &TabDrag, _, cx| {
                         let dragged = drag.0;
-                        this.change_tabs(cx, |tabs| tabs.move_tab(dragged, index));
+                        if !this.appearance.tabs.locked {
+                            this.change_tabs(cx, |tabs| tabs.move_tab(dragged, index));
+                        }
                     }))
                     .on_aux_click(cx.listener(move |this, event: &ClickEvent, window, cx| {
                         if event.is_middle_click() {
@@ -900,6 +1060,21 @@ impl ChatWindow {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn hotkeys_pick_among_the_shown_tabs() {
+        let mut book = Notebook::default();
+        let [a, b, c] = [1, 2, 3].map(|content| book.add(content));
+        let shown = [a, c];
+        assert_eq!(TabChoice::Next.pick(&shown, Some(a)), Some(c));
+        assert_eq!(TabChoice::Next.pick(&shown, Some(c)), Some(a));
+        assert_eq!(TabChoice::Previous.pick(&shown, Some(a)), Some(c));
+        assert_eq!(TabChoice::Last.pick(&shown, Some(a)), Some(c));
+        assert_eq!(TabChoice::At(1).pick(&shown, Some(a)), Some(c));
+        assert_eq!(TabChoice::At(2).pick(&shown, Some(a)), None);
+        assert_eq!(TabChoice::Next.pick(&shown, Some(b)), None);
+        assert_eq!(TabChoice::Last.pick(&[], None), None);
+    }
 
     #[test]
     fn close_multiple_tabs_picks_by_the_menu_tab() {

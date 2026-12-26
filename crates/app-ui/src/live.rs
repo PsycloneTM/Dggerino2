@@ -751,6 +751,8 @@ struct ChatWindow {
     history_search: Entity<input::TextInput>,
     /// Set while the quick switcher is open.
     switcher: Option<Switcher>,
+    /// "Hide all tabs", which isn't saved.
+    tabs_hidden: bool,
     /// Set while the input history is being searched.
     searching: Option<HistorySearch>,
     view: Entity<ChannelView<ImagePtr, ImageSet>>,
@@ -2194,6 +2196,7 @@ pub(crate) fn open_chat(saved: Option<Saved>, replaced: Option<AnyWindowHandle>,
                 history: InputHistory::default(),
                 history_search,
                 switcher: None,
+                tabs_hidden: false,
                 searching: None,
                 view,
                 panes: HashMap::new(),
