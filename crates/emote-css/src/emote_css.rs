@@ -298,7 +298,7 @@ impl DggEmoteCss {
             let clips = props
                 .get("overflow")
                 .and_then(|raw| resolve_vars(raw, &props))
-                .map_or(true, |value| {
+                .is_none_or(|value| {
                     let value = value.trim();
                     value.eq_ignore_ascii_case("hidden") || value.eq_ignore_ascii_case("clip")
                 });
