@@ -29,8 +29,9 @@ const MAX_POSE_CACHE_BYTES: i64 = 50 * 1024 * 1024;
 /// The offset a looping animation starts at is capped at a minute.
 const MAX_START_OFFSET_MS: u64 = 60_000;
 
-/// A tick never adds more than this to a one-shot animation (the clock never pauses, so after a
-/// pause the delta can be huge and the animation would be over before anybody saw it).
+/// A tick never adds more than this to a one-shot animation without a captured CSS start time.
+/// The clock never pauses, so after a pause the delta can be huge and the animation would be over
+/// before anybody saw it.
 const MAX_ONE_SHOT_STEP_MS: u64 = 100;
 
 /// All frames of an image and the current one.
@@ -41,6 +42,9 @@ pub struct Frames {
     duration_offset: u64,
     last_position: u64,
     one_shot: bool,
+    /// When set, a finite CSS sprite animation follows the message's absolute start time instead
+    /// of accumulating capped frame deltas from when the image loaded.
+    one_shot_start: Option<u64>,
     /// Set instead of `items` for frames with CSS poses.
     posed: Option<Posed>,
 }
@@ -227,9 +231,32 @@ impl Frames {
             duration_offset: 0,
             last_position: 0,
             one_shot,
+            one_shot_start: None,
             posed: None,
         }
         .registered(position)
+    }
+
+    /// A finite CSS animation whose start was captured when the message was built. If its image
+    /// loads late, show the frame belonging to the current absolute timeline position immediately.
+    pub fn new_with_start(
+        items: Vec<Frame>,
+        start_position: u64,
+        current_position: u64,
+    ) -> Self {
+        let frames = Self {
+            items,
+            index: 0,
+            duration_offset: 0,
+            last_position: 0,
+            one_shot: true,
+            one_shot_start: Some(start_position),
+            posed: None,
+        }
+        .registered(start_position);
+        let mut frames = frames;
+        frames.advance(current_position);
+        frames
     }
 
     /// The image's own frames with the CSS poses of `spec` drawn over the current one (C++
@@ -241,9 +268,33 @@ impl Frames {
             duration_offset: 0,
             last_position: 0,
             one_shot: false,
+            one_shot_start: None,
             posed: Some(Posed::new(art, spec)),
         }
         .registered(position)
+    }
+
+    /// Posed counterpart of [`Self::new_with_start`]. The GIF/APNG frames still follow the global
+    /// clock; only the CSS pose timeline is anchored to the message's insertion time.
+    pub(crate) fn new_posed_with_start(
+        art: Arc<PosedArt>,
+        spec: Arc<SpriteSheetSpec>,
+        start_position: u64,
+        current_position: u64,
+    ) -> Self {
+        let frames = Self {
+            items: Vec::new(),
+            index: 0,
+            duration_offset: 0,
+            last_position: 0,
+            one_shot: false,
+            one_shot_start: None,
+            posed: Some(Posed::new(art, spec)),
+        }
+        .registered(start_position);
+        let mut frames = frames;
+        frames.advance(current_position);
+        frames
     }
 
     /// The debug counters and, for an animation, the start.
@@ -327,6 +378,7 @@ impl Frames {
         self.posed = None;
         self.index = 0;
         self.duration_offset = 0;
+        self.one_shot_start = None;
     }
 
     fn start(&mut self, position: u64) {
@@ -365,6 +417,18 @@ impl Frames {
         }
         if let Some(posed) = &mut self.posed {
             posed.advance(position);
+            return;
+        }
+        if self.one_shot_start.is_some() {
+            // CSS animations are tied to the message's insertion time. `start()` initialized
+            // last_position to that timestamp, so the first delta includes any time spent loading
+            // the image. Later ticks add only the time since the previous tick; adding absolute
+            // elapsed time again would count old frames repeatedly and make the animation run
+            // progressively faster.
+            let delta = position.saturating_sub(self.last_position);
+            self.last_position = position;
+            self.duration_offset = self.duration_offset.saturating_add(delta);
+            self.process_offset();
             return;
         }
         // The clock follows wall time and can jump by more than one tick when the UI thread was
@@ -441,5 +505,61 @@ impl Drop for Frames {
         let usage = self.memory_usage();
         debug_count::decrease_by(DebugObject::BytesImageCurrent, usage);
         debug_count::increase_by(DebugObject::BytesImageUnloaded, usage);
+    }
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used)]
+mod tests {
+    use std::sync::Arc;
+
+    use crate::bitmap::Bitmap;
+    use crate::decode::Frame;
+
+    use super::Frames;
+
+    #[test]
+    fn finite_css_animation_catches_up_from_message_insertion_time() {
+        let frames = (0_u8..4)
+            .map(|shade| Frame {
+                bitmap: Arc::new(Bitmap::new(1, 1, vec![shade, 0, 0, 255]).unwrap()),
+                duration_ms: 100,
+            })
+            .collect();
+
+        // The image finishes loading 350ms after the CSS animation was applied. The first
+        // rendered frame must already be the fourth animation frame, not the beginning.
+        let frames = Frames::new_with_start(frames, 1_000, 1_350);
+        assert_eq!(frames.index, 3);
+        assert_eq!(frames.last_position, 1_350);
+
+        // The finite animation stays on its resting frame after its total duration.
+        let mut frames = frames;
+        frames.advance(1_500);
+        assert_eq!(frames.index, 3);
+    }
+
+    #[test]
+    fn finite_css_animation_does_not_double_count_elapsed_time() {
+        // DANKMEMES has 57 steps over 1.995s: 35ms per frame. Include the resting frame, as
+        // slice_sprite_sheet does for a finite CSS sprite animation.
+        let frames = (0_u8..=57)
+            .map(|shade| Frame {
+                bitmap: Arc::new(Bitmap::new(1, 1, vec![shade, 0, 0, 255]).unwrap()),
+                duration_ms: if shade == 57 { 1_000 } else { 35 },
+            })
+            .collect();
+        // The image loads 40ms after CSS started. The initial catch-up selects frame one.
+        let mut frames = Frames::new_with_start(frames, 1_000, 1_040);
+        assert_eq!(frames.index, 1);
+
+        // The clock ticks every 20ms. Each later tick adds only its delta; it must not count
+        // absolute elapsed time again from the frame selected on the previous tick.
+        frames.advance(1_060);
+        assert_eq!(frames.index, 1);
+        frames.advance(1_080);
+        assert_eq!(frames.index, 2);
+        frames.advance(1_120);
+        assert_eq!(frames.index, 3);
     }
 }

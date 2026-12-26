@@ -15,7 +15,7 @@ use std::{
 use chat_images::{
     AnimationClock, Bitmap, Image, ImageLoader, ImagePtr, ImageRuntime, ImageSet,
     emoji::{EmojiPart, Emojis},
-    install_runtime,
+    install_runtime, runtime,
 };
 use chat_model::emote::{Emote, EmotePtr};
 use chat_net::NetworkClient;
@@ -162,7 +162,7 @@ pub(crate) fn start(
     clock
 }
 
-fn image(source: &EmoteImage) -> ImagePtr {
+fn image(source: &EmoteImage, animation_start_position: Option<u64>) -> ImagePtr {
     match source {
         EmoteImage::Autoscaled { url, size } => {
             Image::from_autoscaled_url(&Url::from(url.as_str()), *size)
@@ -172,14 +172,24 @@ fn image(source: &EmoteImage) -> ImagePtr {
                 (!size.is_empty()).then(|| (size.w.unsigned_abs(), size.h.unsigned_abs()));
             Image::from_url(&Url::from(url.as_str()), *scale, expected)
         }
-        EmoteImage::SpriteSheet { url, spec } => {
-            Image::from_sprite_sheet(&Url::from(url.as_str()), spec)
-        }
+        EmoteImage::SpriteSheet { url, spec } => Image::from_sprite_sheet_with_start(
+            &Url::from(url.as_str()),
+            spec,
+            animation_start_position,
+        ),
     }
 }
 
-fn emote(name: &str, tooltip: &str, source: &EmoteImage) -> EmotePtr<ImageSet> {
-    let mut emote = Emote::new(name, ImageSet::from_image(image(source)));
+fn emote(
+    name: &str,
+    tooltip: &str,
+    source: &EmoteImage,
+    animation_start_position: Option<u64>,
+) -> EmotePtr<ImageSet> {
+    let mut emote = Emote::new(
+        name,
+        ImageSet::from_image(image(source, animation_start_position)),
+    );
     emote.tooltip = Tooltip::from(tooltip);
     Arc::new(emote)
 }
@@ -206,11 +216,20 @@ impl Factory {
 
 impl EmoteFactory<ImageSet> for Factory {
     fn emote(&self, asset: &Arc<EmoteAsset>) -> EmotePtr<ImageSet> {
-        emote(&asset.name, &asset.tooltip, &asset.image)
+        emote(
+            &asset.name,
+            &asset.tooltip,
+            &asset.image,
+            asset.animation_start_position,
+        )
+    }
+
+    fn animation_clock_position(&self) -> Option<u64> {
+        runtime().map(|runtime| runtime.clock.position())
     }
 
     fn badge(&self, asset: &Arc<BadgeAsset>) -> EmotePtr<ImageSet> {
-        emote(&asset.name, &asset.tooltip, &asset.image)
+        emote(&asset.name, &asset.tooltip, &asset.image, None)
     }
 
     fn split_emoji<'a>(&self, text: &'a str) -> Vec<WordPart<'a, ImageSet>> {

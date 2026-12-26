@@ -52,6 +52,12 @@ pub trait EmoteFactory<Set> {
     /// The emote that shows `asset`.
     fn emote(&self, asset: &Arc<EmoteAsset>) -> EmotePtr<Set>;
 
+    /// The current position of the shared animation clock, in milliseconds. The builder samples
+    /// it once per message so CSS animations on sibling emotes share one start time.
+    fn animation_clock_position(&self) -> Option<u64> {
+        None
+    }
+
     /// The badge image data of `asset`.
     fn badge(&self, asset: &Arc<BadgeAsset>) -> EmotePtr<Set>;
 

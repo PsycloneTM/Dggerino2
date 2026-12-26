@@ -139,6 +139,9 @@ pub struct EmoteAsset {
     pub image: EmoteImage,
     /// What the stylesheet said (`valid` is false without a stylesheet rule).
     pub style: DggEmoteStyle,
+    /// Shared clock position at which the containing message was built. Set for finite CSS
+    /// animations so image loading latency does not shift their start relative to sibling emotes.
+    pub animation_start_position: Option<u64>,
 }
 
 /// A flair badge, ready for the message builder.
@@ -186,7 +189,11 @@ fn image_for(image: &DggImageRef, style: &DggEmoteStyle) -> EmoteImage {
     }
 }
 
-fn make_emote(def: &DggEmoteDef, style: &DggEmoteStyle) -> EmoteAsset {
+fn make_emote(
+    def: &DggEmoteDef,
+    style: &DggEmoteStyle,
+    animation_start_position: Option<u64>,
+) -> EmoteAsset {
     let mut tooltip = format!("{}<br>DGG Emote", html_escape(&def.prefix));
     if def.patreon_only {
         tooltip.push_str("<br>Patreon only");
@@ -202,6 +209,11 @@ fn make_emote(def: &DggEmoteDef, style: &DggEmoteStyle) -> EmoteAsset {
         author: def.creator.clone(),
         image: image_for(&def.image, style),
         style: style.clone(),
+        animation_start_position: style
+            .sprite
+            .plays_once()
+            .then_some(animation_start_position)
+            .flatten(),
     }
 }
 
@@ -436,7 +448,7 @@ impl DggAssets {
             index.insert(def.prefix.clone(), entries.len());
             let style = DggEmoteStyle::default();
             entries.push(EmoteEntry {
-                emote: Arc::new(make_emote(&def, &style)),
+                emote: Arc::new(make_emote(&def, &style, None)),
                 def,
                 contextual: false,
                 style,
@@ -499,7 +511,7 @@ impl DggAssets {
                     style.notes.join("; ")
                 );
             }
-            entry.emote = Arc::new(make_emote(&entry.def, &style));
+            entry.emote = Arc::new(make_emote(&entry.def, &style, None));
             entry.style = style;
         }
     }
@@ -681,9 +693,13 @@ impl DggAssets {
     fn emote_in_context(&self, entry: &EmoteEntry, context: &DggEmoteContext) -> Arc<EmoteAsset> {
         if !entry.contextual {
             if entry.style.valid && entry.style.sprite.plays_once() {
+                // Standalone finite animations start when their image is ready. The shared
+                // message timestamp is reserved for context-dependent CSS (notably sibling
+                // combos), where separate emote images must enter the same animation timeline.
                 return Arc::new(make_emote(
                     &entry.def,
                     &self.with_own_play(entry.style.clone()),
+                    None,
                 ));
             }
             return Arc::clone(&entry.emote);
@@ -693,21 +709,25 @@ impl DggAssets {
             .css
             .resolve(&entry.def.prefix, context, sheet_size_of(&entry.def.image));
         if style.valid && style.sprite.plays_once() {
-            return Arc::new(make_emote(&entry.def, &self.with_own_play(style)));
+            return Arc::new(make_emote(
+                &entry.def,
+                &self.with_own_play(style),
+                context.animation_start_position,
+            ));
         }
         let key = format!("{}|{}", entry.def.prefix, style.cache_key());
         let mut styled = self.styled.lock().unwrap_or_else(PoisonError::into_inner);
         if let Some(cached) = styled.get(&key) {
             return Arc::clone(cached);
         }
-        let emote = Arc::new(make_emote(&entry.def, &style));
+        let emote = Arc::new(make_emote(&entry.def, &style, None));
         styled.insert(key, Arc::clone(&emote));
         emote
     }
 
-    /// `style` for one use of an emote that plays a limited number of times. Such an animation
-    /// starts when its image is loaded, so every message gets an image of its own (in the browser,
-    /// each message plays it).
+    /// `style` for one use of an emote that plays a limited number of times. Each use gets its own
+    /// image instance, and the message's CSS animation start position is retained separately so
+    /// asynchronous image loading cannot restart or desynchronize it.
     fn with_own_play(&self, mut style: DggEmoteStyle) -> DggEmoteStyle {
         style.sprite.instance_id = self.next_play_id.fetch_add(1, Ordering::Relaxed) + 1;
         style

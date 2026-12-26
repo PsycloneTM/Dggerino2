@@ -290,6 +290,10 @@ pub(super) fn append_text<Img, Set>(
         .assets
         .emote_context_for(user, look.is_action, look.backlog);
     context.greentext = look.greentext;
+    // The browser starts CSS animations when the message's emote elements enter the DOM, not
+    // when their background images finish loading. Sample once so every emote in this message
+    // uses the same timeline (including sibling-selector combos such as GIGACHAD + RapThis).
+    context.animation_start_position = ctx.factory.animation_clock_position();
     let words: Vec<&str> = text.split_whitespace().collect();
     let elements = collect_elements(&words, user, &ctx.words);
     context.elements = elements.names;

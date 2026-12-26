@@ -1662,7 +1662,7 @@ fn a_slide_by_left_moves_the_picture_over_the_neighbour() {
 #[test]
 fn a_pseudo_element_falling_in_from_above_gets_room() {
     let css = DggEmoteCss::parse(
-        ".emote.Slumlord { height: 32px; width: 32px; }
+        ".emote.Slumlord { height: 32px; width: 32px; overflow: visible; }
          @keyframes Slumlord-anim { 0% { top: -25px; } 100% { top: 30px; } }
          .emote.Slumlord::before { content: \"$\"; position: absolute; font-size: 18px; top: -25px; animation: Slumlord-anim 0.5s 4; }",
     );
@@ -1670,5 +1670,19 @@ fn a_pseudo_element_falling_in_from_above_gets_room() {
     assert!(style.sprite.has_overlays());
     assert!(style.sprite.glow_margin >= 25);
     // at rest it is parked above the emote, and stays unseen
+    assert!(style.sprite.rest_overlays.is_empty());
+}
+
+#[test]
+fn a_pseudo_element_is_clipped_by_default() {
+    let css = DggEmoteCss::parse(
+        ".emote.Slumlord { height: 32px; width: 32px; }
+         @keyframes Slumlord-anim { 0% { top: -25px; } 100% { top: 30px; } }
+         .emote.Slumlord::before { content: \"$\"; position: absolute; font-size: 18px; top: -25px; animation: Slumlord-anim 0.5s 4; }",
+    );
+    let style = css.resolve("Slumlord", &user_context("someone"), Size::new(32, 32));
+    // The animated overlay is retained, but its off-frame travel must not enlarge the emote.
+    assert!(style.sprite.has_overlays());
+    assert_eq!(style.sprite.glow_margin, 0);
     assert!(style.sprite.rest_overlays.is_empty());
 }

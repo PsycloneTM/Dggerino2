@@ -79,6 +79,12 @@ pub struct DggEmoteContext {
     /// user has, which is what `message_classes` holds.
     pub nick_color_flair: String,
 
+    /// The shared animation-clock position at which this message's emote elements were created.
+    /// CSS animations on sibling emotes begin together in the browser; the native renderer keeps
+    /// this timestamp while their sprite sheets load asynchronously. `None` means that the caller
+    /// has no message insertion timestamp and the image falls back to its load time.
+    pub animation_start_position: Option<u64>,
+
     /// The emote sits in a combo line instead of a chat line. chat-gui's `ChatEmoteMessage` is
     ///
     /// ```text
@@ -107,6 +113,7 @@ impl Default for DggEmoteContext {
             element_index: -1,
             greentext: false,
             nick_color_flair: String::new(),
+            animation_start_position: None,
             combo_message: false,
             combo_count: 0,
         }

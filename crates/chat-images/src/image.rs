@@ -58,6 +58,9 @@ pub struct Image {
     state: Mutex<State>,
     /// If set, `url` is a sprite sheet that is cut into frames on load.
     sprite: Option<Arc<SpriteSheetSpec>>,
+    /// CSS animation start captured when the message was built, before the sprite sheet loads.
+    /// This is set only for per-use finite CSS animations.
+    animation_start_position: Option<u64>,
     /// Keeps the frames this image shares with others alive.
     shared: Mutex<Option<Arc<SharedFrames>>>,
 }
@@ -122,6 +125,7 @@ impl Image {
             url: url.clone(),
             empty: AtomicBool::new(false),
             sprite: None,
+            animation_start_position: None,
             shared: Mutex::default(),
             state: Mutex::new(State {
                 scale,
@@ -156,8 +160,19 @@ impl Image {
 
     /// The frames `spec` describes, cut out of the sheet at `url`. Images are shared by URL and
     /// spec, so everything that wants the same frames gets one image. A spec that plays once
-    /// starts when the image loads, so each use of it needs a spec of its own (`instance_id`).
+    /// needs a unique `instance_id` for each use.
     pub fn from_sprite_sheet(url: &Url, spec: &SpriteSheetSpec) -> ImagePtr {
+        Self::from_sprite_sheet_with_start(url, spec, None)
+    }
+
+    /// Like [`Self::from_sprite_sheet`], but a finite CSS animation may carry the clock position
+    /// at which its message was built. The animation then advances from that point even if the
+    /// sprite sheet finishes loading later.
+    pub fn from_sprite_sheet_with_start(
+        url: &Url,
+        spec: &SpriteSheetSpec,
+        animation_start_position: Option<u64>,
+    ) -> ImagePtr {
         static CACHE: OnceLock<Mutex<HashMap<String, Weak<Image>>>> = OnceLock::new();
         let mut cache = lock(CACHE.get_or_init(Mutex::default));
         let key = format!("{}#{}", url.as_str(), spec.cache_key());
@@ -168,6 +183,7 @@ impl Image {
             url: url.clone(),
             empty: AtomicBool::new(false),
             sprite: Some(Arc::new(spec.clone())),
+            animation_start_position,
             shared: Mutex::default(),
             state: Mutex::new(State {
                 scale: 1.0,
@@ -208,6 +224,7 @@ impl Image {
             url: Url::default(),
             empty: AtomicBool::new(false),
             sprite: None,
+            animation_start_position: None,
             shared: Mutex::default(),
             state: Mutex::new(State {
                 scale,
@@ -228,6 +245,7 @@ impl Image {
                 url: Url::default(),
                 empty: AtomicBool::new(true),
                 sprite: None,
+                animation_start_position: None,
                 shared: Mutex::default(),
                 state: Mutex::new(State {
                     scale: 1.0,
@@ -629,16 +647,32 @@ impl Image {
         *lock(&self.shared) = Some(shared);
     }
 
-    /// Shows `art` with the poses of `spec`, which start now.
+    /// Shows `art` with the poses of `spec`, anchored to the CSS animation start when supplied.
     fn store_posed(&self, art: Arc<PosedArt>, spec: &Arc<SpriteSheetSpec>) {
-        let position = runtime().map_or(0, |runtime| runtime.clock.position());
-        self.store_frames(Frames::new_posed(art, Arc::clone(spec), position));
+        let now = runtime().map_or(0, |runtime| runtime.clock.position());
+        let start = self.animation_start_position.unwrap_or(now);
+        let frames = if self.animation_start_position.is_some() {
+            Frames::new_posed_with_start(art, Arc::clone(spec), start, now)
+        } else {
+            Frames::new_posed(art, Arc::clone(spec), now)
+        };
+        self.store_frames(frames);
     }
 
-    /// Stores decoded frames and asks for a new layout. With `one_shot` they play once.
+    /// Stores decoded frames and asks for a new layout. A finite CSS animation uses the message's
+    /// insertion time, not the time its asynchronously loaded sprite sheet became available.
     pub(crate) fn assign_frames(&self, frames: Vec<Frame>, one_shot: bool) {
-        let position = runtime().map_or(0, |runtime| runtime.clock.position());
-        self.store_frames(Frames::new(frames, one_shot, position));
+        let now = runtime().map_or(0, |runtime| runtime.clock.position());
+        let frames = if one_shot {
+            if let Some(start) = self.animation_start_position {
+                Frames::new_with_start(frames, start, now)
+            } else {
+                Frames::new(frames, true, now)
+            }
+        } else {
+            Frames::new(frames, false, now)
+        };
+        self.store_frames(frames);
     }
 
     fn store_frames(&self, frames: Frames) {
