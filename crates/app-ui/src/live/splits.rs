@@ -12,8 +12,8 @@ use app_core::{
 };
 use gpui::prelude::*;
 use gpui::{
-    AnyElement, ClickEvent, Context, Div, MouseDownEvent, Rgba, Stateful, Window, div, img, px,
-    rgba,
+    AnyElement, ClickEvent, Context, Div, MouseDownEvent, Rgba, SharedString, Stateful, Window,
+    div, img, px, rgba,
 };
 
 use super::{ChatWindow, header_color, panes::Pane, tabs};
@@ -24,10 +24,11 @@ struct SplitDrag {
     index: usize,
 }
 
-/// What follows the pointer while a split is dragged.
-struct DragLabel {
-    background: Rgba,
-    foreground: Rgba,
+/// What follows the pointer while a split or a tab is dragged.
+pub(super) struct DragLabel {
+    pub(super) text: SharedString,
+    pub(super) background: Rgba,
+    pub(super) foreground: Rgba,
 }
 
 impl Render for DragLabel {
@@ -37,7 +38,7 @@ impl Render for DragLabel {
             .py(px(4.0))
             .bg(self.background)
             .text_color(self.foreground)
-            .child("Move split")
+            .child(self.text.clone())
     }
 }
 
@@ -178,14 +179,15 @@ impl ChatWindow {
                 div()
                     .flex()
                     .child(left)
-                    .child(self.move_button(index))
+                    .child(self.move_button(index, cx))
                     .child(right),
             )
             .child(down)
     }
 
     /// The button that the split at `index` is dragged by.
-    fn move_button(&self, index: usize) -> Stateful<Div> {
+    fn move_button(&self, index: usize, cx: &mut Context<Self>) -> Stateful<Div> {
+        let chat = cx.weak_entity();
         let background = self.color("splits.background");
         let foreground = self.color("messages.textColors.regular");
         div()
@@ -197,7 +199,10 @@ impl ChatWindow {
             .child(img("split/move.png").size(self.scaled(30.0)))
             .when_some(self.tabs.selected(), |button, tab| {
                 button.on_drag(SplitDrag { tab, index }, move |_, _, _, cx| {
+                    // fails only once the window is gone
+                    let _ = chat.update(cx, |this: &mut Self, _| this.moving_split = true);
                     cx.new(|_| DragLabel {
+                        text: "Move split".into(),
                         background,
                         foreground,
                     })
