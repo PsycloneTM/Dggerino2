@@ -18,6 +18,7 @@ use crate::topmost;
 pub(super) enum PopupKind {
     List(PanelKind),
     Settings,
+    Search,
 }
 
 impl PopupKind {
@@ -26,6 +27,7 @@ impl PopupKind {
             Self::List(PanelKind::Emotes) => "Emotes in #destiny.gg",
             Self::List(PanelKind::Viewers) => "Chatter List - destiny.gg",
             Self::Settings => "Dggerino Settings",
+            Self::Search => "Search destiny.gg",
         }
     }
 
@@ -34,6 +36,7 @@ impl PopupKind {
             Self::List(PanelKind::Emotes) => (360.0, 500.0),
             Self::List(PanelKind::Viewers) => (300.0, 700.0),
             Self::Settings => (720.0, 520.0),
+            Self::Search => (500.0, 600.0),
         }
     }
 }
@@ -68,6 +71,7 @@ impl Popup {
                 (Some(chat.user_view.clone()), chat.user_search.clone())
             }
             PopupKind::Settings => (None, chat.settings_search.clone()),
+            PopupKind::Search => (Some(chat.search_view.clone()), chat.search_input.clone()),
         };
         for hotkey in hotkeys {
             let first = hotkey.arguments.first().map(String::as_str);
@@ -118,6 +122,7 @@ impl ChatWindow {
             PopupKind::List(PanelKind::Emotes) => body.child(self.emote_body(cx)),
             PopupKind::List(PanelKind::Viewers) => body.child(self.user_body()),
             PopupKind::Settings => body.child(self.settings_body(cx)),
+            PopupKind::Search => body.child(self.search_body()),
         }
     }
 
@@ -144,6 +149,11 @@ impl ChatWindow {
                 self.dropdown = None;
                 self.cell = None;
                 self.settings_search.clone()
+            }
+            PopupKind::Search => {
+                self.search_query.clear();
+                self.fill_search(cx);
+                self.search_input.clone()
             }
         };
         let (width, height) = kind.size();

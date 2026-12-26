@@ -147,6 +147,7 @@ impl ChatWindow {
             "clearMessages" => self.view.update(cx, |view, cx| view.clear_messages(cx)),
             "reconnect" => self.request_reconnect(cx),
             "openViewerList" => self.open_list(PanelKind::Viewers, cx),
+            "showSearch" => self.open_popup(PopupKind::Search, cx),
             "runCommand" => return self.run_command(first, cx),
             _ => return false,
         }
