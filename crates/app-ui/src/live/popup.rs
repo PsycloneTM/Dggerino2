@@ -10,9 +10,10 @@ use gpui::{
     App, Bounds, Context, Div, FocusHandle, KeyDownEvent, TitlebarOptions, WeakEntity, Window,
     WindowBounds, WindowHandle, WindowOptions, div, px, size,
 };
+use tokio::sync::oneshot;
 
 use super::{ChatWindow, PanelKind, hotkeys};
-use crate::topmost;
+use crate::{owned, topmost};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum PopupKind {
@@ -168,11 +169,19 @@ impl ChatWindow {
                 cx,
             ))),
             app_id: Some("com.chatterino.chatterino".to_owned()),
+            // On Windows the window is shown once the main window owns it, and like a dialog
+            // of the C++ it can't be minimized by itself.
+            show: !cfg!(windows),
+            is_minimizable: !cfg!(windows),
             ..Default::default()
         };
+        let owner = self.native_window;
         let chat = cx.entity();
         let on_top = self.appearance.always_on_top;
+        let (handle_found, native) = oneshot::channel();
         let opened = cx.open_window(options, move |window: &mut Window, cx: &mut App| {
+            // the receiver waits below
+            let _ = handle_found.send(owned::native_handle(window));
             // Otherwise it would open behind the chat.
             if on_top {
                 topmost::set_on_top(window, true, cx);
@@ -199,6 +208,15 @@ impl ChatWindow {
                     None
                 }
             };
+            if let Some(handle) = &handle {
+                if let (Ok(Some(window)), Some(owner)) = (native.await, owner) {
+                    owned::give_to(window, owner);
+                }
+                if cfg!(windows) {
+                    // shows it; fails if it is gone already
+                    let _ = handle.update(cx, |_, window, _| window.activate_window());
+                }
+            }
             // Fails only while shutting down.
             let _ = this.update(cx, |this: &mut Self, _| {
                 this.popups.retain(|(open, _)| *open != kind);

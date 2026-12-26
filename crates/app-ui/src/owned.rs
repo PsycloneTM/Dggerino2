@@ -1,0 +1,47 @@
+// SPDX-License-Identifier: MIT
+//! Making a window belong to another one, as the C++ dialogs belong to the main window: it has
+//! no button of its own in the taskbar, stays above its owner and is minimized with it. GPUI
+//! can only do this for modal dialogs, so Windows is asked directly. Other systems are left
+//! as they are.
+
+use gpui::Window;
+
+/// The system's handle of `window`; `None` where windows can't be given an owner here.
+#[cfg(windows)]
+pub(crate) fn native_handle(window: &Window) -> Option<isize> {
+    use raw_window_handle::{HasWindowHandle, RawWindowHandle};
+
+    // Not `window.window_handle()`, which is GPUI's own kind of handle.
+    match HasWindowHandle::window_handle(window).ok()?.as_raw() {
+        RawWindowHandle::Win32(handle) => Some(handle.hwnd.get()),
+        _ => None,
+    }
+}
+
+#[cfg(not(windows))]
+pub(crate) fn native_handle(_window: &Window) -> Option<isize> {
+    None
+}
+
+/// Gives the window `owned` to `owner`. The window must not be shown yet, or its taskbar
+/// button stays, and this must not be called during a GPUI update, as it sends messages to
+/// the window.
+#[cfg(windows)]
+#[allow(unsafe_code)]
+pub(crate) fn give_to(owned: isize, owner: isize) {
+    use windows_sys::Win32::UI::WindowsAndMessaging::{
+        GWL_EXSTYLE, GWLP_HWNDPARENT, GetWindowLongPtrW, SetWindowLongPtrW, WS_EX_APPWINDOW,
+    };
+
+    // SAFETY: the calls take no pointers, and fail for a window that is gone.
+    unsafe {
+        // GPUI asks for a taskbar button with this style, owner or not.
+        let style = GetWindowLongPtrW(owned as _, GWL_EXSTYLE);
+        SetWindowLongPtrW(owned as _, GWL_EXSTYLE, style & !(WS_EX_APPWINDOW as isize));
+        // On a top-level window this sets the owner, not a parent.
+        SetWindowLongPtrW(owned as _, GWLP_HWNDPARENT, owner);
+    }
+}
+
+#[cfg(not(windows))]
+pub(crate) fn give_to(_owned: isize, _owner: isize) {}

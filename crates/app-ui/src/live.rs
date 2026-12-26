@@ -115,7 +115,7 @@ use crate::{
     fonts::PX_PER_POINT,
     icons::Icons,
     images::ImageSetSource,
-    input,
+    input, owned,
     poll_banner::{PollState, all_votes},
     restore::{self, Start},
     saved::{Rules, dismissed_pin, rules, save_dismissed_pin},
@@ -753,6 +753,8 @@ struct ChatWindow {
     switcher: Option<Switcher>,
     /// "Hide all tabs", which isn't saved.
     tabs_hidden: bool,
+    /// The system's handle of the main window, which owns the popups.
+    native_window: Option<isize>,
     /// Set while the input history is being searched.
     searching: Option<HistorySearch>,
     view: Entity<ChannelView<ImagePtr, ImageSet>>,
@@ -1933,6 +1935,7 @@ impl ChatWindow {
 
 impl Render for ChatWindow {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.native_window = owned::native_handle(window);
         self.clear_marks();
         self.sync_panes(window, cx);
         self.place_focus(window, cx);
@@ -2197,6 +2200,7 @@ pub(crate) fn open_chat(saved: Option<Saved>, replaced: Option<AnyWindowHandle>,
                 history_search,
                 switcher: None,
                 tabs_hidden: false,
+                native_window: None,
                 searching: None,
                 view,
                 panes: HashMap::new(),
