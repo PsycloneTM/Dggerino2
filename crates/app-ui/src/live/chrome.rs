@@ -5,14 +5,14 @@
 //! macOS keeps its traffic lights. Linux keeps the frame of the desktop above this bar.
 
 use app_core::notebook::TabId;
-use dgg::DggAccountData;
+use dgg::{DggAccountData, site::site_url};
 use gpui::prelude::*;
 use gpui::{
     ClickEvent, Context, Div, MouseButton, Pixels, Point, SharedString, Stateful, Window,
     WindowControlArea, div, px,
 };
 
-use super::{ChatWindow, popup::PopupKind, settings::Page};
+use super::{ChatWindow, PanelKind, popup::PopupKind, settings::Page};
 use crate::saved::{save_accounts, save_value};
 
 /// The bar's height at scale 1.
@@ -20,12 +20,20 @@ const BAR_HEIGHT: f32 = 30.0;
 /// The size of a tab's menu at scale 1.
 const TAB_MENU_WIDTH: f32 = 160.0;
 const TAB_MENU_HEIGHT: f32 = 70.0;
+/// The size of a split's menu at scale 1.
+const SPLIT_MENU_WIDTH: f32 = 160.0;
+const SPLIT_MENU_HEIGHT: f32 = 124.0;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum Menu {
     Account,
     /// The right-click menu of a tab, placed below the title bar.
     Tab {
         id: TabId,
+        left: Pixels,
+        top: Pixels,
+    },
+    /// The menu of the selected split, placed below the title bar.
+    Split {
         left: Pixels,
         top: Pixels,
     },
@@ -40,20 +48,123 @@ impl ChatWindow {
         window: &Window,
         cx: &mut Context<Self>,
     ) {
-        let size = window.viewport_size();
-        let bar = self.scaled(BAR_HEIGHT);
-        let left =
-            at.x.min(size.width - self.scaled(TAB_MENU_WIDTH))
-                .max(px(0.0));
-        let top = (at.y - bar)
-            .min(size.height - bar - self.scaled(TAB_MENU_HEIGHT))
-            .max(px(0.0));
+        let (left, top) = self.menu_place(at, TAB_MENU_WIDTH, TAB_MENU_HEIGHT, window);
         self.menu = Some(Menu::Tab { id, left, top });
         cx.notify();
     }
 
+    /// Opens the menu of the selected split at the pointer. Pressing on a split's header has
+    /// selected it by the time a row is chosen.
+    pub(super) fn open_split_menu(
+        &mut self,
+        at: Point<Pixels>,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) {
+        let (left, top) = self.menu_place(at, SPLIT_MENU_WIDTH, SPLIT_MENU_HEIGHT, window);
+        self.menu = Some(Menu::Split { left, top });
+        cx.notify();
+    }
+
+    /// Where a menu of this size goes, below the title bar and inside the window.
+    fn menu_place(
+        &self,
+        at: Point<Pixels>,
+        width: f32,
+        height: f32,
+        window: &Window,
+    ) -> (Pixels, Pixels) {
+        let size = window.viewport_size();
+        let bar = self.scaled(BAR_HEIGHT);
+        let left = at.x.min(size.width - self.scaled(width)).max(px(0.0));
+        let top = (at.y - bar)
+            .min(size.height - bar - self.scaled(height))
+            .max(px(0.0));
+        (left, top)
+    }
+
     fn tab_menu(&self, id: TabId, left: Pixels, top: Pixels, cx: &mut Context<Self>) -> Div {
-        let line = self.color("splits.messageSeperator");
+        let rows = vec![
+            self.account_row("tab-rename-item".into(), "Rename Tab…".to_owned(), false)
+                .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
+                    this.menu = None;
+                    this.start_rename(id, window, cx);
+                })),
+            self.account_row("tab-close-item".into(), "Close Tab".to_owned(), false)
+                .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                    this.menu = None;
+                    this.close_tab(id, cx);
+                })),
+            self.account_row(
+                "tab-duplicate-item".into(),
+                "Duplicate Tab".to_owned(),
+                false,
+            )
+            .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                this.menu = None;
+                this.duplicate_tab(id, cx);
+            })),
+        ];
+        self.context_menu(left, top, TAB_MENU_WIDTH, rows, cx)
+    }
+
+    fn split_menu(&self, left: Pixels, top: Pixels, cx: &mut Context<Self>) -> Div {
+        let row =
+            |id: &'static str, label: &str| self.account_row(id.into(), label.to_owned(), false);
+        let rows = vec![
+            row("split-add-item", "Add Split").on_click(cx.listener(
+                |this, _: &ClickEvent, window, cx| {
+                    this.menu = None;
+                    this.add_split(window, cx);
+                },
+            )),
+            row("split-viewers-item", "Viewer List").on_click(cx.listener(
+                |this, _: &ClickEvent, _, cx| {
+                    this.menu = None;
+                    this.open_list(PanelKind::Viewers, cx);
+                    cx.notify();
+                },
+            )),
+            row("split-browser-item", "Open in Browser").on_click(cx.listener(
+                |this, _: &ClickEvent, _, cx| {
+                    this.menu = None;
+                    cx.open_url(site_url("/embed/chat").as_str());
+                    cx.notify();
+                },
+            )),
+            row("split-reconnect-item", "Reconnect").on_click(cx.listener(
+                |this, _: &ClickEvent, _, cx| {
+                    this.menu = None;
+                    this.request_reconnect(cx);
+                    cx.notify();
+                },
+            )),
+            row("split-clear-item", "Clear Messages").on_click(cx.listener(
+                |this, _: &ClickEvent, _, cx| {
+                    this.menu = None;
+                    this.view.update(cx, |view, cx| view.clear_messages(cx));
+                    cx.notify();
+                },
+            )),
+            row("split-close-item", "Close Split").on_click(cx.listener(
+                |this, _: &ClickEvent, _, cx| {
+                    this.menu = None;
+                    this.close_split(cx);
+                },
+            )),
+        ];
+        self.context_menu(left, top, SPLIT_MENU_WIDTH, rows, cx)
+    }
+
+    /// A menu at a place below the title bar. A click anywhere else closes it.
+    fn context_menu(
+        &self,
+        left: Pixels,
+        top: Pixels,
+        width: f32,
+        rows: Vec<Stateful<Div>>,
+        cx: &mut Context<Self>,
+    ) -> Div {
         let close = |this: &mut Self, cx: &mut Context<Self>| {
             this.menu = None;
             cx.notify();
@@ -78,42 +189,16 @@ impl ChatWindow {
                     .absolute()
                     .left(left)
                     .top(top)
-                    .w(self.scaled(TAB_MENU_WIDTH))
+                    .w(self.scaled(width))
                     .py(self.scaled(4.0))
                     .flex()
                     .flex_col()
                     .bg(self.color("splits.header.background"))
                     .border_1()
-                    .border_color(line)
+                    .border_color(self.color("splits.messageSeperator"))
                     .occlude()
                     .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                    .child(
-                        self.account_row("tab-rename-item".into(), "Rename Tab…".to_owned(), false)
-                            .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
-                                this.menu = None;
-                                this.start_rename(id, window, cx);
-                            })),
-                    )
-                    .child(
-                        self.account_row("tab-close-item".into(), "Close Tab".to_owned(), false)
-                            .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
-                                this.menu = None;
-                                this.close_tab(id, cx);
-                            })),
-                    )
-                    .child(
-                        self.account_row(
-                            "tab-duplicate-item".into(),
-                            "Duplicate Tab".to_owned(),
-                            false,
-                        )
-                        .on_click(cx.listener(
-                            move |this, _: &ClickEvent, _, cx| {
-                                this.menu = None;
-                                this.duplicate_tab(id, cx);
-                            },
-                        )),
-                    ),
+                    .children(rows),
             )
     }
 
@@ -231,8 +316,10 @@ impl ChatWindow {
     /// The open menu: the account popup below the title bar, or a tab's. A click anywhere else
     /// in the window closes it.
     pub(super) fn menu_layer(&self, cx: &mut Context<Self>) -> Option<Div> {
-        if let Menu::Tab { id, left, top } = self.menu? {
-            return Some(self.tab_menu(id, left, top, cx));
+        match self.menu? {
+            Menu::Tab { id, left, top } => return Some(self.tab_menu(id, left, top, cx)),
+            Menu::Split { left, top } => return Some(self.split_menu(left, top, cx)),
+            Menu::Account => {}
         }
         let current = self.accounts.current().username().to_owned();
         let mut rows = vec![
