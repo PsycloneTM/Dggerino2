@@ -5,12 +5,18 @@
 //! macOS keeps its traffic lights. Linux keeps the frame of the desktop above this bar.
 
 use app_core::notebook::TabId;
-use dgg::{DggAccountData, site::site_url};
+use dgg::{
+    DggAccountData, DggLiveStream,
+    links::{platform_name, platform_url},
+    site::{bigscreen_url, site_url},
+};
 use gpui::prelude::*;
 use gpui::{
     ClickEvent, Context, Div, MouseButton, Pixels, Point, SharedString, Stateful, Window,
     WindowControlArea, div, px,
 };
+
+use url::Url;
 
 use super::{ChatWindow, PanelKind, popup::PopupKind, settings::Page};
 use crate::saved::{save_accounts, save_value};
@@ -21,8 +27,12 @@ const BAR_HEIGHT: f32 = 30.0;
 const TAB_MENU_WIDTH: f32 = 160.0;
 const TAB_MENU_HEIGHT: f32 = 88.0;
 /// The size of a split's menu at scale 1.
-const SPLIT_MENU_WIDTH: f32 = 160.0;
-const SPLIT_MENU_HEIGHT: f32 = 142.0;
+const SPLIT_MENU_WIDTH: f32 = 260.0;
+/// The height of one menu row and of the space around the rows, at scale 1.
+const MENU_ROW_HEIGHT: f32 = 20.0;
+const MENU_PADDING: f32 = 2.0;
+/// The rows of a split's menu besides the stream links.
+const SPLIT_MENU_ROWS: usize = 7;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum Menu {
     Account,
@@ -61,9 +71,21 @@ impl ChatWindow {
         window: &Window,
         cx: &mut Context<Self>,
     ) {
-        let (left, top) = self.menu_place(at, SPLIT_MENU_WIDTH, SPLIT_MENU_HEIGHT, window);
+        let rows = SPLIT_MENU_ROWS + stream_links(self.live_streams()).len();
+        #[allow(clippy::cast_precision_loss)] // a handful of rows
+        let height = rows as f32 * MENU_ROW_HEIGHT + MENU_PADDING;
+        let (left, top) = self.menu_place(at, SPLIT_MENU_WIDTH, height, window);
         self.menu = Some(Menu::Split { left, top });
         cx.notify();
+    }
+
+    /// The platforms the stream is live on, or none while offline.
+    fn live_streams(&self) -> &[DggLiveStream] {
+        if self.stream.is_live {
+            &self.stream.streams
+        } else {
+            &[]
+        }
     }
 
     /// Where a menu of this size goes, below the title bar and inside the window.
@@ -126,7 +148,7 @@ impl ChatWindow {
     fn split_menu(&self, left: Pixels, top: Pixels, cx: &mut Context<Self>) -> Div {
         let row =
             |id: &'static str, label: &str| self.account_row(id.into(), label.to_owned(), false);
-        let rows = vec![
+        let mut rows = vec![
             row("split-add-item", "Add Split").on_click(cx.listener(
                 |this, _: &ClickEvent, window, cx| {
                     this.menu = None;
@@ -175,6 +197,24 @@ impl ChatWindow {
                 },
             )),
         ];
+        // after "Open in Browser", which is the chat itself
+        let after = rows.len() - 3;
+        let links = stream_links(self.live_streams())
+            .into_iter()
+            .enumerate()
+            .map(|(index, (label, url))| {
+                let item = self.account_row(format!("split-stream-{index}").into(), label, false);
+                match url {
+                    Some(url) => item.on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                        this.menu = None;
+                        cx.open_url(url.as_str());
+                        cx.notify();
+                    })),
+                    None => item.opacity(0.5).cursor_default(),
+                }
+            })
+            .collect::<Vec<_>>();
+        rows.splice(after..after, links);
         self.context_menu(left, top, SPLIT_MENU_WIDTH, rows, cx)
     }
 
@@ -479,5 +519,97 @@ impl ChatWindow {
         if let Some(file) = &self.settings_file {
             save_value(file, path, value);
         }
+    }
+}
+
+/// The split menu's links to the stream, as C++ `addDggStreamActions`: the label, and the
+/// address unless the row is disabled. `streams` is empty while offline. Where C++ opens a
+/// submenu for several platforms, each platform has a row here.
+fn stream_links(streams: &[DggLiveStream]) -> Vec<(String, Option<Url>)> {
+    const BIGSCREEN: &str = "Open bigscreen in browser";
+    const STREAM: &str = "Open stream in browser";
+    let label = |title: &str, stream: &DggLiveStream| {
+        format!("{title} ({})", platform_name(&stream.platform))
+    };
+
+    let mut links: Vec<_> = streams
+        .iter()
+        .map(|stream| {
+            let url = bigscreen_url(&stream.platform, &stream.id);
+            (label(BIGSCREEN, stream), Some(url))
+        })
+        .collect();
+    if links.is_empty() {
+        // offline: the page still has the embeds bar and the chat
+        links.push((BIGSCREEN.to_owned(), Some(site_url("/bigscreen"))));
+    }
+
+    let before = links.len();
+    links.extend(streams.iter().filter_map(|stream| {
+        let url = platform_url(&stream.platform, &stream.id)?;
+        Some((label(STREAM, stream), Some(url)))
+    }));
+    if links.len() == before {
+        links.push((STREAM.to_owned(), None));
+    }
+    links
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn stream(platform: &str, id: &str) -> DggLiveStream {
+        DggLiveStream {
+            platform: platform.to_owned(),
+            id: id.to_owned(),
+        }
+    }
+
+    fn labels(links: &[(String, Option<Url>)]) -> Vec<(&str, bool)> {
+        links
+            .iter()
+            .map(|(label, url)| (label.as_str(), url.is_some()))
+            .collect()
+    }
+
+    #[test]
+    fn offline_links_the_bigscreen_only() {
+        assert_eq!(
+            labels(&stream_links(&[])),
+            [
+                ("Open bigscreen in browser", true),
+                ("Open stream in browser", false),
+            ]
+        );
+    }
+
+    #[test]
+    fn each_live_platform_has_its_own_rows() {
+        let links = stream_links(&[stream("kick", "destiny"), stream("youtube", "abc")]);
+        assert_eq!(
+            labels(&links),
+            [
+                ("Open bigscreen in browser (Kick)", true),
+                ("Open bigscreen in browser (YouTube)", true),
+                ("Open stream in browser (Kick)", true),
+                ("Open stream in browser (YouTube)", true),
+            ]
+        );
+        assert_eq!(
+            links[2].1.as_ref().map(Url::as_str),
+            Some("https://kick.com/destiny")
+        );
+    }
+
+    #[test]
+    fn a_platform_without_a_page_of_its_own_still_has_the_bigscreen() {
+        assert_eq!(
+            labels(&stream_links(&[stream("facebook", "x")])),
+            [
+                ("Open bigscreen in browser (Facebook)", true),
+                ("Open stream in browser", false),
+            ]
+        );
     }
 }
