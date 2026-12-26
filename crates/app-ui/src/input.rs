@@ -774,7 +774,7 @@ impl TextInput {
     /// Blinks while the box has the focus in the active window. Typing or moving the cursor
     /// starts over with the cursor shown.
     fn update_blink(&mut self, window: &Window, cx: &mut Context<Self>) {
-        let blinking = self.focus_handle.is_focused(window) && window.is_window_active();
+        let blinking = self.focus_handle.is_focused(window) && crate::owned::is_active(window);
         let state = (self.content.clone(), self.selected_range.clone(), blinking);
         if self.blink_state.as_ref() == Some(&state) {
             return;

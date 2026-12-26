@@ -37,6 +37,7 @@ use gpui::{
 use crate::{
     fonts::{FontSettings, GpuiMeasurer},
     images::{ImageLinks, PaintImage, RenderCache},
+    rainbow,
     scrollbar::Scrollbar,
     theme::Theme,
 };
@@ -47,6 +48,8 @@ const THUMB_WIDTH: f32 = 4.0;
 const WHEEL_LINE: f32 = 20.0;
 /// Height of the button back to the newest message.
 const JUMP_HEIGHT: f32 = 26.0;
+/// The room left below the newest message of a chat, as in C++.
+const BOTTOM_GAP: f64 = 8.0;
 const MENU_PADDING: f32 = 8.0;
 /// How long a double click holds the chat still.
 const DOUBLE_CLICK_PAUSE: Duration = Duration::from_millis(200);
@@ -317,6 +320,8 @@ pub struct ChannelView<Img, Set> {
     pause_modifiers: Option<Modifiers>,
     /// Shows one message with no scrollbar, as tall as it is.
     banner: bool,
+    /// The height all emotes are drawn at, if not their own; emoji keep theirs.
+    emote_height: Option<f32>,
     /// A list: there is no newest message to go back to.
     list: bool,
     /// Takes no mouse or key input, so that a click reaches what is around it.
@@ -412,6 +417,7 @@ impl<Img: Clone + PaintImage + 'static, Set: ImageLinks + 'static> ChannelView<I
             pause_on_hover: 0.0,
             pause_modifiers: None,
             banner: false,
+            emote_height: None,
             list: false,
             passive: false,
             open_at_top: false,
@@ -436,6 +442,11 @@ impl<Img: Clone + PaintImage + 'static, Set: ImageLinks + 'static> ChannelView<I
     pub fn set_scrolling(&mut self, scrolling: Scrolling) {
         self.scrollbar.smooth_scrolling = scrolling.smooth;
         self.scrolling = scrolling;
+    }
+
+    /// Draws all emotes this high.
+    pub fn set_emote_height(&mut self, height: f32) {
+        self.emote_height = Some(height);
     }
 
     /// Changes the colours.
@@ -680,7 +691,7 @@ impl<Img: Clone + PaintImage + 'static, Set: ImageLinks + 'static> ChannelView<I
             image_scale: scale,
             generation: self.generation,
             selected_platform: None,
-            fixed_emote_height: None,
+            fixed_emote_height: self.emote_height,
             config: LayoutConfig {
                 max_collapsed_lines: 0,
                 remove_spaces_between_emotes: false,
@@ -699,7 +710,12 @@ impl<Img: Clone + PaintImage + 'static, Set: ImageLinks + 'static> ChannelView<I
 
     /// How many messages, counted from the newest, fill the view.
     fn page_size(&mut self, window: &Window) -> f64 {
-        let mut left = f64::from(f32::from(self.bounds.size.height));
+        let gap = if self.banner || self.list {
+            0.0
+        } else {
+            BOTTOM_GAP
+        };
+        let mut left = (f64::from(f32::from(self.bounds.size.height)) - gap).max(0.0);
         let mut page = 0.0;
         for index in (0..self.layouts.len()).rev() {
             let height = self.layout(index, window);
@@ -1510,9 +1526,11 @@ impl<Img: Clone + PaintImage + 'static, Set: ImageLinks + 'static> ChannelView<I
                 continue;
             }
             let (text, style, text_color) = match (&element.paint, element.shape) {
-                (Paint::Text { style, color }, _) => {
-                    (element.text.as_str(), *style, color.resolve(&colors))
-                }
+                (Paint::Text { style, color }, _) => (
+                    element.text.as_str(),
+                    *style,
+                    color.resolve(&colors).normalized(self.theme.is_light()),
+                ),
                 (Paint::Ellipsis, ElementShape::Text(style)) => {
                     ("...", style, Rgba::new(0x00, 0xD8, 0x0A, 0xFF))
                 }
@@ -1521,6 +1539,17 @@ impl<Img: Clone + PaintImage + 'static, Set: ImageLinks + 'static> ChannelView<I
             // `shape_line` takes a single line.
             let text = SharedString::from(text.replace('\n', " "));
             let (font, font_size) = self.fonts.resolve(style, container.scale());
+            if element.flags.contains(Flags::DGG_RAINBOW_USERNAME) {
+                // It scrolls, so the view has to keep painting.
+                self.animating = true;
+                let area = size(
+                    px(element.rect.width as f32),
+                    px(element.rect.height as f32),
+                );
+                let area = Bounds::new(at, area);
+                rainbow::paint(&text, &font, px(font_size), area, window, cx);
+                continue;
+            }
             let run = TextRun {
                 len: text.len(),
                 font,

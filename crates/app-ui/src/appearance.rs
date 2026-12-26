@@ -118,6 +118,8 @@ pub(crate) struct Appearance {
     pub emoji_set: String,
     /// `/appearance/windowAlwaysOnTop`.
     pub always_on_top: bool,
+    /// `/ui/showSendButton`.
+    pub send_button: bool,
     pub tabs: TabSettings,
     /// The light and the dark theme, if the theme follows the system.
     system_themes: Option<(Theme, Theme)>,
@@ -137,6 +139,7 @@ impl Appearance {
                 header: HeaderParts::default(),
                 emoji_set: "Twitter".to_owned(),
                 always_on_top: false,
+                send_button: false,
                 tabs: TabSettings::default(),
                 system_themes: None,
             };
@@ -148,6 +151,7 @@ impl Appearance {
             theme: theme(dark_system),
             emoji_set: text(settings, "/emotes/emojiSet", "Twitter"),
             always_on_top: flag(settings, "/appearance/windowAlwaysOnTop", false),
+            send_button: flag(settings, "/ui/showSendButton", false),
             tabs: TabSettings {
                 live_only: settings
                     .value("/appearance/tabVisibility")

@@ -10,6 +10,7 @@ use gpui::{ClickEvent, Context, Div, SharedString, Stateful, Window, div, px};
 use super::ChatWindow;
 use crate::{
     appearance::{HeaderParts, TabPosition, TabSettings},
+    poll_banner::PollSize,
     theme::Theme,
 };
 
@@ -35,6 +36,7 @@ pub(super) struct Snapshot {
     on_top: bool,
     header: HeaderParts,
     tabs: TabSettings,
+    poll_size: PollSize,
     nicknames: Vec<Nickname>,
 }
 
@@ -63,6 +65,7 @@ impl ChatWindow {
             on_top: self.appearance.always_on_top,
             header: self.appearance.header,
             tabs: self.appearance.tabs,
+            poll_size: self.appearance.poll_size,
             nicknames: self.nicknames(),
         }
     }
@@ -83,6 +86,7 @@ impl ChatWindow {
         self.set_tab_position(before.tabs.position, cx);
         self.set_tab_close_button(before.tabs.close_button, cx);
         self.set_tab_rename(before.tabs.rename_on_click, cx);
+        self.set_poll_size(before.poll_size, cx);
         self.cell = None;
         self.set_nicknames(before.nicknames, cx);
     }
@@ -128,6 +132,13 @@ impl ChatWindow {
         self.appearance.tabs.rename_on_click = on;
         self.save("/behaviour/disableTabRenamingOnClick", (!on).into());
         cx.notify();
+    }
+
+    fn set_poll_size(&mut self, size: PollSize, cx: &mut Context<Self>) {
+        self.appearance.poll_size = size;
+        // The question's text follows the size of the poll.
+        self.apply_scale(cx);
+        self.save("/x-dggerino/poll-size", format!("{size:?}").into());
     }
 
     fn set_header_flag(&mut self, key: &str, on: bool, cx: &mut Context<Self>) {
@@ -323,6 +334,19 @@ impl ChatWindow {
                     this.set_tab_rename(!on, cx);
                 })),
             );
+        }
+        if shown("Destiny.gg poll size") {
+            let choices = [PollSize::Small, PollSize::Medium, PollSize::Large]
+                .map(|size| (format!("{size:?}"), size))
+                .to_vec();
+            let value = format!("{:?}", self.appearance.poll_size);
+            page = page.child(self.dropdown(
+                "Destiny.gg poll size",
+                value,
+                choices,
+                Self::set_poll_size,
+                cx,
+            ));
         }
         page = page.child(self.heading("Stream header:"));
         let mut header = self.appearance.header;

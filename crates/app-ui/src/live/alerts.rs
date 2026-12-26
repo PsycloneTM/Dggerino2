@@ -38,7 +38,7 @@ impl ChatWindow {
         if self.rules.mutes_for_streaming() || self.rules.muted.is_muted(channel) {
             return;
         }
-        let focused = window.is_window_active()
+        let focused = crate::owned::is_active(window)
             || self
                 .popups
                 .iter()

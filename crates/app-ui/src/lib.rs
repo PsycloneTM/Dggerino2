@@ -15,6 +15,7 @@ mod live;
 mod overlay_text;
 mod owned;
 mod poll_banner;
+mod rainbow;
 mod restore;
 mod saved;
 pub mod scrollbar;
