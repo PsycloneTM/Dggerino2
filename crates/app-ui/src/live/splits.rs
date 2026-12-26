@@ -42,7 +42,7 @@ impl Render for DragLabel {
     }
 }
 
-fn has_chat(node: &LayoutNode) -> bool {
+pub(super) fn has_chat(node: &LayoutNode) -> bool {
     match &node.node {
         Node::Split(split) => split.kind == "dgg",
         Node::Container { items, .. } => items.iter().any(has_chat),
