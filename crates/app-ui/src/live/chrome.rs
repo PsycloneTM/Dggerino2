@@ -19,7 +19,7 @@ use crate::saved::{save_accounts, save_value};
 const BAR_HEIGHT: f32 = 30.0;
 /// The size of a tab's menu at scale 1.
 const TAB_MENU_WIDTH: f32 = 160.0;
-const TAB_MENU_HEIGHT: f32 = 70.0;
+const TAB_MENU_HEIGHT: f32 = 88.0;
 /// The size of a split's menu at scale 1.
 const SPLIT_MENU_WIDTH: f32 = 160.0;
 const SPLIT_MENU_HEIGHT: f32 = 124.0;
@@ -84,6 +84,16 @@ impl ChatWindow {
     }
 
     fn tab_menu(&self, id: TabId, left: Pixels, top: Pixels, cx: &mut Context<Self>) -> Div {
+        let marks = self
+            .tabs
+            .tabs()
+            .iter()
+            .any(|tab| tab.id == id && tab.content.highlights_enabled);
+        let marks = if marks {
+            "Disable Highlights"
+        } else {
+            "Enable Highlights"
+        };
         let rows = vec![
             self.account_row("tab-rename-item".into(), "Rename Tab…".to_owned(), false)
                 .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
@@ -104,6 +114,11 @@ impl ChatWindow {
                 this.menu = None;
                 this.duplicate_tab(id, cx);
             })),
+            self.account_row("tab-highlights-item".into(), marks.to_owned(), false)
+                .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                    this.menu = None;
+                    this.toggle_highlights(id, cx);
+                })),
         ];
         self.context_menu(left, top, TAB_MENU_WIDTH, rows, cx)
     }

@@ -15,7 +15,7 @@ use app_core::{
     },
 };
 use chat_images::{ImagePtr, ImageSet};
-use chat_model::font_style::FontStyle;
+use chat_model::{flags::MessageFlags, font_style::FontStyle};
 use dgg::channel::DggChannel;
 use gpui::prelude::*;
 use gpui::{
@@ -23,7 +23,13 @@ use gpui::{
     TextRun, Window, canvas, div, px,
 };
 
-use super::{ChatWindow, geometry::Placement, input_style, splits::DragLabel, tab_look::TabLook};
+use super::{
+    ChatWindow,
+    geometry::Placement,
+    input_style,
+    splits::{DragLabel, has_chat},
+    tab_look::TabLook,
+};
 use crate::{appearance::Saved, input};
 
 pub(super) const LAYOUT_FILE: &str = "window-layout.json";
@@ -208,6 +214,13 @@ fn title(tab: &TabDescriptor) -> String {
     }
 }
 
+/// Why a tab that isn't open stands out. A highlight goes before a new message.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub(super) enum TabMark {
+    NewMessage,
+    Highlighted,
+}
+
 /// The tab being dragged.
 struct TabDrag(TabId);
 
@@ -255,6 +268,51 @@ impl ChatWindow {
         let focus = self.input.focus_handle(cx);
         window.focus(&focus, cx);
         cx.notify();
+    }
+
+    /// Marks the other tabs with chat for a new message with `flags`.
+    pub(super) fn mark_tabs(&mut self, flags: MessageFlags, cx: &mut Context<Self>) {
+        // not for the history shown on connecting
+        if flags
+            .intersects(MessageFlags::RECENT_MESSAGE | MessageFlags::DO_NOT_TRIGGER_NOTIFICATION)
+        {
+            return;
+        }
+        let mark = if flags.contains(MessageFlags::HIGHLIGHTED) {
+            TabMark::Highlighted
+        } else {
+            TabMark::NewMessage
+        };
+        let selected = self.tabs.selected();
+        for tab in self.tabs.tabs() {
+            if selected == Some(tab.id)
+                || !tab.content.highlights_enabled
+                || !tab.content.root.as_ref().is_some_and(has_chat)
+            {
+                continue;
+            }
+            if self.marks.get(&tab.id).is_none_or(|&old| old < mark) {
+                self.marks.insert(tab.id, mark);
+                cx.notify();
+            }
+        }
+    }
+
+    /// The open tab has been seen.
+    pub(super) fn clear_marks(&mut self) {
+        if let Some(tab) = self.tabs.selected() {
+            self.marks.remove(&tab);
+        }
+    }
+
+    /// Turns a tab's marks for new messages on or off (`Enable highlights on new messages`).
+    pub(super) fn toggle_highlights(&mut self, id: TabId, cx: &mut Context<Self>) {
+        self.marks.remove(&id);
+        self.change_tabs(cx, |tabs| {
+            if let Some(tab) = tabs.content_mut(id) {
+                tab.highlights_enabled = !tab.highlights_enabled;
+            }
+        });
     }
 
     /// Changes which tabs there are, and saves them.
@@ -519,7 +577,12 @@ impl ChatWindow {
                 let is_selected = selected == Some(id);
                 let look = TabLook::new(is_selected, scale);
                 let state = if focused { "regular" } else { "unfocused" };
-                let kind = if is_selected { "selected" } else { "regular" };
+                let kind = match self.marks.get(&id) {
+                    _ if is_selected => "selected",
+                    Some(TabMark::Highlighted) => "highlighted",
+                    Some(TabMark::NewMessage) => "newMessage",
+                    None => "regular",
+                };
                 let line = self.color(&format!("tabs.{kind}.line.{state}"));
                 let line_hover = self.color(&format!("tabs.{kind}.line.hover"));
                 let background = self.color(&format!("tabs.{kind}.backgrounds.{state}"));
@@ -659,10 +722,21 @@ impl ChatWindow {
                         }))
                 });
                 let drag_name = name.clone();
+                let live = self.stream.is_live && tab.content.root.as_ref().is_some_and(has_chat);
+                let dot = live.then(|| {
+                    div()
+                        .absolute()
+                        .left(px(3.0 * scale))
+                        .top(px(4.0 * scale))
+                        .size(px(6.0 * scale))
+                        .rounded_full()
+                        .bg(self.color("tabs.liveIndicator"))
+                });
                 element
                     .child(indicator)
                     .children(labels)
                     .children(close)
+                    .children(dot)
                     .on_drag(TabDrag(id), move |_, _, _, cx| {
                         cx.new(|_| DragLabel {
                             text: drag_name.clone(),

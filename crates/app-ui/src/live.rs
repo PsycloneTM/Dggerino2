@@ -763,6 +763,8 @@ struct ChatWindow {
     placement_save: Option<Task<()>>,
     /// Whether each split shows the buttons that add one beside it.
     adding: bool,
+    /// The tabs that got messages since they were last open.
+    marks: HashMap<TabId, tabs::TabMark>,
     /// Set from when a split is dragged until it is let go.
     moving_split: bool,
     /// The split divider being dragged.
@@ -924,6 +926,7 @@ impl ChatWindow {
                         perf.recent.push_back(message.clone());
                     }
                 }
+                self.mark_tabs(message.flags.get(), cx);
                 self.push_message(message, cx);
             }
             Update::Replace {
@@ -1907,6 +1910,7 @@ impl ChatWindow {
 
 impl Render for ChatWindow {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.clear_marks();
         self.sync_panes(window, cx);
         self.place_focus(window, cx);
         let handles = resize::shows_handles(window.modifiers(), cx);
@@ -2139,6 +2143,7 @@ pub(crate) fn open_chat(saved: Option<Saved>, replaced: Option<AnyWindowHandle>,
                 closed_splits: ClosedSplits::default(),
                 adding: false,
                 moving_split: false,
+                marks: HashMap::new(),
                 placement: None,
                 placement_save: None,
                 selections: HashMap::new(),
