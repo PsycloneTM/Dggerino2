@@ -2,7 +2,6 @@
 //! The settings window: pages at the left, a search box above, Ok and Cancel below. It has the
 //! settings that work here; changes show at once, and Cancel takes them back.
 
-use chat_rules::nicknames::Nickname;
 use dgg::site::{profile_url, site_url};
 use gpui::prelude::*;
 use gpui::{
@@ -93,7 +92,7 @@ pub(super) struct Snapshot {
     tabs: TabSettings,
     poll_size: PollSize,
     live_only: bool,
-    nicknames: Vec<Nickname>,
+    tables: std::collections::HashMap<&'static str, serde_json::Value>,
 }
 
 /// The checkboxes of the stream header: label and settings key.
@@ -123,7 +122,7 @@ impl ChatWindow {
             tabs: self.appearance.tabs,
             poll_size: self.appearance.poll_size,
             live_only: self.appearance.tabs.live_only,
-            nicknames: self.nicknames(),
+            tables: self.tables.clone(),
         }
     }
 
@@ -148,7 +147,11 @@ impl ChatWindow {
             self.set_live_tabs_only(before.live_only, cx);
         }
         self.cell = None;
-        self.set_nicknames(before.nicknames, cx);
+        for (path, value) in before.tables {
+            if self.tables.get(path) != Some(&value) {
+                self.put(path, value, cx);
+            }
+        }
     }
 
     fn choose_theme(&mut self, name: &str, cx: &mut Context<Self>) {
@@ -267,7 +270,7 @@ impl ChatWindow {
             .w(self.scaled(14.0))
             .h(self.scaled(14.0))
             .line_height(self.scaled(12.0))
-            .bg(self.color("splits.messageSeperator"))
+            .bg(rgb(0x55_55_55))
             .child(if on { "✓" } else { "" })
     }
 
@@ -308,7 +311,7 @@ impl ChatWindow {
             .w(self.scaled(148.0))
             .px(self.scaled(6.0))
             .py(self.scaled(2.0))
-            .bg(self.color("splits.messageSeperator"))
+            .bg(rgb(0x55_55_55))
             .child(value)
             .children(arrow.then_some("▾"))
     }
@@ -323,7 +326,7 @@ impl ChatWindow {
 
     /// A label with the current value at the right. The choices open over it, the current one
     /// where the value was, as a `QComboBox` does.
-    fn dropdown<T: Copy + 'static>(
+    pub(super) fn dropdown<T: Copy + 'static>(
         &self,
         name: &'static str,
         hint: bool,
@@ -579,51 +582,65 @@ impl ChatWindow {
                     }))
             })
             .collect();
+        let anonymous = current.is_empty();
+        let name = current.clone();
         let mut buttons = div()
             .flex()
             .flex_wrap()
-            .gap(self.scaled(6.0))
-            .pt(self.scaled(8.0))
+            .gap(self.scaled(8.0))
+            .py(self.scaled(8.0))
             .child(
-                self.button("add", "Add account: paste login key")
+                self.settings_button("add", "Add", true)
                     .on_click(cx.listener(Self::add_account)),
             )
-            .child(self.button("key", "Get a login key…").on_click(cx.listener(
-                |_, _: &ClickEvent, _, cx| {
-                    cx.open_url(site_url("/profile/developer").as_str());
-                },
-            )));
-        if !current.is_empty() {
-            let name = current.clone();
-            buttons = buttons
-                .child(self.button("profile", "My profile").on_click(cx.listener(
-                    move |_, _: &ClickEvent, _, cx| {
-                        cx.open_url(profile_url(&name).as_str());
-                    },
-                )))
-                .child(
-                    self.button("remove", "Remove this account")
-                        .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
-                            let name = current.clone();
-                            this.in_main(cx, move |this, window, cx| {
-                                this.accounts.remove(&name);
-                                this.switch_account("", window, cx);
-                            });
-                        })),
-                );
+            .child(
+                self.settings_button("remove", "Remove", !anonymous)
+                    .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                        if name.is_empty() {
+                            return;
+                        }
+                        let name = name.clone();
+                        this.in_main(cx, move |this, window, cx| {
+                            this.accounts.remove(&name);
+                            this.switch_account("", window, cx);
+                        });
+                    })),
+            )
+            .child(
+                self.settings_button("key", "Get a login key…", true)
+                    .on_click(cx.listener(|_, _: &ClickEvent, _, cx| {
+                        cx.open_url(site_url("/profile/developer").as_str());
+                    })),
+            );
+        if !anonymous {
+            buttons = buttons.child(
+                self.settings_button("profile", "My profile", true)
+                    .on_click(cx.listener(move |_, _: &ClickEvent, _, cx| {
+                        cx.open_url(profile_url(&current).as_str());
+                    })),
+            );
         }
-        div()
-            .child(self.heading("Accounts:"))
-            .children(rows)
-            .child(buttons)
+        div().child(buttons).child(
+            div()
+                .min_h(self.scaled(420.0))
+                .bg(rgb(0x33_33_33))
+                .children(rows),
+        )
     }
 
     pub(super) fn settings_body(&self, cx: &mut Context<Self>) -> Div {
-        let line = self.color("splits.messageSeperator");
         // A search filters the tables, and elsewhere looks through the general settings.
-        let shown = if self.settings_query.is_empty()
-            || matches!(self.settings_page, Page::Nicknames | Page::Commands)
-        {
+        let table = matches!(
+            self.settings_page,
+            Page::Nicknames
+                | Page::Commands
+                | Page::Highlights
+                | Page::Ignores
+                | Page::Filters
+                | Page::Hotkeys
+                | Page::Moderation
+        );
+        let shown = if self.settings_query.is_empty() || table {
             self.settings_page
         } else {
             Page::General
@@ -643,14 +660,21 @@ impl ChatWindow {
                     .px(self.scaled(5.0))
                     .cursor_pointer()
                     .when(shown == page, |item| {
-                        item.bg(line).text_color(self.color("accent"))
+                        item.bg(rgb(0x22_22_22)).text_color(self.color("accent"))
                     })
-                    .child(img(icon).w(self.scaled(20.0)).h(self.scaled(20.0)))
+                    .child(
+                        img(icon)
+                            .flex_none()
+                            .w(self.scaled(20.0))
+                            .h(self.scaled(20.0)),
+                    )
                     .child(label)
                     .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
                         this.settings_page = page;
                         this.dropdown = None;
                         this.cell = None;
+                        this.table_row = None;
+                        this.settings_tab = 0;
                         this.settings_scroll.set_offset(point(px(0.0), px(0.0)));
                         this.settings_search
                             .update(cx, |input, cx| input.reset(window, cx));
@@ -677,8 +701,13 @@ impl ChatWindow {
                 .track_scroll(&self.settings_scroll)
                 .children(self.general_sections(cx)),
             Page::Accounts => content.child(self.accounts_page(cx)),
-            Page::Nicknames => content.child(self.nicknames_page(cx)),
-            Page::Commands => content.child(self.commands_page(cx)),
+            Page::Nicknames
+            | Page::Commands
+            | Page::Highlights
+            | Page::Ignores
+            | Page::Filters
+            | Page::Hotkeys
+            | Page::Moderation => content.child(self.table_page(shown, cx)),
             Page::About => content.child(
                 div()
                     .child(self.heading("About:"))
@@ -732,6 +761,9 @@ impl ChatWindow {
             .size_full()
             .flex()
             .flex_col()
+            // dark whatever the theme, as the C++ dialog is
+            .bg(rgb(0x11_11_11))
+            .text_color(rgb(0xff_ff_ff))
             .child(self.search_box(&self.settings_search))
             .child(
                 div()
@@ -761,18 +793,16 @@ impl ChatWindow {
                     .gap(self.scaled(8.0))
                     .p(self.scaled(8.0))
                     .child(
-                        self.button("ok", "Ok")
+                        self.settings_button("ok", "Ok", true)
                             .w(self.scaled(78.0))
-                            .bg(line)
                             .on_click(cx.listener(|this, _: &ClickEvent, window, _| {
                                 this.before = None;
                                 window.remove_window();
                             })),
                     )
                     .child(
-                        self.button("cancel", "Cancel")
+                        self.settings_button("cancel", "Cancel", true)
                             .w(self.scaled(78.0))
-                            .bg(line)
                             .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
                                 this.revert(cx);
                                 window.remove_window();

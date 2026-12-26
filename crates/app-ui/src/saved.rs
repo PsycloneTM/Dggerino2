@@ -2,12 +2,14 @@
 //! The few things the window itself remembers in `settings.json`.
 
 use std::path::Path;
-use std::sync::RwLock;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{PoisonError, RwLock, RwLockReadGuard};
 
 use app_core::{SettingsStore, accounts};
 use chat_rules::{
     commands::{Command, UserCommands},
-    highlights::{BlacklistedSender, SavedHighlight},
+    highlights::{BlacklistedSender, Highlights, SavedHighlight},
+    ignores::{IgnorePhrase, is_blocked},
     keymap::Keymap,
     muted::MutedChannels,
     nicknames::Nickname,
@@ -24,6 +26,7 @@ const DISMISSED_PIN: &str = "/dgg/dismissedPin";
 pub(crate) const NICKNAMES: &str = "/nicknames";
 const HIGHLIGHTS: &str = "/highlighting/highlights2";
 const BLACKLIST: &str = "/highlighting/blacklist";
+const IGNORES: &str = "/ignore/phrases";
 const MUTED: &str = "/pings/muted";
 const ALWAYS_PLAY_SOUND: &str = "/highlighting/alwaysPlaySound";
 const STREAMER_MODE: &str = "/streamerMode/enabled";
@@ -46,13 +49,16 @@ pub(crate) struct Rules {
     /// The user's own commands, from `commands.json`.
     pub commands: RwLock<UserCommands>,
     /// `/hotkeys`, with the defaults the file has not seen.
-    pub hotkeys: Keymap,
+    pub hotkeys: RwLock<Keymap>,
     /// In order: the first that applies wins.
     /// Behind a lock: the settings window changes them while the chat thread reads them.
     pub nicknames: RwLock<Vec<Nickname>>,
     /// In order: it decides which colour and sound win.
-    pub highlights: Vec<SavedHighlight>,
-    pub blacklist: Vec<BlacklistedSender>,
+    pub highlights: RwLock<Vec<SavedHighlight>>,
+    pub blacklist: RwLock<Vec<BlacklistedSender>>,
+    pub ignores: RwLock<Vec<IgnorePhrase>>,
+    /// Counts the changes to the highlights and the blacklist.
+    revision: AtomicU64,
     /// The channels that make no sound and don't flash.
     pub muted: MutedChannels,
     /// Play highlight sounds while the application has the focus too.
@@ -64,7 +70,71 @@ pub(crate) struct Rules {
     pub mute_mentions: bool,
 }
 
+/// The entries of a list that can be read.
+macro_rules! entries {
+    ($list:expr) => {
+        $list
+            .iter()
+            .filter_map(|entry| serde_json::from_value(entry.clone()).ok())
+            .collect()
+    };
+}
+
+fn replace<T>(lock: &RwLock<T>, value: T) {
+    *lock.write().unwrap_or_else(PoisonError::into_inner) = value;
+}
+
 impl Rules {
+    pub(crate) fn hotkeys(&self) -> RwLockReadGuard<'_, Keymap> {
+        self.hotkeys.read().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    pub(crate) fn revision(&self) -> u64 {
+        self.revision.load(Ordering::Acquire)
+    }
+
+    pub(crate) fn highlighter(&self, username: Option<&str>) -> Highlights {
+        let saved = self.highlights.read();
+        let blacklist = self.blacklist.read();
+        Highlights::new(
+            username,
+            &saved.unwrap_or_else(PoisonError::into_inner),
+            blacklist.unwrap_or_else(PoisonError::into_inner).clone(),
+        )
+    }
+
+    /// Whether an ignored phrase hides a user's message. Notices have no sender.
+    pub(crate) fn blocks(&self, sender: &str, text: &str) -> bool {
+        let ignores = self.ignores.read();
+        !sender.is_empty() && is_blocked(&ignores.unwrap_or_else(PoisonError::into_inner), text)
+    }
+
+    /// Puts an edited list in use. Lists that nothing reads yet are left alone.
+    pub(crate) fn set_list(&self, path: &str, list: &[Value]) {
+        match path {
+            NICKNAMES => replace(&self.nicknames, entries!(list)),
+            HIGHLIGHTS => replace(&self.highlights, entries!(list)),
+            BLACKLIST => replace(&self.blacklist, entries!(list)),
+            IGNORES => replace(&self.ignores, entries!(list)),
+            _ => return,
+        }
+        self.revision.fetch_add(1, Ordering::AcqRel);
+    }
+
+    /// Puts the commands in use and returns what to save.
+    pub(crate) fn set_commands(&self, list: &[Value]) -> Value {
+        // trims, so that what is saved is what runs
+        let commands = UserCommands::new(entries!(list));
+        let stored = serde_json::to_value(commands.list()).unwrap_or_default();
+        replace(&self.commands, commands);
+        stored
+    }
+
+    pub(crate) fn set_hotkeys(&self, saved: &Value) {
+        let keymap = Keymap::load(Some(saved), cfg!(target_os = "macos"));
+        replace(&self.hotkeys, keymap);
+    }
+
     /// Whether highlights are to stay silent because of streamer mode.
     pub(crate) fn mutes_for_streaming(&self) -> bool {
         self.mute_mentions
@@ -85,24 +155,20 @@ pub(crate) fn rules(saved: &Saved) -> Rules {
     let flag = |path: &str| saved.settings.value(path) == Some(Value::Bool(true));
     Rules {
         commands: RwLock::new(commands(saved)),
-        hotkeys: Keymap::load(
+        hotkeys: RwLock::new(Keymap::load(
             saved.settings.value("/hotkeys").as_ref(),
             cfg!(target_os = "macos"),
-        ),
+        )),
         nicknames: RwLock::new(
             list(NICKNAMES)
                 .into_iter()
                 .filter_map(|entry| serde_json::from_value(entry).ok())
                 .collect(),
         ),
-        highlights: list(HIGHLIGHTS)
-            .into_iter()
-            .filter_map(|entry| serde_json::from_value(entry).ok())
-            .collect(),
-        blacklist: list(BLACKLIST)
-            .into_iter()
-            .filter_map(|entry| serde_json::from_value(entry).ok())
-            .collect(),
+        highlights: RwLock::new(entries!(list(HIGHLIGHTS))),
+        blacklist: RwLock::new(entries!(list(BLACKLIST))),
+        ignores: RwLock::new(entries!(list(IGNORES))),
+        revision: AtomicU64::new(0),
         muted: MutedChannels::new(
             list(MUTED)
                 .into_iter()
@@ -208,7 +274,7 @@ mod tests {
         let nicknames = rules.nicknames.read().unwrap();
         assert_eq!(nicknames.len(), 1);
         assert_eq!(nickname_for(&nicknames, "alice").as_deref(), Some("Al"));
-        assert_eq!(rules.highlights[0].enabled, Some(false));
+        assert_eq!(rules.highlights.read().unwrap()[0].enabled, Some(false));
         std::fs::remove_dir_all(&dir).unwrap();
     }
 

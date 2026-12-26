@@ -56,7 +56,7 @@ impl Popup {
         let chat = chat.read(cx);
         let hotkeys: Vec<_> = chat
             .rules
-            .hotkeys
+            .hotkeys()
             .pressed(
                 HotkeyCategory::PopupWindow,
                 hotkeys::press(&event.keystroke),
@@ -146,6 +146,7 @@ impl ChatWindow {
             PopupKind::List(PanelKind::Emotes) => self.emote_search.clone(),
             PopupKind::List(PanelKind::Viewers) => self.user_search.clone(),
             PopupKind::Settings => {
+                self.load_tables();
                 self.before = Some(self.snapshot());
                 self.dropdown = None;
                 self.cell = None;
