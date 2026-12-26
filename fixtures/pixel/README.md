@@ -16,6 +16,12 @@ For each capture, put `<name>/cpp.png` and `<name>/rust.png` here and add an ent
 forgiven only inside them. Both captures must be the same size, with the same theme,
 font, window size and scaling. Crop to the client area: the window frames differ.
 
+## Capturing on Windows
+
+Start both applications, then run `py tools/capture_pixels.py tabs`. It puts them side by
+side, captures both in one screenshot, compares them and opens a picture of C++, Rust and
+the differences. Add `--popup` for dialogs, or `--delay 5` for menus.
+
 ## What can be captured now
 
 Title bar aside, the tab strip, split header, input row and settings pages can be

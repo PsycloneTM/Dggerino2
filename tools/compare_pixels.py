@@ -18,7 +18,7 @@ import json
 import pathlib
 import sys
 
-from PIL import Image
+from PIL import Image, ImageDraw
 
 # How far the two neighbourhoods' darkest and lightest values may differ.
 SPAN_TOLERANCE = 8
@@ -72,30 +72,58 @@ def difference_image(cpp, found):
     return image
 
 
+def side_by_side(cpp, rust, found):
+    """C++, Rust and the differences next to each other, each with its name above it."""
+    panels = (("C++", cpp), ("Rust", rust), (f"Differences: {len(found)}",
+                                              difference_image(cpp, found)))
+    gap, label = 16, 20
+    width = sum(image.width for _, image in panels) + gap * (len(panels) - 1)
+    height = label + max(image.height for _, image in panels)
+    picture = Image.new("RGB", (width, height), (90, 0, 90))
+    draw = ImageDraw.Draw(picture)
+    left = 0
+    for name, image in panels:
+        draw.text((left + 4, 4), name, fill=(255, 255, 255))
+        picture.paste(image.convert("RGB"), (left, label))
+        left += image.width + gap
+    return picture
+
+
+def picture_path(diff_dir, name):
+    return diff_dir / (name.replace("/", "-") + ".png")
+
+
 def check(root, capture, diff_dir):
-    """None if the capture matches, else what is wrong."""
+    """None if the capture matches, else what is wrong. Writes the side by side picture."""
     missing = [key for key in REQUIRED if not capture.get(key)]
     if missing:
         return "captures.json lacks " + ", ".join(missing)
     folder = root / capture["name"]
+    out = picture_path(diff_dir, capture["name"])
+    # So that a picture of an earlier run is never taken for this one's.
+    out.unlink(missing_ok=True)
     try:
-        cpp = Image.open(folder / "cpp.png")
-        rust = Image.open(folder / "rust.png")
-        if cpp.size != rust.size:
-            return f"size: C++ {cpp.size}, Rust {rust.size}"
-        found = differences(cpp, rust, capture.get("text_regions", []))
+        cpp = Image.open(folder / "cpp.png").convert("RGB")
+        rust = Image.open(folder / "rust.png").convert("RGB")
+        # Different sizes still get compared, over the part both have.
+        shared = (0, 0, min(cpp.width, rust.width), min(cpp.height, rust.height))
+        a, b = cpp.crop(shared), rust.crop(shared)
+        found = differences(a, b, capture.get("text_regions", []))
+        diff_dir.mkdir(parents=True, exist_ok=True)
+        side_by_side(a, b, found).save(out)
     except OSError as error:
         return str(error)
-    if not found:
-        return None
-    diff_dir.mkdir(parents=True, exist_ok=True)
-    out = diff_dir / (capture["name"].replace("/", "-") + ".png")
-    difference_image(cpp, found).save(out)
-    xs, ys = [p[0] for p in found], [p[1] for p in found]
-    return (
-        f"{len(found)} pixels differ within x {min(xs)}..{max(xs)}, "
-        f"y {min(ys)}..{max(ys)}; see {out}"
-    )
+    problems = []
+    if cpp.size != rust.size:
+        problems.append(f"size: C++ {cpp.size}, Rust {rust.size}")
+    if found:
+        xs, ys = [p[0] for p in found], [p[1] for p in found]
+        share = 100 * len(found) / (a.width * a.height)
+        problems.append(
+            f"{len(found)} pixels ({share:.2f}%) differ within x {min(xs)}..{max(xs)}, "
+            f"y {min(ys)}..{max(ys)}; see {out}"
+        )
+    return "; ".join(problems) or None
 
 
 def main(argv=None):
