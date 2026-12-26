@@ -294,11 +294,11 @@ impl DggEmoteCss {
             }
             reach = reach.max(drop_shadow_reach(&style.sprite.rest_pose.filters));
             let glow = reach.min(MAX_GLOW_MARGIN);
-            // `overflow: hidden` cuts the pseudo-elements off at the box
+            // With no overflow declaration, keep pseudo-elements inside the emote frame.
             let clips = props
                 .get("overflow")
                 .and_then(|raw| resolve_vars(raw, &props))
-                .is_some_and(|value| {
+                .map_or(true, |value| {
                     let value = value.trim();
                     value.eq_ignore_ascii_case("hidden") || value.eq_ignore_ascii_case("clip")
                 });
