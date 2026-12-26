@@ -371,6 +371,42 @@ impl ChatWindow {
         window.focus(&focus, cx);
     }
 
+    /// Puts the split at `from` on one side of the split at `to`, both in the open tab `tab`.
+    pub(super) fn move_split(
+        &mut self,
+        tab: TabId,
+        from: usize,
+        to: usize,
+        direction: Direction,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if from == to || self.tabs.selected() != Some(tab) {
+            return;
+        }
+        // where each split was, in their new order
+        let mut order = None;
+        self.change_tabs(cx, |tabs| {
+            let Some(content) = tabs.content_mut(tab) else {
+                return;
+            };
+            let (mut tree, splits) = indexed(content.root.take());
+            if tree.remove(&from).is_some() && tree.insert_beside(from, &to, direction).is_err() {
+                tree.insert(from, direction);
+            }
+            order = Some(tree.splits().into_iter().copied().collect::<Vec<usize>>());
+            content.root = tree.to_layout(|&at| splits[at].clone());
+        });
+        let Some(order) = order else {
+            return;
+        };
+        self.panes_reordered(tab, &order);
+        let place = order.iter().position(|&old| old == from).unwrap_or(0);
+        self.selections.remove(&tab);
+        self.select_split(place, cx);
+        self.sync_panes(window, cx);
+    }
+
     /// Closes the selected split (`delete`, `SplitContainer::deleteSplit`).
     pub(super) fn close_split(&mut self, cx: &mut Context<Self>) {
         let index = self.selected_split();

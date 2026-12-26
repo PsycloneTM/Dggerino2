@@ -1891,7 +1891,8 @@ impl Render for ChatWindow {
         self.sync_panes(window, cx);
         self.place_focus(window, cx);
         let handles = resize::shows_handles(window.modifiers(), cx);
-        self.adding = resize::shows_add_buttons(window.modifiers(), cx);
+        // stays up while a split is being dragged, as those buttons are where it is dropped
+        self.adding = resize::shows_add_buttons(window.modifiers(), cx) || cx.has_active_drag();
         div()
             .track_focus(&self.focus)
             .on_key_down(cx.listener(Self::window_key_down))
