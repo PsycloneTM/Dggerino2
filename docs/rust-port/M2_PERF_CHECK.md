@@ -44,4 +44,22 @@ you see counts as well as the figures.
 
 ## Result
 
-Not run yet. Record the date, commit, machine, scaling and the `perf` lines of `perf.log`.
+Passed on 2026-12-25 (run by the owner, `perf-check.ps1` without `-Fix`).
+
+- Commit `ab631b4`, with the shared emote frames fix (`emote-share-fix.patch`). Format check,
+  Clippy and tests passed. The script added temporary logging for the runs.
+- Ryzen 7 5800X, 32 GB, RTX 3080, 2560x1440. A Parsec virtual display adapter is also installed.
+  Scaling not recorded.
+- Stutter or input lag reported: none.
+
+| | 20 msg/s, 10 min | 200 msg/s, 2 min |
+| --- | --- | --- |
+| Most animated | 216 | 216 |
+| Average paint | 0.7 ms | 5.6 ms |
+| Paints over 16.7 ms | 0.00 % | 0.00 % |
+| Slowest paint | 6.5 ms | 13.8 ms |
+| UI stalls over 200 ms | 0 | 0 |
+| Peak working set | 168 MB | 170 MB |
+
+Working set in the first run was 158 MB after 1 minute and 168 MB after 10, staying between 158
+and 168 MB in the one-minute readings.
