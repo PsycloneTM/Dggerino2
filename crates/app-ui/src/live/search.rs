@@ -1,43 +1,24 @@
 // SPDX-License-Identifier: MIT
-//! The search popup (`SearchPopup`): the recent messages that match what is typed. A word must
-//! be in the message, and `from:name,other` keeps only what those people said. The other
-//! filters of the C++ are missing.
+//! The search popup (`SearchPopup`): the recent messages that match what is typed, with the
+//! filters of the C++ (`from:`, `has:link`, `is:`, `regex:` and the rest).
 
+use chat_rules::predicates::parse_search;
 use gpui::prelude::*;
 use gpui::{Context, Div, div};
 
 use super::ChatWindow;
 
-/// Whether a message by `login` or `name` that reads `text` is what `query` asks for.
-fn matches(query: &str, login: &str, name: &str, text: &str) -> bool {
-    let login = login.to_lowercase();
-    let name = name.to_lowercase();
-    let text = text.to_lowercase();
-    query
-        .to_lowercase()
-        .split_whitespace()
-        .all(|word| match word.strip_prefix("from:") {
-            Some(authors) => authors
-                .split(',')
-                .any(|author| !author.is_empty() && (author == login || author == name)),
-            None => text.contains(word),
-        })
-}
-
 impl ChatWindow {
     /// Shows the messages that match the search box.
     pub(super) fn fill_search(&mut self, cx: &mut Context<Self>) {
-        let query = &self.search_query;
+        let predicates = parse_search(&self.search_query);
         let found: Vec<_> = self
             .backlog
             .iter()
             .filter(|message| {
-                matches(
-                    query,
-                    &message.login_name,
-                    &message.display_name,
-                    &message.search_text,
-                )
+                predicates
+                    .iter()
+                    .all(|predicate| predicate.applies_to(message))
             })
             .cloned()
             .collect();
@@ -63,20 +44,5 @@ impl ChatWindow {
                     .overflow_hidden()
                     .child(self.search_view.clone()),
             )
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::matches;
-
-    #[test]
-    fn words_and_authors_must_all_match() {
-        let found = |query| matches(query, "cake", "Cake", "cake Cake: Hello there");
-        assert!(found(""));
-        assert!(found("HELLO there"));
-        assert!(found("from:someone,cake hello"));
-        assert!(!found("from:someone hello"));
-        assert!(!found("hello goodbye"));
     }
 }

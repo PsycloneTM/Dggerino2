@@ -5,16 +5,15 @@
 
 use chat_model::message::Message;
 
-type MessagePredTy = Message<(), ()>;
 use chat_util::link_parser::parse as parse_link;
 use pcre2::bytes::{Regex, RegexBuilder};
 use std::collections::HashSet;
 
 /// Base trait for message predicates.
 /// Ported from `MessagePredicate` in `MessagePredicate.hpp`.
-pub trait MessagePredicate: Send + Sync {
+pub trait MessagePredicate<Img = (), Set = ()>: Send + Sync {
     /// Checks whether this predicate applies to the passed message.
-    fn applies_to(&self, message: &MessagePredTy) -> bool;
+    fn applies_to(&self, message: &Message<Img, Set>) -> bool;
 
     /// Returns a description of this predicate for debugging/UI.
     fn description(&self) -> String;
@@ -41,8 +40,8 @@ impl AuthorPredicate {
     }
 }
 
-impl MessagePredicate for AuthorPredicate {
-    fn applies_to(&self, message: &MessagePredTy) -> bool {
+impl<Img, Set> MessagePredicate<Img, Set> for AuthorPredicate {
+    fn applies_to(&self, message: &Message<Img, Set>) -> bool {
         let login_match = self.authors.contains(&message.login_name.to_lowercase());
         let display_match = self.authors.contains(&message.display_name.to_lowercase());
         let result = login_match || display_match;
@@ -86,8 +85,8 @@ impl BadgePredicate {
     }
 }
 
-impl MessagePredicate for BadgePredicate {
-    fn applies_to(&self, message: &MessagePredTy) -> bool {
+impl<Img, Set> MessagePredicate<Img, Set> for BadgePredicate {
+    fn applies_to(&self, message: &Message<Img, Set>) -> bool {
         let result = message
             .twitch_badges
             .iter()
@@ -123,8 +122,8 @@ impl ChannelPredicate {
     }
 }
 
-impl MessagePredicate for ChannelPredicate {
-    fn applies_to(&self, message: &MessagePredTy) -> bool {
+impl<Img, Set> MessagePredicate<Img, Set> for ChannelPredicate {
+    fn applies_to(&self, message: &Message<Img, Set>) -> bool {
         let result = self.channels.contains(&message.channel_name.to_lowercase());
         if self.negate { !result } else { result }
     }
@@ -151,8 +150,8 @@ impl LinkPredicate {
     }
 }
 
-impl MessagePredicate for LinkPredicate {
-    fn applies_to(&self, message: &MessagePredTy) -> bool {
+impl<Img, Set> MessagePredicate<Img, Set> for LinkPredicate {
+    fn applies_to(&self, message: &Message<Img, Set>) -> bool {
         // The C++ implementation splits on literal spaces, not all Unicode
         // whitespace characters. Preserve that behaviour for tabs/newlines.
         let result = message
@@ -213,8 +212,8 @@ impl MessageFlagsPredicate {
     }
 }
 
-impl MessagePredicate for MessageFlagsPredicate {
-    fn applies_to(&self, message: &MessagePredTy) -> bool {
+impl<Img, Set> MessagePredicate<Img, Set> for MessageFlagsPredicate {
+    fn applies_to(&self, message: &Message<Img, Set>) -> bool {
         let message_flags = message.flags.get();
 
         let result = if self.flags.contains(chat_model::flags::MessageFlags::SYSTEM)
@@ -266,8 +265,8 @@ impl RegexPredicate {
     }
 }
 
-impl MessagePredicate for RegexPredicate {
-    fn applies_to(&self, message: &MessagePredTy) -> bool {
+impl<Img, Set> MessagePredicate<Img, Set> for RegexPredicate {
+    fn applies_to(&self, message: &Message<Img, Set>) -> bool {
         // A runtime PCRE2 limit/error and an invalid expression are
         // non-matches in Chatterino. Negation is applied afterwards.
         let result = self
@@ -298,8 +297,8 @@ impl SubstringPredicate {
     }
 }
 
-impl MessagePredicate for SubstringPredicate {
-    fn applies_to(&self, message: &MessagePredTy) -> bool {
+impl<Img, Set> MessagePredicate<Img, Set> for SubstringPredicate {
+    fn applies_to(&self, message: &Message<Img, Set>) -> bool {
         message.search_text.to_lowercase().contains(&self.search)
     }
 
@@ -333,8 +332,8 @@ impl SubtierPredicate {
     }
 }
 
-impl MessagePredicate for SubtierPredicate {
-    fn applies_to(&self, message: &MessagePredTy) -> bool {
+impl<Img, Set> MessagePredicate<Img, Set> for SubtierPredicate {
+    fn applies_to(&self, message: &Message<Img, Set>) -> bool {
         // Chatterino returns as soon as it encounters the first subscriber
         // badge. Do not keep scanning: duplicate subscriber badges with
         // conflicting values must not change the result.
@@ -363,18 +362,18 @@ impl MessagePredicate for SubtierPredicate {
 }
 
 /// Compound predicate that combines multiple predicates with AND logic.
-pub struct AndPredicate {
-    predicates: Vec<Box<dyn MessagePredicate>>,
+pub struct AndPredicate<Img = (), Set = ()> {
+    predicates: Vec<Box<dyn MessagePredicate<Img, Set>>>,
 }
 
-impl AndPredicate {
-    pub fn new(predicates: Vec<Box<dyn MessagePredicate>>) -> Self {
+impl<Img, Set> AndPredicate<Img, Set> {
+    pub fn new(predicates: Vec<Box<dyn MessagePredicate<Img, Set>>>) -> Self {
         Self { predicates }
     }
 }
 
-impl MessagePredicate for AndPredicate {
-    fn applies_to(&self, message: &MessagePredTy) -> bool {
+impl<Img, Set> MessagePredicate<Img, Set> for AndPredicate<Img, Set> {
+    fn applies_to(&self, message: &Message<Img, Set>) -> bool {
         self.predicates.iter().all(|p| p.applies_to(message))
     }
 
@@ -391,18 +390,18 @@ impl MessagePredicate for AndPredicate {
 }
 
 /// Compound predicate that combines multiple predicates with OR logic.
-pub struct OrPredicate {
-    predicates: Vec<Box<dyn MessagePredicate>>,
+pub struct OrPredicate<Img = (), Set = ()> {
+    predicates: Vec<Box<dyn MessagePredicate<Img, Set>>>,
 }
 
-impl OrPredicate {
-    pub fn new(predicates: Vec<Box<dyn MessagePredicate>>) -> Self {
+impl<Img, Set> OrPredicate<Img, Set> {
+    pub fn new(predicates: Vec<Box<dyn MessagePredicate<Img, Set>>>) -> Self {
         Self { predicates }
     }
 }
 
-impl MessagePredicate for OrPredicate {
-    fn applies_to(&self, message: &MessagePredTy) -> bool {
+impl<Img, Set> MessagePredicate<Img, Set> for OrPredicate<Img, Set> {
+    fn applies_to(&self, message: &Message<Img, Set>) -> bool {
         self.predicates.iter().any(|p| p.applies_to(message))
     }
 
@@ -419,18 +418,18 @@ impl MessagePredicate for OrPredicate {
 }
 
 /// Compound predicate that negates another predicate.
-pub struct NotPredicate {
-    predicate: Box<dyn MessagePredicate>,
+pub struct NotPredicate<Img = (), Set = ()> {
+    predicate: Box<dyn MessagePredicate<Img, Set>>,
 }
 
-impl NotPredicate {
-    pub fn new(predicate: Box<dyn MessagePredicate>) -> Self {
+impl<Img, Set> NotPredicate<Img, Set> {
+    pub fn new(predicate: Box<dyn MessagePredicate<Img, Set>>) -> Self {
         Self { predicate }
     }
 }
 
-impl MessagePredicate for NotPredicate {
-    fn applies_to(&self, message: &MessagePredTy) -> bool {
+impl<Img, Set> MessagePredicate<Img, Set> for NotPredicate<Img, Set> {
+    fn applies_to(&self, message: &Message<Img, Set>) -> bool {
         !self.predicate.applies_to(message)
     }
 
@@ -439,12 +438,70 @@ impl MessagePredicate for NotPredicate {
     }
 }
 
+/// The predicates of a search query (`SearchPopup::parsePredicates`); a message has to satisfy
+/// all of them. `name:value` or `name:"a value"` is a filter, which `!` or `-` in front
+/// negates; anything else is text the message must have.
+pub fn parse_search<Img, Set>(query: &str) -> Vec<Box<dyn MessagePredicate<Img, Set>>> {
+    let mut predicates = Vec::new();
+    let mut rest = query.trim_start();
+    while !rest.is_empty() {
+        let (length, predicate) = next_predicate(rest);
+        predicates.push(predicate);
+        rest = rest[length..].trim_start();
+    }
+    predicates
+}
+
+/// The predicate `text` starts with, and how many bytes of it that takes.
+fn next_predicate<Img, Set>(text: &str) -> (usize, Box<dyn MessagePredicate<Img, Set>>) {
+    let word = text.find(char::is_whitespace).unwrap_or(text.len());
+    let plain = || -> (usize, Box<dyn MessagePredicate<Img, Set>>) {
+        (word, Box::new(SubstringPredicate::new(&text[..word])))
+    };
+
+    let negate = text.starts_with(['!', '-']);
+    let named = &text[usize::from(negate)..];
+    let name_length = named
+        .find(|c: char| !(c.is_ascii_alphanumeric() || c == '_'))
+        .unwrap_or(named.len());
+    let (name, after) = named.split_at(name_length);
+    let Some(value) = after.strip_prefix(':').filter(|_| !name.is_empty()) else {
+        return plain();
+    };
+    // a quoted value may hold spaces, and has at least one character
+    let quoted = value.strip_prefix('"').and_then(|inside| {
+        let first = inside.chars().next()?.len_utf8();
+        let close = inside[first..].find('"')? + first;
+        Some(close + 2)
+    });
+    let value_length =
+        quoted.unwrap_or_else(|| value.find(char::is_whitespace).unwrap_or(value.len()));
+    if value_length == 0 {
+        return plain();
+    }
+    let length = text.len() - value.len() + value_length;
+    let value = &value[..value_length];
+    let value = value.strip_prefix('"').unwrap_or(value);
+    let value = value.strip_suffix('"').unwrap_or(value);
+    let predicate: Box<dyn MessagePredicate<Img, Set>> = match name {
+        "from" => Box::new(AuthorPredicate::new(value, negate)),
+        "badge" => Box::new(BadgePredicate::new(value, negate)),
+        "subtier" => Box::new(SubtierPredicate::new(value, negate)),
+        "has" if value == "link" => Box::new(LinkPredicate::new(negate)),
+        "in" => Box::new(ChannelPredicate::new(value, negate)),
+        "is" => Box::new(MessageFlagsPredicate::new(value, negate)),
+        "regex" => Box::new(RegexPredicate::new(value, negate)),
+        _ => Box::new(SubstringPredicate::new(&text[..length])),
+    };
+    (length, predicate)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use chat_model::message::{Message, TwitchBadge};
 
-    fn make_message(text: &str, login: &str, display: &str, channel: &str) -> MessagePredTy {
+    fn make_message(text: &str, login: &str, display: &str, channel: &str) -> Message<(), ()> {
         let mut msg = Message::new();
         msg.message_text = text.to_string();
         msg.search_text = text.to_string().to_lowercase();
@@ -639,6 +696,27 @@ mod tests {
 
         let msg3 = make_message("goodbye there", "user", "User", "channel");
         assert!(!pred.applies_to(&msg3));
+    }
+
+    #[test]
+    fn search_queries_are_parsed_like_chatterino() {
+        let message = make_message("see https://a.com now 42", "cake", "Cake", "destiny");
+        let found = |query: &str| {
+            parse_search(query)
+                .iter()
+                .all(|predicate| predicate.applies_to(&message))
+        };
+        assert!(found(""));
+        assert!(found("  SEE now "));
+        assert!(found("from:someone,cake has:link"));
+        assert!(!found("-from:cake"));
+        assert!(!found("!has:link"));
+        assert!(found(r#"regex:"now \d+" see"#));
+        assert!(!found("regex:^now"));
+        // unknown filters and a lone name are text
+        assert!(!found("bogus:see"));
+        assert!(!found("from:"));
+        assert!(!found("-see"));
     }
 
     #[test]
