@@ -2,7 +2,7 @@
 //! The few things the window itself remembers in `settings.json`.
 
 use std::path::Path;
-use std::sync::atomic::{AtomicBool, AtomicU64, AtomicU8, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU64, Ordering};
 use std::sync::{PoisonError, RwLock, RwLockReadGuard};
 
 use app_core::{SettingsStore, accounts};
