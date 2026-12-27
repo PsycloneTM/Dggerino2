@@ -99,9 +99,9 @@ use dgg::{
 use gpui::prelude::*;
 use gpui::{
     AnyWindowHandle, App, ClickEvent, ClipboardItem, Context, Div, Entity, FocusHandle, FontWeight,
-    KeyDownEvent, Modifiers, ModifiersChangedEvent, MouseButton, MouseDownEvent, ScrollHandle,
-    Stateful, Subscription, Task, TitlebarOptions, Window, WindowAppearance, WindowHandle,
-    WindowOptions, div, px, relative, rgb, svg,
+    KeyDownEvent, Modifiers, ModifiersChangedEvent, MouseButton, MouseDownEvent, QuitMode,
+    ScrollHandle, Stateful, Subscription, Task, TitlebarOptions, Window, WindowAppearance,
+    WindowBounds, WindowHandle, WindowOptions, div, px, relative, rgb, svg,
 };
 use platform::sound::SoundPlayer;
 use tokio::sync::{
@@ -1791,6 +1791,18 @@ impl ChatWindow {
         // Anything else goes on to the split's and the window's hotkeys.
         if self.input_hotkey(&event.keystroke, window, cx) {
             cx.stop_propagation();
+            return;
+        }
+        // Shift+Enter starts a new line, unless it is bound to something else.
+        if key == "enter"
+            && modifiers.shift
+            && !modifiers.control
+            && !modifiers.alt
+            && !modifiers.platform
+        {
+            cx.stop_propagation();
+            self.end_history_search(window, cx);
+            self.input.update(cx, |input, cx| input.newline(window, cx));
         }
     }
 
@@ -1934,7 +1946,8 @@ impl ChatWindow {
     /// Sends what is in the input box, and empties it unless `keep`.
     fn send(&mut self, keep: bool, window: &mut Window, cx: &mut Context<Self>) {
         self.end_history_search(window, cx);
-        let text = self.input.read(cx).content.clone();
+        // Line breaks are sent as spaces (`SplitInput::handleSendMessage`).
+        let text = self.input.read(cx).content.replace('\n', " ");
         if text.is_empty() {
             return;
         }
@@ -2175,242 +2188,277 @@ pub(crate) fn open_chat(saved: Option<Saved>, replaced: Option<AnyWindowHandle>,
     // Before the chat connects, so that no image is asked for without a loader.
     let dirty = Arc::new(AtomicBool::new(false));
     let clock = emotes::start(dirty.clone(), cache_directory);
-    let (bounds, display_id) = geometry::opening(placement, cx);
-    let options = WindowOptions {
-        titlebar: Some(TitlebarOptions {
-            title: Some("Dggerino".into()),
-            // The window draws its own title bar (Windows and macOS).
-            appears_transparent: true,
+    let (bounds, display_id, out_of_bounds) = geometry::opening(placement, cx);
+    // Opens the chat window with the given bounds, and then closes `replaced`. Split off
+    // because gpui cannot move a window after it has opened: when the saved place is on no
+    // display, the question that `WindowManager.cpp` asks before `window.show()` has to be
+    // answered first.
+    let open_window = move |bounds: WindowBounds, cx: &mut App| {
+        let options = WindowOptions {
+            titlebar: Some(TitlebarOptions {
+                title: Some("Dggerino".into()),
+                // The window draws its own title bar (Windows and macOS).
+                appears_transparent: true,
+                ..Default::default()
+            }),
+            window_bounds: Some(bounds),
+            display_id,
+            // Linux finds the icon through the desktop file of this name.
+            app_id: Some("com.chatterino.chatterino".to_owned()),
             ..Default::default()
-        }),
-        window_bounds: Some(bounds),
-        display_id,
-        // Linux finds the icon through the desktop file of this name.
-        app_id: Some("com.chatterino.chatterino".to_owned()),
-        ..Default::default()
-    };
-    let opened = cx.open_window(options, move |window, cx| {
-        if appearance.always_on_top {
-            topmost::set_on_top(window, true, cx);
-        }
-        let style = input_style(&appearance);
-        let input = input::new(
-            "",
-            "Send a message",
-            "Chat message",
-            chat_input_style(&appearance),
-            cx,
-        );
-        let focus = input.read(cx).focus_handle.clone();
-        window.focus(&focus, cx);
-        cx.new(|cx| {
-            // The other windows must not keep the application running.
-            let chat = cx.weak_entity();
-            window.on_window_should_close(cx, move |_, cx| {
-                // here, as the window may be gone when the quit observers run
-                let _ = chat.update(cx, |this: &mut ChatWindow, _| this.save_layout());
-                cx.quit();
-                true
-            });
-            // for quitting by other means
-            cx.on_app_quit(|this: &mut ChatWindow, _| {
-                this.save_layout();
-                std::future::ready(())
-            })
-            .detach();
-            cx.observe_window_bounds(window, ChatWindow::placement_changed)
-                .detach();
-            // stands in until the first split has its own
-            let (view, _) = chat_view(&appearance, window, cx);
-            let pin_view = cx.new(|_| {
-                let mut view = banner_view(&appearance, 1.0);
-                view.set_emote_height(PIN_EMOTE_HEIGHT);
-                view
-            });
-            cx.observe_window_appearance(window, ChatWindow::system_appearance_changed)
-                .detach();
-            let emoji_set = appearance.emoji_set.clone();
-            let (typed, updates) = session(emoji_set, start_account, rules.clone(), window, cx);
-            cx.spawn(async move |this, cx| {
-                loop {
-                    cx.background_executor()
-                        .timer(Duration::from_millis(FRAME_LENGTH_MS))
-                        .await;
-                    let ticked = this.update(cx, |this: &mut ChatWindow, cx| this.tick(cx));
-                    if ticked.is_err() {
-                        break;
-                    }
-                }
-            })
-            .detach();
-            let (search_view, search_events) = chat_view(&appearance, window, cx);
-            // results must not be held back by a pointer over them
-            search_view.update(cx, |view, _| view.set_pause(0.0, None));
-            let search_input =
-                input::new("", "Search messages...", "Search messages...", style, cx);
-            cx.observe(&search_input, |this: &mut ChatWindow, input, cx| {
-                let text = input.read(cx).content.to_string();
-                if text != this.search_query {
-                    this.search_query = text;
-                    this.fill_search(cx);
-                }
-            })
-            .detach();
-            let (emote_view, emote_events) = lists::list_view(&appearance, window, cx);
-            let (user_view, user_events) = lists::list_view(&appearance, window, cx);
-            let [emote_search, user_search, settings_search] = [
-                "Search all emotes...",
-                "Search User...",
-                "Find in settings...",
-            ]
-            .map(|hint| input::new("", hint, hint, style, cx));
-            // The inputs also notify to blink, so compare the text.
-            cx.observe(&emote_search, |this: &mut ChatWindow, input, cx| {
-                let text = input.read(cx).content.to_string();
-                if text != this.emote_query {
-                    this.emote_query = text;
-                    this.fill_emotes(cx);
-                }
-            })
-            .detach();
-            cx.observe(&user_search, |this: &mut ChatWindow, input, cx| {
-                let text = input.read(cx).content.to_string();
-                if text != this.user_query {
-                    this.user_query = text;
-                    this.fill_users(cx);
-                }
-            })
-            .detach();
-            cx.observe(&settings_search, |this: &mut ChatWindow, input, cx| {
-                let text = input.read(cx).content.to_string();
-                if text != this.settings_query {
-                    this.settings_query = text;
-                    cx.notify();
-                }
-            })
-            .detach();
-            let history_search = input::new(
+        };
+        let opened = cx.open_window(options, move |window, cx| {
+            if appearance.always_on_top {
+                topmost::set_on_top(window, true, cx);
+            }
+            let style = input_style(&appearance);
+            let input = input::new(
                 "",
-                "Search input history...",
-                "Search input history...",
-                style,
+                "Send a message",
+                "Chat message",
+                chat_input_style(&appearance),
                 cx,
             );
-            cx.observe_in(
-                &history_search,
-                window,
-                |this: &mut ChatWindow, _, window, cx| {
-                    this.history_query_changed(window, cx);
-                },
-            )
-            .detach();
-            let search_focus = history_search.read(cx).focus_handle.clone();
-            cx.on_blur(
-                &search_focus,
-                window,
-                |this: &mut ChatWindow, window, cx| {
-                    this.end_history_search(window, cx);
-                },
-            )
-            .detach();
-            let dark = settings_input_style(&appearance);
-            settings_search.update(cx, |input, cx| input.set_style(dark, cx));
-            let cell_input = input::new("", "", "Table cell", dark, cx);
-            cx.observe(&cell_input, |this: &mut ChatWindow, _, cx| {
-                this.cell_changed(cx)
+            input.update(cx, |input, _| input.set_multiline());
+            let focus = input.read(cx).focus_handle.clone();
+            window.focus(&focus, cx);
+            cx.new(|cx| {
+                // The other windows must not keep the application running.
+                let chat = cx.weak_entity();
+                window.on_window_should_close(cx, move |_, cx| {
+                    // here, as the window may be gone when the quit observers run
+                    let _ = chat.update(cx, |this: &mut ChatWindow, _| this.save_layout());
+                    cx.quit();
+                    true
+                });
+                // for quitting by other means
+                cx.on_app_quit(|this: &mut ChatWindow, _| {
+                    this.save_layout();
+                    std::future::ready(())
+                })
+                .detach();
+                cx.observe_window_bounds(window, ChatWindow::placement_changed)
+                    .detach();
+                // stands in until the first split has its own
+                let (view, _) = chat_view(&appearance, window, cx);
+                let pin_view = cx.new(|_| {
+                    let mut view = banner_view(&appearance, 1.0);
+                    view.set_emote_height(PIN_EMOTE_HEIGHT);
+                    view
+                });
+                cx.observe_window_appearance(window, ChatWindow::system_appearance_changed)
+                    .detach();
+                let emoji_set = appearance.emoji_set.clone();
+                let (typed, updates) = session(emoji_set, start_account, rules.clone(), window, cx);
+                cx.spawn(async move |this, cx| {
+                    loop {
+                        cx.background_executor()
+                            .timer(Duration::from_millis(FRAME_LENGTH_MS))
+                            .await;
+                        let ticked = this.update(cx, |this: &mut ChatWindow, cx| this.tick(cx));
+                        if ticked.is_err() {
+                            break;
+                        }
+                    }
+                })
+                .detach();
+                let (search_view, search_events) = chat_view(&appearance, window, cx);
+                // results must not be held back by a pointer over them
+                search_view.update(cx, |view, _| view.set_pause(0.0, None));
+                let search_input =
+                    input::new("", "Search messages...", "Search messages...", style, cx);
+                cx.observe(&search_input, |this: &mut ChatWindow, input, cx| {
+                    let text = input.read(cx).content.to_string();
+                    if text != this.search_query {
+                        this.search_query = text;
+                        this.fill_search(cx);
+                    }
+                })
+                .detach();
+                let (emote_view, emote_events) = lists::list_view(&appearance, window, cx);
+                let (user_view, user_events) = lists::list_view(&appearance, window, cx);
+                let [emote_search, user_search, settings_search] = [
+                    "Search all emotes...",
+                    "Search User...",
+                    "Find in settings...",
+                ]
+                .map(|hint| input::new("", hint, hint, style, cx));
+                // The inputs also notify to blink, so compare the text.
+                cx.observe(&emote_search, |this: &mut ChatWindow, input, cx| {
+                    let text = input.read(cx).content.to_string();
+                    if text != this.emote_query {
+                        this.emote_query = text;
+                        this.fill_emotes(cx);
+                    }
+                })
+                .detach();
+                cx.observe(&user_search, |this: &mut ChatWindow, input, cx| {
+                    let text = input.read(cx).content.to_string();
+                    if text != this.user_query {
+                        this.user_query = text;
+                        this.fill_users(cx);
+                    }
+                })
+                .detach();
+                cx.observe(&settings_search, |this: &mut ChatWindow, input, cx| {
+                    let text = input.read(cx).content.to_string();
+                    if text != this.settings_query {
+                        this.settings_query = text;
+                        cx.notify();
+                    }
+                })
+                .detach();
+                let history_search = input::new(
+                    "",
+                    "Search input history...",
+                    "Search input history...",
+                    style,
+                    cx,
+                );
+                cx.observe_in(
+                    &history_search,
+                    window,
+                    |this: &mut ChatWindow, _, window, cx| {
+                        this.history_query_changed(window, cx);
+                    },
+                )
+                .detach();
+                let search_focus = history_search.read(cx).focus_handle.clone();
+                cx.on_blur(
+                    &search_focus,
+                    window,
+                    |this: &mut ChatWindow, window, cx| {
+                        this.end_history_search(window, cx);
+                    },
+                )
+                .detach();
+                let dark = settings_input_style(&appearance);
+                settings_search.update(cx, |input, cx| input.set_style(dark, cx));
+                let cell_input = input::new("", "", "Table cell", dark, cx);
+                cx.observe(&cell_input, |this: &mut ChatWindow, _, cx| {
+                    this.cell_changed(cx)
+                })
+                .detach();
+                ChatWindow {
+                    appearance,
+                    settings_file,
+                    tabs,
+                    renaming: None,
+                    closed_splits: ClosedSplits::default(),
+                    adding: false,
+                    moving_split: false,
+                    marks: HashMap::new(),
+                    placement: None,
+                    placement_save: None,
+                    selections: HashMap::new(),
+                    resizing: None,
+                    cells: resize::Cells::default(),
+                    focus: cx.focus_handle(),
+                    rules,
+                    sounds,
+                    names: None,
+                    names_for: (String::new(), 0),
+                    cycle: None,
+                    completion,
+                    history: InputHistory::default(),
+                    history_search,
+                    switcher: None,
+                    tabs_hidden: false,
+                    native_window: None,
+                    searching: None,
+                    view,
+                    panes: HashMap::new(),
+                    backlog: VecDeque::new(),
+                    input,
+                    typed,
+                    stream: DggStreamInfo::default(),
+                    main: window.window_handle(),
+                    emote_view,
+                    user_view,
+                    _list_events: [emote_events, user_events, search_events],
+                    search_view,
+                    search_input,
+                    search_query: String::new(),
+                    emotes: Vec::new(),
+                    emojis: None,
+                    users: Vec::new(),
+                    emote_tab: EmoteTab::Channel,
+                    emote_search,
+                    emote_query: String::new(),
+                    user_search,
+                    user_query: String::new(),
+                    settings_search,
+                    settings_query: String::new(),
+                    settings_scroll: ScrollHandle::new(),
+                    cell_input,
+                    cell: None,
+                    tables: HashMap::new(),
+                    table_row: None,
+                    settings_tab: 0,
+                    settings_page: Page::General,
+                    dropdown: None,
+                    before: None,
+                    popups: Vec::new(),
+                    accounts,
+                    user_name: "anonymous".to_owned(),
+                    theme_name,
+                    menu: None,
+                    _updates: updates,
+                    clock,
+                    dirty,
+                    cleaned: Instant::now(),
+                    connection: Connection::Connecting,
+                    perf: Perf::from_env(),
+                    pin: None,
+                    dismissed_pin: dismissed,
+                    window_active: false,
+                    pin_closed: false,
+                    pin_view,
+                    poll: PollState::default(),
+                    poll_views: Vec::new(),
+                }
             })
-            .detach();
-            ChatWindow {
-                appearance,
-                settings_file,
-                tabs,
-                renaming: None,
-                closed_splits: ClosedSplits::default(),
-                adding: false,
-                moving_split: false,
-                marks: HashMap::new(),
-                placement: None,
-                placement_save: None,
-                selections: HashMap::new(),
-                resizing: None,
-                cells: resize::Cells::default(),
-                focus: cx.focus_handle(),
-                rules,
-                sounds,
-                names: None,
-                names_for: (String::new(), 0),
-                cycle: None,
-                completion,
-                history: InputHistory::default(),
-                history_search,
-                switcher: None,
-                tabs_hidden: false,
-                native_window: None,
-                searching: None,
-                view,
-                panes: HashMap::new(),
-                backlog: VecDeque::new(),
-                input,
-                typed,
-                stream: DggStreamInfo::default(),
-                main: window.window_handle(),
-                emote_view,
-                user_view,
-                _list_events: [emote_events, user_events, search_events],
-                search_view,
-                search_input,
-                search_query: String::new(),
-                emotes: Vec::new(),
-                emojis: None,
-                users: Vec::new(),
-                emote_tab: EmoteTab::Channel,
-                emote_search,
-                emote_query: String::new(),
-                user_search,
-                user_query: String::new(),
-                settings_search,
-                settings_query: String::new(),
-                settings_scroll: ScrollHandle::new(),
-                cell_input,
-                cell: None,
-                tables: HashMap::new(),
-                table_row: None,
-                settings_tab: 0,
-                settings_page: Page::General,
-                dropdown: None,
-                before: None,
-                popups: Vec::new(),
-                accounts,
-                user_name: "anonymous".to_owned(),
-                theme_name,
-                menu: None,
-                _updates: updates,
-                clock,
-                dirty,
-                cleaned: Instant::now(),
-                connection: Connection::Connecting,
-                perf: Perf::from_env(),
-                pin: None,
-                dismissed_pin: dismissed,
-                window_active: false,
-                pin_closed: false,
-                pin_view,
-                poll: PollState::default(),
-                poll_views: Vec::new(),
+        });
+        cx.spawn(async move |cx| match opened.await {
+            Ok(_) => {
+                if let Some(replaced) = replaced {
+                    // Fails only if it is closed already.
+                    let _ = replaced.update(cx, |_, window, _| window.remove_window());
+                }
+            }
+            Err(error) => {
+                tracing::error!(%error, "could not open the chat window");
+                cx.update(|cx| cx.quit());
             }
         })
-    });
-    cx.spawn(async move |cx| match opened.await {
-        Ok(_) => {
-            if let Some(replaced) = replaced {
-                // Fails only if it is closed already.
-                let _ = replaced.update(cx, |_, window, _| window.remove_window());
-            }
-        }
-        Err(error) => {
-            tracing::error!(%error, "could not open the chat window");
-            cx.update(|cx| cx.quit());
-        }
-    })
-    .detach();
+        .detach();
+    };
+
+    if let Some(kept) = out_of_bounds {
+        // `WindowManager.cpp`: "Some windows were detected out of bounds. Should they be
+        // moved into bounds?" Only Yes moves the window into bounds; No, Escape or closing
+        // the question keeps the saved place. While the question may be the only window,
+        // closing it must not quit the application.
+        cx.set_quit_mode(QuitMode::Explicit);
+        let answer = confirm::ask_startup(
+            "Windows out of bounds",
+            "Some windows were detected out of bounds. Should they be moved into bounds?",
+            ["Yes", "No"],
+            cx,
+        );
+        cx.spawn(async move |cx| {
+            let bounds = if matches!(answer.await, Ok(0)) {
+                bounds
+            } else {
+                geometry::kept_bounds(kept)
+            };
+            cx.update(move |cx| {
+                cx.set_quit_mode(QuitMode::Default);
+                open_window(bounds, cx);
+            });
+        })
+        .detach();
+        return;
+    }
+    open_window(bounds, cx);
 }

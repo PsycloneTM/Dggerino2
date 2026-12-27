@@ -64,7 +64,7 @@ impl Cycle {
             .rev()
             .find(|(_, c)| c.is_whitespace())
             .map_or(0, |(at, c)| at + c.len_utf8());
-        let first_word = !before.contains(' ');
+        let first_word = !before.contains(char::is_whitespace);
         let candidates = candidates(&before[start..end], first_word, emotes, nicks, options);
         (!candidates.is_empty()).then(|| Self {
             candidates,
@@ -133,7 +133,7 @@ const MAX_LISTED: usize = 200;
 pub fn name_query(text: &str, cursor: usize, options: Options) -> Option<(NameKind, Range<usize>)> {
     for (at, c) in text.get(..cursor)?.char_indices().rev() {
         let kind = match c {
-            ' ' => return None,
+            c if c.is_whitespace() => return None,
             ':' if options.colon_popup => NameKind::Emote,
             '@' if options.user_popup => NameKind::User,
             _ => continue,
