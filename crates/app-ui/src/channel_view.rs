@@ -14,7 +14,8 @@ use std::{
 
 use chat_layout::{
     ElementSettings, ElementShape, ImageSource, LayoutConfig, LayoutContext, MessageLayout, Paint,
-    Point as LayoutPoint, message_layout::HideSettings,
+    Point as LayoutPoint,
+    message_layout::{HideSettings, MessageLayoutFlags},
 };
 use chat_model::{
     color::Rgba,
@@ -118,6 +119,27 @@ impl Default for Scrolling {
             multiplier: 1.0,
             hide_thumb: false,
             hide_highlights: false,
+        }
+    }
+}
+
+/// How messages are told apart.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct MessageLook {
+    /// `/appearance/messages/alternateMessageBackground`.
+    pub alternate: bool,
+    /// `/appearance/messages/separateMessages`.
+    pub separators: bool,
+    /// `/appearance/messages/fadeMessageHistory`.
+    pub fade_history: bool,
+}
+
+impl Default for MessageLook {
+    fn default() -> Self {
+        Self {
+            alternate: false,
+            separators: false,
+            fade_history: true,
         }
     }
 }
@@ -329,6 +351,9 @@ pub struct ChannelView<Img, Set> {
     emote_height: Option<f32>,
     /// Messages left out.
     hide: HideSettings,
+    look: MessageLook,
+    /// Whether the next message added takes the other background.
+    next_alternate: bool,
     /// A list: there is no newest message to go back to.
     list: bool,
     /// Takes no mouse or key input, so that a click reaches what is around it.
@@ -427,6 +452,8 @@ impl<Img: Clone + PaintImage + 'static, Set: ImageLinks + 'static> ChannelView<I
             banner: false,
             emote_height: None,
             hide: HideSettings::default(),
+            look: MessageLook::default(),
+            next_alternate: false,
             list: false,
             passive: false,
             open_at_top: false,
@@ -451,6 +478,12 @@ impl<Img: Clone + PaintImage + 'static, Set: ImageLinks + 'static> ChannelView<I
     pub fn set_scrolling(&mut self, scrolling: Scrolling) {
         self.scrollbar.smooth_scrolling = scrolling.smooth;
         self.scrolling = scrolling;
+    }
+
+    /// Sets how messages are told apart.
+    pub fn set_look(&mut self, look: MessageLook, cx: &mut Context<Self>) {
+        self.look = look;
+        cx.notify();
     }
 
     /// Chooses which messages are left out.
@@ -647,7 +680,9 @@ impl<Img: Clone + PaintImage + 'static, Set: ImageLinks + 'static> ChannelView<I
         self.scrollbar
             .replace_highlight(index, replacement.scroll_bar_highlight());
         if let Some(layout) = self.layouts.get_mut(index) {
+            let alternate = layout.flags & MessageLayoutFlags::ALTERNATE_BACKGROUND;
             *layout = MessageLayout::new(replacement);
+            layout.flags |= alternate;
         }
         // Character positions in the old text mean nothing in the new one.
         let selected =
@@ -692,7 +727,14 @@ impl<Img: Clone + PaintImage + 'static, Set: ImageLinks + 'static> ChannelView<I
                 .and_then(|(index, element)| Some((index.checked_sub(1)?, element)));
         }
         self.scrollbar.add_highlight(message.scroll_bar_highlight());
-        self.layouts.push_back(MessageLayout::new(message));
+        let mut layout = MessageLayout::new(message);
+        // Every other message is marked whether or not the setting shows it.
+        layout.flags.set(
+            MessageLayoutFlags::ALTERNATE_BACKGROUND,
+            self.next_alternate,
+        );
+        self.next_alternate = !self.next_alternate;
+        self.layouts.push_back(layout);
         if full {
             self.scrollbar.offset_maximum(1.0);
             self.scrollbar.offset_minimum(1.0);
@@ -1533,7 +1575,11 @@ impl<Img: Clone + PaintImage + 'static, Set: ImageLinks + 'static> ChannelView<I
             return;
         };
         let regular = self.theme.color("messages.backgrounds.regular");
-        let background = layout.background_color(regular, None);
+        let alternate = self
+            .look
+            .alternate
+            .then(|| self.theme.color("messages.backgrounds.alternate"));
+        let background = layout.background_color(regular, alternate);
         if background != regular {
             let area = size(self.bounds.size.width, px(layout.height() as f32));
             window.paint_quad(fill(Bounds::new(origin, area), color(background)));
@@ -1608,6 +1654,23 @@ impl<Img: Clone + PaintImage + 'static, Set: ImageLinks + 'static> ChannelView<I
             let area = size(self.bounds.size.width, px(layout.height() as f32));
             let dim = color(self.theme.color("messages.disabled"));
             window.paint_quad(fill(Bounds::new(origin, area), dim));
+        }
+        // So are those from before the chat was opened.
+        if self.look.fade_history
+            && layout
+                .message()
+                .flags
+                .contains(MessageFlags::RECENT_MESSAGE)
+        {
+            let area = size(self.bounds.size.width, px(layout.height() as f32));
+            let dim = color(self.theme.color("messages.disabled"));
+            window.paint_quad(fill(Bounds::new(origin, area), dim));
+        }
+        // A hidden message has no height and gets no line.
+        if self.look.separators && layout.height() > 0 {
+            let area = size(self.bounds.size.width, px(1.0));
+            let line = color(self.theme.color("splits.messageSeperator"));
+            window.paint_quad(fill(Bounds::new(origin, area), line));
         }
     }
 }

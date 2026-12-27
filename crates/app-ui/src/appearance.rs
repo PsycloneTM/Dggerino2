@@ -9,7 +9,12 @@ use app_core::SettingsStore;
 use chat_layout::ElementSettings;
 use serde_json::Value;
 
-use crate::{channel_view::Scrolling, fonts::FontSettings, poll_banner::PollSize, theme::Theme};
+use crate::{
+    channel_view::{MessageLook, Scrolling},
+    fonts::FontSettings,
+    poll_banner::PollSize,
+    theme::Theme,
+};
 
 /// What was saved by this application or the C++ one.
 #[derive(Debug)]
@@ -157,7 +162,14 @@ pub(crate) struct Appearance {
     pub always_on_top: bool,
     /// `/ui/showSendButton`.
     pub send_button: bool,
+    /// `/appearance/showEmptyInputBox`.
+    pub show_empty_input: bool,
+    /// `/appearance/messages/showMessageLength`.
+    pub show_message_length: bool,
     pub streamer: StreamerOptions,
+    pub look: MessageLook,
+    /// `/appearance/messages/hideModerated`.
+    pub hide_deleted: bool,
     /// `/appearance/messages/showTimestamps`.
     pub timestamps: bool,
     /// `/behaviour/pauseOnHoverDuration`: seconds, negative for as long as the pointer stays.
@@ -186,7 +198,11 @@ impl Appearance {
                 emoji_set: "Twitter".to_owned(),
                 always_on_top: false,
                 send_button: false,
+                show_empty_input: true,
+                show_message_length: false,
                 streamer: StreamerOptions::default(),
+                look: MessageLook::default(),
+                hide_deleted: false,
                 timestamps: true,
                 pause_on_hover: 0.0,
                 pause_modifier: 0,
@@ -203,7 +219,11 @@ impl Appearance {
             emoji_set: text(settings, "/emotes/emojiSet", "Twitter"),
             always_on_top: flag(settings, "/appearance/windowAlwaysOnTop", false),
             send_button: flag(settings, SEND_BUTTON, false),
+            show_empty_input: flag(settings, EMPTY_INPUT, true),
+            show_message_length: flag(settings, MESSAGE_LENGTH, false),
             streamer: streamer_options(settings),
+            look: message_look(settings),
+            hide_deleted: flag(settings, HIDE_DELETED, false),
             timestamps: flag(settings, SHOW_TIMESTAMPS, true),
             pause_on_hover: number(settings, PAUSE_ON_HOVER).map_or(0.0, |time| time as f32),
             pause_modifier: settings
@@ -263,11 +283,17 @@ impl Appearance {
             (BOLD_NAMES, elements.bold_usernames.into()),
             (COLOR_NAMES, elements.color_usernames.into()),
             (SEND_BUTTON, self.send_button.into()),
+            (EMPTY_INPUT, self.show_empty_input.into()),
+            (MESSAGE_LENGTH, self.show_message_length.into()),
             (STREAMER_MODE, self.streamer.mode.into()),
             (HIDE_AVATARS, self.streamer.hide_avatars.into()),
             (HIDE_MOD_ACTIONS, self.streamer.hide_mod_actions.into()),
             (HIDE_NOTES, self.streamer.hide_notes.into()),
             (MUTE_MENTIONS, self.streamer.mute_mentions.into()),
+            (ALTERNATE, self.look.alternate.into()),
+            (SEPARATORS, self.look.separators.into()),
+            (FADE_HISTORY, self.look.fade_history.into()),
+            (HIDE_DELETED, self.hide_deleted.into()),
         ]
     }
 
@@ -284,6 +310,8 @@ impl Appearance {
             BOLD_NAMES => flag(&mut self.elements.bold_usernames),
             COLOR_NAMES => flag(&mut self.elements.color_usernames),
             SEND_BUTTON => flag(&mut self.send_button),
+            EMPTY_INPUT => flag(&mut self.show_empty_input),
+            MESSAGE_LENGTH => flag(&mut self.show_message_length),
             STREAMER_MODE => {
                 self.streamer.mode = value.as_u64().unwrap_or(self.streamer.mode);
             }
@@ -291,6 +319,10 @@ impl Appearance {
             HIDE_MOD_ACTIONS => flag(&mut self.streamer.hide_mod_actions),
             HIDE_NOTES => flag(&mut self.streamer.hide_notes),
             MUTE_MENTIONS => flag(&mut self.streamer.mute_mentions),
+            ALTERNATE => flag(&mut self.look.alternate),
+            SEPARATORS => flag(&mut self.look.separators),
+            FADE_HISTORY => flag(&mut self.look.fade_history),
+            HIDE_DELETED => flag(&mut self.hide_deleted),
             SCROLL_SPEED => {
                 self.scrolling.multiplier = value.as_f64().unwrap_or(self.scrolling.multiplier);
             }
@@ -357,8 +389,14 @@ pub(crate) const HIDE_AVATARS: &str = "/streamerMode/hideUsercardAvatars";
 pub(crate) const HIDE_MOD_ACTIONS: &str = "/streamerMode/hideModActions";
 pub(crate) const HIDE_NOTES: &str = "/streamerMode/hideUserNotes";
 pub(crate) const MUTE_MENTIONS: &str = "/streamerMode/muteMentions";
+pub(crate) const ALTERNATE: &str = "/appearance/messages/alternateMessageBackground";
+pub(crate) const SEPARATORS: &str = "/appearance/messages/separateMessages";
+pub(crate) const FADE_HISTORY: &str = "/appearance/messages/fadeMessageHistory";
+pub(crate) const HIDE_DELETED: &str = "/appearance/messages/hideModerated";
+pub(crate) const EMPTY_INPUT: &str = "/appearance/showEmptyInputBox";
+pub(crate) const MESSAGE_LENGTH: &str = "/appearance/messages/showMessageLength";
 /// How many settings [`Appearance::options`] lists.
-pub(crate) const OPTIONS: usize = 19;
+pub(crate) const OPTIONS: usize = 25;
 
 fn text(settings: &SettingsStore, path: &str, default: &str) -> String {
     match settings.value(path) {
@@ -464,6 +502,15 @@ fn scrolling(settings: &SettingsStore) -> Scrolling {
             "/appearance/scrollbar/hideHighlights",
             default.hide_highlights,
         ),
+    }
+}
+
+fn message_look(settings: &SettingsStore) -> MessageLook {
+    let default = MessageLook::default();
+    MessageLook {
+        alternate: flag(settings, ALTERNATE, default.alternate),
+        separators: flag(settings, SEPARATORS, default.separators),
+        fade_history: flag(settings, FADE_HISTORY, default.fade_history),
     }
 }
 
