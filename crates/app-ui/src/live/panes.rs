@@ -27,28 +27,27 @@ pub(super) fn placeholder(name: &str) -> String {
 }
 
 impl ChatWindow {
+    /// The panes of every tab of every window.
+    fn all_panes(&self) -> impl Iterator<Item = &Pane> {
+        std::iter::once(&self.panes)
+            .chain(self.parked.iter().map(|surface| &surface.panes))
+            .flat_map(|panes| panes.values().flatten().flatten())
+    }
+
     /// Every split's view, on any tab.
     pub(super) fn chat_views(&self) -> Vec<Entity<BannerView>> {
-        let panes = self.panes.values().flatten().flatten();
-        panes.map(|pane| pane.view.clone()).collect()
+        self.all_panes().map(|pane| pane.view.clone()).collect()
     }
 
     /// Every split's input box, on any tab.
     pub(super) fn chat_inputs(&self) -> Vec<Entity<input::TextInput>> {
-        let panes = self.panes.values().flatten().flatten();
-        panes.map(|pane| pane.input.clone()).collect()
+        self.all_panes().map(|pane| pane.input.clone()).collect()
     }
 
     /// The pane of the split at `index` in the open tab.
     pub(super) fn pane(&self, index: usize) -> Option<&Pane> {
         let panes = self.panes.get(&self.tabs.selected()?)?;
         panes.get(index)?.as_ref()
-    }
-
-    /// The pane at `index` in a particular tab, whether or not that tab is selected in the main
-    /// window. Detached tab windows use the same pane entities as the main notebook.
-    pub(super) fn pane_in_tab(&self, tab: TabId, index: usize) -> Option<&Pane> {
-        self.panes.get(&tab)?.get(index)?.as_ref()
     }
 
     /// Adds a message to every split, and keeps it for splits added later.
@@ -144,7 +143,7 @@ impl ChatWindow {
     }
 
     /// Makes the panes of `tab` and returns the selected split's view and input. Does not change
-    /// the active input, so it can also prepare a detached tab window.
+    /// the active input.
     pub(super) fn sync_tab_panes(
         &mut self,
         tab: TabId,
@@ -239,18 +238,13 @@ impl ChatWindow {
             panes.iter().enumerate().find_map(|(index, pane)| {
                 pane.as_ref()
                     .filter(|pane| pane.view == *view)
-                    .map(|pane| (tab, index, pane.input.clone()))
+                    .map(|_| (tab, index))
             })
         });
-        let Some((tab, index, input)) = found else {
+        let Some((tab, index)) = found else {
             return;
         };
-        if self.is_popped_tab(tab) {
-            // A detached tab is not the main notebook's selection. Keep its split selection
-            // local to that tab while routing message actions to its own input pane.
-            self.select_split_for_tab(tab, index, cx);
-            self.activate((*view).clone(), input, window, cx);
-        } else if self.tabs.selected() == Some(tab) {
+        if self.tabs.selected() == Some(tab) {
             self.select_split(index, cx);
             self.sync_panes(window, cx);
         }

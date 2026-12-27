@@ -47,6 +47,7 @@ mod search;
 mod settings;
 mod splits;
 mod stress;
+mod surfaces;
 mod switcher;
 mod tab_look;
 mod tables;
@@ -969,6 +970,12 @@ struct ChatWindow {
     unscaled: std::cell::Cell<bool>,
     /// The settings as they were when their window opened, for Cancel.
     before: Option<Snapshot>,
+    /// Which window the fields below belong to for now (see `surfaces`).
+    current: u64,
+    /// The state of the other chat windows.
+    parked: Vec<surfaces::Surface>,
+    /// Popup chat windows that have not been drawn yet.
+    unopened: Vec<surfaces::Unopened>,
     /// The other windows. No handle yet while one is opening.
     popups: Vec<(PopupKind, Option<WindowHandle<popup::Popup>>)>,
     accounts: AccountManager,
@@ -2304,8 +2311,26 @@ impl ChatWindow {
 
 impl Render for ChatWindow {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        self.window_active = owned::is_active(window);
         self.native_window = owned::native_handle(window);
+        let before = self.current;
+        self.enter(surfaces::MAIN);
+        let title_bar = self.title_bar(window, cx).into_any_element();
+        let content = self.window_content(Some(title_bar), window, cx);
+        self.enter(before);
+        content
+    }
+}
+
+impl ChatWindow {
+    /// The current window below its title bar: tabs, splits and what is over them.
+    fn window_content(
+        &mut self,
+        title_bar: Option<gpui::AnyElement>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Div {
+        let id = self.current;
+        self.window_active = owned::is_active(window);
         self.clear_marks();
         self.sync_panes(window, cx);
         self.place_focus(window, cx);
@@ -2316,6 +2341,11 @@ impl Render for ChatWindow {
         div()
             .track_focus(&self.focus)
             .on_key_down(cx.listener(Self::window_key_down))
+            // what is typed or clicked here acts on this window's tabs
+            .capture_key_down(cx.listener(move |this, _: &KeyDownEvent, _, _| this.enter(id)))
+            .capture_any_mouse_down(
+                cx.listener(move |this, _: &gpui::MouseDownEvent, _, _| this.enter(id)),
+            )
             .relative()
             .size_full()
             .flex()
@@ -2333,7 +2363,7 @@ impl Render for ChatWindow {
                 .1))
             .line_height(px(18.0 * self.appearance.scale))
             .on_modifiers_changed(cx.listener(Self::modifiers_changed))
-            .child(self.title_bar(window, cx))
+            .children(title_bar)
             .child(self.notebook(handles, window, cx))
             .children(self.menu_layer(cx))
             .children(self.switcher_layer(cx))
@@ -2388,6 +2418,7 @@ pub(crate) fn open_chat(saved: Option<Saved>, replaced: Option<AnyWindowHandle>,
     };
     let rules = Arc::new(saved.as_ref().map(rules).unwrap_or_default());
     let tabs = tabs::load(saved.as_ref());
+    let popups = surfaces::saved_popups(saved.as_ref());
     let placement = geometry::saved(saved.as_ref());
     // `/cache/path`, or the `Cache` folder beside `Themes`.
     let cache_directory =
@@ -2455,8 +2486,16 @@ pub(crate) fn open_chat(saved: Option<Saved>, replaced: Option<AnyWindowHandle>,
                     std::future::ready(())
                 })
                 .detach();
-                cx.observe_window_bounds(window, ChatWindow::placement_changed)
-                    .detach();
+                cx.observe_window_bounds(window, |this: &mut ChatWindow, window, cx| {
+                    this.in_window(surfaces::MAIN, |this| this.placement_changed(window, cx));
+                })
+                .detach();
+                cx.observe_window_activation(window, |this: &mut ChatWindow, window, _| {
+                    if window.is_window_active() {
+                        this.enter(surfaces::MAIN);
+                    }
+                })
+                .detach();
                 // stands in until the first split has its own
                 let (view, _) = chat_view(&appearance, window, cx);
                 let pin_view = cx.new(|_| {
@@ -2534,30 +2573,8 @@ pub(crate) fn open_chat(saved: Option<Saved>, replaced: Option<AnyWindowHandle>,
                     }
                 })
                 .detach();
-                let history_search = input::new(
-                    "",
-                    "Search input history...",
-                    "Search input history...",
-                    style,
-                    cx,
-                );
-                cx.observe_in(
-                    &history_search,
-                    window,
-                    |this: &mut ChatWindow, _, window, cx| {
-                        this.history_query_changed(window, cx);
-                    },
-                )
-                .detach();
-                let search_focus = history_search.read(cx).focus_handle.clone();
-                cx.on_blur(
-                    &search_focus,
-                    window,
-                    |this: &mut ChatWindow, window, cx| {
-                        this.end_history_search(window, cx);
-                    },
-                )
-                .detach();
+                let history_search =
+                    surfaces::history_search_box(surfaces::MAIN, &appearance, window, cx);
                 let dark = settings_input_style();
                 settings_search.update(cx, |input, cx| input.set_style(dark, cx));
                 let cell_input = input::new("", "", "Table cell", dark, cx);
@@ -2652,6 +2669,9 @@ pub(crate) fn open_chat(saved: Option<Saved>, replaced: Option<AnyWindowHandle>,
                     zoom_arrow: Default::default(),
                     unscaled: Default::default(),
                     before: None,
+                    current: surfaces::MAIN,
+                    parked: Vec::new(),
+                    unopened: popups,
                     popups: Vec::new(),
                     accounts,
                     user_name: "anonymous".to_owned(),
@@ -2674,7 +2694,9 @@ pub(crate) fn open_chat(saved: Option<Saved>, replaced: Option<AnyWindowHandle>,
             })
         });
         cx.spawn(async move |cx| match opened.await {
-            Ok(_) => {
+            Ok(chat) => {
+                // Fails only if the window was closed at once.
+                let _ = chat.update(cx, |chat, _, cx| chat.restore_popups(cx));
                 if let Some(replaced) = replaced {
                     // Fails only if it is closed already.
                     let _ = replaced.update(cx, |_, window, _| window.remove_window());

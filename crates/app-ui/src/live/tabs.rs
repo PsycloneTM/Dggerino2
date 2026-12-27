@@ -157,27 +157,22 @@ pub(super) fn empty_tab() -> TabDescriptor {
     }
 }
 
-/// The saved tabs of the main window, or one empty tab if no main window is saved.
-pub(super) fn load(saved: Option<&Saved>) -> Notebook<TabDescriptor> {
-    let layout = saved.and_then(|saved| {
-        let file = saved.settings.file().with_file_name(LAYOUT_FILE);
-        match WindowLayout::load(&file) {
-            Ok(layout) => Some(layout),
-            Err(error) => {
-                if file.exists() {
-                    tracing::warn!(%error, "could not read the window layout");
-                }
-                None
+/// The saved window layout, if there is one that can be read.
+pub(super) fn layout(saved: Option<&Saved>) -> Option<WindowLayout> {
+    let file = saved?.settings.file().with_file_name(LAYOUT_FILE);
+    match WindowLayout::load(&file) {
+        Ok(layout) => Some(layout),
+        Err(error) => {
+            if file.exists() {
+                tracing::warn!(%error, "could not read the window layout");
             }
+            None
         }
-    });
-    let tabs = layout
-        .into_iter()
-        .flat_map(|layout| layout.windows)
-        .find(|window| window.kind == WindowType::Main)
-        .map(|window| window.tabs)
-        // a saved window with no tabs stays empty
-        .unwrap_or_else(|| vec![empty_tab()]);
+    }
+}
+
+/// A window's saved tabs, the selected one open.
+pub(super) fn book(tabs: Vec<TabDescriptor>) -> Notebook<TabDescriptor> {
     let mut book = Notebook::default();
     let mut selected = None;
     for tab in tabs {
@@ -193,13 +188,46 @@ pub(super) fn load(saved: Option<&Saved>) -> Notebook<TabDescriptor> {
     book
 }
 
+/// The saved tabs of the main window, or one empty tab if no main window is saved.
+pub(super) fn load(saved: Option<&Saved>) -> Notebook<TabDescriptor> {
+    let tabs = layout(saved)
+        .into_iter()
+        .flat_map(|layout| layout.windows)
+        .find(|window| window.kind == WindowType::Main)
+        .map(|window| window.tabs)
+        // a saved window with no tabs stays empty
+        .unwrap_or_else(|| vec![empty_tab()]);
+    book(tabs)
+}
+
+/// The tabs of `book` as saved.
+fn descriptors(book: &Notebook<TabDescriptor>) -> Vec<TabDescriptor> {
+    let selected = book.selected();
+    book.tabs()
+        .iter()
+        .map(|tab| TabDescriptor {
+            selected: selected == Some(tab.id),
+            ..tab.content.clone()
+        })
+        .collect()
+}
+
+/// Where a window is not known to be.
+const UNKNOWN: Rect = Rect {
+    x: -1,
+    y: -1,
+    width: -1,
+    height: -1,
+};
+
 /// Puts `book`'s tabs, and `placement` if known, into the main window of the layout beside
-/// `settings_file`, leaving the other windows as they are. A layout that can't be read is not
+/// `settings_file`, and makes `popups`, by number, its popup windows. A layout that can't be read is not
 /// overwritten, and one that would not change is not rewritten, to keep its backups.
 pub(super) fn save(
     settings_file: &Path,
     book: &Notebook<TabDescriptor>,
     placement: Option<Placement>,
+    popups: &[(u64, &Notebook<TabDescriptor>, Option<Placement>)],
 ) {
     let file = settings_file.with_file_name(LAYOUT_FILE);
     let mut layout = match WindowLayout::load(&file) {
@@ -211,15 +239,7 @@ pub(super) fn save(
         }
     };
     let before = layout.clone();
-    let selected = book.selected();
-    let tabs = book
-        .tabs()
-        .iter()
-        .map(|tab| TabDescriptor {
-            selected: selected == Some(tab.id),
-            ..tab.content.clone()
-        })
-        .collect();
+    let tabs = descriptors(book);
     let main = layout
         .windows
         .iter_mut()
@@ -227,16 +247,10 @@ pub(super) fn save(
     if let Some(main) = main {
         main.tabs = tabs;
     } else {
-        let unknown = Rect {
-            x: -1,
-            y: -1,
-            width: -1,
-            height: -1,
-        };
         layout.windows.push(WindowDescriptor {
             kind: WindowType::Main,
             state: WindowState::Normal,
-            geometry: unknown,
+            geometry: UNKNOWN,
             popup_id: None,
             tabs,
         });
@@ -248,6 +262,29 @@ pub(super) fn save(
     if let (Some(main), Some(placement)) = (main, placement) {
         main.state = placement.state;
         main.geometry = placement.geometry;
+    }
+    layout
+        .windows
+        .retain(|window| window.kind == WindowType::Main);
+    for &(id, book, placement) in popups {
+        let number = i64::try_from(id).ok();
+        // a popup not moved since the start keeps its saved place
+        let old = before
+            .windows
+            .iter()
+            .find(|window| window.kind == WindowType::Popup && window.popup_id == number)
+            .map(|window| (window.state, window.geometry));
+        let (state, geometry) = placement
+            .map(|placement| (placement.state, placement.geometry))
+            .or(old)
+            .unwrap_or((WindowState::Normal, UNKNOWN));
+        layout.windows.push(WindowDescriptor {
+            kind: WindowType::Popup,
+            state,
+            geometry,
+            popup_id: number,
+            tabs: descriptors(book),
+        });
     }
     if layout == before {
         return;
@@ -268,7 +305,7 @@ pub(super) fn indexed(root: Option<LayoutNode>) -> (SplitTree<usize>, Vec<SplitD
 }
 
 /// Puts `split` at the right of the tab `id`. Returns its place among the tab's splits.
-fn insert_split(
+pub(super) fn insert_split(
     tabs: &mut Notebook<TabDescriptor>,
     id: TabId,
     split: SplitDescriptor,
@@ -402,6 +439,12 @@ impl ChatWindow {
         } else {
             TabMark::NewMessage
         };
+        for id in self.window_ids() {
+            self.in_window(id, |this| this.mark_tabs_here(mark, cx));
+        }
+    }
+
+    fn mark_tabs_here(&mut self, mark: TabMark, cx: &mut Context<Self>) {
         let selected = self.tabs.selected();
         for tab in self.tabs.tabs() {
             if selected == Some(tab.id)
@@ -643,16 +686,19 @@ impl ChatWindow {
             window,
             cx,
         );
+        let asked = self.current;
         cx.spawn(async move |this, cx| {
             if matches!(answer.await, Ok(0)) {
                 // fails only once the window is gone
                 let _ = this.update(cx, |this: &mut Self, cx| {
-                    let ids = this.shown_tabs();
-                    let closing = which.targets(&ids, at);
-                    this.change_tabs(cx, |tabs| {
-                        for id in closing {
-                            tabs.close(id);
-                        }
+                    this.in_window(asked, |this| {
+                        let ids = this.shown_tabs();
+                        let closing = which.targets(&ids, at);
+                        this.change_tabs(cx, |tabs| {
+                            for id in closing {
+                                tabs.close(id);
+                            }
+                        });
                     });
                 });
             }
@@ -670,10 +716,13 @@ impl ChatWindow {
             window,
             cx,
         );
+        let asked = self.current;
         cx.spawn(async move |this, cx| {
             if matches!(answer.await, Ok(0)) {
                 // fails only once the window is gone
-                let _ = this.update(cx, |this: &mut Self, cx| this.close_tab(id, cx));
+                let _ = this.update(cx, |this: &mut Self, cx| {
+                    this.in_window(asked, |this| this.close_tab(id, cx));
+                });
             }
         })
         .detach();
@@ -685,11 +734,10 @@ impl ChatWindow {
 
     /// Whether the strip shows the tab. The open one always is.
     fn is_shown(&self, id: TabId, tab: &TabDescriptor) -> bool {
-        !self.is_popped_tab(id)
-            && (!self.appearance.tabs.live_only
-                || self.tabs.selected() == Some(id)
-                || tab.always_show
-                || self.is_live(tab))
+        !self.appearance.tabs.live_only
+            || self.tabs.selected() == Some(id)
+            || tab.always_show
+            || self.is_live(tab)
     }
 
     fn shown_tabs(&self) -> Vec<TabId> {
@@ -1110,5 +1158,47 @@ mod tests {
         assert_eq!(targets(CloseTabs::After), [d, c]);
         assert_eq!(targets(CloseTabs::Others), [d, c, a]);
         assert!(CloseTabs::All.targets(&ids[2..], a).is_empty());
+    }
+
+    #[test]
+    fn popup_windows_are_saved_with_their_tabs_and_places() {
+        let folder = std::env::temp_dir().join(format!("dgg-popups-{}", std::process::id()));
+        std::fs::create_dir_all(&folder).unwrap();
+        let settings = folder.join("settings.json");
+        let main = book(vec![empty_tab()]);
+        let mut named = empty_tab();
+        named.custom_title = Some("popped".to_owned());
+        let popup = book(vec![named]);
+        let placement = Placement {
+            state: WindowState::Normal,
+            geometry: Rect {
+                x: 10,
+                y: 20,
+                width: 300,
+                height: 500,
+            },
+        };
+        let saved = || {
+            WindowLayout::load(&folder.join(LAYOUT_FILE))
+                .unwrap()
+                .windows
+        };
+
+        save(&settings, &main, None, &[(2, &popup, Some(placement))]);
+        let windows = saved();
+        assert_eq!(windows.len(), 2);
+        assert_eq!(windows[1].kind, WindowType::Popup);
+        assert_eq!(windows[1].popup_id, Some(2));
+        assert_eq!(windows[1].geometry, placement.geometry);
+        assert_eq!(windows[1].tabs[0].custom_title.as_deref(), Some("popped"));
+
+        // not moved since the start: the place is kept
+        save(&settings, &main, None, &[(2, &popup, None)]);
+        assert_eq!(saved()[1].geometry, placement.geometry);
+
+        // closed: gone from the layout
+        save(&settings, &main, None, &[]);
+        assert_eq!(saved().len(), 1);
+        std::fs::remove_dir_all(folder).unwrap();
     }
 }

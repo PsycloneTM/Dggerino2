@@ -169,6 +169,15 @@ impl ChatWindow {
             "newSplit" => self.add_split(window, cx),
             "openQuickSwitcher" => self.open_switcher(window, cx),
             "newTab" => self.add_tab(cx),
+            "popup" => match first {
+                Some("split") => self.popup_split(cx),
+                Some("window") => {
+                    if let Some(id) = self.tabs.selected() {
+                        self.popup_tab(id, cx);
+                    }
+                }
+                _ => return false,
+            },
             "removeTab" => {
                 if let Some(id) = self.tabs.selected() {
                     self.close_tab(id, cx);

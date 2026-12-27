@@ -30,17 +30,19 @@ pub(super) fn saved(saved: Option<&Saved>) -> Option<Placement> {
         .windows
         .into_iter()
         .find(|window| window.kind == WindowType::Main)?;
+    placement_of(window.state, window.geometry)
+}
+
+/// The saved state and place of a window, unless the place is unknown.
+pub(super) fn placement_of(state: WindowState, geometry: Rect) -> Option<Placement> {
     let Rect {
         x,
         y,
         width,
         height,
-    } = window.geometry;
+    } = geometry;
     // -1 is unknown
-    (x != -1 && y != -1 && width > 0 && height > 0).then_some(Placement {
-        state: window.state,
-        geometry: window.geometry,
-    })
+    (x != -1 && y != -1 && width > 0 && height > 0).then_some(Placement { state, geometry })
 }
 
 /// The bounds and display to open the main window with, plus the saved placement if it was
@@ -142,12 +144,5 @@ impl ChatWindow {
             // fails only once the window is gone
             let _ = this.update(cx, |this: &mut Self, _| this.save_layout());
         }));
-    }
-
-    /// Writes the tabs and the window's place, unless this run must not save.
-    pub(super) fn save_layout(&self) {
-        if let Some(file) = &self.settings_file {
-            tabs::save(file, &self.tabs, self.placement);
-        }
     }
 }
