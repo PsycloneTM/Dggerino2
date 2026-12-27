@@ -7,8 +7,8 @@ use app_core::{input_history::InputHistory, notebook::TabId};
 use gpui::{Context, Entity, Subscription, Window};
 
 use super::{
-    BannerView, ChatMessage, ChatWindow, SCROLLBACK, chat_input_style, chat_view,
-    filters::SplitFilters, tabs,
+    BannerView, ChatMessage, ChatWindow, chat_input_style, chat_view, filters::SplitFilters,
+    scrollback, tabs,
 };
 use crate::input;
 
@@ -58,7 +58,7 @@ impl ChatWindow {
 
     /// Adds a message to every split, and keeps it for splits added later.
     pub(super) fn push_message(&mut self, message: ChatMessage, cx: &mut Context<Self>) {
-        if self.backlog.len() == SCROLLBACK {
+        if self.backlog.len() >= scrollback() {
             self.backlog.pop_front();
         }
         self.backlog.push_back(message.clone());

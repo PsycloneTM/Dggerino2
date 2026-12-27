@@ -43,7 +43,7 @@ const SPLIT_MENU_WIDTH: f32 = 260.0;
 const MENU_ROW_HEIGHT: f32 = 20.0;
 const MENU_PADDING: f32 = 2.0;
 /// The rows of a split's menu besides the stream links.
-const SPLIT_MENU_ROWS: usize = 10;
+const SPLIT_MENU_ROWS: usize = 11;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum Menu {
     Account,
@@ -61,6 +61,11 @@ pub(super) enum Menu {
     },
     /// The \"Tab visibility\" entries of a tab's menu, in the menu's place.
     Visibility {
+        left: Pixels,
+        top: Pixels,
+    },
+    /// The "How to..." entries of a split's menu, in the menu's place.
+    HowTo {
         left: Pixels,
         top: Pixels,
     },
@@ -378,6 +383,24 @@ impl ChatWindow {
         self.context_menu(left, top, TAB_MENU_WIDTH, rows, cx)
     }
 
+    fn how_to_menu(&self, left: Pixels, top: Pixels, cx: &mut Context<Self>) -> Div {
+        let rows = [
+            ("how-to-move", "move split", PopupKind::Moving),
+            ("how-to-split", "add/split", PopupKind::Splitting),
+        ]
+        .into_iter()
+        .map(|(id, label, kind)| {
+            self.account_row(id.into(), label.to_owned(), false)
+                .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                    this.menu = None;
+                    this.open_popup(kind, cx);
+                    cx.notify();
+                }))
+        })
+        .collect();
+        self.context_menu(left, top, SPLIT_MENU_WIDTH, rows, cx)
+    }
+
     fn split_menu(&self, left: Pixels, top: Pixels, cx: &mut Context<Self>) -> Div {
         let row =
             |id: &'static str, label: &str| self.account_row(id.into(), label.to_owned(), false);
@@ -444,6 +467,12 @@ impl ChatWindow {
                     cx.notify();
                 },
             )),
+            row("split-how-to-item", "How to... ▸").on_click(cx.listener(
+                move |this, _: &ClickEvent, _, cx| {
+                    this.menu = Some(Menu::HowTo { left, top });
+                    cx.notify();
+                },
+            )),
             row("split-close-item", "Close Split").on_click(cx.listener(
                 |this, _: &ClickEvent, _, cx| {
                     this.menu = None;
@@ -452,7 +481,7 @@ impl ChatWindow {
             )),
         ];
         // after "Open in Browser", which is the chat itself
-        let after = rows.len() - 3;
+        let after = rows.len() - 4;
         let links = stream_links(self.live_streams())
             .into_iter()
             .enumerate()
@@ -670,6 +699,7 @@ impl ChatWindow {
                 return Some(self.context_menu(left, top, TAB_MENU_WIDTH, rows, cx));
             }
             Menu::Split { left, top } => return Some(self.split_menu(left, top, cx)),
+            Menu::HowTo { left, top } => return Some(self.how_to_menu(left, top, cx)),
             Menu::Account => {}
         }
         let current = self.accounts.current().username().to_owned();

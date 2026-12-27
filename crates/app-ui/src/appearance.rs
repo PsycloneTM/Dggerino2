@@ -207,6 +207,16 @@ pub(crate) struct Appearance {
     pub preview_size: String,
     /// `/appearance/showTabLiveButton`: a dot on tabs whose stream is live.
     pub mark_live_tabs: bool,
+    /// `/experiments/useSmartEmoteCompletion`.
+    pub smart_emotes: bool,
+    /// `/appearance/tabStyle` is "Compact".
+    pub compact_tabs: bool,
+    /// `/appearance/messages/messageOverflow`: 0 highlight, 1 prevent, 2 allow.
+    pub message_overflow: u64,
+    /// `/misc/scrollback/splitLimit`, as saved. A change applies after a restart.
+    pub split_limit: u64,
+    /// `/misc/scrollback/usercardLimit`, as saved. A change applies after a restart.
+    pub card_limit: u64,
     /// `/emotes/enableGifAnimations`.
     pub animate: bool,
     /// `/appearance/enableAnimationsWhenFocused`.
@@ -262,6 +272,11 @@ impl Appearance {
                 preview: 1,
                 preview_size: "Medium".to_owned(),
                 mark_live_tabs: true,
+                smart_emotes: false,
+                compact_tabs: false,
+                message_overflow: 0,
+                split_limit: DEFAULT_SCROLLBACK,
+                card_limit: DEFAULT_SCROLLBACK,
                 animate: true,
                 animate_focused_only: false,
                 timestamps: true,
@@ -303,6 +318,11 @@ impl Appearance {
             preview: whole(settings, PREVIEW, 1),
             preview_size: text(settings, PREVIEW_SIZE, "Medium"),
             mark_live_tabs: flag(settings, MARK_LIVE_TABS, true),
+            smart_emotes: flag(settings, SMART_EMOTES, false),
+            compact_tabs: text(settings, TAB_STYLE, "Normal") == "Compact",
+            message_overflow: whole(settings, MESSAGE_OVERFLOW, 0),
+            split_limit: whole(settings, SPLIT_LIMIT, DEFAULT_SCROLLBACK),
+            card_limit: whole(settings, CARD_LIMIT, DEFAULT_SCROLLBACK),
             animate: flag(settings, ANIMATE, true),
             animate_focused_only: flag(settings, ANIMATE_FOCUSED, false),
             timestamps: flag(settings, SHOW_TIMESTAMPS, true),
@@ -399,6 +419,20 @@ impl Appearance {
             (MARK_LIVE_TABS, self.mark_live_tabs.into()),
             (ANIMATE, self.animate.into()),
             (ANIMATE_FOCUSED, self.animate_focused_only.into()),
+            (SMART_EMOTES, self.smart_emotes.into()),
+            (
+                TAB_STYLE,
+                if self.compact_tabs {
+                    "Compact"
+                } else {
+                    "Normal"
+                }
+                .into(),
+            ),
+            (MESSAGE_OVERFLOW, self.message_overflow.into()),
+            (BOLD_SCALE, f64::from(self.fonts.bold_scale).into()),
+            (SPLIT_LIMIT, self.split_limit.into()),
+            (CARD_LIMIT, self.card_limit.into()),
         ]
     }
 
@@ -469,6 +503,22 @@ impl Appearance {
             MARK_LIVE_TABS => flag(&mut self.mark_live_tabs),
             ANIMATE => flag(&mut self.animate),
             ANIMATE_FOCUSED => flag(&mut self.animate_focused_only),
+            SMART_EMOTES => flag(&mut self.smart_emotes),
+            TAB_STYLE => {
+                if let Some(style) = value.as_str() {
+                    self.compact_tabs = style == "Compact";
+                }
+            }
+            MESSAGE_OVERFLOW => {
+                self.message_overflow = value.as_u64().unwrap_or(self.message_overflow);
+            }
+            BOLD_SCALE => {
+                self.fonts.bold_scale = value
+                    .as_f64()
+                    .map_or(self.fonts.bold_scale, |bold| bold as f32);
+            }
+            SPLIT_LIMIT => self.split_limit = value.as_u64().unwrap_or(self.split_limit),
+            CARD_LIMIT => self.card_limit = value.as_u64().unwrap_or(self.card_limit),
             SCROLL_SPEED => {
                 self.scrolling.multiplier = value.as_f64().unwrap_or(self.scrolling.multiplier);
             }
@@ -566,10 +616,18 @@ pub(crate) const MODIFIED_NAME_CLICK: &str = "/behaviour/usernameRightClickModif
 pub(crate) const NAME_CLICK_MODIFIER: &str = "/behaviour/usernameRightClickModifier";
 pub(crate) const PREVIEW: &str = "/misc/emotesTooltipPreview";
 pub(crate) const PREVIEW_SIZE: &str = "/emotes/tooltipScale";
+pub(crate) const SMART_EMOTES: &str = "/experiments/useSmartEmoteCompletion";
+pub(crate) const TAB_STYLE: &str = "/appearance/tabStyle";
+pub(crate) const MESSAGE_OVERFLOW: &str = "/appearance/messages/messageOverflow";
+pub(crate) const BOLD_SCALE: &str = "/appearance/boldScale";
+pub(crate) const SPLIT_LIMIT: &str = "/misc/scrollback/splitLimit";
+pub(crate) const CARD_LIMIT: &str = "/misc/scrollback/usercardLimit";
+/// How many messages a chat keeps unless set otherwise.
+pub(crate) const DEFAULT_SCROLLBACK: u64 = 1000;
 /// `Qt::ShiftModifier`.
 const SHIFT_MODIFIER: u64 = 0x0200_0000;
 /// How many settings [`Appearance::options`] lists.
-pub(crate) const OPTIONS: usize = 46;
+pub(crate) const OPTIONS: usize = 52;
 
 fn whole(settings: &SettingsStore, path: &str, default: u64) -> u64 {
     settings

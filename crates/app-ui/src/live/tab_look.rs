@@ -2,7 +2,7 @@
 //! Where the parts of a tab go, in pixels.
 //!
 //! Ported from `src/widgets/helper/NotebookTab.cpp` (`paintEvent`, `getXRect`,
-//! `normalTabWidthForHeight`), for the normal tab style. The compact style is not ported.
+//! `normalTabWidthForHeight`), for the normal and compact tab styles.
 
 use crate::appearance::TabPosition;
 
@@ -25,6 +25,8 @@ pub(super) struct TabLook {
     pub shift: f32,
     /// The side of the square close button.
     pub close_size: f32,
+    /// `/appearance/tabStyle` is "Compact".
+    compact: bool,
 }
 
 impl TabLook {
@@ -35,12 +37,21 @@ impl TabLook {
             line: (if selected { 2.0 } else { 1.0 } * scale).ceil(),
             shift: if selected { 1.0 } else { 2.0 },
             close_size: (16.0 * scale).floor(),
+            compact: false,
         }
+    }
+
+    /// The same tab in the compact style, if `compact`.
+    pub fn compact(mut self, compact: bool) -> Self {
+        self.compact = compact;
+        self
     }
 
     /// The tab's width for a title `advance` wide.
     pub fn width(&self, advance: f32, has_close: bool, scale: f32) -> f32 {
         let padding = if has_close { 32.0 } else { 16.0 };
+        // `getCompactDivider`
+        let padding = if self.compact { padding / 1.5 } else { padding };
         let width = (advance + padding * scale).floor();
         // not `clamp`, which panics if rounding ever puts the bounds the other way round
         width.max(self.height).min((MAX_WIDTH * scale).floor())
@@ -70,7 +81,9 @@ impl TabLook {
         } else {
             (self.close_size / 2.0).floor()
         };
-        let mut x = width - 1.0 - (20.0 * scale).floor();
+        // `getCompactReducer`
+        let from_end = if self.compact { 16.0 } else { 20.0 };
+        let mut x = width - 1.0 - (from_end * scale).floor();
         let mut y = ((self.height - 1.0) / 2.0).floor() - adjust;
         // the selected tab's button is one pixel nearer to the line
         if selected {
