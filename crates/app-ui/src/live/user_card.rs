@@ -3,16 +3,23 @@
 //! and logs, whispering, ignoring their highlights, notes on them and their latest messages. Part
 //! of `UserInfoPopup` for destiny.gg.
 
+use std::cell::Cell;
+use std::rc::Rc;
+
 use chat_images::{Image, ImagePtr};
 use chat_model::flags::MessageFlags;
 use chat_util::aliases::Url;
 use dgg::site::{bigscreen_url, logs_url, profile_url};
 use dgg::{DggProfile, DggUser};
 use gpui::prelude::*;
-use gpui::{AnyElement, Context, Div, FontWeight, Stateful, Window, div, img, relative};
+use gpui::{
+    AnyElement, ClipboardItem, Context, Div, FontWeight, MouseButton, MouseDownEvent, Pixels,
+    Point, Stateful, Window, WindowControlArea, canvas, div, img, px, rgb, rgba, size,
+};
 use serde_json::{Value, json};
 
-use super::{ChatMessage, ChatWindow, Command, PopupKind};
+use super::{ChatMessage, ChatWindow, Command, PopupKind, Tip};
+use crate::icons::sharp_svg;
 use crate::saved::{self, BLACKLIST};
 
 const LOGIN_WANTED: &str =
@@ -23,7 +30,6 @@ pub(super) struct UserCard {
     nick: String,
     /// `None` until the chat thread has answered, and for a user not seen in chat.
     user: Option<DggUser>,
-    flairs: Vec<String>,
     /// What the site said; the error is the HTTP status. `None` until it answers.
     profile: Option<Result<Box<DggProfile>, Option<u16>>>,
     /// Whether the message list holds anything.
@@ -38,7 +44,47 @@ pub(super) struct UserCard {
     editing: bool,
     /// Closes when another window gets the keyboard, unless pinned.
     auto_close: bool,
+    /// The height the window was last fitted to; resizing it by hand stays until this changes.
+    fitted: Rc<Cell<Pixels>>,
+    /// Where the picture's right-click menu is open.
+    menu: Option<Point<Pixels>>,
 }
+
+/// What an entry of the picture's menu does with its address.
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum MenuAction {
+    Open(String),
+    Copy(String),
+}
+
+/// The picture's menu (`UserInfoPopup::onDggProfilePictureClick`); the picture's own entries
+/// need its address.
+fn avatar_menu(nick: &str, photo: Option<&str>) -> Vec<(&'static str, MenuAction)> {
+    let mut entries = vec![
+        (
+            "Open profile in browser",
+            MenuAction::Open(profile_url(nick).as_str().to_owned()),
+        ),
+        (
+            "Open logs in browser",
+            MenuAction::Open(logs_url(nick).as_str().to_owned()),
+        ),
+    ];
+    if let Some(photo) = photo {
+        entries.push(("Open avatar in browser", MenuAction::Open(photo.to_owned())));
+        entries.push(("Copy avatar link", MenuAction::Copy(photo.to_owned())));
+    }
+    entries
+}
+
+/// The least height of the card's messages (`latestMessages->setMinimumSize`).
+const MESSAGES_HEIGHT: f32 = 275.0;
+
+/// The most the part above the messages may take before it scrolls.
+const MAX_HEAD_HEIGHT: f32 = 420.0;
+
+/// The width of the picture's menu before the zoom.
+const MENU_WIDTH: f32 = 200.0;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Ignored {
@@ -66,15 +112,11 @@ const USER_DATA: &str = "user-data.json";
 impl ChatWindow {
     /// Shows the card of `nick`. There is one card window, which moves on to the next name.
     pub(super) fn open_user_card(&mut self, nick: &str, cx: &mut Context<Self>) {
-        let auto_close = self
-            .settings_value("/behaviour/autoCloseUserPopup")
-            .and_then(|value| value.as_bool())
-            .unwrap_or(true);
+        let auto_close = self.card_auto_closes();
         let ignored = self.ignored(nick);
         self.user_card = Some(UserCard {
             nick: nick.to_owned(),
             user: None,
-            flairs: Vec::new(),
             profile: None,
             has_messages: false,
             avatar: None,
@@ -82,6 +124,8 @@ impl ChatWindow {
             notes: None,
             editing: false,
             auto_close,
+            fitted: Rc::default(),
+            menu: None,
         });
         self.fill_card_messages(cx);
         // Fails only if the chat thread is gone.
@@ -94,7 +138,6 @@ impl ChatWindow {
         &mut self,
         nick: &str,
         user: Option<DggUser>,
-        flairs: Vec<String>,
         cx: &mut Context<Self>,
     ) {
         let Some(card) = self.card_of(nick) else {
@@ -106,7 +149,6 @@ impl ChatWindow {
             card.nick.clone_from(&user.nick);
         }
         card.user = user;
-        card.flairs = flairs;
         self.load_card_notes();
         cx.notify();
     }
@@ -115,7 +157,6 @@ impl ChatWindow {
         &mut self,
         nick: &str,
         profile: Result<Box<DggProfile>, Option<u16>>,
-        flairs: Vec<String>,
         cx: &mut Context<Self>,
     ) {
         let Some(card) = self.card_of(nick) else {
@@ -125,10 +166,6 @@ impl ChatWindow {
             && !profile.user.nick.is_empty()
         {
             card.nick.clone_from(&profile.user.nick);
-        }
-        // A user not seen in chat has flairs from the site only.
-        if !flairs.is_empty() {
-            card.flairs = flairs;
         }
         card.profile = Some(profile);
         self.load_card_notes();
@@ -158,7 +195,35 @@ impl ChatWindow {
             .is_some_and(|card| card.avatar.is_some())
     }
 
-    /// The picture, or its empty frame until there is one. A click opens the profile.
+    /// Whether the card closes by itself; such a card has no title bar (`DraggablePopup`).
+    pub(super) fn card_auto_closes(&self) -> bool {
+        self.settings_value("/behaviour/autoCloseUserPopup")
+            .and_then(|value| value.as_bool())
+            .unwrap_or(true)
+    }
+
+    /// Whether the card's picture moves, so that its window has to keep repainting.
+    pub(super) fn card_avatar_animated(&self) -> bool {
+        self.user_card
+            .as_ref()
+            .and_then(|card| card.avatar.as_ref())
+            .is_some_and(|(_, image)| image.animated())
+    }
+
+    /// Closes the picture's menu; false if it was not open.
+    pub(super) fn close_card_menu(&mut self, cx: &mut Context<Self>) -> bool {
+        let open = self
+            .user_card
+            .as_mut()
+            .is_some_and(|card| card.menu.take().is_some());
+        if open {
+            cx.notify();
+        }
+        open
+    }
+
+    /// The picture, or nothing until there is one. A click opens the profile, a right click
+    /// the menu.
     fn avatar_box(&self, card: &UserCard, cx: &mut Context<Self>) -> Stateful<Div> {
         let size = self.scaled(f32::from(AVATAR_SIZE));
         let profile = profile_url(&card.nick);
@@ -170,14 +235,186 @@ impl ChatWindow {
         div()
             .id("usercard-avatar")
             .flex_none()
+            .self_center()
             .size(size)
-            .border_1()
-            .border_color(self.color("splits.messageSeperator"))
+            .flex()
+            .items_center()
+            .justify_center()
+            .occlude()
             .cursor_pointer()
             .when_some(picture, |frame, picture| {
-                frame.child(img(picture).size_full())
+                // `PixmapButton` keeps a margin of 6 around its picture.
+                frame.child(img(picture).size(self.scaled(f32::from(AVATAR_SIZE) - 12.0)))
             })
             .on_click(cx.listener(move |_, _, _, cx| cx.open_url(profile.as_str())))
+            .on_mouse_down(
+                MouseButton::Right,
+                cx.listener(|this, event: &MouseDownEvent, _, cx| {
+                    if let Some(card) = &mut this.user_card {
+                        card.menu = Some(event.position);
+                        cx.notify();
+                    }
+                }),
+            )
+    }
+
+    /// The open menu; a click anywhere else closes it.
+    fn card_menu(&self, card: &UserCard, cx: &mut Context<Self>) -> Option<Div> {
+        let at = card.menu?;
+        let photo = card.avatar.as_ref().map(|(photo, _)| photo.as_str());
+        let hover = self.color("splits.messageSeperator");
+        let rows = avatar_menu(&card.nick, photo)
+            .into_iter()
+            .map(|(label, action)| {
+                div()
+                    .id(label)
+                    .px(self.scaled(12.0))
+                    .py(self.scaled(3.0))
+                    .cursor_pointer()
+                    .hover(move |style| style.bg(hover))
+                    .child(label)
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        match &action {
+                            MenuAction::Open(url) => cx.open_url(url),
+                            MenuAction::Copy(text) => {
+                                cx.write_to_clipboard(ClipboardItem::new_string(text.clone()));
+                            }
+                        }
+                        this.close_card_menu(cx);
+                    }))
+            });
+        let close =
+            |this: &mut Self, _: &MouseDownEvent, _: &mut Window, cx: &mut Context<Self>| {
+                this.close_card_menu(cx);
+            };
+        Some(
+            div()
+                .absolute()
+                .top_0()
+                .left_0()
+                .size_full()
+                .occlude()
+                .on_mouse_down(MouseButton::Left, cx.listener(close))
+                .on_mouse_down(MouseButton::Right, cx.listener(close))
+                .child(
+                    div()
+                        .absolute()
+                        .left(at.x)
+                        .top(at.y)
+                        .w(self.scaled(MENU_WIDTH))
+                        .py(self.scaled(4.0))
+                        .flex()
+                        .flex_col()
+                        .bg(self.color("splits.header.background"))
+                        .border_1()
+                        .border_color(hover)
+                        .occlude()
+                        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                        .children(rows),
+                ),
+        )
+    }
+
+    /// A small picture that is clicked, with a tooltip.
+    fn card_icon(&self, id: &'static str, path: &'static str, tip: &'static str) -> Stateful<Div> {
+        let background = self.color("splits.background");
+        let foreground = self.color("messages.textColors.regular");
+        div()
+            .id(id)
+            .flex_none()
+            .occlude()
+            .cursor_pointer()
+            .p(self.scaled(2.0))
+            .child(sharp_svg(path, self.scaled(14.0)))
+            .tooltip(move |_, cx| {
+                cx.new(|_| Tip {
+                    text: tip,
+                    background,
+                    foreground,
+                })
+                .into()
+            })
+    }
+
+    /// The button that copies `text`.
+    fn copy_button(
+        &self,
+        id: &'static str,
+        tip: &'static str,
+        text: String,
+        cx: &mut Context<Self>,
+    ) -> Stateful<Div> {
+        let path = if self.appearance.theme.is_light() {
+            "raw/buttons/copyDark.svg"
+        } else {
+            "raw/buttons/copyLight.svg"
+        };
+        self.card_icon(id, path, tip)
+            .opacity(0.6)
+            .hover(|style| style.opacity(1.0))
+            .on_click(cx.listener(move |_, _, _, cx| {
+                cx.write_to_clipboard(ClipboardItem::new_string(text.clone()));
+            }))
+    }
+
+    /// Pins a card that would close itself.
+    fn pin_button(&self, cx: &mut Context<Self>) -> Stateful<Div> {
+        let path = if self.card_pinned {
+            "buttons/pinEnabled.svg"
+        } else if self.appearance.theme.is_light() {
+            "buttons/pinDisabled-lightMode.svg"
+        } else {
+            "buttons/pinDisabled-darkMode.svg"
+        };
+        let tip = if self.card_pinned {
+            "Unpin Window"
+        } else {
+            "Pin Window"
+        };
+        self.card_icon("usercard-pin", path, tip)
+            .on_click(cx.listener(|this, _, _, cx| {
+                this.card_pinned = !this.card_pinned;
+                cx.notify();
+            }))
+    }
+
+    /// The first line: the name, the id and the buttons for them.
+    fn title_line(&self, card: &UserCard, cx: &mut Context<Self>) -> Div {
+        let id = card
+            .profile
+            .as_ref()
+            .and_then(|answer| answer.as_ref().ok())
+            .map(|profile| profile.user.id)
+            .or_else(|| card.user.as_ref().map(|user| user.id))
+            .filter(|&id| id > 0);
+        div()
+            .flex()
+            .items_center()
+            .gap(self.scaled(2.0))
+            .child(
+                div()
+                    .min_w_0()
+                    .truncate()
+                    .font_weight(FontWeight::BOLD)
+                    .child(card.nick.clone()),
+            )
+            .child(self.copy_button("usercard-copy-name", "Copy name", card.nick.clone(), cx))
+            .child(div().flex_1())
+            .when_some(id, |line, id| {
+                line.child(
+                    div()
+                        .flex_none()
+                        .text_color(rgb(0xaa_aa_aa))
+                        .child(format!("ID: {id}")),
+                )
+                .child(self.copy_button(
+                    "usercard-copy-id",
+                    "Copy ID",
+                    id.to_string(),
+                    cx,
+                ))
+            })
+            .when(card.auto_close, |line| line.child(self.pin_button(cx)))
     }
 
     /// Whether there is someone to whisper: a login, and not one's own card.
@@ -356,56 +593,79 @@ impl ChatWindow {
                 );
             return Some(section.child(input).child(buttons));
         }
-        let label = if notes.text.is_empty() {
-            "Add notes"
-        } else {
-            "Edit notes"
-        };
-        let edit = self
-            .button("usercard-notes-edit", label)
-            .on_click(cx.listener(|this, _, window, cx| this.edit_notes(window, cx)));
-        Some(
-            section
-                .when(!notes.text.is_empty(), |section| {
-                    section.child(notes.text.clone())
-                })
-                .child(buttons.child(edit)),
-        )
+        (!notes.text.is_empty()).then(|| section.child(notes.text.clone()))
     }
 
-    /// Ignoring their highlights, and pinning a card that would close itself.
-    fn switches(&self, card: &UserCard, cx: &mut Context<Self>) -> Div {
-        let ignore = match card.ignored {
-            Ignored::No => "Ignore highlights",
-            Ignored::ByName => "✓ Ignore highlights",
+    /// A button without a frame, as `LabelButton` draws it.
+    fn flat_button(&self, id: &'static str, label: &'static str) -> Stateful<Div> {
+        let hover = self.color("splits.messageSeperator");
+        div()
+            .id(id)
+            .px(self.scaled(6.0))
+            .py(self.scaled(2.0))
+            .cursor_pointer()
+            .hover(move |style| style.bg(hover))
+            .child(label)
+    }
+
+    /// The centred row between the lines: ignoring, notes, whisper and logs.
+    fn actions(&self, card: &UserCard, cx: &mut Context<Self>) -> Div {
+        let logs = logs_url(&card.nick);
+        let label = match card.ignored {
             Ignored::ByPattern => "Highlights ignored by a pattern",
+            Ignored::No | Ignored::ByName => "Ignore highlights",
         };
-        let pin = if self.card_pinned { "Unpin" } else { "Pin" };
+        let notes = card
+            .notes
+            .as_ref()
+            .filter(|notes| !notes.hidden && !card.editing);
         div()
             .flex()
             .flex_wrap()
-            .gap(self.scaled(8.0))
+            .justify_center()
+            .items_center()
+            .gap(self.scaled(6.0))
             .when(self.settings_file.is_some(), |row| {
-                row.child(self.button("usercard-ignore", ignore).on_click(cx.listener(
-                    |this, _, _, cx| {
-                        let by_pattern = this
-                            .user_card
-                            .as_ref()
-                            .is_some_and(|card| card.ignored == Ignored::ByPattern);
-                        if !by_pattern {
-                            this.toggle_ignored(cx);
-                        }
-                    },
-                )))
+                let ignored = card.ignored != Ignored::No;
+                row.child(
+                    self.checkbox("usercard-ignore", label, ignored)
+                        .h(self.scaled(20.0))
+                        .pr(self.scaled(6.0))
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            let by_pattern = this
+                                .user_card
+                                .as_ref()
+                                .is_some_and(|card| card.ignored == Ignored::ByPattern);
+                            if !by_pattern {
+                                this.toggle_ignored(cx);
+                            }
+                        })),
+                )
             })
-            .when(card.auto_close, |row| {
-                row.child(self.button("usercard-pin", pin).on_click(cx.listener(
-                    |this, _, _, cx| {
-                        this.card_pinned = !this.card_pinned;
-                        cx.notify();
-                    },
-                )))
+            .when_some(notes, |row, notes| {
+                let label = if notes.text.is_empty() {
+                    "Add notes"
+                } else {
+                    "Edit notes"
+                };
+                row.child(
+                    self.flat_button("usercard-notes-edit", label)
+                        .on_click(cx.listener(|this, _, window, cx| this.edit_notes(window, cx))),
+                )
             })
+            .when(self.can_whisper(&card.nick), |row| {
+                let nick = card.nick.clone();
+                row.child(
+                    self.flat_button("usercard-whisper", "Whisper")
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            this.whisper(nick.clone(), cx);
+                        })),
+                )
+            })
+            .child(
+                self.flat_button("usercard-logs", "Logs")
+                    .on_click(cx.listener(move |_, _, _, cx| cx.open_url(logs.as_str()))),
+            )
     }
 
     /// Puts the user's messages among the recent ones in the card.
@@ -461,80 +721,101 @@ impl ChatWindow {
     }
 
     pub(super) fn user_card_body(&self, cx: &mut Context<Self>) -> AnyElement {
-        let body = div().size_full().flex().flex_col();
+        let body = div().size_full().relative().flex().flex_col();
         let Some(card) = &self.user_card else {
             return body.into_any_element();
         };
-        let profile = profile_url(&card.nick);
-        let logs = logs_url(&card.nick);
+        let line_color = self.color("splits.messageSeperator");
+        // `Line`: a thin grey line in the middle of 8 pixels.
+        let height = self.scaled(8.0);
+        let separator = move || {
+            div()
+                .flex_none()
+                .h(height)
+                .flex()
+                .items_center()
+                .child(div().w_full().h(px(1.0)).bg(rgba(0x99_99_99_99)))
+        };
+        // Without a title bar the window is moved by its head and needs an edge.
+        let head = div()
+            .flex()
+            .gap(self.scaled(6.0))
+            .when(card.auto_close, |head| {
+                head.window_control_area(WindowControlArea::Drag)
+                    .when(!cfg!(windows), |head| {
+                        head.on_mouse_down(MouseButton::Left, |_, window, _| {
+                            window.start_window_move();
+                        })
+                    })
+            })
+            .child(self.avatar_box(card, cx))
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .flex()
+                    .flex_col()
+                    .gap(self.scaled(6.0))
+                    .py(self.scaled(9.0))
+                    .pl(self.scaled(17.0))
+                    .pr(self.scaled(9.0))
+                    .child(self.title_line(card, cx))
+                    .children(self.user_card_details(card, cx)),
+            );
+        // The window is as high as the head needs plus the messages, as C++ sizes it.
+        let fitted = card.fitted.clone();
+        let below = self.scaled(6.0 + MESSAGES_HEIGHT + 9.0) + px(1.0);
+        let measure = canvas(
+            move |bounds, window, cx| {
+                let height = (bounds.bottom() + below).ceil();
+                if fitted.replace(height) != height {
+                    let width = window.viewport_size().width;
+                    window.defer(cx, move |window, _| window.resize(size(width, height)));
+                }
+            },
+            |_, (), _, _| (),
+        )
+        .absolute()
+        .top_0()
+        .left_0()
+        .size_full();
         // A long bio scrolls, so that the messages keep their room.
         let about = div()
             .id("usercard")
-            .max_h(relative(0.6))
+            .max_h(self.scaled(MAX_HEAD_HEIGHT))
             .overflow_y_scroll()
             .flex()
             .flex_col()
-            .gap(self.scaled(8.0))
-            .p(self.scaled(12.0))
-            .child(
-                div()
-                    .flex()
-                    .gap(self.scaled(12.0))
-                    .child(self.avatar_box(card, cx))
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .flex()
-                            .flex_col()
-                            .gap(self.scaled(8.0))
-                            .child(
-                                div()
-                                    .text_size(self.scaled(20.0))
-                                    .line_height(self.scaled(26.0))
-                                    .font_weight(FontWeight::BOLD)
-                                    .child(card.nick.clone()),
-                            )
-                            .when(!card.flairs.is_empty(), |column| {
-                                column.child(self.flair_boxes(&card.flairs))
-                            }),
-                    ),
-            )
-            .children(self.user_card_details(card, cx))
-            .child(
-                div()
-                    .flex()
-                    .gap(self.scaled(8.0))
-                    .child(
-                        self.button("usercard-profile", "Profile").on_click(
-                            cx.listener(move |_, _, _, cx| cx.open_url(profile.as_str())),
-                        ),
-                    )
-                    .child(
-                        self.button("usercard-logs", "Logs")
-                            .on_click(cx.listener(move |_, _, _, cx| cx.open_url(logs.as_str()))),
-                    )
-                    .when(self.can_whisper(&card.nick), |buttons| {
-                        let nick = card.nick.clone();
-                        buttons.child(self.button("usercard-whisper", "Whisper").on_click(
-                            cx.listener(move |this, _, _, cx| this.whisper(nick.clone(), cx)),
-                        ))
-                    }),
-            )
-            .child(self.switches(card, cx))
-            .children(self.notes_section(card, cx));
+            .gap(self.scaled(6.0))
+            .px(self.scaled(9.0))
+            .pt(self.scaled(9.0))
+            .text_size(self.scaled(12.0))
+            .line_height(self.scaled(16.0))
+            .child(head)
+            .child(separator())
+            .child(self.actions(card, cx))
+            .children(self.notes_section(card, cx))
+            .child(separator());
         let messages = div()
             .flex_1()
             .min_h_0()
             .overflow_hidden()
-            .border_t_1()
-            .border_color(self.color("splits.messageSeperator"));
+            .mx(self.scaled(9.0))
+            .mt(self.scaled(6.0))
+            .mb(self.scaled(9.0));
         let messages = if card.has_messages {
             messages.child(self.card_view.clone())
         } else {
             messages.p(self.scaled(12.0)).child("No recent messages")
         };
-        body.child(about).child(messages).into_any_element()
+        body.bg(self.color("window.background"))
+            .when(card.auto_close, |body| {
+                body.border_1().border_color(line_color)
+            })
+            .child(div().relative().flex_none().child(about).child(measure))
+            .child(messages)
+            .children(self.card_menu(card, cx))
+            .into_any_element()
     }
 
     /// The lines under the name, in the order of the C++ card.
@@ -559,18 +840,22 @@ impl ChatWindow {
         if !user.watching_platform.is_empty() {
             let (platform, id) = (&user.watching_platform, &user.watching_id);
             let stream = bigscreen_url(platform, id);
+            let link = div()
+                .id("usercard-watching")
+                .occlude()
+                .cursor_pointer()
+                .text_color(self.color("messages.textColors.link"))
+                .child(format!("{id} on {platform}"))
+                .on_click(cx.listener(move |_, _, _, cx| cx.open_url(stream.as_str())));
             lines.push(
                 div()
-                    .id("usercard-watching")
-                    .cursor_pointer()
-                    .text_color(self.color("messages.textColors.link"))
-                    .child(format!("Watching: {id} on {platform}"))
-                    .on_click(cx.listener(move |_, _, _, cx| cx.open_url(stream.as_str())))
+                    .flex()
+                    .flex_wrap()
+                    .gap(self.scaled(4.0))
+                    .child("Watching:")
+                    .child(link)
                     .into_any_element(),
             );
-        }
-        if user.id > 0 {
-            lines.push(line(format!("ID {}", user.id)));
         }
         if let Some(created) = user.created.and_then(local_date) {
             lines.push(line(format!("Created: {created}")));
@@ -602,21 +887,6 @@ impl ChatWindow {
             lines.push(line(format!("Bio: {}", profile.bio)));
         }
         lines
-    }
-
-    fn flair_boxes(&self, flairs: &[String]) -> Div {
-        let border = self.color("splits.messageSeperator");
-        div()
-            .flex()
-            .flex_wrap()
-            .gap(self.scaled(6.0))
-            .children(flairs.iter().map(|flair| {
-                div()
-                    .px(self.scaled(6.0))
-                    .border_1()
-                    .border_color(border)
-                    .child(flair.clone())
-            }))
     }
 }
 
@@ -669,4 +939,37 @@ fn is_name_entry(row: &Value, nick: &str) -> bool {
             .get("pattern")
             .and_then(Value::as_str)
             .is_some_and(|pattern| pattern.eq_ignore_ascii_case(nick))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{MenuAction, avatar_menu};
+
+    #[test]
+    fn the_picture_menu_offers_its_address_once_known() {
+        let labels = |photo| -> Vec<&str> {
+            avatar_menu("Nick", photo)
+                .into_iter()
+                .map(|(label, _)| label)
+                .collect()
+        };
+        assert_eq!(
+            labels(None),
+            ["Open profile in browser", "Open logs in browser"]
+        );
+        let entries = avatar_menu("Nick", Some("https://a/b.gif"));
+        assert_eq!(
+            entries[2..],
+            [
+                (
+                    "Open avatar in browser",
+                    MenuAction::Open("https://a/b.gif".to_owned())
+                ),
+                (
+                    "Copy avatar link",
+                    MenuAction::Copy("https://a/b.gif".to_owned())
+                ),
+            ]
+        );
+    }
 }

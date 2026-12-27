@@ -8,7 +8,7 @@ use chat_rules::hotkeys::HotkeyCategory;
 use gpui::prelude::*;
 use gpui::{
     App, Bounds, Context, Div, FocusHandle, KeyDownEvent, TitlebarOptions, WeakEntity, Window,
-    WindowBounds, WindowHandle, WindowOptions, div, px, size,
+    WindowBounds, WindowDecorations, WindowHandle, WindowOptions, div, px, size,
 };
 use tokio::sync::oneshot;
 
@@ -40,7 +40,7 @@ impl PopupKind {
             Self::List(PanelKind::Viewers) => (300.0, 700.0),
             Self::Settings => (915.0, 600.0),
             Self::Search => (500.0, 600.0),
-            Self::UserCard => (400.0, 700.0),
+            Self::UserCard => (420.0, 530.0),
         }
     }
 }
@@ -56,6 +56,14 @@ impl Popup {
         let Some(chat) = self.chat.upgrade() else {
             return;
         };
+        // Escape closes the open menu before the card.
+        if self.kind == PopupKind::UserCard
+            && event.keystroke.key == "escape"
+            && chat.update(cx, |chat, cx| chat.close_card_menu(cx))
+        {
+            cx.stop_propagation();
+            return;
+        }
         let chat = chat.read(cx);
         let hotkeys: Vec<_> = chat
             .rules
@@ -116,6 +124,9 @@ impl Render for Popup {
                 if kind == PopupKind::UserCard {
                     // frees the pictures of cards that were left
                     chat.card_images.borrow_mut().sweep(window);
+                    if chat.card_avatar_animated() {
+                        window.request_animation_frame();
+                    }
                 }
                 chat.popup_body(kind, cx)
             })
@@ -198,11 +209,15 @@ impl ChatWindow {
             (self.zoom_input.clone(), self.zoom_text.clone())
         });
         let (width, height) = kind.size();
+        // As in C++, a card that closes by itself has no title bar.
+        let frameless = kind == PopupKind::UserCard && self.card_auto_closes();
         let options = WindowOptions {
             titlebar: Some(TitlebarOptions {
                 title: Some(kind.title().into()),
+                appears_transparent: frameless,
                 ..Default::default()
             }),
+            window_decorations: frameless.then_some(WindowDecorations::Client),
             window_bounds: Some(WindowBounds::Windowed(Bounds::centered(
                 None,
                 size(px(width), px(height)),
