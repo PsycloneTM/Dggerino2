@@ -124,9 +124,16 @@ impl ChatWindow {
             .tabs
             .tabs()
             .iter()
+            .filter(|tab| !self.is_popped_tab(tab.id))
             .map(|tab| searched(tab.id, &tab.content))
             .collect();
-        entries(&tabs, &self.tabs.visited(), query)
+        let visited = self
+            .tabs
+            .visited()
+            .into_iter()
+            .filter(|tab| !self.is_popped_tab(*tab))
+            .collect::<Vec<_>>();
+        entries(&tabs, &visited, query)
     }
 
     /// Takes a tab or action from the quick switcher.

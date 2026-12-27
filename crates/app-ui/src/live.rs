@@ -1623,6 +1623,8 @@ impl ChatWindow {
     /// A split's input box with the emote and send buttons.
     fn input_row(&self, pane: &panes::Pane, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let searching = self.searching.as_ref().filter(|_| pane.input == self.input);
+        let emote_view = pane.view.clone();
+        let emote_input = pane.input.clone();
         let emotes = self
             .sized_icon_button(
                 "emotes",
@@ -1635,16 +1637,24 @@ impl ChatWindow {
                 },
                 12.0,
             )
-            .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
+            .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
+                this.activate(emote_view.clone(), emote_input.clone(), window, cx);
                 this.open_list(PanelKind::Emotes, cx);
             }));
+        let send_view = pane.view.clone();
+        let send_input = pane.input.clone();
         let send = div()
             .id("send")
             .flex_none()
             .cursor_pointer()
             .text_color(self.color("messages.textColors.link"))
             .child("SEND")
-            .on_click(cx.listener(|this, _: &ClickEvent, window, cx| this.send(false, window, cx)));
+            .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
+                this.activate(send_view.clone(), send_input.clone(), window, cx);
+                this.send(false, window, cx);
+            }));
+        let input_view = pane.view.clone();
+        let input_entity = pane.input.clone();
         div()
             .flex()
             .items_center()
@@ -1661,7 +1671,14 @@ impl ChatWindow {
             } else {
                 rgb(0x33_33_33)
             })
-            .on_key_down(cx.listener(Self::key_down))
+            .on_key_down(cx.listener(move |this, event, window, cx| {
+                // Detached tab windows share the ChatWindow entity with the main window. The
+                // main window may have activated another pane since this input was rendered,
+                // so restore this pane before handling its keys.
+                this.activate(input_view.clone(), input_entity.clone(), window, cx);
+                this.update_names(cx);
+                this.key_down(event, window, cx);
+            }))
             .child(
                 div()
                     .flex_1()

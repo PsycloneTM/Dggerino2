@@ -34,7 +34,7 @@ use crate::saved::{save_accounts, save_value};
 const BAR_HEIGHT: f32 = 30.0;
 /// The size of a tab's menu at scale 1.
 const TAB_MENU_WIDTH: f32 = 210.0;
-const TAB_MENU_HEIGHT: f32 = 220.0;
+const TAB_MENU_HEIGHT: f32 = 240.0;
 /// The size of a split's menu at scale 1.
 const SPLIT_MENU_WIDTH: f32 = 260.0;
 /// The height of one menu row and of the space around the rows, at scale 1.
@@ -240,6 +240,11 @@ impl ChatWindow {
                 this.menu = None;
                 this.duplicate_tab(id, cx);
             })),
+            self.account_row("tab-popup-item".into(), "Popup Tab".to_owned(), false)
+                .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
+                    this.menu = None;
+                    this.popup_tab(id, window, cx);
+                })),
             self.account_row("tab-highlights-item".into(), marks.to_owned(), false)
                 .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
                     this.menu = None;
