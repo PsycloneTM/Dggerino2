@@ -755,7 +755,7 @@ fn input_style(appearance: &Appearance) -> input::InputStyle {
 }
 
 /// The boxes of the settings window, which is dark whatever the theme.
-fn settings_input_style(appearance: &Appearance) -> input::InputStyle {
+fn settings_input_style() -> input::InputStyle {
     input::InputStyle {
         text: rgb(0xff_ff_ff),
         background: rgb(0x33_33_33),
@@ -764,7 +764,6 @@ fn settings_input_style(appearance: &Appearance) -> input::InputStyle {
         // the settings window doesn't zoom
         size: 14.0,
         scale: 1.0,
-        ..input_style(appearance)
     }
 }
 
@@ -954,7 +953,7 @@ impl ChatWindow {
         for input in [&self.emote_search, &self.user_search, &self.search_input] {
             input.update(cx, |input, cx| input.set_style(style, cx));
         }
-        let dark = settings_input_style(&self.appearance);
+        let dark = settings_input_style();
         for input in [&self.settings_search, &self.cell_input, &self.zoom_input] {
             input.update(cx, |input, cx| input.set_style(dark, cx));
         }
@@ -2427,7 +2426,7 @@ pub(crate) fn open_chat(saved: Option<Saved>, replaced: Option<AnyWindowHandle>,
                     },
                 )
                 .detach();
-                let dark = settings_input_style(&appearance);
+                let dark = settings_input_style();
                 settings_search.update(cx, |input, cx| input.set_style(dark, cx));
                 let cell_input = input::new("", "", "Table cell", dark, cx);
                 cx.observe(&cell_input, |this: &mut ChatWindow, _, cx| {
