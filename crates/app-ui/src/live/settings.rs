@@ -7,15 +7,15 @@ use std::rc::Rc;
 use dgg::site::{profile_url, site_url};
 use gpui::prelude::*;
 use gpui::{
-    Background, Bounds, ClickEvent, Context, DispatchPhase, Div, FontWeight, Hsla, KeyDownEvent,
-    MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, ScrollHandle, SharedString,
-    Stateful, Window, canvas, deferred, div, fill, img, linear_color_stop, linear_gradient, point,
-    px, rgb, size, svg,
+    Background, Bounds, ClickEvent, Context, DispatchPhase, Div, FontWeight, HighlightStyle, Hsla,
+    InteractiveText, KeyDownEvent, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent,
+    Pixels, ScrollHandle, SharedString, Stateful, StyledText, UnderlineStyle, Window, canvas,
+    deferred, div, fill, img, linear_color_stop, linear_gradient, point, px, rgb, size, svg,
 };
 
 use super::{
     ChatWindow,
-    general_rows::{GENERAL, Row},
+    general_rows::{GENERAL, Row, whole_section},
     is_dark,
 };
 use crate::{
@@ -30,6 +30,12 @@ const THEMES: [&str; 5] = ["White", "Light", "Dark", "Black", "System"];
 const CHOICE_HEIGHT: f32 = 27.0;
 /// The blue of the headings and of the chosen page, from the C++ style sheet.
 const TITLE_BLUE: u32 = 0x4f_c3_f7;
+/// The blue of a link in a note.
+const LINK_BLUE: u32 = 0x48_93_d8;
+/// The space above the heading of every section but the first.
+const SECTION_GAP: f32 = 28.0;
+/// The height of a section's heading.
+const HEADING_HEIGHT: f32 = 32.0;
 
 /// The shading of a button or a dropdown in Qt's Fusion style.
 pub(super) fn face() -> Background {
@@ -317,7 +323,7 @@ impl ChatWindow {
         div()
             .pb(self.scaled(3.0))
             .text_size(self.scaled(24.0))
-            .line_height(self.scaled(32.0))
+            .line_height(self.scaled(HEADING_HEIGHT))
             .font_weight(FontWeight::LIGHT)
             .text_color(rgb(TITLE_BLUE))
             .child(text.into())
@@ -403,6 +409,107 @@ impl ChatWindow {
             .when(greyed, |combo| combo.text_color(rgb(0x7f_7f_7f)))
             .child(div().px(self.scaled(4.0)).child(value))
             .child(div().pr(self.scaled(6.0)).child(self.arrow(greyed)))
+    }
+
+    /// A closed `QComboBox` that can be typed in: a field, and the arrow as its own button.
+    fn edit_box(&self, value: &'static str) -> Div {
+        div()
+            .flex()
+            .items_center()
+            .w(self.scaled(150.0))
+            .h(self.scaled(25.0))
+            .border_1()
+            .rounded(self.scaled(3.0))
+            .overflow_hidden()
+            .bg(rgb(0x33_33_33))
+            .border_color(rgb(0x1a_1a_1a))
+            .child(div().flex_1().min_w_0().pl(self.scaled(3.0)).child(value))
+            .child(
+                div()
+                    .flex()
+                    .flex_none()
+                    .items_center()
+                    .justify_center()
+                    .w(self.scaled(20.0))
+                    .h_full()
+                    .bg(face())
+                    .child(self.arrow(false)),
+            )
+    }
+
+    /// Grey explanatory text, as a `DescriptionLabel`.
+    fn description(&self) -> Div {
+        div()
+            .py(self.scaled(3.0))
+            .line_height(self.scaled(19.0))
+            .text_color(rgb(0x99_99_99))
+    }
+
+    /// A description with links, each found in the text by its words.
+    fn rich_text(&self, text: &'static str, links: &'static [(&'static str, &'static str)]) -> Div {
+        let style = HighlightStyle {
+            color: Some(rgb(LINK_BLUE).into()),
+            underline: Some(UnderlineStyle {
+                thickness: px(1.0),
+                ..Default::default()
+            }),
+            ..Default::default()
+        };
+        let (ranges, urls): (Vec<_>, Vec<_>) = links
+            .iter()
+            .filter_map(|&(words, url)| text.find(words).map(|at| (at..at + words.len(), url)))
+            .unzip();
+        let styled = StyledText::new(text)
+            .with_highlights(ranges.iter().map(|range| (range.clone(), style)));
+        self.description().child(
+            InteractiveText::new(text, styled)
+                .on_click(ranges, move |index, _, cx| cx.open_url(urls[index])),
+        )
+    }
+
+    /// Where the cache is, shortened as C++ does; a click opens it.
+    fn cache_path(&self) -> Div {
+        let Some(directory) = self.cache_directory.clone() else {
+            return div();
+        };
+        let full = directory.display().to_string().replace('\\', "/");
+        let shown = if full.chars().count() > 50 {
+            format!("{}...", full.chars().take(50).collect::<String>())
+        } else {
+            full
+        };
+        self.description()
+            .flex()
+            .gap(self.scaled(4.0))
+            .child("Cache saved at")
+            .child(
+                div()
+                    .id("cache-path")
+                    .cursor_pointer()
+                    .text_color(rgb(0xff_ff_ff))
+                    .underline()
+                    .child(shown)
+                    .on_click(move |_, _, cx| cx.open_with_system(&directory)),
+            )
+    }
+
+    /// A push button of the General page. Only the one that opens the data folder works.
+    fn general_button(&self, label: &'static str) -> Stateful<Div> {
+        let button = self
+            .settings_button(label, label, true)
+            .h(self.scaled(25.0));
+        // the folder that holds `Settings`, `Cache` and `Themes`
+        let data = self
+            .settings_file
+            .as_ref()
+            .and_then(|file| file.parent()?.parent())
+            .map(std::path::Path::to_path_buf);
+        match data {
+            Some(data) if label == "Open AppData directory" => {
+                button.on_click(move |_, _, cx| cx.open_with_system(&data))
+            }
+            _ => button,
+        }
     }
 
     /// The zoom box, which can be typed in, and the list under it.
@@ -751,36 +858,70 @@ impl ChatWindow {
         let query = self.settings_query.to_lowercase();
         let mut sections: Vec<Div> = Vec::new();
         let mut title = None;
-        for row in GENERAL {
-            let label = match *row {
-                Row::Title(text) => {
-                    sections.push(div());
-                    title = Some(text);
-                    continue;
-                }
-                Row::Sub(_) | Row::Note(_) if !query.is_empty() => continue,
-                Row::Sub(text)
-                | Row::Note(text)
-                | Row::Button(text)
-                | Row::Check(text, ..)
-                | Row::Pick(text, ..)
-                | Row::Field(text, ..) => text,
-            };
-            if !label.to_lowercase().contains(&query) {
+        let mut whole = false;
+        for (index, &row) in GENERAL.iter().enumerate() {
+            if let Row::Title(text) = row {
+                whole = query.is_empty() || whole_section(&GENERAL[index..], &query);
+                sections.push(div());
+                title = Some(text);
                 continue;
             }
-            let element = self.general_row(*row, cx);
+            if !whole && !row.matches(&query) {
+                continue;
+            }
+            let element = self.general_row(row, cx);
             if let Some(mut section) = sections.pop() {
                 // The heading comes with the first row shown under it.
                 if let Some(title) = title.take() {
                     let later = !sections.is_empty();
                     let heading = self.heading(format!("{title}:"));
-                    section = section.child(heading.when(later, |h| h.pt(self.scaled(16.0))));
+                    section =
+                        section.child(heading.when(later, |h| h.pt(self.scaled(SECTION_GAP))));
                 }
                 sections.push(section.child(element));
             }
         }
         sections
+    }
+
+    /// The section lit in the list at the right: as in C++, the first whose heading has not
+    /// scrolled out of view, else the last.
+    fn section_at_top(&self) -> usize {
+        let scroll = &self.settings_scroll;
+        // nothing has been laid out yet
+        if scroll.bounds_for_item(0).is_none() {
+            return 0;
+        }
+        let top = scroll.bounds().top() - scroll.offset().y;
+        let count = GENERAL
+            .iter()
+            .filter(|row| matches!(row, Row::Title(_)))
+            .count();
+        (0..count)
+            .find(|&index| {
+                let gap = if index == 0 { 0.0 } else { SECTION_GAP };
+                scroll.bounds_for_item(index).is_some_and(|section| {
+                    // a section that a search emptied has no height
+                    section.size.height > px(0.0)
+                        && section.top() + self.scaled(gap + HEADING_HEIGHT) > top
+                })
+            })
+            .unwrap_or(count.saturating_sub(1))
+    }
+
+    /// Puts a section's heading at the top of the page, as C++ does. The offset is set here and
+    /// not with `scroll_to_top_of_item`, which waits for the next layout: the list at the right
+    /// would be drawn before it, with the old section lit.
+    fn scroll_to_section(&self, index: usize) {
+        let scroll = &self.settings_scroll;
+        let Some(section) = scroll.bounds_for_item(index) else {
+            return;
+        };
+        // not `scaled`: the settings are drawn at 100%, and a click comes after drawing
+        let gap = if index == 0 { 0.0 } else { SECTION_GAP };
+        let y = scroll.bounds().top() - section.top() - px(gap);
+        let y = y.max(-scroll.max_offset().y).min(px(0.0));
+        scroll.set_offset(point(scroll.offset().x, y));
     }
 
     /// One control: working if it is ported, else as C++ shows it by default.
@@ -792,12 +933,57 @@ impl ChatWindow {
                 .text_size(self.scaled(16.0))
                 .font_weight(FontWeight::LIGHT)
                 .text_color(rgb(TITLE_BLUE))
-                .child(text),
-            Row::Note(text) => div().py(self.scaled(3.0)).child(text),
+                .child(format!("{text}:")),
+            Row::Note(text) => self.description().child(text),
+            Row::Rich(text, links) => self.rich_text(text, links),
+            Row::Detail(text, links) => self.rich_text(text, links).pl(self.scaled(10.0)),
+            Row::CachePath => self.cache_path(),
+            Row::Line => div()
+                .my(self.scaled(6.0))
+                .h(self.scaled(1.0))
+                .bg(rgb(0x55_55_55)),
             Row::Button(text) => div()
                 .flex()
-                .py(self.scaled(3.0))
-                .child(self.button(text, text)),
+                .py(self.scaled(2.0))
+                .child(self.general_button(text)),
+            Row::Buttons(labels) => div()
+                .flex()
+                .gap(self.scaled(8.0))
+                .py(self.scaled(2.0))
+                .children(labels.iter().map(|&label| self.general_button(label))),
+            Row::Combo(label @ "Zoom", _, hint) => self.zoom_row(label, hint, cx),
+            Row::Combo(label, value, hint) => self
+                .row()
+                .child(self.label(label, hint))
+                .child(self.edit_box(value)),
+            Row::Input(label, placeholder, hint) => div()
+                .flex()
+                .items_center()
+                .gap(self.scaled(6.0))
+                .py(self.scaled(4.0))
+                .child(self.label(label, hint).flex_none())
+                .child(
+                    div()
+                        .flex()
+                        .flex_1()
+                        .min_w_0()
+                        .items_center()
+                        .h(self.scaled(25.0))
+                        .px(self.scaled(5.0))
+                        .overflow_hidden()
+                        .whitespace_nowrap()
+                        .bg(rgb(0x33_33_33))
+                        .text_color(rgb(0x7f_7f_7f))
+                        .child(placeholder),
+                ),
+            Row::Color(label, color) => self.row().child(self.label(label, false)).child(
+                div()
+                    .w(self.scaled(50.0))
+                    .h(self.scaled(23.0))
+                    .border_1()
+                    .border_color(rgb(0x76_76_76))
+                    .bg(rgb(color)),
+            ),
             // plain text and a pencil, as C++ shows the font
             Row::Field(label @ "Font", value, hint) => {
                 self.row().child(self.label(label, hint)).child(
@@ -852,7 +1038,6 @@ impl ChatWindow {
                 let value = self.theme_name.clone();
                 self.dropdown(label, hint, value, choices, choose, cx)
             }
-            "Zoom" => self.zoom_row(label, hint, cx),
             "Tab layout" => {
                 let choices = [
                     ("Top", TabPosition::Top),
@@ -1129,7 +1314,7 @@ impl ChatWindow {
         };
         // The list of sections at the right, the one at the top lit.
         let sections = general.then(|| {
-            let top = self.settings_scroll.top_item();
+            let top = self.section_at_top();
             let titles = GENERAL.iter().filter_map(|row| match row {
                 Row::Title(title) => Some(*title),
                 _ => None,
@@ -1158,7 +1343,7 @@ impl ChatWindow {
                         .text_color(color)
                         .child(title)
                         .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
-                            this.settings_scroll.scroll_to_top_of_item(index);
+                            this.scroll_to_section(index);
                             cx.notify();
                         }))
                 }))
