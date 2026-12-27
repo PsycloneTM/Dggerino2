@@ -28,6 +28,7 @@ use chat_model::{
     message::Message,
     selection::{Selection, SelectionItem},
 };
+use chat_rules::commands::Command;
 use gpui::prelude::*;
 use gpui::{
     App, Bounds, ClipboardItem, Context, DispatchPhase, EventEmitter, FocusHandle, KeyDownEvent,
@@ -249,13 +250,36 @@ pub enum ViewEvent {
     Reconnect,
     /// Show the user card of this name.
     UserCard(String),
+    /// Run a command of the user's, chosen in the menu of a message.
+    MessageCommand(Box<MessageCommand>),
 }
+
+/// A command and the message it was chosen on.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MessageCommand {
+    /// The command.
+    pub command: Command,
+    /// The selected text, or the whole message without a selection.
+    pub text: String,
+    /// `{user.name}`.
+    pub user_name: String,
+    /// `{msg.id}`.
+    pub message_id: String,
+    /// `{msg.text}`.
+    pub message_text: String,
+}
+
+/// Gives the commands offered in the menu of a message, as they are when it opens.
+pub type MenuCommands = Box<dyn Fn() -> Vec<Command>>;
 
 /// What a context menu entry does. It holds its own text, so new messages don't matter.
 #[derive(Debug, Clone)]
 enum Action {
     Open(String),
     Copy(String),
+    /// Replaces the menu with these entries.
+    Submenu(Vec<(SharedString, Action)>),
+    Run(Box<MessageCommand>),
 }
 
 /// Open and copy the image, then open and copy the page.
@@ -275,7 +299,7 @@ const BADGE_LABELS: [&str; 4] = [
 struct Menu {
     /// Where it was asked for, in the window.
     at: gpui::Point<Pixels>,
-    items: Vec<(&'static str, Action)>,
+    items: Vec<(SharedString, Action)>,
     /// Where it was last painted, and the height of one entry.
     area: Bounds<Pixels>,
     row: Pixels,
@@ -449,6 +473,8 @@ pub struct ChannelView<Img, Set> {
     hide: HideSettings,
     look: MessageLook,
     clicks: Clicks,
+    /// `None` where messages have no command entry.
+    menu_commands: Option<MenuCommands>,
     /// Whether the next message added takes the other background.
     next_alternate: bool,
     /// The newest message when the chat was last looked away from.
@@ -553,6 +579,7 @@ impl<Img: Clone + PaintImage + 'static, Set: ImageLinks + 'static> ChannelView<I
             hide: HideSettings::default(),
             look: MessageLook::default(),
             clicks: Clicks::default(),
+            menu_commands: None,
             next_alternate: false,
             last_read: None,
             list: false,
@@ -596,6 +623,11 @@ impl<Img: Clone + PaintImage + 'static, Set: ImageLinks + 'static> ChannelView<I
     /// Sets what clicks and the right-click menu do.
     pub fn set_clicks(&mut self, clicks: Clicks) {
         self.clicks = clicks;
+    }
+
+    /// Offers these commands in the menu of a message.
+    pub fn set_menu_commands(&mut self, commands: MenuCommands) {
+        self.menu_commands = Some(commands);
     }
 
     /// `updateLastReadMessage`: the line goes below what is newest now.
@@ -1199,12 +1231,22 @@ impl<Img: Clone + PaintImage + 'static, Set: ImageLinks + 'static> ChannelView<I
         }
         // A click with the menu open chooses an entry or closes it, nothing else.
         if let Some(menu) = self.menu.take() {
+            let at = menu.at;
             if let Some(item) = menu.item_at(event.position)
                 && let Some((_, action)) = menu.items.into_iter().nth(item)
             {
                 match action {
                     Action::Open(url) => cx.open_url(&url),
                     Action::Copy(text) => cx.write_to_clipboard(ClipboardItem::new_string(text)),
+                    Action::Submenu(items) => {
+                        self.menu = Some(Menu {
+                            at,
+                            items,
+                            area: Bounds::default(),
+                            row: px(0.0),
+                        });
+                    }
+                    Action::Run(run) => cx.emit(ViewEvent::MessageCommand(run)),
                 }
             }
             cx.notify();
@@ -1323,8 +1365,8 @@ impl<Img: Clone + PaintImage + 'static, Set: ImageLinks + 'static> ChannelView<I
             items.push(("Copy selection", Action::Copy(text)));
         }
         let p = self.local(event.position);
-        let row = self.rows.iter().rev().find(|(_, top)| p.y >= *top);
-        if let Some(&(index, _)) = row
+        let row = self.rows.iter().rev().find(|(_, top)| p.y >= *top).copied();
+        if let Some((index, _)) = row
             && let Some(container) = self.layouts.get(index).and_then(MessageLayout::container)
         {
             for (label, mode) in [
@@ -1336,6 +1378,14 @@ impl<Img: Clone + PaintImage + 'static, Set: ImageLinks + 'static> ChannelView<I
                 items.push((label, Action::Copy(text)));
             }
         }
+        let commands = row.and_then(|(index, _)| self.command_entries(index, window));
+        let mut items: Vec<(SharedString, Action)> = items
+            .into_iter()
+            .map(|(label, action)| (label.into(), action))
+            .collect();
+        if let Some(commands) = commands {
+            items.push(("Execute command".into(), Action::Submenu(commands)));
+        }
         if !items.is_empty() {
             self.menu = Some(Menu {
                 at: event.position,
@@ -1344,6 +1394,39 @@ impl<Img: Clone + PaintImage + 'static, Set: ImageLinks + 'static> ChannelView<I
                 row: px(0.0),
             });
         }
+    }
+
+    /// `addCommandExecutionContextMenuItems`: one entry for each command marked "In message
+    /// menu", or `None` if there is none.
+    fn command_entries(
+        &mut self,
+        index: usize,
+        window: &Window,
+    ) -> Option<Vec<(SharedString, Action)>> {
+        let commands = self.menu_commands.as_ref()?();
+        if commands.is_empty() {
+            return None;
+        }
+        let selected = (!self.selection.is_empty()).then(|| self.selected_text(window));
+        let message = self.layouts.get(index)?.message();
+        let text = selected.unwrap_or_else(|| message.message_text.clone());
+        Some(
+            commands
+                .into_iter()
+                .map(|command| {
+                    // a painted line cannot hold a line break
+                    let label = SharedString::from(command.name.replace('\n', " "));
+                    let run = MessageCommand {
+                        command,
+                        text: text.clone(),
+                        user_name: message.login_name.clone(),
+                        message_id: message.id.clone(),
+                        message_text: message.message_text.clone(),
+                    };
+                    (label, Action::Run(Box::new(run)))
+                })
+                .collect(),
+        )
     }
 
     fn mouse_moved(&mut self, event: &MouseMoveEvent, window: &Window, cx: &mut Context<Self>) {
@@ -1628,7 +1711,8 @@ impl<Img: Clone + PaintImage + 'static, Set: ImageLinks + 'static> ChannelView<I
     }
 
     /// One line of interface text, not part of a message.
-    fn label(&self, text: &'static str, window: &Window) -> gpui::ShapedLine {
+    fn label(&self, text: impl Into<SharedString>, window: &Window) -> gpui::ShapedLine {
+        let text: SharedString = text.into();
         let (font, font_size) = self.fonts.resolve(FontStyle::ChatMedium, self.scale);
         let run = TextRun {
             len: text.len(),
@@ -1640,7 +1724,7 @@ impl<Img: Clone + PaintImage + 'static, Set: ImageLinks + 'static> ChannelView<I
         };
         window
             .text_system()
-            .shape_line(text.into(), px(font_size), &[run], None)
+            .shape_line(text, px(font_size), &[run], None)
     }
 
     fn paint_jump_button(&self, window: &mut Window, cx: &mut App) {
@@ -1689,7 +1773,7 @@ impl<Img: Clone + PaintImage + 'static, Set: ImageLinks + 'static> ChannelView<I
         let lines: Vec<_> = menu
             .items
             .iter()
-            .map(|(label, _)| self.label(label, window))
+            .map(|(label, _)| self.label(label.clone(), window))
             .collect();
         let (_, font_size) = self.fonts.resolve(FontStyle::ChatMedium, self.scale);
         let row = px(font_size * 1.8);

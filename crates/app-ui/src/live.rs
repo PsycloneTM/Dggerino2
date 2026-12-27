@@ -117,7 +117,7 @@ use tokio::sync::{
 
 use crate::{
     appearance::{Appearance, HeaderParts, Saved},
-    channel_view::{ChannelView, ViewEvent, color},
+    channel_view::{ChannelView, MenuCommands, MessageCommand, ViewEvent, color},
     emotes::{self, Factory},
     fonts::PX_PER_POINT,
     icons::Icons,
@@ -1425,6 +1425,36 @@ impl ChatWindow {
             }
             ViewEvent::Reconnect => self.request_reconnect(cx),
             ViewEvent::UserCard(nick) => self.open_user_card(nick, cx),
+            ViewEvent::MessageCommand(run) => self.run_message_command(run, cx),
+        }
+    }
+
+    /// A command chosen in the menu of a message (`addCommandExecutionContextMenuItems`): its
+    /// words are its name and then the text, and what it gives is sent.
+    fn run_message_command(&mut self, run: &MessageCommand, cx: &mut Context<Self>) {
+        let value = {
+            let account = self.accounts.current();
+            let input = self.input.read(cx).content.clone();
+            let line = format!("{} {}", run.command.name, run.text);
+            // Empty words are kept, as in the C++.
+            let words: Vec<&str> = line.split(' ').collect();
+            let variables = Variables {
+                channel: "destiny.gg",
+                my_name: (!account.is_anonymous()).then(|| account.username()),
+                user_name: Some(&run.user_name),
+                message_id: Some(&run.message_id),
+                message_text: Some(&run.message_text),
+                input_text: Some(&input),
+                ..Default::default()
+            };
+            self.commands()
+                .expand(&words, &run.command.func, &variables)
+        };
+        if let Some(line) = self.execute(&value, cx)
+            && !line.is_empty()
+            && self.typed.send(Command::Say(line)).is_err()
+        {
+            tracing::warn!("could not send the command: the chat thread is gone");
         }
     }
 
@@ -2366,6 +2396,20 @@ fn chat_view(
     (view, events)
 }
 
+/// The user's commands that are marked "In message menu".
+fn menu_commands(rules: Arc<Rules>) -> MenuCommands {
+    Box::new(move || {
+        let commands = rules.commands.read();
+        let commands = commands.unwrap_or_else(std::sync::PoisonError::into_inner);
+        commands
+            .list()
+            .iter()
+            .filter(|command| command.show_in_msg_context_menu)
+            .cloned()
+            .collect()
+    })
+}
+
 /// Starts the chat thread and applies what it sends to the window.
 fn session(
     emoji_set: String,
@@ -2632,10 +2676,14 @@ pub(crate) fn open_chat(saved: Option<Saved>, replaced: Option<AnyWindowHandle>,
                 .detach();
                 let (search_view, search_events) = chat_view(&appearance, window, cx);
                 // results must not be held back by a pointer over them
-                search_view.update(cx, |view, _| view.set_pause(0.0, None));
+                search_view.update(cx, |view, _| {
+                    view.set_pause(0.0, None);
+                    view.set_menu_commands(menu_commands(rules.clone()));
+                });
                 let (card_view, card_events) = chat_view(&appearance, window, cx);
                 card_view.update(cx, |view, cx| {
                     view.set_pause(0.0, None);
+                    view.set_menu_commands(menu_commands(rules.clone()));
                     view.set_limit(card_scrollback(), cx);
                 });
                 let note_input = input::new("", "Notes", "Notes", style, cx);

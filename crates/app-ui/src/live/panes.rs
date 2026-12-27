@@ -8,7 +8,7 @@ use gpui::{Context, Entity, Subscription, Window};
 
 use super::{
     BannerView, ChatMessage, ChatWindow, chat_input_style, chat_view, filters::SplitFilters,
-    scrollback, tabs,
+    menu_commands, scrollback, tabs,
 };
 use crate::input;
 
@@ -135,6 +135,7 @@ impl ChatWindow {
         let hide = self.hide_settings();
         view.update(cx, |view, cx| {
             view.set_hide(hide, cx);
+            view.set_menu_commands(menu_commands(self.rules.clone()));
             for message in self.backlog.iter().filter(|message| filters.shows(message)) {
                 view.push(message.clone(), cx);
             }

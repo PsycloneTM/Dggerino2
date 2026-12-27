@@ -109,7 +109,7 @@ Counts are for Windows.
 
 ### M3 — required for the DGG beta (NOT DONE)
 
-- [ ] Commands: wire "In message menu" so custom commands marked for the message menu appear in the DGG message context menu (WP-305).
+- [ ] Commands: "In message menu" commands appear in the DGG message context menu under "Execute command" (written 2026-12-27, not compiled; WP-305).
 
 ### Deferred beyond M3 — not part of the DGG beta (NOT DONE)
 
@@ -127,7 +127,7 @@ current M3 target (a usable DGG beta), the ownership in Appendix B of `RUST_PORT
 whether the C++ behaviour has a DGG counterpart. Every checkbox below is still **NOT DONE**; this
 is a scope decision, not a claim that the setting is implemented.
 
-### M3 — required for the DGG beta (40 controls, NOT DONE)
+### M3 — required for the DGG beta (33 controls, NOT DONE)
 
 These are common application settings or settings whose source owner is in M3 and whose behaviour
 can affect the DGG client. They remain outstanding in WP-303 or the named M3 package.
@@ -165,16 +165,6 @@ can affect the DGG client. They remain outstanding in WP-303 or the named M3 pac
 - [ ] Choose cache path, Reset, Clear Cache
 - [ ] Sound backend (requires restart)
 - [ ] Keep sound backend alive (requires restart)
-
-#### Advanced — similarity filtering (WP-103 / WP-201 / WP-304)
-
-- [ ] Enable similarity checks
-- [ ] Only if by the same user
-- [ ] Hide my own messages
-- [ ] Receive notification sounds from hidden messages
-- [ ] Similarity threshold
-- [ ] Maximum delay between messages
-- [ ] Amount of previous messages to check
 
 #### Advanced — badge visibility (WP-301 / WP-303)
 
@@ -291,6 +281,12 @@ subsection so the item has a future home rather than disappearing from the plan.
 - [ ] Kick connection preference (requires restart)
 
 ### No DGG effect — do not block M3
+
+The seven similarity settings (Enable similarity checks, Only if by the same user, Hide my own
+messages, Receive notification sounds from hidden messages, Similarity threshold, Maximum delay
+between messages, Amount of previous messages to check): the C++ sets the `Similar` flag only from
+`IrcMessageHandler` (Twitch), `VectorMessageSink` and `KickChatServer`; nothing in `providers/dgg`
+does. Wiring them for destiny.gg would add behaviour (§8.6).
 
 These controls exist in the source inventory, but the corresponding C++ behaviour does not affect
 DGG messages in the current product. Keep their settings keys for compatibility; do not add inert
