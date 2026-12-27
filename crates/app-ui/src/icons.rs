@@ -4,9 +4,54 @@
 //! Draw one by its path below `resources/`: `gpui::svg` tints it with the text colour, as
 //! `SvgButton` does, and `gpui::img` keeps its own colours.
 
-use std::borrow::Cow;
+use std::{borrow::Cow, collections::HashMap, sync::Arc};
 
-use gpui::{AssetSource, Result, SharedString};
+use gpui::prelude::*;
+use gpui::{
+    App, AssetSource, Corners, DevicePixels, Global, Pixels, RenderImage, Result, SharedString,
+    SvgSize, canvas, size,
+};
+
+/// The SVGs `sharp_svg` has drawn, by path and width in device pixels.
+#[derive(Default)]
+struct Drawn(HashMap<(&'static str, i32), Arc<RenderImage>>);
+
+impl Global for Drawn {}
+
+/// A square SVG in its own colours, rasterized at the size it is shown at, as Qt does.
+/// `gpui::img` rasterizes it at twice its own size and lets the GPU shrink that, which
+/// breaks up thin lines in an icon.
+pub(crate) fn sharp_svg(path: &'static str, side: Pixels) -> impl IntoElement {
+    canvas(
+        |_, _, _| (),
+        move |bounds, (), window, cx| {
+            let pixels = (f32::from(bounds.size.width) * window.scale_factor()).round() as i32;
+            if let Some(image) = rasterized(path, pixels, cx) {
+                // Fails only if the texture atlas is full: the icon is then left out.
+                let _ = window.paint_image(bounds, bounds, Corners::default(), image, 0, false);
+            }
+        },
+    )
+    .flex_none()
+    .size(side)
+}
+
+fn rasterized(path: &'static str, pixels: i32, cx: &mut App) -> Option<Arc<RenderImage>> {
+    if let Some(image) = cx.default_global::<Drawn>().0.get(&(path, pixels)) {
+        return Some(image.clone());
+    }
+    let bytes = ICONS.iter().find(|(name, _)| *name == path)?.1;
+    let renderer = cx.svg_renderer();
+    let svg = renderer.parse_svg(bytes).ok()?;
+    let side = DevicePixels(pixels);
+    let image = renderer
+        .render_parsed(&svg, SvgSize::Size(size(side, side)))
+        .ok()?;
+    cx.default_global::<Drawn>()
+        .0
+        .insert((path, pixels), image.clone());
+    Some(image)
+}
 
 macro_rules! icon {
     ($path:literal) => {
