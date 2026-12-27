@@ -94,12 +94,17 @@ impl Popup {
 }
 
 impl Render for Popup {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let kind = self.kind;
-        let body = self
-            .chat
-            .upgrade()
-            .map(|chat| chat.update(cx, |chat, cx| chat.popup_body(kind, cx)));
+        let body = self.chat.upgrade().map(|chat| {
+            chat.update(cx, |chat, cx| {
+                if kind == PopupKind::Settings {
+                    let typing = &chat.zoom_input.read(cx).focus_handle;
+                    chat.zoom_focused = typing.is_focused(window);
+                }
+                chat.popup_body(kind, cx)
+            })
+        });
         div()
             .size_full()
             .track_focus(&self.focus)
@@ -122,7 +127,14 @@ impl ChatWindow {
         match kind {
             PopupKind::List(PanelKind::Emotes) => body.child(self.emote_body(cx)),
             PopupKind::List(PanelKind::Viewers) => body.child(self.user_body()),
-            PopupKind::Settings => body.child(self.settings_body(cx)),
+            PopupKind::Settings => {
+                self.unscaled.set(true);
+                let settings = self.settings_body(cx);
+                self.unscaled.set(false);
+                body.text_size(px(14.0))
+                    .line_height(px(18.0))
+                    .child(settings)
+            }
             PopupKind::Search => body.child(self.search_body()),
         }
     }
@@ -147,6 +159,7 @@ impl ChatWindow {
             PopupKind::List(PanelKind::Viewers) => self.user_search.clone(),
             PopupKind::Settings => {
                 self.load_tables();
+                self.start_with_windows = crate::autostart::is_on();
                 self.before = Some(self.snapshot());
                 self.dropdown = None;
                 self.cell = None;
@@ -158,6 +171,11 @@ impl ChatWindow {
                 self.search_input.clone()
             }
         };
+        // filled once there is a window; noted first, so that filling it changes nothing
+        let zoom = (kind == PopupKind::Settings).then(|| {
+            self.zoom_text = super::settings::zoom_label(self.appearance.scale);
+            (self.zoom_input.clone(), self.zoom_text.clone())
+        });
         let (width, height) = kind.size();
         let options = WindowOptions {
             titlebar: Some(TitlebarOptions {
@@ -190,6 +208,9 @@ impl ChatWindow {
             let focus = cx.focus_handle();
             // A new window starts with an empty search.
             search.update(cx, |input, cx| input.reset(window, cx));
+            if let Some((zoom, text)) = zoom {
+                zoom.update(cx, |input, cx| input.set_text(&text, window, cx));
+            }
             let typing = search.read(cx).focus_handle.clone();
             window.focus(&typing, cx);
             cx.new(|cx| {
@@ -212,6 +233,10 @@ impl ChatWindow {
             if let Some(handle) = &handle {
                 if let (Ok(Some(window)), Some(owner)) = (native.await, owner) {
                     owned::give_to(window, owner);
+                    // the C++ settings dialog has a close button only
+                    if kind == PopupKind::Settings {
+                        owned::close_button_only(window);
+                    }
                 }
                 if cfg!(windows) {
                     // shows it; fails if it is gone already

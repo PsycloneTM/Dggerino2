@@ -761,6 +761,9 @@ fn settings_input_style(appearance: &Appearance) -> input::InputStyle {
         background: rgb(0x33_33_33),
         caret: rgb(0xff_ff_ff),
         placeholder: rgb(0x88_88_88),
+        // the settings window doesn't zoom
+        size: 14.0,
+        scale: 1.0,
         ..input_style(appearance)
     }
 }
@@ -875,6 +878,22 @@ struct ChatWindow {
     settings_tab: usize,
     settings_page: Page,
     dropdown: Option<&'static str>,
+    /// The row of the open dropdown that the mouse was last over.
+    dropdown_hover: Option<usize>,
+    /// Whether Windows starts the app at sign-in, read when the settings open.
+    start_with_windows: bool,
+    /// Where the settings scrollbar's thumb is held while it is dragged.
+    settings_drag: std::rc::Rc<std::cell::Cell<Option<gpui::Pixels>>>,
+    /// The zoom box of the settings, and the text of it that was last applied.
+    zoom_input: Entity<input::TextInput>,
+    zoom_text: String,
+    zoom_focused: bool,
+    zoom_scroll: ScrollHandle,
+    zoom_drag: std::rc::Rc<std::cell::Cell<Option<gpui::Pixels>>>,
+    /// Where the zoom box's arrow was last drawn.
+    zoom_arrow: std::rc::Rc<std::cell::Cell<gpui::Bounds<gpui::Pixels>>>,
+    /// Set while the settings are drawn, which the zoom leaves alone, as in C++.
+    unscaled: std::cell::Cell<bool>,
     /// The settings as they were when their window opened, for Cancel.
     before: Option<Snapshot>,
     /// The other windows. No handle yet while one is opening.
@@ -934,7 +953,7 @@ impl ChatWindow {
             input.update(cx, |input, cx| input.set_style(style, cx));
         }
         let dark = settings_input_style(&self.appearance);
-        for input in [&self.settings_search, &self.cell_input] {
+        for input in [&self.settings_search, &self.cell_input, &self.zoom_input] {
             input.update(cx, |input, cx| input.set_style(dark, cx));
         }
         let chat_style = chat_input_style(&self.appearance);
@@ -992,7 +1011,12 @@ impl ChatWindow {
 
     /// `value` pixels at the UI scale.
     fn scaled(&self, value: f32) -> gpui::Pixels {
-        px(value * self.appearance.scale)
+        let scale = if self.unscaled.get() {
+            1.0
+        } else {
+            self.appearance.scale
+        };
+        px(value * scale)
     }
 
     /// The theme's colour at `path`.
@@ -2285,7 +2309,11 @@ pub(crate) fn open_chat(saved: Option<Saved>, replaced: Option<AnyWindowHandle>,
                 let [emote_search, user_search, settings_search] = [
                     "Search all emotes...",
                     "Search User...",
-                    "Find in settings...",
+                    if cfg!(target_os = "macos") {
+                        "Find in settings... (⌘F)"
+                    } else {
+                        "Find in settings... (Ctrl+F)"
+                    },
                 ]
                 .map(|hint| input::new("", hint, hint, style, cx));
                 // The inputs also notify to blink, so compare the text.
@@ -2342,6 +2370,17 @@ pub(crate) fn open_chat(saved: Option<Saved>, replaced: Option<AnyWindowHandle>,
                 let cell_input = input::new("", "", "Table cell", dark, cx);
                 cx.observe(&cell_input, |this: &mut ChatWindow, _, cx| {
                     this.cell_changed(cx)
+                })
+                .detach();
+                let zoom_input = input::new("", "", "Zoom", dark, cx);
+                cx.observe(&zoom_input, |this: &mut ChatWindow, input, cx| {
+                    // also told of the cursor blinking
+                    let text = input.read(cx).content.to_string();
+                    if text != this.zoom_text {
+                        this.zoom_text = text;
+                        let scale = settings::parse_zoom_text(&this.zoom_text);
+                        this.set_zoom(scale, cx);
+                    }
                 })
                 .detach();
                 ChatWindow {
@@ -2402,6 +2441,16 @@ pub(crate) fn open_chat(saved: Option<Saved>, replaced: Option<AnyWindowHandle>,
                     settings_tab: 0,
                     settings_page: Page::General,
                     dropdown: None,
+                    dropdown_hover: None,
+                    start_with_windows: false,
+                    settings_drag: Default::default(),
+                    zoom_input,
+                    zoom_text: String::new(),
+                    zoom_focused: false,
+                    zoom_scroll: ScrollHandle::new(),
+                    zoom_drag: Default::default(),
+                    zoom_arrow: Default::default(),
+                    unscaled: Default::default(),
                     before: None,
                     popups: Vec::new(),
                     accounts,

@@ -2,11 +2,15 @@
 //! The settings window: pages at the left, a search box above, Ok and Cancel below. It has the
 //! settings that work here; changes show at once, and Cancel takes them back.
 
+use std::rc::Rc;
+
 use dgg::site::{profile_url, site_url};
 use gpui::prelude::*;
 use gpui::{
-    ClickEvent, Context, Div, Hsla, SharedString, Stateful, Window, deferred, div, img, point, px,
-    rgb, svg,
+    Background, Bounds, ClickEvent, Context, DispatchPhase, Div, FontWeight, Hsla, KeyDownEvent,
+    MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, ScrollHandle, SharedString,
+    Stateful, Window, canvas, deferred, div, fill, img, linear_color_stop, linear_gradient, point,
+    px, rgb, size, svg,
 };
 
 use super::{
@@ -24,8 +28,49 @@ use crate::{
 const THEMES: [&str; 5] = ["White", "Light", "Dark", "Black", "System"];
 /// The height of a row of an open dropdown.
 const CHOICE_HEIGHT: f32 = 27.0;
+/// The blue of the headings and of the chosen page, from the C++ style sheet.
+const TITLE_BLUE: u32 = 0x4f_c3_f7;
+
+/// The shading of a button or a dropdown in Qt's Fusion style.
+pub(super) fn face() -> Background {
+    linear_gradient(
+        180.0,
+        linear_color_stop(rgb(0x63_63_63), 0.0),
+        linear_color_stop(rgb(0x52_52_52), 1.0),
+    )
+}
 /// The zoom levels offered, in percent.
-const ZOOMS: [u16; 8] = [80, 90, 100, 110, 125, 150, 175, 200];
+const ZOOMS: [f32; 16] = [
+    0.5, 0.6, 0.7, 0.8, 0.9, 1.0, 1.2, 1.4, 1.6, 1.8, 2.0, 2.33, 2.66, 3.0, 3.5, 4.0,
+];
+/// The height of a row of the zoom list, and how many rows it shows at once.
+const ZOOM_ROW: f32 = 19.0;
+const ZOOM_ROWS: usize = 10;
+
+/// How the zoom box writes a level, as C++ does.
+pub(super) fn zoom_label(scale: f32) -> String {
+    if (scale - 1.0).abs() < 0.001 {
+        "Default".to_owned()
+    } else {
+        format!("{scale}x")
+    }
+}
+
+/// The first number in what was typed, else 1, as C++ `fuzzyToFloat` reads it.
+pub(super) fn parse_zoom_text(text: &str) -> f32 {
+    let from = text
+        .find(|c: char| c.is_ascii_digit())
+        .unwrap_or(text.len());
+    let mut dot = false;
+    let number: String = text[from..]
+        .chars()
+        .take_while(|&c| c.is_ascii_digit() || (c == '.' && !std::mem::replace(&mut dot, true)))
+        .collect();
+    number
+        .trim_end_matches('.')
+        .parse()
+        .map_or(1.0, |scale: f32| scale.clamp(0.2, 10.0))
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum Page {
@@ -88,6 +133,7 @@ pub(super) struct Snapshot {
     theme: String,
     scale: f32,
     on_top: bool,
+    autostart: bool,
     header: HeaderParts,
     tabs: TabSettings,
     poll_size: PollSize,
@@ -118,6 +164,7 @@ impl ChatWindow {
             theme: self.theme_name.clone(),
             scale: self.appearance.scale,
             on_top: self.appearance.always_on_top,
+            autostart: self.start_with_windows,
             header: self.appearance.header,
             tabs: self.appearance.tabs,
             poll_size: self.appearance.poll_size,
@@ -135,6 +182,7 @@ impl ChatWindow {
         }
         self.set_zoom(before.scale, cx);
         self.set_on_top(before.on_top, cx);
+        self.set_start_with_windows(before.autostart, cx);
         for (_, key) in HEADER_FLAGS {
             let on = *header_flag(&mut before.header, key);
             self.set_header_flag(key, on, cx);
@@ -174,7 +222,18 @@ impl ChatWindow {
     pub(super) fn set_on_top(&mut self, on: bool, cx: &mut Context<Self>) {
         self.appearance.always_on_top = on;
         self.save("/appearance/windowAlwaysOnTop", on.into());
+        // the main window follows at once, as in C++
+        self.in_main(cx, move |_, window, cx| {
+            crate::topmost::set_on_top(window, on, cx)
+        });
         cx.notify();
+    }
+
+    fn set_start_with_windows(&mut self, on: bool, cx: &mut Context<Self>) {
+        if on != self.start_with_windows && crate::autostart::set(on) {
+            self.start_with_windows = on;
+            cx.notify();
+        }
     }
 
     fn set_tab_position(&mut self, position: TabPosition, cx: &mut Context<Self>) {
@@ -256,9 +315,11 @@ impl ChatWindow {
 
     pub(super) fn heading(&self, text: impl Into<SharedString>) -> Div {
         div()
-            .py(self.scaled(6.0))
-            .text_size(self.scaled(20.0))
-            .text_color(self.color("accent"))
+            .pb(self.scaled(3.0))
+            .text_size(self.scaled(24.0))
+            .line_height(self.scaled(32.0))
+            .font_weight(FontWeight::LIGHT)
+            .text_color(rgb(TITLE_BLUE))
             .child(text.into())
     }
 
@@ -266,11 +327,14 @@ impl ChatWindow {
         div()
             .flex()
             .flex_none()
+            .items_center()
             .justify_center()
             .w(self.scaled(14.0))
             .h(self.scaled(14.0))
             .line_height(self.scaled(12.0))
-            .bg(rgb(0x55_55_55))
+            .font_weight(FontWeight::BOLD)
+            .rounded(self.scaled(2.0))
+            .bg(rgb(0x33_33_33))
             .child(if on { "✓" } else { "" })
     }
 
@@ -280,18 +344,18 @@ impl ChatWindow {
             .flex()
             .items_center()
             .gap(self.scaled(6.0))
-            .py(self.scaled(3.0))
+            .h(self.scaled(27.0))
             .cursor_pointer()
             .child(self.check_box(on))
             .child(label)
     }
 
     /// The info icon beside a label that C++ explains in a tooltip.
-    fn hint(&self) -> impl IntoElement + use<> {
+    fn hint(&self, side: f32) -> impl IntoElement + use<> {
         img("settings/hint.svg")
             .flex_none()
-            .w(self.scaled(14.0))
-            .h(self.scaled(14.0))
+            .w(self.scaled(side))
+            .h(self.scaled(side))
     }
 
     fn label(&self, text: &'static str, hint: bool) -> Div {
@@ -300,21 +364,196 @@ impl ChatWindow {
             .items_center()
             .gap(self.scaled(6.0))
             .child(format!("{text}:"))
-            .children(hint.then(|| self.hint()))
+            .children(hint.then(|| self.hint(12.0)))
     }
 
-    /// The box of a dropdown or a field.
-    fn value_box(&self, value: String, arrow: bool) -> Div {
+    /// The box of a value that isn't picked from a list.
+    fn value_box(&self, value: String) -> Div {
+        div()
+            .flex()
+            .items_center()
+            .min_w(self.scaled(148.0))
+            .h(self.scaled(25.0))
+            .px(self.scaled(5.0))
+            .bg(rgb(0x33_33_33))
+            .child(value)
+    }
+
+    /// The arrow of a dropdown.
+    fn arrow(&self, greyed: bool) -> Div {
+        div()
+            .text_size(self.scaled(8.0))
+            .text_color(rgb(if greyed { 0x6e_6e_6e } else { 0xc8_c8_c8 }))
+            .child("▼")
+    }
+
+    /// A closed `QComboBox`.
+    fn combo_box(&self, value: String, greyed: bool) -> Div {
         div()
             .flex()
             .justify_between()
+            .items_center()
             .min_w(self.scaled(148.0))
-            .gap(self.scaled(6.0))
-            .px(self.scaled(6.0))
-            .py(self.scaled(2.0))
-            .bg(rgb(0x55_55_55))
-            .child(value)
-            .children(arrow.then_some("▾"))
+            .h(self.scaled(25.0))
+            .border_1()
+            .rounded(self.scaled(3.0))
+            .overflow_hidden()
+            .bg(face())
+            .border_color(rgb(0x76_76_76))
+            .when(greyed, |combo| combo.text_color(rgb(0x7f_7f_7f)))
+            .child(div().px(self.scaled(4.0)).child(value))
+            .child(div().pr(self.scaled(6.0)).child(self.arrow(greyed)))
+    }
+
+    /// The zoom box, which can be typed in, and the list under it.
+    fn zoom_row(&self, name: &'static str, hint: bool, cx: &mut Context<Self>) -> Div {
+        let open = self.dropdown == Some(name);
+        let arrow_bounds = self.zoom_arrow.clone();
+        let button = div()
+            .id("zoom-arrow")
+            .relative()
+            .flex()
+            .flex_none()
+            .items_center()
+            .justify_center()
+            .w(self.scaled(20.0))
+            .h_full()
+            .bg(face())
+            .cursor_pointer()
+            .child(self.arrow(false))
+            .child(
+                canvas(
+                    move |bounds, _, _| arrow_bounds.set(bounds),
+                    |_, (), _, _| (),
+                )
+                .absolute()
+                .size_full(),
+            )
+            .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                this.dropdown = (this.dropdown != Some(name)).then_some(name);
+                this.dropdown_hover = None;
+                if this.dropdown.is_some() {
+                    this.show_current_zoom();
+                }
+                cx.notify();
+            }));
+        let field = div()
+            .flex()
+            .items_center()
+            .w(self.scaled(150.0))
+            .h(self.scaled(25.0))
+            .border_1()
+            .rounded(self.scaled(3.0))
+            .overflow_hidden()
+            .bg(rgb(0x33_33_33))
+            .border_color(rgb(if self.zoom_focused {
+                0x66_bc_ff
+            } else {
+                0x1a_1a_1a
+            }))
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .pl(self.scaled(3.0))
+                    .child(self.zoom_input.clone()),
+            )
+            .child(button)
+            .on_key_down(cx.listener(|this, event: &KeyDownEvent, _, cx| {
+                if matches!(event.keystroke.key.as_str(), "enter" | "escape") {
+                    this.dropdown = None;
+                    cx.stop_propagation();
+                    cx.notify();
+                }
+            }));
+        let list = open.then(|| self.zoom_list(cx));
+        self.row()
+            .child(self.label(name, hint))
+            .child(div().relative().child(field).children(list))
+    }
+
+    /// Scrolls the zoom list so that the level in use is among the rows shown.
+    fn show_current_zoom(&self) {
+        let current = zoom_label(self.appearance.scale);
+        let index = ZOOMS
+            .iter()
+            .position(|&scale| zoom_label(scale) == current)
+            .unwrap_or(0);
+        let above = (index + 1).saturating_sub(ZOOM_ROWS);
+        // not `scaled`: the settings are drawn at 100%
+        let offset = px(-ZOOM_ROW * above as f32);
+        self.zoom_scroll.set_offset(point(px(0.0), offset));
+    }
+
+    fn zoom_list(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        let current = zoom_label(self.appearance.scale);
+        let selected = ZOOMS.iter().position(|&s| zoom_label(s) == current);
+        let lit = self.dropdown_hover.or(selected);
+        let arrow_bounds = self.zoom_arrow.clone();
+        let rows = ZOOMS
+            .into_iter()
+            .enumerate()
+            .map(|(index, scale)| {
+                div()
+                    .id(("zoom", index))
+                    .flex()
+                    .flex_none()
+                    .items_center()
+                    .h(self.scaled(ZOOM_ROW))
+                    .px(self.scaled(3.0))
+                    .cursor_pointer()
+                    .when(lit == Some(index), |row| row.bg(rgb(0x2a_82_da)))
+                    .on_hover(cx.listener(move |this, over: &bool, _, cx| {
+                        if *over {
+                            this.dropdown_hover = Some(index);
+                            cx.notify();
+                        }
+                    }))
+                    .child(zoom_label(scale))
+                    .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
+                        this.dropdown = None;
+                        // the box's observer applies it
+                        this.zoom_input.update(cx, |input, cx| {
+                            input.set_text(&zoom_label(scale), window, cx);
+                        });
+                        cx.notify();
+                    }))
+            })
+            .collect::<Vec<_>>();
+        deferred(
+            div()
+                .absolute()
+                .top(self.scaled(25.0))
+                .left_0()
+                .w(self.scaled(150.0))
+                .flex()
+                .h(self.scaled(ZOOM_ROW) * ZOOM_ROWS as f32 + px(2.0))
+                .occlude()
+                .bg(rgb(0x00_00_00))
+                .text_color(rgb(0xff_ff_ff))
+                .border_1()
+                .border_color(rgb(0x66_bc_ff))
+                .on_mouse_down_out(cx.listener(move |this, event: &MouseDownEvent, _, cx| {
+                    // the arrow closes the list itself
+                    if !arrow_bounds.get().contains(&event.position) {
+                        this.dropdown = None;
+                        cx.notify();
+                    }
+                }))
+                .child(
+                    div()
+                        .id("zoom-list")
+                        .flex_1()
+                        .h_full()
+                        .flex()
+                        .flex_col()
+                        .overflow_y_scroll()
+                        .track_scroll(&self.zoom_scroll)
+                        .children(rows),
+                )
+                .child(self.scrollbar(&self.zoom_scroll, &self.zoom_drag, ZOOM_ROW)),
+        )
+        .with_priority(1)
     }
 
     fn row(&self) -> Div {
@@ -322,7 +561,114 @@ impl ChatWindow {
             .flex()
             .justify_between()
             .items_center()
-            .py(self.scaled(3.0))
+            .py(self.scaled(4.0))
+    }
+
+    /// A scrollbar as Fusion draws it. It reads the scroll position while painting, after
+    /// what it scrolls has been laid out.
+    fn scrollbar(
+        &self,
+        handle: &ScrollHandle,
+        drag: &Rc<std::cell::Cell<Option<Pixels>>>,
+        step: f32,
+    ) -> impl IntoElement + use<> {
+        let handle = handle.clone();
+        let drag = drag.clone();
+        let arrow = self.scaled(14.0);
+        let step = self.scaled(step);
+        let pixel = self.scaled(1.0);
+        canvas(
+            |_, _, _| (),
+            move |bounds, (), window, _| {
+                let width = bounds.size.width;
+                let track_top = bounds.top() + arrow;
+                let track = (bounds.size.height - arrow * 2.0).max(px(0.0));
+                let max = handle.max_offset().y;
+                let page = handle.bounds().size.height;
+                let (thumb, at) = if max > px(0.0) {
+                    let thumb = (track * (page / (page + max))).max(step).min(track);
+                    (thumb, (-handle.offset().y / max).clamp(0.0, 1.0))
+                } else {
+                    (track, 0.0)
+                };
+                let room = track - thumb;
+                let thumb_top = track_top + room * at;
+
+                window.paint_quad(fill(bounds, rgb(0x37_37_37)));
+                let button = size(width, arrow);
+                let bottom = bounds.bottom() - arrow;
+                for (top, up) in [(bounds.top(), true), (bottom, false)] {
+                    let origin = point(bounds.left(), top);
+                    window.paint_quad(fill(Bounds::new(origin, button), face()));
+                    // a small triangle, a line at a time
+                    for line in 0..4u8 {
+                        let wide = if up { line } else { 3 - line };
+                        let half = pixel * (f32::from(wide) + 0.5);
+                        let left = bounds.left() + width * 0.5 - half;
+                        let y = top + arrow * 0.5 + pixel * (f32::from(line) - 2.0);
+                        let shape = Bounds::new(point(left, y), size(half * 2.0, pixel));
+                        window.paint_quad(fill(shape, rgb(0xc8_c8_c8)));
+                    }
+                }
+                let origin = point(bounds.left() + pixel, thumb_top);
+                let shape = Bounds::new(origin, size(width - pixel * 2.0, thumb));
+                window.paint_quad(fill(shape, rgb(0x5a_5a_5a)));
+
+                let scroll = {
+                    let handle = handle.clone();
+                    move |y: Pixels| {
+                        handle.set_offset(point(handle.offset().x, y.max(-max).min(px(0.0))));
+                    }
+                };
+                window.on_mouse_event({
+                    let (handle, drag, scroll) = (handle.clone(), drag.clone(), scroll.clone());
+                    move |event: &MouseDownEvent, phase, window, _| {
+                        let y = event.position.y;
+                        if phase != DispatchPhase::Bubble
+                            || event.button != MouseButton::Left
+                            || !bounds.contains(&event.position)
+                        {
+                            return;
+                        }
+                        let now = handle.offset().y;
+                        if y < track_top {
+                            scroll(now + step);
+                        } else if y >= bottom {
+                            scroll(now - step);
+                        } else if y < thumb_top {
+                            scroll(now + page);
+                        } else if y >= thumb_top + thumb {
+                            scroll(now - page);
+                        } else {
+                            drag.set(Some(y - thumb_top));
+                        }
+                        window.refresh();
+                    }
+                });
+                window.on_mouse_event({
+                    let drag = drag.clone();
+                    move |event: &MouseMoveEvent, _, window, _| {
+                        let Some(grab) = drag.get() else {
+                            return;
+                        };
+                        if event.pressed_button != Some(MouseButton::Left) {
+                            drag.set(None);
+                        } else if room > px(0.0) {
+                            let at = (event.position.y - grab - track_top) / room;
+                            scroll(-max * at.clamp(0.0, 1.0));
+                            window.refresh();
+                        }
+                    }
+                });
+                window.on_mouse_event({
+                    let drag = drag.clone();
+                    move |_: &MouseUpEvent, _, _, _| drag.set(None)
+                });
+            },
+        )
+        .flex_none()
+        .w(self.scaled(13.0))
+        .h_full()
     }
 
     /// A label with the current value at the right. The choices open over it, the current one
@@ -338,22 +684,25 @@ impl ChatWindow {
     ) -> Div {
         let selected = choices.iter().position(|(label, _)| *label == value);
         let button = self
-            .value_box(value, true)
+            .combo_box(value, false)
             .id(name)
             .cursor_pointer()
             .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
                 this.dropdown = (this.dropdown != Some(name)).then_some(name);
+                this.dropdown_hover = None;
                 cx.notify();
             }));
+        // one row is lit: the one last under the mouse, else the current value
+        let lit = self.dropdown_hover.or(selected);
         let list =
             (self.dropdown == Some(name)).then(|| {
-                let above = self.scaled(CHOICE_HEIGHT) * selected.unwrap_or(0) as f32;
                 deferred(
                     div()
                         .absolute()
-                        .top(-above)
+                        // over the box, its top on the box's top, as the C++ opens it
+                        .top_0()
                         .right_0()
-                        .min_w(self.scaled(148.0))
+                        .min_w(self.scaled(150.0))
                         .whitespace_nowrap()
                         .occlude()
                         // black with a blue edge whatever the theme, as the C++ style sheet has it
@@ -372,10 +721,15 @@ impl ChatWindow {
                                     .flex()
                                     .items_center()
                                     .h(self.scaled(CHOICE_HEIGHT))
-                                    .px(self.scaled(6.0))
+                                    .px(self.scaled(7.0))
                                     .cursor_pointer()
-                                    .when(selected == Some(index), |row| row.bg(rgb(0x2a_82_da)))
-                                    .hover(|style| style.bg(rgb(0x2a_82_da)))
+                                    .when(lit == Some(index), |row| row.bg(rgb(0x2a_82_da)))
+                                    .on_hover(cx.listener(move |this, over: &bool, _, cx| {
+                                        if *over {
+                                            this.dropdown_hover = Some(index);
+                                            cx.notify();
+                                        }
+                                    }))
                                     .child(label)
                                     .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
                                         this.dropdown = None;
@@ -419,7 +773,9 @@ impl ChatWindow {
             if let Some(mut section) = sections.pop() {
                 // The heading comes with the first row shown under it.
                 if let Some(title) = title.take() {
-                    section = section.child(self.heading(format!("{title}:")));
+                    let later = !sections.is_empty();
+                    let heading = self.heading(format!("{title}:"));
+                    section = section.child(heading.when(later, |h| h.pt(self.scaled(16.0))));
                 }
                 sections.push(section.child(element));
             }
@@ -434,7 +790,8 @@ impl ChatWindow {
             Row::Sub(text) => div()
                 .py(self.scaled(4.0))
                 .text_size(self.scaled(16.0))
-                .text_color(self.color("accent"))
+                .font_weight(FontWeight::LIGHT)
+                .text_color(rgb(TITLE_BLUE))
                 .child(text),
             Row::Note(text) => div().py(self.scaled(3.0)).child(text),
             Row::Button(text) => div()
@@ -450,20 +807,30 @@ impl ChatWindow {
                         .gap(self.scaled(8.0))
                         .child(value)
                         .child(
-                            div().p(self.scaled(3.0)).bg(rgb(0x55_55_55)).child(
-                                svg()
-                                    .path("buttons/edit.svg")
-                                    .w(self.scaled(14.0))
-                                    .h(self.scaled(14.0))
-                                    .text_color(rgb(0xff_ff_ff)),
-                            ),
+                            div()
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .w(self.scaled(22.0))
+                                .h(self.scaled(21.0))
+                                .border_1()
+                                .rounded(self.scaled(3.0))
+                                .border_color(rgb(0x76_76_76))
+                                .bg(face())
+                                .child(
+                                    svg()
+                                        .path("buttons/edit.svg")
+                                        .w(self.scaled(14.0))
+                                        .h(self.scaled(14.0))
+                                        .text_color(rgb(0xff_ff_ff)),
+                                ),
                         ),
                 )
             }
             Row::Field(label, value, hint) => self
                 .row()
                 .child(self.label(label, hint))
-                .child(self.value_box(value.to_owned(), false)),
+                .child(self.value_box(value.to_owned())),
             Row::Pick(label, value, hint) => self.general_pick(label, value, hint, cx),
             Row::Check(label, default, hint) => self.general_check(label, default, hint, cx),
         }
@@ -485,23 +852,7 @@ impl ChatWindow {
                 let value = self.theme_name.clone();
                 self.dropdown(label, hint, value, choices, choose, cx)
             }
-            "Zoom" => {
-                let choices = ZOOMS
-                    .map(|percent| {
-                        let name = if percent == 100 {
-                            "Default".to_owned()
-                        } else {
-                            format!("{percent}%")
-                        };
-                        (name, f32::from(percent) / 100.0)
-                    })
-                    .to_vec();
-                let mut value = format!("{:.0}%", self.appearance.scale * 100.0);
-                if value == "100%" {
-                    "Default".clone_into(&mut value);
-                }
-                self.dropdown(label, hint, value, choices, Self::set_zoom, cx)
-            }
+            "Zoom" => self.zoom_row(label, hint, cx),
             "Tab layout" => {
                 let choices = [
                     ("Top", TabPosition::Top),
@@ -534,10 +885,9 @@ impl ChatWindow {
                 // Greyed in C++ too while the theme doesn't follow the system.
                 let greyed = matches!(label, "Dark system theme" | "Light system theme")
                     && self.theme_name != "System";
-                let value = self.value_box(default.to_owned(), true);
                 self.row()
                     .child(self.label(label, hint))
-                    .child(value.when(greyed, |value| value.opacity(0.5)))
+                    .child(self.combo_box(default.to_owned(), greyed))
             }
         }
     }
@@ -558,10 +908,17 @@ impl ChatWindow {
             }
             "Always on top" => {
                 let on = self.appearance.always_on_top;
-                self.checkbox("on-top", "Always on top (after restart)", on)
-                    .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                self.checkbox("on-top", label, on).on_click(cx.listener(
+                    move |this, _: &ClickEvent, _, cx| {
                         this.set_on_top(!on, cx);
-                    }))
+                    },
+                ))
+            }
+            "Start with Windows" if cfg!(windows) => {
+                let on = self.start_with_windows;
+                self.checkbox("autostart", label, on).on_click(cx.listener(
+                    move |this, _: &ClickEvent, _, cx| this.set_start_with_windows(!on, cx),
+                ))
             }
             "Disable renaming of tabs on double-click" => {
                 let on = self.appearance.tabs.rename_on_click;
@@ -582,7 +939,9 @@ impl ChatWindow {
             }
         };
         // The row's own element keeps the click area to the box and its label.
-        div().flex().child(row.children(hint.then(|| self.hint())))
+        div()
+            .flex()
+            .child(row.children(hint.then(|| self.hint(10.0))))
     }
 
     fn accounts_page(&self, cx: &mut Context<Self>) -> Div {
@@ -687,12 +1046,12 @@ impl ChatWindow {
                     .flex()
                     .flex_none()
                     .items_center()
-                    .gap(self.scaled(10.0))
+                    .gap(self.scaled(9.0))
                     .h(self.scaled(30.0))
-                    .px(self.scaled(5.0))
+                    .px(self.scaled(6.0))
                     .cursor_pointer()
                     .when(shown == page, |item| {
-                        item.bg(rgb(0x22_22_22)).text_color(self.color("accent"))
+                        item.bg(rgb(0x22_22_22)).text_color(rgb(TITLE_BLUE))
                     })
                     .child(
                         img(icon)
@@ -729,7 +1088,13 @@ impl ChatWindow {
             .overflow_y_scroll()
             .px(self.scaled(12.0));
         content = match shown {
+            // a panel a shade lighter than the window, its text clear of the scrollbar
             Page::General => content
+                .h_full()
+                .bg(rgb(0x16_16_16))
+                .pl(self.scaled(9.0))
+                .pr(self.scaled(11.0))
+                .py(self.scaled(9.0))
                 .track_scroll(&self.settings_scroll)
                 .children(self.general_sections(cx)),
             Page::Accounts => content.child(self.accounts_page(cx)),
@@ -745,6 +1110,23 @@ impl ChatWindow {
             Page::Plugins => content.child(self.plugins_page()),
             Page::About => content.child(self.about_page()),
         };
+        let content = if general {
+            div()
+                .flex_1()
+                .min_w_0()
+                .flex()
+                .pl(self.scaled(18.0))
+                .py(self.scaled(19.0))
+                .child(content)
+                .child(self.scrollbar(&self.settings_scroll, &self.settings_drag, 20.0))
+        } else {
+            div()
+                .flex_1()
+                .min_w_0()
+                .flex()
+                .flex_col()
+                .child(content.min_h_0())
+        };
         // The list of sections at the right, the one at the top lit.
         let sections = general.then(|| {
             let top = self.settings_scroll.top_item();
@@ -754,20 +1136,24 @@ impl ChatWindow {
             });
             div()
                 .flex_none()
-                .w(self.scaled(150.0))
-                .px(self.scaled(8.0))
-                .pt(self.scaled(6.0))
+                .w(self.scaled(161.0))
+                .pl(self.scaled(22.0))
+                .pt(self.scaled(25.0))
+                .whitespace_nowrap()
+                .text_size(self.scaled(15.0))
+                .font_weight(FontWeight::LIGHT)
                 .children(titles.enumerate().map(|(index, title)| {
                     let color: Hsla = if index == top {
-                        self.color("accent").into()
+                        rgb(0x00_ab_f4).into()
                     } else {
                         rgb(0xa6_dd_f4).into()
                     };
                     div()
                         .id(("section", index))
-                        .py(self.scaled(3.0))
+                        .h(self.scaled(20.0))
+                        .mb(self.scaled(6.0))
                         // C++ leaves a gap before Beta
-                        .when(title == "Beta", |item| item.mt(self.scaled(20.0)))
+                        .when(title == "Beta", |item| item.mt(self.scaled(24.0)))
                         .cursor_pointer()
                         .text_color(color)
                         .child(title)
@@ -781,10 +1167,21 @@ impl ChatWindow {
             .size_full()
             .flex()
             .flex_col()
+            .p(self.scaled(12.0))
             // dark whatever the theme, as the C++ dialog is
             .bg(rgb(0x11_11_11))
             .text_color(rgb(0xff_ff_ff))
-            .child(self.search_box(&self.settings_search))
+            .child(
+                div()
+                    .flex()
+                    .flex_none()
+                    .items_center()
+                    .h(self.scaled(25.0))
+                    .mb(self.scaled(12.0))
+                    .px(self.scaled(4.0))
+                    .bg(rgb(0x33_33_33))
+                    .child(div().flex_1().child(self.settings_search.clone())),
+            )
             .child(
                 div()
                     .flex_1()
@@ -796,9 +1193,8 @@ impl ChatWindow {
                             .flex()
                             .flex_col()
                             .flex_none()
-                            .w(self.scaled(162.0))
-                            .px(self.scaled(12.0))
-                            .py(self.scaled(12.0))
+                            .w(self.scaled(150.0))
+                            .py(self.scaled(20.0))
                             .overflow_y_scroll()
                             .children(pages),
                     )
@@ -811,10 +1207,11 @@ impl ChatWindow {
                     .flex_none()
                     .justify_end()
                     .gap(self.scaled(8.0))
-                    .p(self.scaled(8.0))
+                    .pt(self.scaled(12.0))
                     .child(
                         self.settings_button("ok", "Ok", true)
                             .w(self.scaled(78.0))
+                            .h(self.scaled(26.0))
                             .on_click(cx.listener(|this, _: &ClickEvent, window, _| {
                                 this.before = None;
                                 window.remove_window();
@@ -823,6 +1220,7 @@ impl ChatWindow {
                     .child(
                         self.settings_button("cancel", "Cancel", true)
                             .w(self.scaled(78.0))
+                            .h(self.scaled(26.0))
                             .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
                                 this.revert(cx);
                                 window.remove_window();
