@@ -1294,7 +1294,13 @@ impl ChatWindow {
     /// One step of the animation clock.
     fn tick(&mut self, cx: &mut Context<Self>) {
         let now = Instant::now();
-        advance_animations(self.clock.tick(now));
+        // the clock follows wall time whether or not emotes move
+        let step = self.clock.tick(now);
+        // no window of ours is active while another application is in front
+        let focused = !self.appearance.animate_focused_only || cx.active_window().is_some();
+        if self.appearance.animate && focused {
+            advance_animations(step);
+        }
         // streaming software can start or stop at any time
         if self.streaming != self.rules.is_streaming() {
             self.apply_streaming(cx);

@@ -226,6 +226,10 @@ impl ChatWindow {
             "Hide message timestamps when channel is live" => {
                 (keys::HIDE_LIVE_TIMESTAMPS, appearance.hide_live_timestamps)
             }
+            "Animate" => (keys::ANIMATE, appearance.animate),
+            "Animate only when Chatterino is focused" => {
+                (keys::ANIMATE_FOCUSED, appearance.animate_focused_only)
+            }
             "Hide deleted messages" => (keys::HIDE_DELETED, appearance.hide_deleted),
             "Draw a line below the most recent message before switching applications." => {
                 (keys::LAST_LINE, appearance.look.last_line)
