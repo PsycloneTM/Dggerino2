@@ -1412,7 +1412,7 @@ impl ChatWindow {
             // a panel a shade lighter than the window, its text clear of the scrollbar
             Page::General => content
                 .h_full()
-                .bg(rgb(0x16_16_16))
+                .bg(rgb(0x161616))
                 .pl(self.scaled(9.0))
                 .pr(self.scaled(11.0))
                 .py(self.scaled(9.0))
