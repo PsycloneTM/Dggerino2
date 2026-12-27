@@ -208,7 +208,6 @@ enum Update {
     UserCard {
         nick: String,
         user: Option<DggUser>,
-        flairs: Vec<String>,
         /// The address of their picture.
         photo: Option<String>,
     },
@@ -216,7 +215,6 @@ enum Update {
     UserProfile {
         nick: String,
         profile: Result<Box<DggProfile>, Option<u16>>,
-        flairs: Vec<String>,
         photo: Option<String>,
     },
     Add(ChatMessage),
@@ -646,10 +644,6 @@ async fn serve(
                     }
                     Some(Command::UserCard(nick)) => {
                         let user = server.channel().find_user(&nick);
-                        let flairs = user
-                            .as_ref()
-                            .map(|user| server.flair_labels(user))
-                            .unwrap_or_default();
                         let photo = user
                             .as_ref()
                             .and_then(|user| server.photo_url(&user.photo))
@@ -658,17 +652,12 @@ async fn serve(
                             photo,
                             nick: nick.clone(),
                             user,
-                            flairs,
                         });
                         // apart, so that nothing typed or received waits for the site
                         let server = server.clone();
                         let updates = updates.clone();
                         tokio::spawn(async move {
                             let profile = server.fetch_user_info(&nick).await;
-                            let flairs = profile
-                                .as_ref()
-                                .map(|profile| server.flair_labels(&profile.user))
-                                .unwrap_or_default();
                             let photo = profile
                                 .as_ref()
                                 .ok()
@@ -679,7 +668,6 @@ async fn serve(
                                 photo,
                                 nick,
                                 profile,
-                                flairs,
                             });
                         });
                     }
@@ -1196,22 +1184,16 @@ impl ChatWindow {
                 nicks,
             } => self.start_completion(&text, cursor, &emotes, &nicks, window, cx),
             Update::Names(kind, names) => self.names_arrived(kind, names, cx),
-            Update::UserCard {
-                nick,
-                user,
-                flairs,
-                photo,
-            } => {
-                self.user_card_arrived(&nick, user, flairs, cx);
+            Update::UserCard { nick, user, photo } => {
+                self.user_card_arrived(&nick, user, cx);
                 self.user_avatar_arrived(&nick, photo, cx);
             }
             Update::UserProfile {
                 nick,
                 profile,
-                flairs,
                 photo,
             } => {
-                self.user_profile_arrived(&nick, profile, flairs, cx);
+                self.user_profile_arrived(&nick, profile, cx);
                 self.user_avatar_arrived(&nick, photo, cx);
             }
             Update::Users(users) => {

@@ -418,7 +418,12 @@ impl ChatWindow {
             .children(on.then(tick))
     }
 
-    fn checkbox(&self, id: &'static str, label: &'static str, on: bool) -> Stateful<Div> {
+    pub(super) fn checkbox(
+        &self,
+        id: &'static str,
+        label: &'static str,
+        on: bool,
+    ) -> Stateful<Div> {
         div()
             .id(id)
             .flex()
