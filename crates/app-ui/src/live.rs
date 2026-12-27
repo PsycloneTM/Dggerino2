@@ -2223,6 +2223,8 @@ impl ChatWindow {
             Builtin::Notice(text) => self.notice(&text, cx),
             Builtin::OpenUrl(url) => cx.open_url(&url),
             Builtin::Copy(text) => cx.write_to_clipboard(ClipboardItem::new_string(text)),
+            Builtin::PopupSplit => self.popup_split(cx),
+            Builtin::PopupChannel => self.popup_channel(cx),
             Builtin::ClearMessages => self.view.update(cx, |view, cx| view.clear_messages(cx)),
             Builtin::UserCard(nick) => self.open_user_card(&nick, cx),
             Builtin::Nothing => {}

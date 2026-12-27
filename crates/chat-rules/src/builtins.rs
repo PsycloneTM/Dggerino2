@@ -3,7 +3,7 @@
 //! `src/controllers/commands/builtin/Misc.cpp`. This module decides what a command does and the
 //! application does it.
 //!
-//! Not here: `/usercard id:<id>`, `/popup`, `/streamlink <target>`, `/raw` (in a destiny.gg chat
+//! Not here: `/usercard id:<id>`, `/streamlink <target>`, `/raw` (in a destiny.gg chat
 //! it goes to the server as typed, as in C++) and the debug commands other than `/fakemsg`.
 
 use url::Url;
@@ -19,6 +19,10 @@ pub enum Builtin {
     Copy(String),
     /// Show the user card of this name.
     UserCard(String),
+    /// Copy the selected split into a popup window.
+    PopupSplit,
+    /// Open destiny.gg in a popup window.
+    PopupChannel,
     /// Empty the chat.
     ClearMessages,
     /// The command is swallowed.
@@ -34,6 +38,7 @@ pub fn run(words: &[&str]) -> Option<Builtin> {
         "/clearmessages" => Builtin::ClearMessages,
         "/user" => user(arguments),
         "/usercard" => user_card(arguments),
+        "/popup" => popup(arguments),
         "/copy" if arguments.is_empty() => {
             notice("Usage: /copy <text> - copies provided text to clipboard.")
         }
@@ -81,6 +86,22 @@ pub fn run(words: &[&str]) -> Option<Builtin> {
 
 fn notice(text: &str) -> Builtin {
     Builtin::Notice(text.to_owned())
+}
+
+/// `/popup [channel]`. destiny.gg is the only channel that can be opened.
+fn popup(arguments: &[&str]) -> Builtin {
+    // `stripChannelName`
+    let target = arguments.first().map_or("", |&target| {
+        let target = target.strip_prefix(['@', '#']).unwrap_or(target);
+        target.strip_suffix(',').unwrap_or(target)
+    });
+    if target.is_empty() {
+        Builtin::PopupSplit
+    } else if target.eq_ignore_ascii_case("destiny.gg") {
+        Builtin::PopupChannel
+    } else {
+        notice("Only destiny.gg can be opened in a popup so far.")
+    }
 }
 
 /// `/usercard`. There is one chat here, so a channel argument changes nothing. Ids are Twitch's.
@@ -192,6 +213,11 @@ mod tests {
             Some(Builtin::OpenUrl(
                 "https://www.twitch.tv/popout/pajlada/viewercard/forsen".to_owned()
             ))
+        );
+        assert_eq!(run(&["/popup"]), Some(Builtin::PopupSplit));
+        assert_eq!(
+            run(&["/popup", "#Destiny.gg,"]),
+            Some(Builtin::PopupChannel)
         );
         assert_eq!(run(&["/me", "waves"]), None);
         assert_eq!(run(&["/Copy", "a"]), None);
