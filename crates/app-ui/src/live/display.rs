@@ -1,0 +1,235 @@
+// SPDX-License-Identifier: MIT
+//! The controls of the General page for how chat looks and moves: scrolling, pausing, emote
+//! size, timestamps, links, names and the send button. A change reaches open chats at once.
+
+use gpui::prelude::*;
+use gpui::{Context, Div, Modifiers};
+use serde_json::Value;
+
+use super::{BannerView, ChatWindow};
+use crate::appearance::{self as keys, Appearance};
+use chat_model::element_flags::MessageElementFlags as Flags;
+
+/// `Qt::ShiftModifier`, `Qt::ControlModifier` and `Qt::AltModifier`.
+const QT_SHIFT: u64 = 0x0200_0000;
+const QT_CONTROL: u64 = 0x0400_0000;
+const QT_ALT: u64 = 0x0800_0000;
+
+/// The dropdowns handled here that the General page lists as boxes one can type in.
+pub(super) const COMBOS: [&str; 4] = [
+    "Pause on mouse hover",
+    "Mousewheel scroll speed",
+    "Message timestamp format",
+    "Size",
+];
+
+/// The formats of the C++ dropdown, after "Disable".
+const TIMESTAMP_FORMATS: [&str; 12] = [
+    "h:mm",
+    "hh:mm",
+    "h:mm a",
+    "hh:mm a",
+    "h:mm:ss",
+    "hh:mm:ss",
+    "h:mm:ss a",
+    "hh:mm:ss a",
+    "h:mm:ss.zzz",
+    "h:mm:ss.zzz a",
+    "hh:mm:ss.zzz",
+    "hh:mm:ss.zzz a",
+];
+
+/// The elements a chat shows.
+pub(super) fn chat_flags(appearance: &Appearance) -> Flags {
+    let mut flags = Flags::USERNAME
+        | Flags::TEXT
+        | Flags::EMOTE_IMAGE
+        | Flags::BADGE_VANITY
+        | Flags::EMOJI_TEXT
+        | Flags::ALWAYS_SHOW;
+    if appearance.timestamps {
+        flags |= Flags::TIMESTAMP;
+    }
+    flags
+}
+
+/// The keys that pause chat while held. Qt's Control is Command on macOS.
+pub(super) fn pause_modifiers(appearance: &Appearance) -> Option<Modifiers> {
+    let mut keys = Modifiers::default();
+    match appearance.pause_modifier {
+        QT_SHIFT => keys.shift = true,
+        QT_CONTROL if cfg!(target_os = "macos") => keys.platform = true,
+        QT_CONTROL => keys.control = true,
+        QT_ALT => keys.alt = true,
+        _ => return None,
+    }
+    Some(keys)
+}
+
+/// `1` as "Default", another factor as "1.5x".
+fn factor_label(factor: f64) -> String {
+    if (factor - 1.0).abs() < 0.001 {
+        "Default".to_owned()
+    } else {
+        format!("{factor}x")
+    }
+}
+
+fn hover_label(seconds: f32) -> String {
+    if seconds < -0.5 {
+        "Indefinite".to_owned()
+    } else if seconds < 0.001 {
+        "Disabled".to_owned()
+    } else {
+        format!("{seconds}s")
+    }
+}
+
+impl ChatWindow {
+    /// Saves a setting of the General page and shows its effect.
+    pub(super) fn set_display_option(
+        &mut self,
+        path: &'static str,
+        value: Value,
+        cx: &mut Context<Self>,
+    ) {
+        self.appearance.set_option(path, &value);
+        self.save(path, value);
+        self.apply_display(cx);
+    }
+
+    fn apply_display(&mut self, cx: &mut Context<Self>) {
+        let elements = self.appearance.elements.clone();
+        let scrolling = self.appearance.scrolling;
+        let flags = chat_flags(&self.appearance);
+        let pause = (
+            self.appearance.pause_on_hover,
+            pause_modifiers(&self.appearance),
+        );
+        let chats = self.chat_views();
+        // the user card never pauses
+        let pausing = chats.iter().chain([&self.search_view]);
+        for view in pausing {
+            view.update(cx, |view, _| view.set_pause(pause.0, pause.1));
+        }
+        for view in chats.iter().chain([&self.search_view, &self.card_view]) {
+            view.update(cx, |view: &mut BannerView, cx| {
+                view.set_elements(elements.clone());
+                view.set_scrolling(scrolling);
+                view.set_flags(flags);
+                view.relayout(cx);
+            });
+        }
+        for view in std::iter::once(&self.pin_view).chain(&self.poll_views) {
+            view.update(cx, |view, cx| {
+                view.set_elements(elements.clone());
+                view.relayout(cx);
+            });
+        }
+        cx.notify();
+    }
+
+    /// The setting of the checkbox `label` and whether it is on, if it is one handled here.
+    pub(super) fn display_check(&self, label: &str) -> Option<(&'static str, bool)> {
+        let appearance = &self.appearance;
+        Some(match label {
+            "Smooth scrolling" => (keys::SMOOTH, appearance.scrolling.smooth),
+            "Smooth scrolling on new messages" => {
+                (keys::SMOOTH_NEW, appearance.scrolling.smooth_new_messages)
+            }
+            "Hide scrollbar thumb" => (keys::HIDE_THUMB, appearance.scrolling.hide_thumb),
+            "Hide scrollbar highlights" => {
+                (keys::HIDE_HIGHLIGHTS, appearance.scrolling.hide_highlights)
+            }
+            "Lowercase domains (anti-phishing)" => (
+                keys::LOWERCASE_DOMAINS,
+                appearance.elements.lowercase_domains,
+            ),
+            "Bold @usernames" => (keys::BOLD_NAMES, appearance.elements.bold_usernames),
+            "Color @usernames" => (keys::COLOR_NAMES, appearance.elements.color_usernames),
+            "Show send message button" => (keys::SEND_BUTTON, appearance.send_button),
+            _ => return None,
+        })
+    }
+
+    /// The dropdown `label`, if it is one handled here.
+    pub(super) fn display_pick(
+        &self,
+        label: &'static str,
+        hint: bool,
+        cx: &mut Context<Self>,
+    ) -> Option<Div> {
+        let appearance = &self.appearance;
+        Some(match label {
+            "Pause on mouse hover" => {
+                let choices = [0.0_f32, 0.5, 1.0, 2.0, 5.0, -1.0]
+                    .map(|time| (hover_label(time), time))
+                    .to_vec();
+                let value = hover_label(appearance.pause_on_hover);
+                let choose = |this: &mut Self, time: f32, cx: &mut Context<Self>| {
+                    this.set_display_option(keys::PAUSE_ON_HOVER, f64::from(time).into(), cx);
+                };
+                self.dropdown(label, hint, value, choices, choose, cx)
+            }
+            "Pause while holding a key" => {
+                let choices = [
+                    ("None", 0),
+                    ("Shift", QT_SHIFT),
+                    ("Control", QT_CONTROL),
+                    ("Alt", QT_ALT),
+                ]
+                .map(|(name, key)| (name.to_owned(), key))
+                .to_vec();
+                let value = choices
+                    .iter()
+                    .find(|(_, key)| *key == appearance.pause_modifier)
+                    .map_or_else(|| "None".to_owned(), |(name, _)| name.clone());
+                let choose = |this: &mut Self, key: u64, cx: &mut Context<Self>| {
+                    this.set_display_option(keys::PAUSE_MODIFIER, key.into(), cx);
+                };
+                self.dropdown(label, hint, value, choices, choose, cx)
+            }
+            "Mousewheel scroll speed" => {
+                let choices = [0.5_f64, 0.75, 1.0, 1.5, 2.0]
+                    .map(|speed| (factor_label(speed), speed))
+                    .to_vec();
+                let value = factor_label(appearance.scrolling.multiplier);
+                let choose = |this: &mut Self, speed: f64, cx: &mut Context<Self>| {
+                    this.set_display_option(keys::SCROLL_SPEED, speed.into(), cx);
+                };
+                self.dropdown(label, hint, value, choices, choose, cx)
+            }
+            "Size" => {
+                let choices = [0.5_f64, 0.75, 1.0, 1.25, 1.5, 2.0]
+                    .map(|scale| (factor_label(scale), scale))
+                    .to_vec();
+                let value = factor_label(appearance.elements.emote_scale.into());
+                let choose = |this: &mut Self, scale: f64, cx: &mut Context<Self>| {
+                    this.set_display_option(keys::EMOTE_SCALE, scale.into(), cx);
+                };
+                self.dropdown(label, hint, value, choices, choose, cx)
+            }
+            "Message timestamp format" => {
+                let choices = std::iter::once("Disable")
+                    .chain(TIMESTAMP_FORMATS)
+                    .map(|format| (format.to_owned(), format))
+                    .collect();
+                let value = if appearance.timestamps {
+                    appearance.elements.timestamp_format.clone()
+                } else {
+                    "Disable".to_owned()
+                };
+                // as in C++, "Disable" keeps the format for later
+                let choose = |this: &mut Self, format: &'static str, cx: &mut Context<Self>| {
+                    let on = format != "Disable";
+                    this.set_display_option(keys::SHOW_TIMESTAMPS, on.into(), cx);
+                    if on {
+                        this.set_display_option(keys::TIMESTAMP_FORMAT, format.into(), cx);
+                    }
+                };
+                self.dropdown(label, hint, value, choices, choose, cx)
+            }
+            _ => return None,
+        })
+    }
+}

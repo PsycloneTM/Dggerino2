@@ -12,9 +12,7 @@
 //! Beside the input box are the emote list and send buttons. A click in either list
 //! puts the name into the input box. Both lists and the settings open in windows of their own.
 //!
-//! Pausing is off by default, as in the C++. Until there are settings, `DGG_PAUSE_HOVER=2`
-//! pauses for 2 seconds after a mouse move (`-1`: while the pointer is over the chat) and
-//! `DGG_PAUSE_KEY=ctrl` (or `shift`, `alt`) pauses while that key is held.
+//! Pausing is off by default, as in the C++, and set on the General page of the settings.
 //!
 //! For the performance check, `DGG_PERF=1` shows paint times in that bar, and `DGG_STRESS=200`
 //! also repeats recent messages 200 times a second. With `DGG_STRESS_TEXT` as well, the load is
@@ -34,6 +32,7 @@ mod alerts;
 mod chrome;
 mod complete;
 mod confirm;
+mod display;
 mod embeds;
 mod filters;
 mod general_rows;
@@ -105,9 +104,9 @@ use dgg::{
 use gpui::prelude::*;
 use gpui::{
     AnyWindowHandle, App, ClickEvent, ClipboardItem, Context, Div, Entity, FocusHandle, FontWeight,
-    KeyDownEvent, Modifiers, ModifiersChangedEvent, MouseButton, MouseDownEvent, QuitMode,
-    ScrollHandle, Stateful, Subscription, Task, TitlebarOptions, Window, WindowAppearance,
-    WindowBounds, WindowHandle, WindowOptions, div, px, relative, rgb, svg,
+    KeyDownEvent, ModifiersChangedEvent, MouseButton, MouseDownEvent, QuitMode, ScrollHandle,
+    Stateful, Subscription, Task, TitlebarOptions, Window, WindowAppearance, WindowBounds,
+    WindowHandle, WindowOptions, div, px, relative, rgb, svg,
 };
 use platform::sound::SoundPlayer;
 use tokio::sync::{
@@ -291,29 +290,6 @@ struct PinnedBanner {
     nick: String,
     timestamp_ms: i64,
     message: ChatMessage,
-}
-
-/// The pause settings from the environment.
-fn pause_settings() -> (f32, Option<Modifiers>) {
-    let hover = std::env::var("DGG_PAUSE_HOVER")
-        .ok()
-        .and_then(|seconds| seconds.parse::<f32>().ok())
-        .filter(|seconds| seconds.is_finite())
-        .unwrap_or(0.0);
-    let none = Modifiers::default();
-    let key = match std::env::var("DGG_PAUSE_KEY").as_deref() {
-        Ok("ctrl") => Some(Modifiers {
-            control: true,
-            ..none
-        }),
-        Ok("shift") => Some(Modifiers {
-            shift: true,
-            ..none
-        }),
-        Ok("alt") => Some(Modifiers { alt: true, ..none }),
-        _ => None,
-    };
-    (hover, key)
 }
 
 type BannerView = ChannelView<ImagePtr, ImageSet>;
@@ -2308,17 +2284,11 @@ fn chat_view(
         view.set_fonts(appearance.fonts.clone(), appearance.scale);
         view.set_elements(appearance.elements.clone());
         view.set_scrolling(appearance.scrolling);
-        view.set_flags(
-            Flags::TIMESTAMP
-                | Flags::USERNAME
-                | Flags::TEXT
-                | Flags::EMOTE_IMAGE
-                | Flags::BADGE_VANITY
-                | Flags::EMOJI_TEXT
-                | Flags::ALWAYS_SHOW,
+        view.set_flags(display::chat_flags(appearance));
+        view.set_pause(
+            appearance.pause_on_hover,
+            display::pause_modifiers(appearance),
         );
-        let (on_hover, modifiers) = pause_settings();
-        view.set_pause(on_hover, modifiers);
         view
     });
     let events = cx.subscribe_in(
