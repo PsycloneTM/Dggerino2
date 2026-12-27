@@ -67,3 +67,34 @@ pub(crate) fn give_to(owned: isize, owner: isize) {
 
 #[cfg(not(windows))]
 pub(crate) fn give_to(_owned: isize, _owner: isize) {}
+
+/// Takes the minimize and maximize buttons off `window`, which can still be resized. As
+/// [`give_to`], not to be called during a GPUI update.
+#[cfg(windows)]
+#[allow(unsafe_code)]
+pub(crate) fn close_button_only(window: isize) {
+    use windows_sys::Win32::UI::WindowsAndMessaging::{
+        GWL_STYLE, GetWindowLongPtrW, SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE,
+        SWP_NOZORDER, SetWindowLongPtrW, SetWindowPos, WS_MAXIMIZEBOX, WS_MINIMIZEBOX,
+    };
+
+    // SAFETY: the calls take no pointers, and fail for a window that is gone.
+    unsafe {
+        let style = GetWindowLongPtrW(window as _, GWL_STYLE);
+        let boxes = (WS_MAXIMIZEBOX | WS_MINIMIZEBOX) as isize;
+        SetWindowLongPtrW(window as _, GWL_STYLE, style & !boxes);
+        // draws the title bar again
+        SetWindowPos(
+            window as _,
+            std::ptr::null_mut(),
+            0,
+            0,
+            0,
+            0,
+            SWP_FRAMECHANGED | SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE,
+        );
+    }
+}
+
+#[cfg(not(windows))]
+pub(crate) fn close_button_only(_window: isize) {}

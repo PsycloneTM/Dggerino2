@@ -465,9 +465,11 @@ impl ChatWindow {
             .min_w(self.scaled(76.0))
             .px(self.scaled(10.0))
             .py(self.scaled(2.0))
-            .bg(rgb(0x55_55_55))
+            .items_center()
+            .bg(super::settings::face())
             .border_1()
-            .border_color(rgb(0x66_66_66))
+            .rounded(self.scaled(3.0))
+            .border_color(rgb(0x76_76_76))
             .when(enabled, |button| {
                 button
                     .cursor_pointer()
