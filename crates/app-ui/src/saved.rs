@@ -25,7 +25,7 @@ const DISMISSED_PIN: &str = "/dgg/dismissedPin";
 /// Where the C++ keeps the nicknames, the highlights and who never highlights.
 pub(crate) const NICKNAMES: &str = "/nicknames";
 const HIGHLIGHTS: &str = "/highlighting/highlights2";
-const BLACKLIST: &str = "/highlighting/blacklist";
+pub(crate) const BLACKLIST: &str = "/highlighting/blacklist";
 const IGNORES: &str = "/ignore/phrases";
 const MUTED: &str = "/pings/muted";
 const ALWAYS_PLAY_SOUND: &str = "/highlighting/alwaysPlaySound";
@@ -141,14 +141,18 @@ impl Rules {
         replace(&self.hotkeys, keymap);
     }
 
+    /// Whether streamer mode is on now.
+    pub(crate) fn is_streaming(&self) -> bool {
+        match self.streamer_mode {
+            StreamerMode::Off => false,
+            StreamerMode::On => true,
+            StreamerMode::Detect => platform::streaming::is_broadcasting(),
+        }
+    }
+
     /// Whether highlights are to stay silent because of streamer mode.
     pub(crate) fn mutes_for_streaming(&self) -> bool {
-        self.mute_mentions
-            && match self.streamer_mode {
-                StreamerMode::Off => false,
-                StreamerMode::On => true,
-                StreamerMode::Detect => platform::streaming::is_broadcasting(),
-            }
+        self.mute_mentions && self.is_streaming()
     }
 }
 
@@ -235,6 +239,17 @@ pub(crate) fn save_dismissed_pin(file: &Path, uuid: &str) {
     });
     if let Err(error) = result {
         tracing::warn!(%error, "could not remember the dismissed pin");
+    }
+}
+
+/// One value of the file, as it is now. `None` if it has none or can't be read.
+pub(crate) fn read_value(file: &Path, path: &str) -> Option<Value> {
+    match SettingsStore::load(file) {
+        Ok(settings) => settings.value(path),
+        Err(error) => {
+            tracing::warn!(%error, path, "could not read a setting");
+            None
+        }
     }
 }
 

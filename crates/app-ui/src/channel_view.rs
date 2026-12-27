@@ -129,6 +129,8 @@ pub enum ViewEvent {
     Insert(String),
     /// Connect again.
     Reconnect,
+    /// Show the user card of this name.
+    UserCard(String),
 }
 
 /// What a context menu entry does. It holds its own text, so new messages don't matter.
@@ -171,10 +173,11 @@ impl Menu {
     }
 }
 
-/// Whether a left click on `link` does anything. User links need the user card (WP-307).
+/// Whether a left click on `link` does anything. `id:` user links are Twitch's.
 fn is_clickable(link: &Link) -> bool {
     match link.kind {
         LinkType::Url => is_web_url(&link.value),
+        LinkType::UserInfo => !link.value.starts_with("id:"),
         LinkType::Reconnect | LinkType::CopyToClipboard | LinkType::InsertText => true,
         _ => false,
     }
@@ -1203,6 +1206,7 @@ impl<Img: Clone + PaintImage + 'static, Set: ImageLinks + 'static> ChannelView<I
                 cx.write_to_clipboard(ClipboardItem::new_string(link.value));
             }
             LinkType::InsertText => cx.emit(ViewEvent::Insert(link.value)),
+            LinkType::UserInfo => cx.emit(ViewEvent::UserCard(link.value)),
             _ => {}
         }
     }

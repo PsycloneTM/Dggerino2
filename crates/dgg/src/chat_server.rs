@@ -41,7 +41,7 @@ use crate::message::{
 use crate::site_images::SiteImages;
 use crate::socket::{DggWebSocket, DggWebSocketConfig, DggWebSocketControl};
 use crate::time::{now_millis, now_seconds};
-use crate::user::DggUser;
+use crate::user::{DggProfile, DggUser, parse_user_info};
 
 /// How many history entries to buffer while waiting for manifests and site images.
 const MAX_PENDING_FRAMES: usize = 5000;
@@ -621,6 +621,49 @@ impl<Img: 'static + Send + Sync, Set: 'static + Send + Sync> DggChatServer<Img, 
             .filter(|menu| menu.minimum_sub_tier > 0 || menu.patreon_only)
             .map(|menu| menu.emote.name.clone())
             .collect()
+    }
+
+    /// The labels of the user's flairs, as their badges name them. Empty while the assets load.
+    #[must_use]
+    pub fn flair_labels(&self, user: &DggUser) -> Vec<String> {
+        let assets = self.assets.lock().unwrap_or_else(|e| e.into_inner());
+        assets
+            .badges_for(user)
+            .into_iter()
+            .map(|badge| badge.name.clone())
+            .collect()
+    }
+
+    /// Asks the site for the profile of `nick`, without the login key, as in C++. The site's
+    /// answer has no subscription, so the tier and Patreon stay what chat told. The error is the
+    /// HTTP status, if there was an answer.
+    pub async fn fetch_user_info(&self, nick: &str) -> Result<DggProfile, Option<u16>> {
+        let result = self
+            .fetch_site(crate::site::user_info_url(nick).as_str())
+            .await
+            .map_err(|_| None)?;
+        let profile = result
+            .parse_json()
+            .filter(|_| result.is_success())
+            .and_then(|root| parse_user_info(&root));
+        let Some(mut profile) = profile else {
+            return Err(result.status());
+        };
+        if let Some(known) = self.channel().find_user(nick) {
+            if profile.user.sub_tier == 0 {
+                profile.user.sub_tier = known.sub_tier;
+            }
+            profile.user.patreon_member |= known.patreon_member;
+        }
+        Ok(profile)
+    }
+
+    /// The address of a profile picture, as `photo` names it. `None` without one, and for a stock
+    /// picture while the site's pages are not read.
+    #[must_use]
+    pub fn photo_url(&self, photo: &str) -> Option<Url> {
+        let site = self.site_images.lock().unwrap_or_else(|e| e.into_inner());
+        site.photo_url(photo)
     }
 
     /// The pinned message as the banner shows it. Never added to the channel.

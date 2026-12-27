@@ -3,7 +3,7 @@
 //! `src/controllers/commands/builtin/Misc.cpp`. This module decides what a command does and the
 //! application does it.
 //!
-//! Not here: `/usercard` with a name, `/popup`, `/streamlink <target>`, `/raw` (in a destiny.gg chat
+//! Not here: `/usercard id:<id>`, `/popup`, `/streamlink <target>`, `/raw` (in a destiny.gg chat
 //! it goes to the server as typed, as in C++) and the debug commands other than `/fakemsg`.
 
 use url::Url;
@@ -17,6 +17,8 @@ pub enum Builtin {
     OpenUrl(String),
     /// Put this text on the clipboard.
     Copy(String),
+    /// Show the user card of this name.
+    UserCard(String),
     /// Empty the chat.
     ClearMessages,
     /// The command is swallowed.
@@ -31,10 +33,7 @@ pub fn run(words: &[&str]) -> Option<Builtin> {
     Some(match name {
         "/clearmessages" => Builtin::ClearMessages,
         "/user" => user(arguments),
-        // Showing the card needs a usercard window, which the application does not have.
-        "/usercard" if arguments.is_empty() => {
-            notice("Usage: /usercard <username> [channel] or /usercard id:<id> [channel]")
-        }
+        "/usercard" => user_card(arguments),
         "/copy" if arguments.is_empty() => {
             notice("Usage: /copy <text> - copies provided text to clipboard.")
         }
@@ -82,6 +81,20 @@ pub fn run(words: &[&str]) -> Option<Builtin> {
 
 fn notice(text: &str) -> Builtin {
     Builtin::Notice(text.to_owned())
+}
+
+/// `/usercard`. There is one chat here, so a channel argument changes nothing. Ids are Twitch's.
+fn user_card(arguments: &[&str]) -> Builtin {
+    let name = arguments.first().map(|&name| {
+        let name = name.strip_prefix('@').unwrap_or(name);
+        name.strip_suffix(',').unwrap_or(name)
+    });
+    match name {
+        Some(name) if !name.is_empty() && !name.starts_with("id:") => {
+            Builtin::UserCard(name.to_owned())
+        }
+        _ => notice("Usage: /usercard <username> [channel]"),
+    }
 }
 
 /// `/user`: the Twitch usercard page of a user, in this channel or the one named.

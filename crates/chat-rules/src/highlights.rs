@@ -184,7 +184,9 @@ impl From<SavedSender> for BlacklistedSender {
 }
 
 impl BlacklistedSender {
-    fn is_match(&self, sender: &str) -> bool {
+    /// Whether the entry is about `sender`.
+    #[must_use]
+    pub fn is_match(&self, sender: &str) -> bool {
         if self.is_regex {
             self.regex
                 .as_ref()
