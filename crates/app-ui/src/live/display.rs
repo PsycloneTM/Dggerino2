@@ -157,6 +157,9 @@ impl ChatWindow {
         self.rules
             .set_streaming(streamer.mode, streamer.mute_mentions);
         self.apply_streaming(cx);
+        self.completion.colon_popup = self.appearance.colon_popup;
+        self.completion.user_popup = self.appearance.user_popup;
+        self.completion.prefix_only = self.appearance.prefix_only;
         let elements = self.appearance.elements.clone();
         let scrolling = self.appearance.scrolling;
         let flags = chat_flags(&self.appearance);
@@ -227,6 +230,11 @@ impl ChatWindow {
                 (keys::HIDE_LIVE_TIMESTAMPS, appearance.hide_live_timestamps)
             }
             "Mark tabs with live channels" => (keys::MARK_LIVE_TABS, appearance.mark_live_tabs),
+            "Enable emote completion by typing :" => (keys::COLON_POPUP, appearance.colon_popup),
+            "Show username autocompletion popup menu" => (keys::USER_POPUP, appearance.user_popup),
+            "Only search for emote autocompletion at the start of emote names" => {
+                (keys::PREFIX_ONLY, appearance.prefix_only)
+            }
             "Animate" => (keys::ANIMATE, appearance.animate),
             "Animate only when Chatterino is focused" => {
                 (keys::ANIMATE_FOCUSED, appearance.animate_focused_only)
