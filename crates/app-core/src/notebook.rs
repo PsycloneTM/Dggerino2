@@ -233,4 +233,156 @@ mod tests {
         book.go_back();
         assert_eq!(book.selected(), Some(b));
     }
+
+    #[test]
+    fn adding_tabs_keeps_the_first_selected_and_uses_tab_defaults() {
+        let mut book = Notebook::default();
+        let first = book.add("first");
+        let second = book.add("second");
+
+        assert_eq!(book.selected(), Some(first));
+        assert_eq!(book.tabs().len(), 2);
+        let defaults = book
+            .tabs()
+            .iter()
+            .find(|tab| tab.id == second)
+            .map(|tab| {
+                (
+                    tab.custom_title.as_deref(),
+                    tab.highlights_enabled,
+                    tab.always_show,
+                    tab.content,
+                )
+            });
+        assert_eq!(defaults, Some((None, true, false, "second")));
+    }
+
+    #[test]
+    fn content_mut_changes_only_the_requested_tab() {
+        let mut book = Notebook::default();
+        let [first, second] = ["first", "second"].map(|name| book.add(name.to_owned()));
+
+        if let Some(content) = book.content_mut(first) {
+            content.push_str(" changed");
+        }
+        assert_eq!(book.tabs()[0].content, "first changed");
+        assert_eq!(book.tabs()[1].content, "second");
+        assert!(book.content_mut(TabId(u64::MAX)).is_none());
+        assert_eq!(book.selected(), Some(first));
+        assert!(book.contains(second));
+    }
+
+    #[test]
+    fn selecting_a_missing_or_already_selected_tab_is_a_noop() {
+        let mut book = Notebook::default();
+        let [first, second] = ["first", "second"].map(|name| book.add(name));
+
+        book.select(TabId(u64::MAX));
+        book.select(first);
+        assert_eq!(book.selected(), Some(first));
+        assert!(book.visited().is_empty());
+
+        book.select(second);
+        book.select(second);
+        assert_eq!(book.selected(), Some(second));
+        assert_eq!(book.visited(), [first]);
+    }
+
+    #[test]
+    fn moving_tabs_preserves_selection_and_clamps_to_the_end() {
+        let mut book = Notebook::default();
+        let [first, second, third] = ["first", "second", "third"].map(|name| book.add(name));
+        book.select(third);
+
+        book.move_tab(third, 0);
+        let order: Vec<_> = book.tabs().iter().map(|tab| tab.id).collect();
+        assert_eq!(order, [third, first, second]);
+        assert_eq!(book.selected(), Some(third));
+
+        book.move_tab(first, usize::MAX);
+        let order: Vec<_> = book.tabs().iter().map(|tab| tab.id).collect();
+        assert_eq!(order, [third, second, first]);
+        assert_eq!(book.selected(), Some(third));
+        book.move_tab(TabId(u64::MAX), 0);
+        assert_eq!(book.tabs().len(), 3);
+    }
+
+    #[test]
+    fn equal_sort_keys_keep_the_original_tab_order() {
+        let mut book = Notebook::default();
+        let [zulu, alpha, beta] = ["zulu", "alpha", "beta"].map(|name| book.add(name));
+        book.select(beta);
+
+        book.sort_by_key(|tab| tab.content.as_bytes().first().copied().unwrap_or_default());
+        let order: Vec<_> = book.tabs().iter().map(|tab| tab.id).collect();
+        assert_eq!(order, [alpha, beta, zulu]);
+        assert_eq!(book.selected(), Some(beta));
+    }
+
+    #[test]
+    fn selecting_after_going_back_discards_the_forward_branch() {
+        let mut book = Notebook::default();
+        let [a, b, c, d] = ["a", "b", "c", "d"].map(|name| book.add(name));
+        book.select(b);
+        book.select(c);
+        book.go_back();
+        assert_eq!(book.selected(), Some(b));
+
+        book.select(d);
+        assert_eq!(book.visited(), [b, a]);
+        book.go_forward();
+        assert_eq!(book.selected(), Some(d));
+        book.go_back();
+        assert_eq!(book.selected(), Some(b));
+        book.go_forward();
+        assert_eq!(book.selected(), Some(d));
+        assert!(book.contains(c));
+    }
+
+    #[test]
+    fn closing_an_unselected_tab_keeps_the_open_tab_and_cleans_history() {
+        let mut book = Notebook::default();
+        let [a, b, c] = ["a", "b", "c"].map(|name| book.add(name));
+        book.select(b);
+        book.select(c);
+
+        book.close(b);
+        assert_eq!(book.selected(), Some(c));
+        assert!(!book.contains(b));
+        assert_eq!(book.visited(), [a]);
+        book.go_back();
+        assert_eq!(book.selected(), Some(a));
+        book.go_forward();
+        assert_eq!(book.selected(), Some(c));
+    }
+
+    #[test]
+    fn closing_the_current_tab_cannot_restore_it_from_history() {
+        let mut book = Notebook::default();
+        let [a, b, c] = ["a", "b", "c"].map(|name| book.add(name));
+        book.select(b);
+        book.select(c);
+
+        book.close(c);
+        assert_eq!(book.selected(), Some(b));
+        assert!(!book.contains(c));
+        book.go_back();
+        assert_eq!(book.selected(), Some(a));
+        book.go_forward();
+        assert_eq!(book.selected(), Some(b));
+        assert!(!book.contains(c));
+    }
+
+    #[test]
+    fn previous_wraps_to_the_last_tab() {
+        let mut book = Notebook::default();
+        let [first, second, last] = [1, 2, 3].map(|value| book.add(value));
+
+        book.select_previous();
+        assert_eq!(book.selected(), Some(last));
+        book.select_previous();
+        assert_eq!(book.selected(), Some(second));
+        book.select_index(0);
+        assert_eq!(book.selected(), Some(first));
+    }
 }

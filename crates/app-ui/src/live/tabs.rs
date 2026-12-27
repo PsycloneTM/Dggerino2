@@ -147,7 +147,7 @@ impl TabChoice {
 }
 
 /// A tab without splits, as `Notebook::addPage` makes it.
-fn empty_tab() -> TabDescriptor {
+pub(super) fn empty_tab() -> TabDescriptor {
     TabDescriptor {
         custom_title: None,
         selected: false,
@@ -685,10 +685,11 @@ impl ChatWindow {
 
     /// Whether the strip shows the tab. The open one always is.
     fn is_shown(&self, id: TabId, tab: &TabDescriptor) -> bool {
-        !self.appearance.tabs.live_only
-            || self.tabs.selected() == Some(id)
-            || tab.always_show
-            || self.is_live(tab)
+        !self.is_popped_tab(id)
+            && (!self.appearance.tabs.live_only
+                || self.tabs.selected() == Some(id)
+                || tab.always_show
+                || self.is_live(tab))
     }
 
     fn shown_tabs(&self) -> Vec<TabId> {
