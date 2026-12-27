@@ -175,6 +175,12 @@ pub(crate) struct Appearance {
     pub hide_live_timestamps: bool,
     /// Whether the stream is live now. Not a setting.
     pub live: bool,
+    /// `/behaviour/autocompletion/emoteCompletionWithColon`.
+    pub colon_popup: bool,
+    /// `/behaviour/autocompletion/showUsernameCompletionMenu`.
+    pub user_popup: bool,
+    /// `/behaviour/autocompletion/prefixOnlyCompletion`.
+    pub prefix_only: bool,
     /// `/appearance/showTabLiveButton`: a dot on tabs whose stream is live.
     pub mark_live_tabs: bool,
     /// `/emotes/enableGifAnimations`.
@@ -216,6 +222,9 @@ impl Appearance {
                 hide_deleted: false,
                 hide_live_timestamps: false,
                 live: false,
+                colon_popup: true,
+                user_popup: true,
+                prefix_only: true,
                 mark_live_tabs: true,
                 animate: true,
                 animate_focused_only: false,
@@ -242,6 +251,9 @@ impl Appearance {
             hide_deleted: flag(settings, HIDE_DELETED, false),
             hide_live_timestamps: flag(settings, HIDE_LIVE_TIMESTAMPS, false),
             live: false,
+            colon_popup: flag(settings, COLON_POPUP, true),
+            user_popup: flag(settings, USER_POPUP, true),
+            prefix_only: flag(settings, PREFIX_ONLY, true),
             mark_live_tabs: flag(settings, MARK_LIVE_TABS, true),
             animate: flag(settings, ANIMATE, true),
             animate_focused_only: flag(settings, ANIMATE_FOCUSED, false),
@@ -321,6 +333,9 @@ impl Appearance {
             ),
             (HIDE_DELETED, self.hide_deleted.into()),
             (HIDE_LIVE_TIMESTAMPS, self.hide_live_timestamps.into()),
+            (COLON_POPUP, self.colon_popup.into()),
+            (USER_POPUP, self.user_popup.into()),
+            (PREFIX_ONLY, self.prefix_only.into()),
             (MARK_LIVE_TABS, self.mark_live_tabs.into()),
             (ANIMATE, self.animate.into()),
             (ANIMATE_FOCUSED, self.animate_focused_only.into()),
@@ -360,6 +375,9 @@ impl Appearance {
             }
             HIDE_DELETED => flag(&mut self.hide_deleted),
             HIDE_LIVE_TIMESTAMPS => flag(&mut self.hide_live_timestamps),
+            COLON_POPUP => flag(&mut self.colon_popup),
+            USER_POPUP => flag(&mut self.user_popup),
+            PREFIX_ONLY => flag(&mut self.prefix_only),
             MARK_LIVE_TABS => flag(&mut self.mark_live_tabs),
             ANIMATE => flag(&mut self.animate),
             ANIMATE_FOCUSED => flag(&mut self.animate_focused_only),
@@ -445,8 +463,11 @@ pub(crate) const HIDE_LIVE_TIMESTAMPS: &str = "/appearance/messages/hideMessageT
 pub(crate) const ANIMATE: &str = "/emotes/enableGifAnimations";
 pub(crate) const ANIMATE_FOCUSED: &str = "/appearance/enableAnimationsWhenFocused";
 pub(crate) const MARK_LIVE_TABS: &str = "/appearance/showTabLiveButton";
+pub(crate) const COLON_POPUP: &str = "/behaviour/autocompletion/emoteCompletionWithColon";
+pub(crate) const USER_POPUP: &str = "/behaviour/autocompletion/showUsernameCompletionMenu";
+pub(crate) const PREFIX_ONLY: &str = "/behaviour/autocompletion/prefixOnlyCompletion";
 /// How many settings [`Appearance::options`] lists.
-pub(crate) const OPTIONS: usize = 31;
+pub(crate) const OPTIONS: usize = 34;
 
 fn text(settings: &SettingsStore, path: &str, default: &str) -> String {
     match settings.value(path) {
