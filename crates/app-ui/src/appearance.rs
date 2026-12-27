@@ -195,6 +195,16 @@ pub(crate) struct Appearance {
     pub search_url: String,
     /// `/behaviour/search/engineName`.
     pub search_name: String,
+    /// `/behaviour/usernameRightClickBehavior`: 0 reply, 1 mention, 2 ignore.
+    pub name_click: u64,
+    /// `/behaviour/usernameRightClickModifierBehavior`.
+    pub modified_name_click: u64,
+    /// `/behaviour/usernameRightClickModifier`: a `Qt::KeyboardModifier`.
+    pub name_click_modifier: u64,
+    /// `/misc/emotesTooltipPreview`: 0 never, 1 always, 2 with Shift.
+    pub preview: u64,
+    /// `/emotes/tooltipScale`.
+    pub preview_size: String,
     /// `/appearance/showTabLiveButton`: a dot on tabs whose stream is live.
     pub mark_live_tabs: bool,
     /// `/emotes/enableGifAnimations`.
@@ -246,6 +256,11 @@ impl Appearance {
                 search_enabled: false,
                 search_url: String::new(),
                 search_name: String::new(),
+                name_click: 1,
+                modified_name_click: 0,
+                name_click_modifier: SHIFT_MODIFIER,
+                preview: 1,
+                preview_size: "Medium".to_owned(),
                 mark_live_tabs: true,
                 animate: true,
                 animate_focused_only: false,
@@ -282,6 +297,11 @@ impl Appearance {
             search_enabled: flag(settings, SEARCH_ENABLED, false),
             search_url: text(settings, SEARCH_URL, ""),
             search_name: text(settings, SEARCH_NAME, ""),
+            name_click: whole(settings, NAME_CLICK, 1),
+            modified_name_click: whole(settings, MODIFIED_NAME_CLICK, 0),
+            name_click_modifier: whole(settings, NAME_CLICK_MODIFIER, SHIFT_MODIFIER),
+            preview: whole(settings, PREVIEW, 1),
+            preview_size: text(settings, PREVIEW_SIZE, "Medium"),
             mark_live_tabs: flag(settings, MARK_LIVE_TABS, true),
             animate: flag(settings, ANIMATE, true),
             animate_focused_only: flag(settings, ANIMATE_FOCUSED, false),
@@ -371,6 +391,11 @@ impl Appearance {
             (SEARCH_ENABLED, self.search_enabled.into()),
             (SEARCH_URL, self.search_url.clone().into()),
             (SEARCH_NAME, self.search_name.clone().into()),
+            (NAME_CLICK, self.name_click.into()),
+            (MODIFIED_NAME_CLICK, self.modified_name_click.into()),
+            (NAME_CLICK_MODIFIER, self.name_click_modifier.into()),
+            (PREVIEW, self.preview.into()),
+            (PREVIEW_SIZE, self.preview_size.clone().into()),
             (MARK_LIVE_TABS, self.mark_live_tabs.into()),
             (ANIMATE, self.animate.into()),
             (ANIMATE_FOCUSED, self.animate_focused_only.into()),
@@ -426,6 +451,19 @@ impl Appearance {
             SEARCH_NAME => {
                 if let Some(name) = value.as_str() {
                     name.clone_into(&mut self.search_name);
+                }
+            }
+            NAME_CLICK => self.name_click = value.as_u64().unwrap_or(self.name_click),
+            MODIFIED_NAME_CLICK => {
+                self.modified_name_click = value.as_u64().unwrap_or(self.modified_name_click);
+            }
+            NAME_CLICK_MODIFIER => {
+                self.name_click_modifier = value.as_u64().unwrap_or(self.name_click_modifier);
+            }
+            PREVIEW => self.preview = value.as_u64().unwrap_or(self.preview),
+            PREVIEW_SIZE => {
+                if let Some(size) = value.as_str() {
+                    size.clone_into(&mut self.preview_size);
                 }
             }
             MARK_LIVE_TABS => flag(&mut self.mark_live_tabs),
@@ -523,8 +561,22 @@ pub(crate) const AUTO_CLOSE_CARD: &str = "/behaviour/autoCloseUserPopup";
 pub(crate) const SEARCH_ENABLED: &str = "/behaviour/search/enabled";
 pub(crate) const SEARCH_URL: &str = "/behaviour/search/engineUrl";
 pub(crate) const SEARCH_NAME: &str = "/behaviour/search/engineName";
+pub(crate) const NAME_CLICK: &str = "/behaviour/usernameRightClickBehavior";
+pub(crate) const MODIFIED_NAME_CLICK: &str = "/behaviour/usernameRightClickModifierBehavior";
+pub(crate) const NAME_CLICK_MODIFIER: &str = "/behaviour/usernameRightClickModifier";
+pub(crate) const PREVIEW: &str = "/misc/emotesTooltipPreview";
+pub(crate) const PREVIEW_SIZE: &str = "/emotes/tooltipScale";
+/// `Qt::ShiftModifier`.
+const SHIFT_MODIFIER: u64 = 0x0200_0000;
 /// How many settings [`Appearance::options`] lists.
-pub(crate) const OPTIONS: usize = 41;
+pub(crate) const OPTIONS: usize = 46;
+
+fn whole(settings: &SettingsStore, path: &str, default: u64) -> u64 {
+    settings
+        .value(path)
+        .and_then(|value| value.as_u64())
+        .unwrap_or(default)
+}
 
 fn text(settings: &SettingsStore, path: &str, default: &str) -> String {
     match settings.value(path) {
