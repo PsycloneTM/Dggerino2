@@ -571,7 +571,7 @@ Every C++ test **case** (`TEST/TEST_F/TEST_P`) is in scope for porting unless it
 | `tests/src/SignalVector.cpp` | 3 | chat-model | WP-103 | DONE |
 | `tests/src/SplitInput.cpp` | 26 | app-ui | WP-302 | TODO |
 | `tests/src/SpriteSheet.cpp` | 14 | chat-images | WP-105 | PORTED (written 2026-12-24, not run) |
-| `tests/src/TabHistory.cpp` | 15 | chat-util | WP-301 | TODO |
+| `tests/src/TabHistory.cpp` | 15 | chat-util | WP-301 | PARTIAL (17 Rust regression tests cover navigation, branching, removal, stack trimming and the 50-entry cap; not asserted as a one-to-one C++ port without the original test source) |
 | `tests/src/TwitchChannel.cpp` | 3 | twitch-chat | WP-404 | TODO |
 | `tests/src/TwitchIrc.cpp` | 3 | twitch-irc | WP-401 | TODO |
 | `tests/src/TwitchPubSubClient.cpp` | 4 | twitch-pubsub | WP-406 | TODO |
