@@ -101,6 +101,7 @@ impl ChatWindow {
     /// Which messages chats leave out now.
     pub(super) fn hide_settings(&self) -> HideSettings {
         HideSettings {
+            moderated: self.appearance.hide_deleted,
             moderation_actions: self.streaming && self.appearance.streamer.hide_mod_actions,
             ..HideSettings::default()
         }
@@ -125,6 +126,7 @@ impl ChatWindow {
         let elements = self.appearance.elements.clone();
         let scrolling = self.appearance.scrolling;
         let flags = chat_flags(&self.appearance);
+        let look = self.appearance.look;
         let pause = (
             self.appearance.pause_on_hover,
             pause_modifiers(&self.appearance),
@@ -140,6 +142,7 @@ impl ChatWindow {
                 view.set_elements(elements.clone());
                 view.set_scrolling(scrolling);
                 view.set_flags(flags);
+                view.set_look(look, cx);
                 view.relayout(cx);
             });
         }
@@ -171,12 +174,22 @@ impl ChatWindow {
             "Bold @usernames" => (keys::BOLD_NAMES, appearance.elements.bold_usernames),
             "Color @usernames" => (keys::COLOR_NAMES, appearance.elements.color_usernames),
             "Show send message button" => (keys::SEND_BUTTON, appearance.send_button),
+            "Show input when it's empty" => (keys::EMPTY_INPUT, appearance.show_empty_input),
+            "Show message length while typing" => {
+                (keys::MESSAGE_LENGTH, appearance.show_message_length)
+            }
             "Hide usercard avatars" => (keys::HIDE_AVATARS, appearance.streamer.hide_avatars),
             "Hide moderation actions" => {
                 (keys::HIDE_MOD_ACTIONS, appearance.streamer.hide_mod_actions)
             }
             "Hide user notes" => (keys::HIDE_NOTES, appearance.streamer.hide_notes),
             "Mute mention sounds" => (keys::MUTE_MENTIONS, appearance.streamer.mute_mentions),
+            "Alternate background color" => (keys::ALTERNATE, appearance.look.alternate),
+            "Separate with lines" => (keys::SEPARATORS, appearance.look.separators),
+            "Reduce opacity of message history" => {
+                (keys::FADE_HISTORY, appearance.look.fade_history)
+            }
+            "Hide deleted messages" => (keys::HIDE_DELETED, appearance.hide_deleted),
             _ => return None,
         })
     }

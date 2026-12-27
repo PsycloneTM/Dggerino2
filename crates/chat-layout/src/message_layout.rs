@@ -83,6 +83,8 @@ struct CacheKey {
     flags: MessageElementFlags,
     scale: f32,
     image_scale: f32,
+    /// A message can be deleted after it was laid out, and deleted ones may be hidden.
+    disabled: bool,
 }
 
 /// A message and its layout.
@@ -133,6 +135,7 @@ impl<Img: Clone, Set> MessageLayout<Img, Set> {
             flags: ctx.flags,
             scale: ctx.scale,
             image_scale: ctx.image_scale,
+            disabled: self.message.flags.get().contains(MessageFlags::DISABLED),
         };
         let forced = self.flags.contains(MessageLayoutFlags::REQUIRES_LAYOUT);
         if !forced && self.key == Some(key) {

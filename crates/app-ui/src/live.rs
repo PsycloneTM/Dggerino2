@@ -75,6 +75,7 @@ use chat_images::{
     AnimationClock, FRAME_LENGTH_MS, ImagePtr, ImageSet,
     image::{IMAGE_POOL_CLEANUP_INTERVAL, advance_animations, free_old_images},
 };
+use chat_layout::message_layout::HideSettings;
 use chat_layout::time_format::format_time;
 use chat_model::{
     channel::{ChannelEvent, ChannelMessages},
@@ -838,6 +839,9 @@ fn settings_input_style() -> input::InputStyle {
         scale: 1.0,
     }
 }
+
+/// `TWITCH_MESSAGE_LIMIT`: a longer message is counted in red.
+const MESSAGE_LIMIT: usize = 500;
 
 /// The message box is written in the chat font, as in C++.
 fn chat_input_style(appearance: &Appearance) -> input::InputStyle {
@@ -1713,7 +1717,17 @@ impl ChatWindow {
             }));
         let input_view = pane.view.clone();
         let input_entity = pane.input.clone();
-        div()
+        // As long as the C++ counts it, in UTF-16 units.
+        let length = pane.input.read(cx).content.encode_utf16().count();
+        let hidden = !self.appearance.show_empty_input && length == 0 && searching.is_none();
+        let counter = (self.appearance.show_message_length && length > 0).then(|| {
+            div()
+                .when(length > MESSAGE_LIMIT, |count| {
+                    count.text_color(rgb(0xff_00_00))
+                })
+                .child(length.to_string())
+        });
+        let row = div()
             .flex()
             .items_center()
             .gap(self.scaled(6.0))
@@ -1758,8 +1772,17 @@ impl ChatWindow {
                     .flex_none()
                     .self_end()
                     .mb(self.scaled(-13.0))
+                    .flex()
+                    .flex_col()
+                    .items_end()
+                    .children(counter)
                     .child(emotes),
-            )
+            );
+        // A hidden box stays in the window, without height, so that typing still reaches it.
+        div()
+            .flex_none()
+            .when(hidden, |frame| frame.h(px(0.0)).overflow_hidden())
+            .child(row)
     }
 
     /// The pinned message above the chat.
@@ -2281,7 +2304,7 @@ fn chat_view(
     window: &Window,
     cx: &mut Context<ChatWindow>,
 ) -> (Entity<BannerView>, Subscription) {
-    let view = cx.new(|_| {
+    let view = cx.new(|cx| {
         let mut view = BannerView::new(
             SCROLLBACK,
             appearance.theme.clone(),
@@ -2291,6 +2314,12 @@ fn chat_view(
         view.set_elements(appearance.elements.clone());
         view.set_scrolling(appearance.scrolling);
         view.set_flags(display::chat_flags(appearance));
+        view.set_look(appearance.look, cx);
+        let hide = HideSettings {
+            moderated: appearance.hide_deleted,
+            ..HideSettings::default()
+        };
+        view.set_hide(hide, cx);
         view.set_pause(
             appearance.pause_on_hover,
             display::pause_modifiers(appearance),
