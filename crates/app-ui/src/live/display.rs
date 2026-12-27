@@ -8,7 +8,7 @@ use serde_json::Value;
 
 use super::{BannerView, ChatWindow};
 use crate::appearance::{self as keys, Appearance};
-use crate::channel_view::{Clicks, Search};
+use crate::channel_view::{Clicks, NameClick, Preview, Search};
 use chat_layout::message_layout::HideSettings;
 use chat_model::element_flags::MessageElementFlags as Flags;
 
@@ -68,7 +68,33 @@ const SEARCH_PRESETS: [(&str, &str); 3] = [
 /// What clicks and the right-click menu do in a chat.
 pub(super) fn chat_clicks(appearance: &Appearance) -> Clicks {
     let searches = appearance.search_enabled && !appearance.search_url.is_empty();
+    let action = |number| match number {
+        0 => NameClick::Reply,
+        2 => NameClick::Ignore,
+        _ => NameClick::Mention,
+    };
+    let mut modifier = Modifiers::default();
+    match appearance.name_click_modifier {
+        QT_CONTROL if cfg!(target_os = "macos") => modifier.platform = true,
+        QT_CONTROL => modifier.control = true,
+        QT_ALT => modifier.alt = true,
+        _ => modifier.shift = true,
+    }
     Clicks {
+        name_click: action(appearance.name_click),
+        modified_name_click: action(appearance.modified_name_click),
+        modifier,
+        preview: match appearance.preview {
+            0 => Preview::Never,
+            2 => Preview::WithShift,
+            _ => Preview::Always,
+        },
+        preview_scale: match appearance.preview_size.as_str() {
+            "Small" => 0.5,
+            "Large" => 1.5,
+            "Huge" => 2.0,
+            _ => 1.0,
+        },
         double_click_links: appearance.double_click_links,
         search: searches.then(|| Search {
             label: match appearance.search_name.as_str() {
@@ -347,6 +373,73 @@ impl ChatWindow {
                         this.set_display_option(keys::SEARCH_NAME, name.into(), cx);
                     }
                 };
+                self.dropdown(label, hint, value, choices, choose, cx)
+            }
+            "Username right-click behavior" | "Username right-click with modifier behavior" => {
+                let modified = label == "Username right-click with modifier behavior";
+                let choices: Vec<(String, u64)> = [("Reply", 0), ("Mention", 1), ("Ignore", 2)]
+                    .map(|(name, number)| (name.to_owned(), number))
+                    .to_vec();
+                let current = if modified {
+                    appearance.modified_name_click
+                } else {
+                    appearance.name_click
+                };
+                let value = choices
+                    .iter()
+                    .find(|(_, number)| *number == current)
+                    .map_or_else(|| "Mention".to_owned(), |(name, _)| name.clone());
+                let choose: fn(&mut Self, u64, &mut Context<Self>) = if modified {
+                    |this, number, cx| {
+                        this.set_display_option(keys::MODIFIED_NAME_CLICK, number.into(), cx);
+                    }
+                } else {
+                    |this, number, cx| {
+                        this.set_display_option(keys::NAME_CLICK, number.into(), cx);
+                    }
+                };
+                self.dropdown(label, hint, value, choices, choose, cx)
+            }
+            "Modifier for alternate right-click action" => {
+                let choices: Vec<(String, u64)> = [
+                    ("Shift", QT_SHIFT),
+                    ("Control", QT_CONTROL),
+                    ("Alt", QT_ALT),
+                ]
+                .map(|(name, key)| (name.to_owned(), key))
+                .to_vec();
+                let value = choices
+                    .iter()
+                    .find(|(_, key)| *key == appearance.name_click_modifier)
+                    .map_or_else(|| "Shift".to_owned(), |(name, _)| name.clone());
+                let choose = |this: &mut Self, key: u64, cx: &mut Context<Self>| {
+                    this.set_display_option(keys::NAME_CLICK_MODIFIER, key.into(), cx);
+                };
+                self.dropdown(label, hint, value, choices, choose, cx)
+            }
+            "Show emote & badge thumbnail on hover" => {
+                let names = ["Don't show", "Always show", "Hold shift"];
+                let choices: Vec<(String, u64)> = (0_u64..)
+                    .zip(names)
+                    .map(|(number, name)| (name.to_owned(), number))
+                    .collect();
+                let value = choices
+                    .iter()
+                    .find(|(_, number)| *number == appearance.preview)
+                    .map_or_else(|| "Always show".to_owned(), |(name, _)| name.clone());
+                let choose = |this: &mut Self, number: u64, cx: &mut Context<Self>| {
+                    this.set_display_option(keys::PREVIEW, number.into(), cx);
+                };
+                self.dropdown(label, hint, value, choices, choose, cx)
+            }
+            "Emote & badge thumbnail size on hover" => {
+                let choices: Vec<(String, &'static str)> = ["Small", "Medium", "Large", "Huge"]
+                    .map(|size| (size.to_owned(), size))
+                    .to_vec();
+                let choose = |this: &mut Self, size: &'static str, cx: &mut Context<Self>| {
+                    this.set_display_option(keys::PREVIEW_SIZE, size.into(), cx);
+                };
+                let value = appearance.preview_size.clone();
                 self.dropdown(label, hint, value, choices, choose, cx)
             }
             "Pause on mouse hover" => {

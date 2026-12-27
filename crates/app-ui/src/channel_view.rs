@@ -154,12 +154,67 @@ impl Default for MessageLook {
 }
 
 /// What a click or the right-click menu does, where settings change it.
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone)]
 pub struct Clicks {
+    /// What right-clicking the name of a message's author does.
+    pub name_click: NameClick,
+    /// The same while `modifier` is all that is held.
+    pub modified_name_click: NameClick,
+    /// `/behaviour/usernameRightClickModifier`.
+    pub modifier: Modifiers,
+    /// When the tooltip of an emote or badge has a picture.
+    pub preview: Preview,
+    /// The size of that picture, 1 being medium.
+    pub preview_scale: f32,
     /// `/links/doubleClickToOpen`.
     pub double_click_links: bool,
     /// The menu's entry for searching the selected text, if searching is on.
     pub search: Option<Search>,
+}
+
+/// Shift and nothing else.
+const SHIFT_ONLY: Modifiers = Modifiers {
+    shift: true,
+    control: false,
+    alt: false,
+    platform: false,
+    function: false,
+};
+
+impl Default for Clicks {
+    fn default() -> Self {
+        Self {
+            name_click: NameClick::Mention,
+            modified_name_click: NameClick::Reply,
+            modifier: SHIFT_ONLY,
+            preview: Preview::Always,
+            preview_scale: 1.0,
+            double_click_links: false,
+            search: None,
+        }
+    }
+}
+
+/// `UsernameRightClickBehavior`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum NameClick {
+    /// destiny.gg has no replies, so this does nothing, as in the C++.
+    Reply,
+    /// Put the name in the message box.
+    Mention,
+    /// Do nothing.
+    Ignore,
+}
+
+/// `ThumbnailPreviewMode`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Preview {
+    /// Words only.
+    Never,
+    /// Words and picture.
+    Always,
+    /// The picture while Shift is held.
+    WithShift,
 }
 
 /// A search engine.
@@ -1075,10 +1130,20 @@ impl<Img: Clone + PaintImage + 'static, Set: ImageLinks + 'static> ChannelView<I
 
         let padding = px(6.0);
         let line_height = px(font_size * 1.4);
-        // Twice the size in the chat.
+        let shown = match self.clicks.preview {
+            Preview::Never => false,
+            Preview::Always => true,
+            Preview::WithShift => window.modifiers() == SHIFT_ONLY,
+        };
+        // Twice the size in the chat for "Medium"; nothing without a preview.
+        let factor = if shown {
+            2.0 * self.clicks.preview_scale
+        } else {
+            0.0
+        };
         let picture = size(
-            px(hit.rect.width as f32 * 2.0),
-            px(hit.rect.height as f32 * 2.0),
+            px(hit.rect.width as f32 * factor),
+            px(hit.rect.height as f32 * factor),
         );
         let inner = lines
             .iter()
@@ -1108,7 +1173,9 @@ impl<Img: Clone + PaintImage + 'static, Set: ImageLinks + 'static> ChannelView<I
 
         self.animating |= image.animated();
         let at = origin + point((box_size.width - picture.width) * 0.5, padding);
-        paint_picture(image, Bounds::new(at, picture), &mut self.rendered, window);
+        if shown {
+            paint_picture(image, Bounds::new(at, picture), &mut self.rendered, window);
+        }
 
         let mut line_top = origin.y + padding + picture.height;
         for line in lines {
@@ -1210,8 +1277,23 @@ impl<Img: Clone + PaintImage + 'static, Set: ImageLinks + 'static> ChannelView<I
         if let Some(link) = &link
             && link.kind == LinkType::UserInfo
         {
+            let author = self
+                .link_hit(event.position)
+                .and_then(|(row, _)| self.layouts.get(row))
+                .is_some_and(|layout| {
+                    link.value
+                        .eq_ignore_ascii_case(&layout.message().login_name)
+                });
+            // The settings are for the author's name; a name in the text is always mentioned.
+            let action = if !author {
+                NameClick::Mention
+            } else if event.modifiers == self.clicks.modifier {
+                self.clicks.modified_name_click
+            } else {
+                self.clicks.name_click
+            };
             // destiny.gg has no `@`: the bare name, as in the C++.
-            if !link.value.starts_with("id:") {
+            if action == NameClick::Mention && !link.value.starts_with("id:") {
                 cx.emit(ViewEvent::Insert(format!("{} ", link.value)));
             }
             return;
