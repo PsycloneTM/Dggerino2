@@ -161,9 +161,7 @@ impl Render for Popup {
             chat.update(cx, |chat, cx| {
                 if let PopupKind::Tab(tab) = kind {
                     let active = chat.sync_tab_panes(tab, window, cx);
-                    if initialize_tab
-                        && let Some((_, input)) = active
-                    {
+                    if initialize_tab && let Some((_, input)) = active {
                         // Keep the main window's active pane independent. The popup's input
                         // activates its own pane when it receives input or a button click.
                         tab_focus = Some(input.read(cx).focus_handle.clone());
@@ -236,8 +234,7 @@ impl ChatWindow {
 
     /// Returns a detached tab to the main tab strip when its popup window closes.
     pub(super) fn reattach_tab(&mut self, tab: TabId, cx: &mut Context<Self>) {
-        self.popups
-            .retain(|(kind, _)| *kind != PopupKind::Tab(tab));
+        self.popups.retain(|(kind, _)| *kind != PopupKind::Tab(tab));
         if self.tabs.contains(tab) {
             self.tabs.select(tab);
         }
@@ -334,7 +331,11 @@ impl ChatWindow {
             .map(|item| tabs::title(&item.content))
             .unwrap_or_else(|| "Closed tab".to_owned());
         let return_to_main = self
-            .account_row("tab-popup-return".into(), "Return to main window".to_owned(), false)
+            .account_row(
+                "tab-popup-return".into(),
+                "Return to main window".to_owned(),
+                false,
+            )
             .on_click(cx.listener(|_, _: &gpui::ClickEvent, window, _| {
                 window.remove_window();
             }));
@@ -355,12 +356,7 @@ impl ChatWindow {
                     .child(title)
                     .child(return_to_main),
             )
-            .child(
-                div()
-                    .flex_1()
-                    .min_h_0()
-                    .child(self.popup_tab_area(tab, cx)),
-            )
+            .child(div().flex_1().min_h_0().child(self.popup_tab_area(tab, cx)))
     }
 
     /// Opens the window of `kind`, or brings it to the front if it is open.

@@ -55,8 +55,7 @@ fn entries(tabs: &[Searched], visited: &[TabId], query: &str) -> Vec<Entry> {
         tabs.iter()
             .filter_map(|tab| {
                 let split = tab.splits.iter().position(|name| has(name));
-                (split.is_some() || has(&tab.title))
-                    .then_some(Entry::Tab { tab: tab.id, split })
+                (split.is_some() || has(&tab.title)).then_some(Entry::Tab { tab: tab.id, split })
             })
             .collect()
     };

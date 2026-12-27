@@ -202,8 +202,7 @@ impl ChatWindow {
                     .iter()
                     .map(|item| {
                         let share = (weight(item, vertical) / total) as f32;
-                        let content =
-                            self.popup_split_node(tab, item, next, banners_placed, cx);
+                        let content = self.popup_split_node(tab, item, next, banners_placed, cx);
                         div()
                             .relative()
                             .flex()
