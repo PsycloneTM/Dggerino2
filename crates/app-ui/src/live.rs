@@ -866,6 +866,8 @@ struct ChatWindow {
     appearance: Appearance,
     /// Whether streamer mode was on when the chats were last told.
     streaming: bool,
+    /// The tab each window showed when it was last drawn.
+    shown_tabs: HashMap<u64, TabId>,
     /// Whether the window had the keyboard when it was last drawn.
     window_active: bool,
     /// Where a dismissed pin is remembered.
@@ -2409,6 +2411,7 @@ impl ChatWindow {
         self.window_active = owned::is_active(window);
         self.clear_marks();
         self.sync_panes(window, cx);
+        self.mark_left_tab(cx);
         self.place_focus(window, cx);
         let handles = resize::shows_handles(window.modifiers(), cx);
         self.moving_split &= cx.has_active_drag();
@@ -2568,9 +2571,11 @@ pub(crate) fn open_chat(saved: Option<Saved>, replaced: Option<AnyWindowHandle>,
                     this.in_window(surfaces::MAIN, |this| this.placement_changed(window, cx));
                 })
                 .detach();
-                cx.observe_window_activation(window, |this: &mut ChatWindow, window, _| {
+                cx.observe_window_activation(window, |this: &mut ChatWindow, window, cx| {
                     if window.is_window_active() {
                         this.enter(surfaces::MAIN);
+                    } else {
+                        this.mark_last_read(surfaces::MAIN, cx);
                     }
                 })
                 .detach();
@@ -2685,6 +2690,7 @@ pub(crate) fn open_chat(saved: Option<Saved>, replaced: Option<AnyWindowHandle>,
                 ChatWindow {
                     appearance,
                     streaming: false,
+                    shown_tabs: HashMap::new(),
                     settings_file,
                     cache_directory,
                     tabs,
