@@ -56,7 +56,7 @@ mod tabs;
 mod user_card;
 
 use complete::{NameList, Names};
-use embeds::EmbedMenu;
+use embeds::{EmbedMenu, EmbedsView};
 use history_search::HistorySearch;
 use lists::EmoteTab;
 use popup::PopupKind;
@@ -246,6 +246,16 @@ enum Update {
     Stream(DggStreamInfo),
     /// The active embeds reported by the site's anonymous live socket.
     Embeds(Vec<DggLiveEmbed>),
+    /// Whether the live socket is connected, and how many of its connections have ended.
+    LiveSocket {
+        open: bool,
+        closes: u64,
+    },
+    /// The picture asked for with [`Command::Thumbnail`]; `None` if it could not be fetched.
+    Thumbnail {
+        url: String,
+        data: Option<Vec<u8>>,
+    },
     /// The name the chat is connected as.
     Account(String),
     LoggedIn(DggAccountData),
@@ -332,6 +342,8 @@ enum Command {
     /// A line from the input box, or a vote.
     Say(String),
     Reconnect,
+    /// Fetch the preview picture of an embed.
+    Thumbnail(String),
     /// Check a login key with the site.
     Login(String),
     /// Send back the rows of this list.
@@ -556,7 +568,7 @@ async fn serve(
         SCROLLBACK,
         Arc::new(Messages),
         Arc::new(account),
-        network,
+        network.clone(),
         Arc::new(Factory::new(&emoji_set)),
         Arc::new(Host {
             updates: updates.clone(),
@@ -594,6 +606,7 @@ async fn serve(
         let _ = updates.send(Update::Embeds(current.clone()));
     }
     let mut check = tokio::time::interval(CONNECTION_CHECK);
+    let mut live_state = (false, 0);
     let mut connection = Connection::Connecting;
     let mut load = stress::Load::from_env();
     let mut load_tick = tokio::time::interval(stress::TICK);
@@ -616,6 +629,19 @@ async fn serve(
                         server.channel().reconnect();
                     }
                     Some(Command::Say(line)) => server.channel().send_message(&line),
+                    Some(Command::Thumbnail(url)) => {
+                        let network = network.clone();
+                        let updates = updates.clone();
+                        tokio::spawn(async move {
+                            let data = match network.get(&url).await {
+                                Ok(result) if result.is_success() => {
+                                    Some(result.get_data().to_vec())
+                                }
+                                _ => None,
+                            };
+                            let _ = updates.send(Update::Thumbnail { url, data });
+                        });
+                    }
                     Some(Command::Login(key)) => {
                         // apart, so that nothing typed or received waits for the site
                         let updates = updates.clone();
@@ -746,6 +772,12 @@ async fn serve(
                 }
             }
             _ = check.tick() => {
+                let state = (live_socket.is_open(), live_socket.closes());
+                if state != live_state {
+                    live_state = state;
+                    let (open, closes) = state;
+                    let _ = updates.send(Update::LiveSocket { open, closes });
+                }
                 let latest_embeds = live_socket.embeds();
                 if latest_embeds != embeds {
                     embeds.clone_from(&latest_embeds);
@@ -914,6 +946,8 @@ struct ChatWindow {
     embeds_search: Entity<input::TextInput>,
     embeds_query: String,
     embed_menu: Option<EmbedMenu>,
+    /// Sorting, selection, pictures and connection state of the embeds window.
+    embeds_view: EmbedsView,
     /// The chat's window, where account changes have to happen.
     main: AnyWindowHandle,
     emote_view: Entity<BannerView>,
@@ -1048,6 +1082,11 @@ impl ChatWindow {
         ] {
             input.update(cx, |input, cx| input.set_style(style, cx));
         }
+        // each window has its own history search box
+        let parked = self.parked.iter().map(|surface| &surface.history_search);
+        for input in std::iter::once(&self.history_search).chain(parked) {
+            input.update(cx, |input, cx| input.set_style(style, cx));
+        }
         let dark = settings_input_style();
         for input in [&self.settings_search, &self.cell_input, &self.zoom_input] {
             input.update(cx, |input, cx| input.set_style(dark, cx));
@@ -1097,6 +1136,7 @@ impl ChatWindow {
         let rules = self.rules.clone();
         (self.typed, self._updates) = session(emoji_set, Some(account), rules, window, cx);
         self.connection = Connection::Connecting;
+        self.embeds_view.reconnected();
         self.pin = None;
         self.poll = PollState::default();
         self.poll_views.clear();
@@ -1198,6 +1238,15 @@ impl ChatWindow {
             }
             Update::Embeds(embeds) => {
                 self.embeds = Some(embeds);
+                self.load_thumbnails();
+                cx.notify();
+            }
+            Update::LiveSocket { open, closes } => {
+                self.embeds_view.socket_changed(open, closes);
+                cx.notify();
+            }
+            Update::Thumbnail { url, data } => {
+                self.embeds_view.thumbnail_arrived(&url, data);
                 cx.notify();
             }
             Update::Emotes(emotes, locked) => {
@@ -2648,6 +2697,7 @@ pub(crate) fn open_chat(saved: Option<Saved>, replaced: Option<AnyWindowHandle>,
                     embeds_search,
                     embeds_query: String::new(),
                     embed_menu: None,
+                    embeds_view: EmbedsView::default(),
                     main: window.window_handle(),
                     emote_view,
                     user_view,

@@ -1075,6 +1075,8 @@ impl ChatWindow {
                         } else if event.is_right_click() {
                             this.open_tab_menu(id, event.position(), window, cx);
                         }
+                        // not also a click on the strip
+                        cx.stop_propagation();
                     }))
                     .on_click(cx.listener(move |this, event: &ClickEvent, window, cx| {
                         // clicking another tab drops an unfinished name
@@ -1123,6 +1125,11 @@ impl ChatWindow {
                 TabPosition::Left => strip.border_r_1(),
                 TabPosition::Right => strip.border_l_1(),
             })
+            .on_aux_click(cx.listener(|this, event: &ClickEvent, window, cx| {
+                if event.is_right_click() {
+                    this.open_strip_menu(event.position(), window, cx);
+                }
+            }))
             .children(tabs)
             .child(add)
     }

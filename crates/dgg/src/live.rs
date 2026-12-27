@@ -7,7 +7,7 @@
 //! stream info are read here. The connection is anonymous: neither a login key nor any other
 //! credential is sent.
 
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
@@ -166,6 +166,8 @@ impl WebSocketListener for Listener {
 #[derive(Default)]
 struct Shared {
     open: AtomicBool,
+    /// Connections and attempts that have ended.
+    closes: AtomicU64,
     embeds: Mutex<Option<Vec<DggLiveEmbed>>>,
     stream_info: Mutex<Option<DggStreamInfo>>,
 }
@@ -205,6 +207,12 @@ impl DggLiveSocket {
     #[must_use]
     pub fn is_open(&self) -> bool {
         self.shared.open.load(Ordering::Acquire)
+    }
+
+    /// How many connections and attempts to connect have ended.
+    #[must_use]
+    pub fn closes(&self) -> u64 {
+        self.shared.closes.load(Ordering::Acquire)
     }
 
     /// The last list of embeds the site sent, if it sent one on this run. Kept across reconnects,
@@ -298,6 +306,7 @@ async fn supervise(
             let _ = events.send(DggLiveEvent::Closed { retry_in: None });
             return;
         }
+        shared.closes.fetch_add(1, Ordering::Release);
         if opened_at.is_some_and(|t| t.elapsed() >= STABLE_CONNECTION) {
             attempts = 0;
         }

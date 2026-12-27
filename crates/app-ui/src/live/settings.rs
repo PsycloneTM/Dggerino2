@@ -290,6 +290,21 @@ impl ChatWindow {
         self.in_main(cx, move |_, window, cx| {
             crate::topmost::set_on_top(window, on, cx)
         });
+        // so do the popup chat windows
+        let popups: Vec<_> = self
+            .popups
+            .iter()
+            .filter(|(kind, _)| matches!(kind, super::popup::PopupKind::Window(_)))
+            .filter_map(|(_, handle)| *handle)
+            .collect();
+        cx.defer(move |cx| {
+            for popup in popups {
+                // fails if it was closed
+                let _ = popup.update(cx, |_, window, cx| {
+                    crate::topmost::set_on_top(window, on, cx);
+                });
+            }
+        });
         cx.notify();
     }
 

@@ -1,8 +1,15 @@
 // SPDX-License-Identifier: MIT
 //! The DGG embeds window (`DggEmbedsWindow`): the streams the site lists in the bar of its
-//! bigscreen page, most watched first, with a search box and a right-click menu.
+//! bigscreen page, most watched first, with a search box and a right-click menu. A click on a
+//! heading sorts by it, the arrow and page keys move the selection, Enter opens it, and the
+//! tooltip of a live stream shows its picture.
 
-use std::cmp::Reverse;
+use std::{
+    cmp::Ordering,
+    collections::HashMap,
+    sync::Arc,
+    time::{Duration, Instant},
+};
 
 use dgg::{
     DggLiveEmbed,
@@ -11,20 +18,153 @@ use dgg::{
 };
 use gpui::prelude::*;
 use gpui::{
-    ClickEvent, ClipboardItem, Context, Div, FontWeight, MouseButton, MouseDownEvent, Pixels,
-    Point, SharedString, Stateful, Window, anchored, div, px,
+    ClickEvent, ClipboardItem, Context, Div, FontWeight, Image, ImageFormat, MouseButton,
+    MouseDownEvent, Pixels, Point, ScrollHandle, SharedString, Stateful, Window, anchored, div,
+    img, px,
 };
 use url::Url;
 
-use super::ChatWindow;
+use super::{ChatWindow, Command, PopupKind};
 
 /// Column widths at scale 1; the title takes what is left.
 const STREAM_WIDTH: f32 = 150.0;
 const PLATFORM_WIDTH: f32 = 90.0;
-const NUMBER_WIDTH: f32 = 70.0;
+/// Wide enough for "Watchers" with the sort arrow.
+const NUMBER_WIDTH: f32 = 105.0;
 const MENU_WIDTH: f32 = 220.0;
 /// The tooltip wraps at the width of the C++ one.
 const TIP_WIDTH: f32 = 320.0;
+/// The picture's width, inside the tooltip's padding and border.
+const PICTURE_WIDTH: f32 = TIP_WIDTH - 18.0;
+/// A picture is fetched again after this long, as in the C++.
+const THUMBNAIL_MAX_AGE: Duration = Duration::from_secs(5 * 60);
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Column {
+    Stream,
+    Platform,
+    Watchers,
+    Viewers,
+    Title,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct Sort {
+    column: Column,
+    ascending: bool,
+}
+
+impl Default for Sort {
+    fn default() -> Self {
+        Self {
+            column: Column::Watchers,
+            ascending: false,
+        }
+    }
+}
+
+impl Sort {
+    /// What a click on the heading of `column` sorts by.
+    fn clicked(self, column: Column) -> Self {
+        Self {
+            column,
+            ascending: self.column != column || !self.ascending,
+        }
+    }
+}
+
+struct Thumbnail {
+    /// `None` until it has arrived, and for good if it could not be fetched.
+    image: Option<Arc<Image>>,
+    asked: Instant,
+}
+
+/// What the embeds window keeps besides the list.
+#[derive(Default)]
+pub(super) struct EmbedsView {
+    sort: Sort,
+    /// Platform and id of the selected row.
+    selected: Option<(String, String)>,
+    scroll: ScrollHandle,
+    /// By address.
+    thumbnails: HashMap<String, Thumbnail>,
+    /// Whether the live socket is connected.
+    open: bool,
+    /// How many of its connections have ended.
+    closes: u64,
+}
+
+impl EmbedsView {
+    /// A newly opened window starts unsorted by the user, with nothing selected.
+    pub(super) fn opened(&mut self) {
+        self.sort = Sort::default();
+        self.selected = None;
+        self.scroll = ScrollHandle::default();
+    }
+
+    /// The chat thread was replaced: what it was asked for won't arrive.
+    pub(super) fn reconnected(&mut self) {
+        self.thumbnails.retain(|_, held| held.image.is_some());
+        self.open = false;
+        self.closes = 0;
+    }
+
+    pub(super) fn socket_changed(&mut self, open: bool, closes: u64) {
+        self.open = open;
+        self.closes = closes;
+    }
+
+    pub(super) fn thumbnail_arrived(&mut self, url: &str, data: Option<Vec<u8>>) {
+        let Some(held) = self.thumbnails.get_mut(url) else {
+            return;
+        };
+        held.image = data.and_then(|data| {
+            let format = image_format(&data)?;
+            Some(Arc::new(Image::from_bytes(format, data)))
+        });
+    }
+}
+
+fn image_format(data: &[u8]) -> Option<ImageFormat> {
+    if data.starts_with(&[0xff, 0xd8, 0xff]) {
+        Some(ImageFormat::Jpeg)
+    } else if data.starts_with(b"\x89PNG") {
+        Some(ImageFormat::Png)
+    } else if data.starts_with(b"GIF8") {
+        Some(ImageFormat::Gif)
+    } else if data.starts_with(b"RIFF") && data.get(8..12) == Some(b"WEBP".as_slice()) {
+        Some(ImageFormat::Webp)
+    } else {
+        None
+    }
+}
+
+/// The picture to fetch for `embed`. The address comes from the server: only ever https.
+fn preview(embed: &DggLiveEmbed) -> Option<&str> {
+    let url = Url::parse(&embed.preview_url).ok()?;
+    (embed.live && url.scheme() == "https").then_some(embed.preview_url.as_str())
+}
+
+fn key(embed: &DggLiveEmbed) -> (String, String) {
+    (embed.platform.to_lowercase(), embed.id.clone())
+}
+
+/// Where `key` moves a selection at `at` in a list of `len` rows, `page` of which show.
+fn moved(at: Option<usize>, len: usize, key: &str, page: usize) -> Option<usize> {
+    let last = len.checked_sub(1)?;
+    let back = matches!(key, "up" | "pageup");
+    let step = if key.starts_with("page") {
+        page.max(1)
+    } else {
+        1
+    };
+    Some(match at {
+        None if back => last,
+        None => 0,
+        Some(at) if back => at.saturating_sub(step),
+        Some(at) => at.saturating_add(step).min(last),
+    })
+}
 
 /// The open right-click menu. It holds which embed it is for, not the row, as the list can
 /// change underneath it.
@@ -45,6 +185,7 @@ enum Action {
 struct EmbedTip {
     name: SharedString,
     title: SharedString,
+    picture: Option<Arc<Image>>,
     background: gpui::Rgba,
     foreground: gpui::Rgba,
 }
@@ -61,6 +202,11 @@ impl Render for EmbedTip {
             .bg(self.background)
             .text_color(self.foreground)
             .text_size(px(12.0))
+            .children(
+                self.picture
+                    .clone()
+                    .map(|picture| img(picture).w(px(PICTURE_WIDTH))),
+            )
             .child(div().font_weight(FontWeight::BOLD).child(self.name.clone()))
             .children(title)
     }
@@ -88,8 +234,20 @@ fn cells(embed: &DggLiveEmbed) -> [String; 5] {
     ]
 }
 
-/// The embeds with `query` in any column, most watched first and then by name.
-fn shown<'a>(embeds: &'a [DggLiveEmbed], query: &str) -> Vec<&'a DggLiveEmbed> {
+fn compare(a: &DggLiveEmbed, b: &DggLiveEmbed, column: Column) -> Ordering {
+    let lower = |text: &str| text.to_lowercase();
+    match column {
+        Column::Stream => lower(name(a)).cmp(&lower(name(b))),
+        Column::Platform => lower(&a.platform).cmp(&lower(&b.platform)),
+        Column::Watchers => a.count.cmp(&b.count),
+        // unknown comes before any number
+        Column::Viewers => a.viewers.unwrap_or(-1).cmp(&b.viewers.unwrap_or(-1)),
+        Column::Title => lower(&a.title).cmp(&lower(&b.title)),
+    }
+}
+
+/// The embeds with `query` in any column, in the order of `sort`. Equal rows go by name.
+fn shown<'a>(embeds: &'a [DggLiveEmbed], query: &str, sort: Sort) -> Vec<&'a DggLiveEmbed> {
     let query = query.trim().to_lowercase();
     let mut found: Vec<_> = embeds
         .iter()
@@ -100,14 +258,38 @@ fn shown<'a>(embeds: &'a [DggLiveEmbed], query: &str) -> Vec<&'a DggLiveEmbed> {
                     .any(|cell| cell.to_lowercase().contains(&query))
         })
         .collect();
-    found.sort_by_cached_key(|embed| (Reverse(embed.count), name(embed).to_lowercase()));
+    found.sort_by(|a, b| {
+        let order = compare(a, b, sort.column);
+        let order = if sort.ascending {
+            order
+        } else {
+            order.reverse()
+        };
+        order.then_with(|| compare(a, b, Column::Stream))
+    });
     found
 }
 
-/// What to say above the table, if anything. `received` is whether the site has sent a list.
-fn status(received: bool, total: usize, matching: usize) -> Option<&'static str> {
+/// What to say above the table, if anything. `received` is whether the site has sent a list,
+/// `open` whether the connection is up and `closes` how many have ended.
+fn status(
+    received: bool,
+    open: bool,
+    closes: u64,
+    total: usize,
+    matching: usize,
+) -> Option<&'static str> {
     if !received {
-        Some("Waiting for embeds...")
+        Some(if open {
+            "Waiting for embeds..."
+        } else if closes > 0 {
+            "Couldn't connect to destiny.gg. Retrying..."
+        } else {
+            "Connecting to destiny.gg..."
+        })
+    } else if !open {
+        // the rows are what the site said last
+        Some("Connection lost. Reconnecting...")
     } else if total == 0 {
         Some("No embeds are live right now.")
     } else if matching == 0 {
@@ -121,8 +303,16 @@ impl ChatWindow {
     /// What the DGG embeds window shows. A click on a row opens the site's bigscreen player.
     pub(super) fn embeds_body(&self, cx: &mut Context<Self>) -> Div {
         let all = self.embeds.as_deref().unwrap_or_default();
-        let found = shown(all, &self.embeds_query);
-        let status = status(self.embeds.is_some(), all.len(), found.len()).map(|text| {
+        let view = &self.embeds_view;
+        let found = shown(all, &self.embeds_query, view.sort);
+        let status = status(
+            self.embeds.is_some(),
+            view.open,
+            view.closes,
+            all.len(),
+            found.len(),
+        )
+        .map(|text| {
             div()
                 .flex_none()
                 .p(self.scaled(8.0))
@@ -134,7 +324,30 @@ impl ChatWindow {
             .enumerate()
             .map(|(index, embed)| self.embed_row(index, embed, cx))
             .collect();
-        let headings = ["Stream", "Platform", "Watchers", "Viewers", "Title"].map(str::to_owned);
+        let headings = [
+            ("Stream", Column::Stream),
+            ("Platform", Column::Platform),
+            ("Watchers", Column::Watchers),
+            ("Viewers", Column::Viewers),
+            ("Title", Column::Title),
+        ]
+        .map(|(label, column)| {
+            let arrow = match self.embeds_view.sort {
+                sort if sort.column != column => "",
+                sort if sort.ascending => " ▲",
+                _ => " ▼",
+            };
+            div()
+                .id(label)
+                .cursor_pointer()
+                .truncate()
+                .child(format!("{label}{arrow}"))
+                .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                    this.embeds_view.sort = this.embeds_view.sort.clicked(column);
+                    this.embed_menu = None;
+                    cx.notify();
+                }))
+        });
         div()
             .relative()
             .size_full()
@@ -155,15 +368,21 @@ impl ChatWindow {
                     .flex_1()
                     .min_h_0()
                     .overflow_y_scroll()
-                    .child(div().flex().flex_col().children(rows)),
+                    .track_scroll(&self.embeds_view.scroll)
+                    .flex()
+                    .flex_col()
+                    .children(rows),
             )
             .children(self.embed_menu_layer(cx))
     }
 
     /// One line of the table.
-    fn embed_cells(&self, [stream, platform, watchers, viewers, title]: [String; 5]) -> Div {
-        let cell = |text: String| div().px(self.scaled(6.0)).truncate().child(text);
-        let fixed = |text: String, width: f32| cell(text).flex_none().w(self.scaled(width));
+    fn embed_cells<E: IntoElement>(
+        &self,
+        [stream, platform, watchers, viewers, title]: [E; 5],
+    ) -> Div {
+        let cell = |content: E| div().px(self.scaled(6.0)).truncate().child(content);
+        let fixed = |content: E, width: f32| cell(content).flex_none().w(self.scaled(width));
         div()
             .flex()
             .w_full()
@@ -189,26 +408,41 @@ impl ChatWindow {
         let background = self.color("splits.header.background");
         let foreground = self.color("messages.textColors.regular");
         let hover = self.color("splits.messageSeperator");
+        let accent = self.color("accent");
+        let row_key = key(embed);
+        let selected = self.embeds_view.selected.as_ref() == Some(&row_key);
+        let menu_key = row_key.clone();
+        let picture = preview(embed)
+            .and_then(|url| self.embeds_view.thumbnails.get(url))
+            .and_then(|held| held.image.clone());
         // as the site greys out a stream that isn't live
         let grey = self.color("messages.textColors.system");
         self.embed_cells(cells(embed))
             .id(("dgg-embed", index))
+            .flex_none()
             .cursor_pointer()
-            .hover(move |style| style.bg(hover))
+            .when(selected, |row| row.bg(accent))
+            .when(!selected, |row| row.hover(move |style| style.bg(hover)))
             .when(!embed.live, |row| row.text_color(grey))
             .tooltip(move |_, cx| {
                 cx.new(|_| EmbedTip {
                     name: tip_name.clone(),
                     title: tip_title.clone(),
+                    picture: picture.clone(),
                     background,
                     foreground,
                 })
                 .into()
             })
-            .on_click(cx.listener(move |_, _: &ClickEvent, _, cx| cx.open_url(url.as_str())))
+            .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                this.embeds_view.selected = Some(row_key.clone());
+                cx.open_url(url.as_str());
+                cx.notify();
+            }))
             .on_mouse_down(
                 MouseButton::Right,
                 cx.listener(move |this, event: &MouseDownEvent, _, cx| {
+                    this.embeds_view.selected = Some(menu_key.clone());
                     this.embed_menu = Some(EmbedMenu {
                         platform: platform.clone(),
                         id: id.clone(),
@@ -217,6 +451,73 @@ impl ChatWindow {
                     cx.notify();
                 }),
             )
+    }
+
+    /// Asks for the pictures that are missing or old, while the window is in use.
+    pub(super) fn load_thumbnails(&mut self) {
+        if !self
+            .popups
+            .iter()
+            .any(|(kind, _)| *kind == PopupKind::Embeds)
+        {
+            return;
+        }
+        let embeds = self.embeds.as_deref().unwrap_or_default();
+        let wanted: Vec<&str> = embeds.iter().filter_map(preview).collect();
+        let now = Instant::now();
+        let held = &mut self.embeds_view.thumbnails;
+        // forget the pictures of embeds that are gone
+        held.retain(|url, _| wanted.contains(&url.as_str()));
+        for url in wanted {
+            if held
+                .get(url)
+                .is_some_and(|held| now.duration_since(held.asked) < THUMBNAIL_MAX_AGE)
+            {
+                continue;
+            }
+            // the old picture shows until the new one arrives
+            let image = held.get(url).and_then(|held| held.image.clone());
+            held.insert(url.to_owned(), Thumbnail { image, asked: now });
+            // Fails only if the chat thread is gone.
+            let _ = self.typed.send(Command::Thumbnail(url.to_owned()));
+        }
+    }
+
+    /// The selection keys of the embeds window. Returns whether the key was used.
+    pub(super) fn embeds_key(&mut self, pressed: &str, cx: &mut Context<Self>) -> bool {
+        if !matches!(pressed, "up" | "down" | "pageup" | "pagedown" | "enter") {
+            return false;
+        }
+        let all = self.embeds.as_deref().unwrap_or_default();
+        let found = shown(all, &self.embeds_query, self.embeds_view.sort);
+        let at = self
+            .embeds_view
+            .selected
+            .as_ref()
+            .and_then(|selected| found.iter().position(|embed| key(embed) == *selected));
+        if pressed == "enter" {
+            if let Some(embed) = at.and_then(|at| found.get(at)) {
+                let (platform, id) = key(embed);
+                cx.open_url(bigscreen_url(&platform, &id).as_str());
+            }
+            return true;
+        }
+        let scroll = &self.embeds_view.scroll;
+        let page = scroll.bounds_for_item(0).map_or(1, |row| {
+            let rows = f32::from(scroll.bounds().size.height) / f32::from(row.size.height).max(1.0);
+            // a whole, small number of rows
+            #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+            {
+                rows as usize
+            }
+        });
+        if let Some(next) = moved(at, found.len(), pressed, page) {
+            self.embeds_view.selected = found.get(next).map(|embed| key(embed));
+            self.embeds_view.scroll.scroll_to_item(next);
+            self.embed_menu = None;
+            cx.notify();
+        }
+        true
     }
 
     /// Closes the right-click menu. Returns whether it was open.
@@ -307,7 +608,7 @@ impl ChatWindow {
 mod tests {
     use dgg::DggLiveEmbed;
 
-    use super::{shown, status};
+    use super::{Column, Sort, moved, shown, status};
 
     #[test]
     fn most_watched_come_first_and_search_reads_every_column() {
@@ -319,7 +620,7 @@ mod tests {
         };
         let embeds = [embed("b", 2), embed("c", 9), embed("A", 2)];
         let ids = |query| {
-            shown(&embeds, query)
+            shown(&embeds, query, Sort::default())
                 .into_iter()
                 .map(|embed| embed.id.as_str())
                 .collect::<Vec<_>>()
@@ -327,8 +628,57 @@ mod tests {
         assert_eq!(ids(""), ["c", "A", "b"]);
         assert_eq!(ids(" KICK "), ["c", "A", "b"]);
         assert_eq!(ids("9"), ["c"]);
-        assert_eq!(status(false, 0, 0), Some("Waiting for embeds..."));
-        assert_eq!(status(true, 3, 0), Some("No matching embeds."));
-        assert_eq!(status(true, 3, 1), None);
+    }
+
+    #[test]
+    fn headings_sort_and_reverse() {
+        let by_name = Sort::default().clicked(Column::Stream);
+        assert!(by_name.ascending);
+        assert!(!by_name.clicked(Column::Stream).ascending);
+        let embed = |id: &str, viewers| DggLiveEmbed {
+            id: id.to_owned(),
+            viewers,
+            ..DggLiveEmbed::default()
+        };
+        let embeds = [embed("b", Some(5)), embed("a", None), embed("c", Some(5))];
+        let ids = |sort| {
+            shown(&embeds, "", sort)
+                .into_iter()
+                .map(|embed| embed.id.as_str())
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(ids(by_name), ["a", "b", "c"]);
+        let by_viewers = Sort::default().clicked(Column::Viewers);
+        assert_eq!(ids(by_viewers), ["a", "b", "c"]);
+        assert_eq!(ids(by_viewers.clicked(Column::Viewers)), ["b", "c", "a"]);
+    }
+
+    #[test]
+    fn keys_stay_inside_the_list() {
+        assert_eq!(moved(None, 0, "down", 5), None);
+        assert_eq!(moved(None, 3, "down", 5), Some(0));
+        assert_eq!(moved(None, 3, "up", 5), Some(2));
+        assert_eq!(moved(Some(0), 3, "up", 5), Some(0));
+        assert_eq!(moved(Some(1), 30, "pagedown", 5), Some(6));
+        assert_eq!(moved(Some(28), 30, "pagedown", 5), Some(29));
+    }
+
+    #[test]
+    fn the_status_follows_the_connection() {
+        assert_eq!(
+            status(false, false, 0, 0, 0),
+            Some("Connecting to destiny.gg...")
+        );
+        assert_eq!(status(false, true, 0, 0, 0), Some("Waiting for embeds..."));
+        assert_eq!(
+            status(false, false, 1, 0, 0),
+            Some("Couldn't connect to destiny.gg. Retrying...")
+        );
+        assert_eq!(
+            status(true, false, 1, 3, 3),
+            Some("Connection lost. Reconnecting...")
+        );
+        assert_eq!(status(true, true, 0, 3, 0), Some("No matching embeds."));
+        assert_eq!(status(true, true, 0, 3, 1), None);
     }
 }
