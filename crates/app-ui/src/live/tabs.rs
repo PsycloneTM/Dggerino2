@@ -1051,7 +1051,7 @@ impl ChatWindow {
                         }))
                 });
                 let drag_name = name.clone();
-                let live = self.is_live(&tab.content);
+                let live = self.appearance.mark_live_tabs && self.is_live(&tab.content);
                 let dot = live.then(|| {
                     div()
                         .absolute()

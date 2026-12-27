@@ -175,6 +175,8 @@ pub(crate) struct Appearance {
     pub hide_live_timestamps: bool,
     /// Whether the stream is live now. Not a setting.
     pub live: bool,
+    /// `/appearance/showTabLiveButton`: a dot on tabs whose stream is live.
+    pub mark_live_tabs: bool,
     /// `/emotes/enableGifAnimations`.
     pub animate: bool,
     /// `/appearance/enableAnimationsWhenFocused`.
@@ -214,6 +216,7 @@ impl Appearance {
                 hide_deleted: false,
                 hide_live_timestamps: false,
                 live: false,
+                mark_live_tabs: true,
                 animate: true,
                 animate_focused_only: false,
                 timestamps: true,
@@ -239,6 +242,7 @@ impl Appearance {
             hide_deleted: flag(settings, HIDE_DELETED, false),
             hide_live_timestamps: flag(settings, HIDE_LIVE_TIMESTAMPS, false),
             live: false,
+            mark_live_tabs: flag(settings, MARK_LIVE_TABS, true),
             animate: flag(settings, ANIMATE, true),
             animate_focused_only: flag(settings, ANIMATE_FOCUSED, false),
             timestamps: flag(settings, SHOW_TIMESTAMPS, true),
@@ -317,6 +321,7 @@ impl Appearance {
             ),
             (HIDE_DELETED, self.hide_deleted.into()),
             (HIDE_LIVE_TIMESTAMPS, self.hide_live_timestamps.into()),
+            (MARK_LIVE_TABS, self.mark_live_tabs.into()),
             (ANIMATE, self.animate.into()),
             (ANIMATE_FOCUSED, self.animate_focused_only.into()),
         ]
@@ -355,6 +360,7 @@ impl Appearance {
             }
             HIDE_DELETED => flag(&mut self.hide_deleted),
             HIDE_LIVE_TIMESTAMPS => flag(&mut self.hide_live_timestamps),
+            MARK_LIVE_TABS => flag(&mut self.mark_live_tabs),
             ANIMATE => flag(&mut self.animate),
             ANIMATE_FOCUSED => flag(&mut self.animate_focused_only),
             SCROLL_SPEED => {
@@ -438,8 +444,9 @@ pub(crate) const DOTTED: u64 = 10;
 pub(crate) const HIDE_LIVE_TIMESTAMPS: &str = "/appearance/messages/hideMessageTimestampsWhenLive";
 pub(crate) const ANIMATE: &str = "/emotes/enableGifAnimations";
 pub(crate) const ANIMATE_FOCUSED: &str = "/appearance/enableAnimationsWhenFocused";
+pub(crate) const MARK_LIVE_TABS: &str = "/appearance/showTabLiveButton";
 /// How many settings [`Appearance::options`] lists.
-pub(crate) const OPTIONS: usize = 30;
+pub(crate) const OPTIONS: usize = 31;
 
 fn text(settings: &SettingsStore, path: &str, default: &str) -> String {
     match settings.value(path) {
