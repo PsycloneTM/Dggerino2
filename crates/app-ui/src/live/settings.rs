@@ -15,7 +15,7 @@ use gpui::{
 };
 
 use super::{
-    ChatWindow,
+    ChatWindow, display,
     general_rows::{GENERAL, Row, whole_section},
     is_dark,
 };
@@ -202,6 +202,7 @@ pub(super) struct Snapshot {
     tabs: TabSettings,
     poll_size: PollSize,
     live_only: bool,
+    display: [(&'static str, serde_json::Value); 14],
     tables: std::collections::HashMap<&'static str, serde_json::Value>,
 }
 
@@ -233,6 +234,7 @@ impl ChatWindow {
             tabs: self.appearance.tabs,
             poll_size: self.appearance.poll_size,
             live_only: self.appearance.tabs.live_only,
+            display: self.appearance.options(),
             tables: self.tables.clone(),
         }
     }
@@ -257,6 +259,13 @@ impl ChatWindow {
         self.set_poll_size(before.poll_size, cx);
         if before.live_only != self.appearance.tabs.live_only {
             self.set_live_tabs_only(before.live_only, cx);
+        }
+        // only what changed, so that nothing else is written to the file
+        let now = self.appearance.options();
+        for ((path, value), (_, now)) in before.display.into_iter().zip(now) {
+            if now != value {
+                self.set_display_option(path, value, cx);
+            }
         }
         self.cell = None;
         for (path, value) in before.tables {
@@ -1112,6 +1121,9 @@ impl ChatWindow {
                 .py(self.scaled(2.0))
                 .children(labels.iter().map(|&label| self.general_button(label))),
             Row::Combo(label @ "Zoom", _, hint) => self.zoom_row(label, hint, cx),
+            Row::Combo(label, value, hint) if display::COMBOS.contains(&label) => {
+                self.general_pick(label, value, hint, cx)
+            }
             Row::Combo(label, value, hint) => self
                 .row()
                 .child(self.label(label, hint))
@@ -1228,6 +1240,9 @@ impl ChatWindow {
                 self.dropdown(label, hint, value, choices, Self::set_poll_size, cx)
             }
             _ => {
+                if let Some(pick) = self.display_pick(label, hint, cx) {
+                    return pick;
+                }
                 // Greyed in C++ too while the theme doesn't follow the system.
                 let greyed = matches!(label, "Dark system theme" | "Light system theme")
                     && self.theme_name != "System";
@@ -1278,6 +1293,12 @@ impl ChatWindow {
                     let on = *header_flag(&mut header, key);
                     self.checkbox(key, label, on).on_click(cx.listener(
                         move |this, _: &ClickEvent, _, cx| this.set_header_flag(key, !on, cx),
+                    ))
+                } else if let Some((path, on)) = self.display_check(label) {
+                    self.checkbox(label, label, on).on_click(cx.listener(
+                        move |this, _: &ClickEvent, _, cx| {
+                            this.set_display_option(path, (!on).into(), cx);
+                        },
                     ))
                 } else {
                     self.checkbox(label, label, default).cursor_default()

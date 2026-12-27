@@ -120,6 +120,12 @@ pub(crate) struct Appearance {
     pub always_on_top: bool,
     /// `/ui/showSendButton`.
     pub send_button: bool,
+    /// `/appearance/messages/showTimestamps`.
+    pub timestamps: bool,
+    /// `/behaviour/pauseOnHoverDuration`: seconds, negative for as long as the pointer stays.
+    pub pause_on_hover: f32,
+    /// `/behaviour/pauseChatModifier`: a `Qt::KeyboardModifier`.
+    pub pause_modifier: u64,
     pub tabs: TabSettings,
     /// The light and the dark theme, if the theme follows the system.
     system_themes: Option<(Theme, Theme)>,
@@ -142,6 +148,9 @@ impl Appearance {
                 emoji_set: "Twitter".to_owned(),
                 always_on_top: false,
                 send_button: false,
+                timestamps: true,
+                pause_on_hover: 0.0,
+                pause_modifier: 0,
                 tabs: TabSettings::default(),
                 system_themes: None,
                 system_pair: (Theme::built_in("Light"), Theme::built_in("Dark")),
@@ -154,7 +163,13 @@ impl Appearance {
             theme: theme(dark_system),
             emoji_set: text(settings, "/emotes/emojiSet", "Twitter"),
             always_on_top: flag(settings, "/appearance/windowAlwaysOnTop", false),
-            send_button: flag(settings, "/ui/showSendButton", false),
+            send_button: flag(settings, SEND_BUTTON, false),
+            timestamps: flag(settings, SHOW_TIMESTAMPS, true),
+            pause_on_hover: number(settings, PAUSE_ON_HOVER).map_or(0.0, |time| time as f32),
+            pause_modifier: settings
+                .value(PAUSE_MODIFIER)
+                .and_then(|value| value.as_u64())
+                .unwrap_or(0),
             tabs: TabSettings {
                 live_only: settings
                     .value("/appearance/tabVisibility")
@@ -189,6 +204,66 @@ impl Appearance {
         }
     }
 
+    /// The settings of the General page that [`Appearance::set_option`] takes, as they are.
+    pub fn options(&self) -> [(&'static str, Value); 14] {
+        let elements = &self.elements;
+        let scrolling = self.scrolling;
+        [
+            (SMOOTH, scrolling.smooth.into()),
+            (SMOOTH_NEW, scrolling.smooth_new_messages.into()),
+            (SCROLL_SPEED, scrolling.multiplier.into()),
+            (HIDE_THUMB, scrolling.hide_thumb.into()),
+            (HIDE_HIGHLIGHTS, scrolling.hide_highlights.into()),
+            (PAUSE_ON_HOVER, f64::from(self.pause_on_hover).into()),
+            (PAUSE_MODIFIER, self.pause_modifier.into()),
+            (EMOTE_SCALE, f64::from(elements.emote_scale).into()),
+            (SHOW_TIMESTAMPS, self.timestamps.into()),
+            (TIMESTAMP_FORMAT, elements.timestamp_format.clone().into()),
+            (LOWERCASE_DOMAINS, elements.lowercase_domains.into()),
+            (BOLD_NAMES, elements.bold_usernames.into()),
+            (COLOR_NAMES, elements.color_usernames.into()),
+            (SEND_BUTTON, self.send_button.into()),
+        ]
+    }
+
+    /// Takes a new value for the setting at `path`. A value of the wrong kind changes nothing.
+    pub fn set_option(&mut self, path: &str, value: &Value) {
+        let flag = |field: &mut bool| *field = value.as_bool().unwrap_or(*field);
+        match path {
+            SMOOTH => flag(&mut self.scrolling.smooth),
+            SMOOTH_NEW => flag(&mut self.scrolling.smooth_new_messages),
+            HIDE_THUMB => flag(&mut self.scrolling.hide_thumb),
+            HIDE_HIGHLIGHTS => flag(&mut self.scrolling.hide_highlights),
+            SHOW_TIMESTAMPS => flag(&mut self.timestamps),
+            LOWERCASE_DOMAINS => flag(&mut self.elements.lowercase_domains),
+            BOLD_NAMES => flag(&mut self.elements.bold_usernames),
+            COLOR_NAMES => flag(&mut self.elements.color_usernames),
+            SEND_BUTTON => flag(&mut self.send_button),
+            SCROLL_SPEED => {
+                self.scrolling.multiplier = value.as_f64().unwrap_or(self.scrolling.multiplier);
+            }
+            PAUSE_ON_HOVER => {
+                self.pause_on_hover = value
+                    .as_f64()
+                    .map_or(self.pause_on_hover, |time| time as f32);
+            }
+            PAUSE_MODIFIER => {
+                self.pause_modifier = value.as_u64().unwrap_or(self.pause_modifier);
+            }
+            EMOTE_SCALE => {
+                self.elements.emote_scale = value
+                    .as_f64()
+                    .map_or(self.elements.emote_scale, |scale| scale as f32);
+            }
+            TIMESTAMP_FORMAT => {
+                if let Some(format) = value.as_str() {
+                    format.clone_into(&mut self.elements.timestamp_format);
+                }
+            }
+            _ => {}
+        }
+    }
+
     /// Takes a chosen theme, which no longer follows the system.
     pub fn set_theme(&mut self, theme: Theme) {
         self.theme = theme;
@@ -210,6 +285,21 @@ impl Appearance {
         true
     }
 }
+
+pub(crate) const SMOOTH: &str = "/appearance/smoothScrolling";
+pub(crate) const SMOOTH_NEW: &str = "/appearance/smoothScrollingNewMessages";
+pub(crate) const SCROLL_SPEED: &str = "/behaviour/mouseScrollMultiplier";
+pub(crate) const HIDE_THUMB: &str = "/appearance/scrollbar/hideThumb";
+pub(crate) const HIDE_HIGHLIGHTS: &str = "/appearance/scrollbar/hideHighlights";
+pub(crate) const PAUSE_ON_HOVER: &str = "/behaviour/pauseOnHoverDuration";
+pub(crate) const PAUSE_MODIFIER: &str = "/behaviour/pauseChatModifier";
+pub(crate) const EMOTE_SCALE: &str = "/emotes/scale";
+pub(crate) const SHOW_TIMESTAMPS: &str = "/appearance/messages/showTimestamps";
+pub(crate) const TIMESTAMP_FORMAT: &str = "/appearance/messages/timestampFormat";
+pub(crate) const LOWERCASE_DOMAINS: &str = "/links/linkLowercase";
+pub(crate) const BOLD_NAMES: &str = "/appearance/messages/boldUsernames";
+pub(crate) const COLOR_NAMES: &str = "/appearance/messages/colorUsernames";
+pub(crate) const SEND_BUTTON: &str = "/ui/showSendButton";
 
 fn text(settings: &SettingsStore, path: &str, default: &str) -> String {
     match settings.value(path) {
@@ -371,6 +461,21 @@ mod tests {
         assert!(scrolling(&settings).hide_thumb);
         assert_eq!(PollSize::from_name("small"), PollSize::Small);
         assert_eq!(PollSize::from_name("huge"), PollSize::Large);
+    }
+
+    #[test]
+    fn options_are_taken_back_as_given() {
+        let mut appearance = Appearance::load(None, false);
+        let before = appearance.options();
+        appearance.set_option(SCROLL_SPEED, &json!(2.0));
+        appearance.set_option(SHOW_TIMESTAMPS, &json!(false));
+        appearance.set_option(SMOOTH, &json!("not a flag"));
+        assert!(!appearance.timestamps);
+        assert_eq!(appearance.scrolling.smooth, Scrolling::default().smooth);
+        for (path, value) in &before {
+            appearance.set_option(path, value);
+        }
+        assert_eq!(appearance.options(), before);
     }
 
     #[test]
