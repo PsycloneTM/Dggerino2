@@ -15,6 +15,7 @@ use gpui::{ClickEvent, Context, Div, KeyDownEvent, PathPromptOptions, Stateful, 
 use serde_json::{Map, Value, json};
 
 use super::ChatWindow;
+use super::pages::{self, CHANNELS};
 use super::settings::Page;
 use crate::saved::{self, save_value};
 
@@ -106,6 +107,7 @@ const fn column(title: &'static str, key: &'static str, kind: Kind, width: f32) 
 fn columns(path: &str) -> Vec<Column> {
     use Kind::{Check, Fixed, HighlightName, Sound, Text, Valid};
     match path {
+        CHANNELS => vec![column("Twitch channels", "name", Text, 0.0)],
         NICKNAMES => vec![
             column("Username", "name", Text, 0.0),
             column("Nickname", "replace", Text, 0.0),
@@ -293,6 +295,15 @@ impl ChatWindow {
         tables.insert(LOG_PATH, log_path);
         let format = value(LOG_FORMAT).unwrap_or_else(|| TIMESTAMP_FORMATS[0].into());
         tables.insert(LOG_FORMAT, format);
+        for (path, default) in pages::defaults() {
+            tables.insert(path, value(path).unwrap_or(default));
+        }
+        // a list of names, edited as rows
+        let channels = list(CHANNELS)
+            .into_iter()
+            .map(|name| json!({ "name": name }))
+            .collect();
+        tables.insert(CHANNELS, Value::Array(channels));
         self.tables = tables;
         self.table_row = None;
     }
@@ -319,6 +330,11 @@ impl ChatWindow {
                 let object = hotkey_object(rows);
                 self.rules.set_hotkeys(&object);
                 self.save(path, object);
+            }
+            CHANNELS => {
+                let names: Vec<Value> =
+                    rows.iter().map(|row| text_of(row, "name").into()).collect();
+                self.save(path, names.into());
             }
             _ => {
                 self.rules.set_list(path, rows);
@@ -350,11 +366,75 @@ impl ChatWindow {
         }
         cell.text.clone_from(&text);
         let (path, row, key) = (cell.path, cell.row, cell.key);
+        // no key: a lone value, not a cell of a table
+        if key.is_empty() {
+            self.put(path, text.into(), cx);
+            return;
+        }
         self.edit_rows(path, cx, |rows| {
             if let Some(Value::Object(row)) = rows.get_mut(row) {
                 row.insert(key.to_owned(), text.into());
             }
         });
+    }
+
+    /// A box for one text value.
+    pub(super) fn text_field(
+        &self,
+        path: &'static str,
+        hint: &'static str,
+        enabled: bool,
+        cx: &mut Context<Self>,
+    ) -> Stateful<Div> {
+        let text = self.text_value(path);
+        let shown = if text.is_empty() {
+            hint.to_owned()
+        } else {
+            text.clone()
+        };
+        let field = div()
+            .id(path)
+            .flex()
+            .flex_1()
+            .min_w_0()
+            .items_center()
+            .min_h(self.scaled(24.0))
+            .px(self.scaled(6.0))
+            .bg(rgb(0x33_33_33))
+            .border_1()
+            .border_color(rgb(0x55_55_55))
+            .overflow_hidden();
+        if !enabled {
+            return field.opacity(0.4).child(shown);
+        }
+        if self.cell.as_ref().is_some_and(|cell| cell.path == path) {
+            return field
+                .child(self.cell_input.clone())
+                .on_key_down(cx.listener(|this, event: &KeyDownEvent, _, cx| {
+                    if matches!(event.keystroke.key.as_str(), "enter" | "escape") {
+                        this.cell = None;
+                        cx.stop_propagation();
+                        cx.notify();
+                    }
+                }));
+        }
+        field.cursor_text().child(shown).on_click(cx.listener(
+            move |this, _: &ClickEvent, window, cx| {
+                this.cell = Some(Cell {
+                    path,
+                    row: 0,
+                    key: "",
+                    text: text.clone(),
+                });
+                this.cell_input.update(cx, |input, cx| {
+                    input.set_placeholder(hint.to_owned(), cx);
+                    input.set_text(&text, window, cx);
+                });
+                let focus = this.cell_input.read(cx).focus_handle.clone();
+                window.focus(&focus, cx);
+                cx.notify();
+            },
+        ))
     }
 
     fn settings_check(&self, on: bool) -> Div {
@@ -538,6 +618,7 @@ impl ChatWindow {
                 self.settings_button(label, label, true)
                     .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
                         let row = match path {
+                            CHANNELS => json!({"name": "channel"}),
                             NICKNAMES => json!({"name": "Username", "replace": "Nickname",
                             "isRegex": false, "isCaseSensitive": false}),
                             COMMANDS => json!({"name": "/command",
@@ -631,7 +712,7 @@ impl ChatWindow {
             )
     }
 
-    fn table(&self, path: &'static str, cx: &mut Context<Self>) -> Div {
+    pub(super) fn table(&self, path: &'static str, cx: &mut Context<Self>) -> Div {
         let query = self.settings_query.to_lowercase();
         let header = div()
             .flex()
@@ -690,7 +771,7 @@ impl ChatWindow {
             .child(body)
     }
 
-    fn tab_bar(&self, names: &'static [&'static str], cx: &mut Context<Self>) -> Div {
+    pub(super) fn tab_bar(&self, names: &'static [&'static str], cx: &mut Context<Self>) -> Div {
         div()
             .flex()
             .gap(self.scaled(2.0))
@@ -717,7 +798,7 @@ impl ChatWindow {
             }))
     }
 
-    fn log_check(
+    pub(super) fn log_check(
         &self,
         path: &'static str,
         label: &'static str,

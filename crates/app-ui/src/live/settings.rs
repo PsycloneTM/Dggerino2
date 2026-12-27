@@ -6,7 +6,7 @@ use dgg::site::{profile_url, site_url};
 use gpui::prelude::*;
 use gpui::{
     ClickEvent, Context, Div, Hsla, SharedString, Stateful, Window, deferred, div, img, point, px,
-    rgb,
+    rgb, svg,
 };
 
 use super::{
@@ -254,12 +254,12 @@ impl ChatWindow {
             .child(label.into())
     }
 
-    pub(super) fn heading(&self, text: &'static str) -> Div {
+    pub(super) fn heading(&self, text: impl Into<SharedString>) -> Div {
         div()
             .py(self.scaled(6.0))
             .text_size(self.scaled(20.0))
             .text_color(self.color("accent"))
-            .child(text)
+            .child(text.into())
     }
 
     fn check_box(&self, on: bool) -> Div {
@@ -308,7 +308,8 @@ impl ChatWindow {
         div()
             .flex()
             .justify_between()
-            .w(self.scaled(148.0))
+            .min_w(self.scaled(148.0))
+            .gap(self.scaled(6.0))
             .px(self.scaled(6.0))
             .py(self.scaled(2.0))
             .bg(rgb(0x55_55_55))
@@ -352,7 +353,8 @@ impl ChatWindow {
                         .absolute()
                         .top(-above)
                         .right_0()
-                        .w(self.scaled(148.0))
+                        .min_w(self.scaled(148.0))
+                        .whitespace_nowrap()
                         .occlude()
                         // black with a blue edge whatever the theme, as the C++ style sheet has it
                         .bg(rgb(0x00_00_00))
@@ -417,7 +419,7 @@ impl ChatWindow {
             if let Some(mut section) = sections.pop() {
                 // The heading comes with the first row shown under it.
                 if let Some(title) = title.take() {
-                    section = section.child(self.heading(title));
+                    section = section.child(self.heading(format!("{title}:")));
                 }
                 sections.push(section.child(element));
             }
@@ -439,6 +441,25 @@ impl ChatWindow {
                 .flex()
                 .py(self.scaled(3.0))
                 .child(self.button(text, text)),
+            // plain text and a pencil, as C++ shows the font
+            Row::Field(label @ "Font", value, hint) => {
+                self.row().child(self.label(label, hint)).child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap(self.scaled(8.0))
+                        .child(value)
+                        .child(
+                            div().p(self.scaled(3.0)).bg(rgb(0x55_55_55)).child(
+                                svg()
+                                    .path("buttons/edit.svg")
+                                    .w(self.scaled(14.0))
+                                    .h(self.scaled(14.0))
+                                    .text_color(rgb(0xff_ff_ff)),
+                            ),
+                        ),
+                )
+            }
             Row::Field(label, value, hint) => self
                 .row()
                 .child(self.label(label, hint))
@@ -466,9 +487,19 @@ impl ChatWindow {
             }
             "Zoom" => {
                 let choices = ZOOMS
-                    .map(|percent| (format!("{percent}%"), f32::from(percent) / 100.0))
+                    .map(|percent| {
+                        let name = if percent == 100 {
+                            "Default".to_owned()
+                        } else {
+                            format!("{percent}%")
+                        };
+                        (name, f32::from(percent) / 100.0)
+                    })
                     .to_vec();
-                let value = format!("{:.0}%", self.appearance.scale * 100.0);
+                let mut value = format!("{:.0}%", self.appearance.scale * 100.0);
+                if value == "100%" {
+                    "Default".clone_into(&mut value);
+                }
                 self.dropdown(label, hint, value, choices, Self::set_zoom, cx)
             }
             "Tab layout" => {
@@ -639,6 +670,7 @@ impl ChatWindow {
                 | Page::Filters
                 | Page::Hotkeys
                 | Page::Moderation
+                | Page::LiveNotifications
         );
         let shown = if self.settings_query.is_empty() || table {
             self.settings_page
@@ -708,22 +740,10 @@ impl ChatWindow {
             | Page::Filters
             | Page::Hotkeys
             | Page::Moderation => content.child(self.table_page(shown, cx)),
-            Page::About => content.child(
-                div()
-                    .child(self.heading("About:"))
-                    .child(format!("Dggerino DGG {}", env!("CARGO_PKG_VERSION"))),
-            ),
-            other => {
-                let name = PAGES
-                    .iter()
-                    .find(|(_, _, page, _)| *page == other)
-                    .map_or("", |(name, ..)| *name);
-                content.child(
-                    div()
-                        .child(self.heading(name))
-                        .child("This page isn't ported yet."),
-                )
-            }
+            Page::LiveNotifications => content.child(self.notifications_page(cx)),
+            Page::ExternalTools => content.child(self.external_tools_page(cx)),
+            Page::Plugins => content.child(self.plugins_page()),
+            Page::About => content.child(self.about_page()),
         };
         // The list of sections at the right, the one at the top lit.
         let sections = general.then(|| {

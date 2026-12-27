@@ -39,6 +39,7 @@ mod geometry;
 mod history_search;
 mod hotkeys;
 mod lists;
+mod pages;
 mod panes;
 mod popup;
 mod resize;
