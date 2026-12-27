@@ -274,12 +274,11 @@ impl ChatWindow {
         let mut tables = std::collections::HashMap::new();
         for path in LISTS {
             let rows = match path {
+                // as saved, so that an edit keeps what this port can't read
                 COMMANDS => self
-                    .commands()
-                    .list()
-                    .iter()
-                    .filter_map(|command| serde_json::to_value(command).ok())
-                    .collect(),
+                    .settings_file
+                    .as_ref()
+                    .map_or_else(Vec::new, |file| saved::command_entries(file)),
                 HOTKEYS => hotkey_rows(&self.rules.hotkeys()),
                 HIGHLIGHTS => with_built_ins(list(path)),
                 _ => list(path),

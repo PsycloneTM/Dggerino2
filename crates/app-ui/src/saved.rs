@@ -121,13 +121,19 @@ impl Rules {
         self.revision.fetch_add(1, Ordering::AcqRel);
     }
 
-    /// Puts the commands in use and returns what to save.
+    /// Puts the commands in use and returns what to save: every entry, also those that can't
+    /// be read, with the names and texts trimmed as they run.
     pub(crate) fn set_commands(&self, list: &[Value]) -> Value {
-        // trims, so that what is saved is what runs
-        let commands = UserCommands::new(entries!(list));
-        let stored = serde_json::to_value(commands.list()).unwrap_or_default();
-        replace(&self.commands, commands);
-        stored
+        replace(&self.commands, UserCommands::new(entries!(list)));
+        let mut stored = list.to_vec();
+        for entry in stored.iter_mut().filter_map(Value::as_object_mut) {
+            for key in ["name", "func"] {
+                if let Some(Value::String(text)) = entry.get_mut(key) {
+                    *text = text.trim().to_owned();
+                }
+            }
+        }
+        Value::Array(stored)
     }
 
     pub(crate) fn set_hotkeys(&self, saved: &Value) {
@@ -187,11 +193,10 @@ pub(crate) fn rules(saved: &Saved) -> Rules {
     }
 }
 
-/// The commands in `commands.json`, beside the settings. An entry that can't be read is left
-/// out, and so is a file that can't be.
-fn commands(saved: &Saved) -> UserCommands {
-    let file = saved.settings.file().with_file_name("commands.json");
-    let entries = match SettingsStore::load(&file) {
+/// What `commands.json`, beside `settings_file`, holds. Empty if it can't be read.
+pub(crate) fn command_entries(settings_file: &Path) -> Vec<Value> {
+    let file = settings_file.with_file_name("commands.json");
+    match SettingsStore::load(&file) {
         Ok(store) => match store.value("/commands") {
             Some(Value::Array(entries)) => entries,
             _ => Vec::new(),
@@ -200,9 +205,13 @@ fn commands(saved: &Saved) -> UserCommands {
             tracing::warn!(%error, "could not read the commands");
             Vec::new()
         }
-    };
+    }
+}
+
+/// The commands that run. An entry that can't be read is left out.
+fn commands(saved: &Saved) -> UserCommands {
     UserCommands::new(
-        entries
+        command_entries(saved.settings.file())
             .into_iter()
             .filter_map(|entry| serde_json::from_value::<Command>(entry).ok())
             .collect(),
@@ -276,6 +285,21 @@ mod tests {
         assert_eq!(nickname_for(&nicknames, "alice").as_deref(), Some("Al"));
         assert_eq!(rules.highlights.read().unwrap()[0].enabled, Some(false));
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn saving_commands_keeps_unread_entries_and_keys() {
+        let list = [
+            serde_json::json!(5),
+            serde_json::json!({"name": " /hi ", "func": " hello ", "extra": 1}),
+        ];
+        let rules = Rules::default();
+        let stored = rules.set_commands(&list);
+        assert_eq!(
+            stored,
+            serde_json::json!([5, {"name": "/hi", "func": "hello", "extra": 1}])
+        );
+        assert_eq!(rules.commands.read().unwrap().list().len(), 1);
     }
 
     #[test]

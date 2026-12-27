@@ -357,6 +357,12 @@ impl TextInput {
         self.replace_text_in_range(None, &text, window, cx);
     }
 
+    /// Selects the whole text, so that typing replaces it.
+    pub(crate) fn select_everything(&mut self, window: &Window, cx: &mut Context<Self>) {
+        self.move_to(0, window, cx);
+        self.select_to(self.content.len(), window, cx);
+    }
+
     /// Lets the box hold several lines.
     pub(crate) fn set_multiline(&mut self) {
         self.multiline = true;

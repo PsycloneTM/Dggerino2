@@ -589,13 +589,17 @@ async fn serve(
                     }
                     Some(Command::Say(line)) => server.channel().send_message(&line),
                     Some(Command::Login(key)) => {
-                        let config = DggWebSocketConfig::default();
-                        match verify_login_key(config, &key, VERIFY_TIMEOUT).await {
-                            Ok(data) => {
-                                let _ = updates.send(Update::LoggedIn(data));
+                        // apart, so that nothing typed or received waits for the site
+                        let updates = updates.clone();
+                        tokio::spawn(async move {
+                            let config = DggWebSocketConfig::default();
+                            match verify_login_key(config, &key, VERIFY_TIMEOUT).await {
+                                Ok(data) => {
+                                    let _ = updates.send(Update::LoggedIn(data));
+                                }
+                                Err(error) => notice(&updates, &error),
                             }
-                            Err(error) => notice(&updates, &error),
-                        }
+                        });
                     }
                     Some(Command::List(kind)) => {
                         let _ = updates.send(match kind {

@@ -348,10 +348,17 @@ impl ChatWindow {
         let Some(tab) = self.tabs.tabs().iter().find(|tab| tab.id == id) else {
             return;
         };
-        let title = tab.content.custom_title.clone().unwrap_or_default();
+        let custom = tab.content.custom_title.clone().unwrap_or_default();
+        let mut untitled = tab.content.clone();
+        untitled.custom_title = None;
+        let default_title = title(&untitled);
         let style = input_style(&self.appearance);
         let input = input::new("", "Tab name", "Tab name", style, cx);
-        input.update(cx, |input, cx| input.set_text(&title, window, cx));
+        input.update(cx, |input, cx| {
+            input.set_placeholder(default_title, cx);
+            input.set_text(&custom, window, cx);
+            input.select_everything(window, cx);
+        });
         let focus = input.focus_handle(cx);
         window.focus(&focus, cx);
         self.renaming = Some(Rename { id, input });
