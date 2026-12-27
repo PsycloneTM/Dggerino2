@@ -381,8 +381,8 @@ Checked against the code. A tick means it is written and compiles, not that it w
   - [x] Completion, name popup, input history and history search, multi-line input
   - [ ] Input highlighting (needs WP-502), remaining tests
 - [ ] WP-303 settings
-  - [x] General, Accounts, Nicknames, Commands, Highlights, Ignores, Filters, Hotkeys, Moderation, About
-  - [ ] Live Notifications, External tools, expanding collapsed messages, check that every setting is reachable
+  - [x] General, Accounts, Nicknames, Commands, Highlights, Ignores, Filters, Hotkeys, Moderation, About, Live Notifications, External tools, Plugins notice
+  - [ ] Live alerts, image upload and custom player acting on those settings; expanding collapsed messages, check that every setting is reachable
 - [ ] WP-304 highlights, ignores, filters
   - [x] Highlights, nicknames, filter language
   - [ ] Remaining tests, long alerts

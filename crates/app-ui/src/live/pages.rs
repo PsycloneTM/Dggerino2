@@ -1,0 +1,512 @@
+// SPDX-License-Identifier: MIT
+//! The Live Notifications, External tools, Plugins and About pages, laid out as C++ has them.
+
+use gpui::prelude::*;
+use gpui::{ClickEvent, ClipboardItem, Context, Div, PathPromptOptions, Stateful, div, img, rgb};
+use serde_json::{Map, Value};
+
+use super::ChatWindow;
+
+pub(super) const CHANNELS: &str = "/notifications/twitch";
+const UPLOAD_STATUS: &str = "upload-status";
+const CUSTOM_SOUND: &str = "/notifications/highlightSoundPath";
+const DEFAULT_SOUND: &str = "qrc:/sounds/ping3.wav";
+const REACTION: &str = "/notifications/openFromToast";
+const QUALITY: &str = "/external/streamlink/quality";
+const UPLOAD_URL: &str = "/external/imageUploader/url";
+const UPLOAD_FIELD: &str = "/external/imageUploader/formField";
+const UPLOAD_HEADERS: &str = "/external/imageUploader/headers";
+const UPLOAD_LINK: &str = "/external/imageUploader/link";
+const UPLOAD_DELETE: &str = "/external/imageUploader/deletionLink";
+
+/// The values these pages edit, and what C++ starts them at.
+pub(super) fn defaults() -> Vec<(&'static str, Value)> {
+    let off = [
+        "/notifications/enableFlashTaskbar",
+        "/notifications/enablePlaySound",
+        "/notifications/onAnyChannel",
+        "/notifications/suppressInitialLive",
+        "/notifications/enableToast",
+        "/notifications/createShortcutForToasts",
+        "/notifications/customPlaySound",
+        "/external/streamlink/useCustomPath",
+        "/external/imageUploader/enabled",
+    ];
+    let empty = [
+        "/external/streamlink/customPath",
+        "/external/streamlink/options",
+        "/external/urischeme",
+        UPLOAD_URL,
+        UPLOAD_FIELD,
+        UPLOAD_HEADERS,
+        UPLOAD_LINK,
+        UPLOAD_DELETE,
+    ];
+    let mut values: Vec<(&'static str, Value)> =
+        off.iter().map(|&path| (path, false.into())).collect();
+    values.extend(empty.iter().map(|&path| (path, "".into())));
+    values.push(("/misc/askOnImageUpload", true.into()));
+    values.push((CUSTOM_SOUND, DEFAULT_SOUND.into()));
+    values.push((REACTION, 0.into()));
+    values.push((QUALITY, "Choose".into()));
+    values
+}
+
+/// A ShareX link pattern (`{json:data.link}`) as Chatterino writes it (`{data.link}`).
+fn link_pattern(url: &str) -> String {
+    if url.eq_ignore_ascii_case("{response}") {
+        return String::new();
+    }
+    let mut parts = url.split("{json:");
+    let mut out = parts.next().unwrap_or_default().to_owned();
+    for part in parts {
+        let (inner, rest) = part.split_once('}').unwrap_or((part, ""));
+        let inner = inner.rsplit('|').next().unwrap_or(inner);
+        let inner = inner.trim().replace('[', ".").replace(']', "");
+        out.push('{');
+        out.push_str(inner.trim_start_matches('.'));
+        out.push('}');
+        out.push_str(rest);
+    }
+    out
+}
+
+impl ChatWindow {
+    pub(super) fn text_value(&self, path: &str) -> String {
+        let value = self.tables.get(path).and_then(Value::as_str);
+        value.unwrap_or_default().to_owned()
+    }
+
+    fn is_on(&self, path: &str) -> bool {
+        self.tables.get(path) == Some(&Value::Bool(true))
+    }
+
+    fn flag(&self, path: &'static str, label: &'static str, cx: &mut Context<Self>) -> Div {
+        div().flex().child(self.log_check(path, label, cx))
+    }
+
+    fn note(&self, text: impl Into<gpui::SharedString>) -> Div {
+        div()
+            .py(self.scaled(3.0))
+            .text_color(rgb(0x99_99_99))
+            .child(text.into())
+    }
+
+    fn link(&self, label: &'static str, url: &'static str) -> Stateful<Div> {
+        div()
+            .id(label)
+            .cursor_pointer()
+            .text_color(self.color("accent"))
+            .underline()
+            .child(label)
+            .on_click(move |_, _, cx| cx.open_url(url))
+    }
+
+    fn field_row(
+        &self,
+        label: &'static str,
+        path: &'static str,
+        hint: &'static str,
+        enabled: bool,
+        cx: &mut Context<Self>,
+    ) -> Div {
+        div()
+            .flex()
+            .items_center()
+            .gap(self.scaled(8.0))
+            .py(self.scaled(3.0))
+            .child(
+                div()
+                    .flex_none()
+                    .w(self.scaled(180.0))
+                    .child(format!("{label}:")),
+            )
+            .child(self.text_field(path, hint, enabled, cx))
+    }
+
+    fn choose_sound(&mut self, cx: &mut Context<Self>) {
+        let chosen = cx.prompt_for_paths(PathPromptOptions {
+            files: true,
+            directories: false,
+            multiple: false,
+            prompt: None,
+        });
+        cx.spawn(async move |this, cx| {
+            let Ok(Ok(Some(paths))) = chosen.await else {
+                return;
+            };
+            let Some(path) = paths.first() else {
+                return;
+            };
+            let path = path.to_string_lossy().into_owned();
+            // Fails only while shutting down.
+            let _ = this.update(cx, |this, cx| this.put(CUSTOM_SOUND, path.into(), cx));
+        })
+        .detach();
+    }
+
+    pub(super) fn notifications_page(&self, cx: &mut Context<Self>) -> Div {
+        let root = div()
+            .pt(self.scaled(8.0))
+            .child(self.tab_bar(&["Options", "Selected Channels"], cx));
+        if self.settings_tab != 0 {
+            return root
+                .child("These are the channels for which you will be informed when they go live:")
+                .child(self.table(CHANNELS, cx));
+        }
+        let reactions = [
+            "Open stream in browser",
+            "Open player in browser",
+            "Open in streamlink",
+            "Don't open",
+            "Open in custom player",
+        ];
+        let choices: Vec<(String, u8)> = reactions
+            .iter()
+            .zip(0..)
+            .map(|(name, number)| ((*name).to_owned(), number))
+            .collect();
+        let saved = self.tables.get(REACTION).and_then(Value::as_u64);
+        let current = saved
+            .and_then(|number| reactions.get(usize::try_from(number).ok()?))
+            .copied()
+            .unwrap_or("Don't open");
+        let options = div()
+            .min_h(self.scaled(360.0))
+            .p(self.scaled(8.0))
+            .bg(rgb(0x33_33_33))
+            .child(
+                "You can be informed when certain channels go live. You must be logged in to \
+                 receive live notifications.",
+            )
+            .child("You can be informed in multiple ways:")
+            .child(self.flag("/notifications/enableFlashTaskbar", "Flash taskbar", cx))
+            .child(self.flag(
+                "/notifications/enablePlaySound",
+                "Play sound for selected channels",
+                cx,
+            ))
+            .child(self.flag(
+                "/notifications/onAnyChannel",
+                "Play sound for any channel going live",
+                cx,
+            ))
+            .child(self.flag(
+                "/notifications/suppressInitialLive",
+                "Suppress live notifications on startup",
+                cx,
+            ))
+            .child(self.flag("/notifications/enableToast", "Show notification", cx))
+            .when(cfg!(windows), |options| {
+                options.child(self.flag(
+                    "/notifications/createShortcutForToasts",
+                    "Create start menu shortcut (requires restart)",
+                    cx,
+                ))
+            })
+            .child(div().pl(self.scaled(40.0)).child(self.dropdown(
+                "Action when clicking on a notification",
+                false,
+                current.to_owned(),
+                choices,
+                |this: &mut Self, number: u8, cx: &mut Context<Self>| {
+                    this.put(REACTION, number.into(), cx);
+                },
+                cx,
+            )))
+            .child(self.note("These are saved, but this version doesn't send live alerts yet."));
+        let sound = self.text_value(CUSTOM_SOUND);
+        root.child(options)
+            .child(
+                div()
+                    .flex()
+                    .justify_between()
+                    .items_center()
+                    .py(self.scaled(6.0))
+                    .child(self.flag("/notifications/customPlaySound", "Custom sound", cx))
+                    .child(
+                        self.settings_button("select-sound", "Select custom sound file", true)
+                            .w(self.scaled(320.0))
+                            .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
+                                this.choose_sound(cx);
+                            })),
+                    ),
+            )
+            .when(sound != DEFAULT_SOUND, |root| root.child(self.note(sound)))
+    }
+
+    fn import_uploader(&mut self, cx: &mut Context<Self>) {
+        let text = cx.read_from_clipboard().and_then(|item| item.text());
+        let json: Value = serde_json::from_str(text.unwrap_or_default().trim()).unwrap_or_default();
+        let valid = json.get("Version").is_some()
+            && ["RequestURL", "FileFormName", "URL"]
+                .iter()
+                .all(|&key| json.get(key).is_some_and(Value::is_string));
+        let status = if valid {
+            let text = |key: &str| json.get(key).and_then(Value::as_str).unwrap_or_default();
+            let headers = json.get("Headers").and_then(Value::as_object);
+            let headers: Vec<String> = headers
+                .into_iter()
+                .flatten()
+                .filter_map(|(name, value)| Some(format!("{name}: {}", value.as_str()?)))
+                .collect();
+            self.put(UPLOAD_URL, text("RequestURL").into(), cx);
+            self.put(UPLOAD_FIELD, text("FileFormName").into(), cx);
+            self.put(UPLOAD_LINK, link_pattern(text("URL")).into(), cx);
+            self.put(UPLOAD_DELETE, link_pattern(text("DeletionURL")).into(), cx);
+            self.put(UPLOAD_HEADERS, headers.join(";").into(), cx);
+            self.put("/external/imageUploader/enabled", true.into(), cx);
+            "Settings imported. Cancel puts the old ones back."
+        } else {
+            "Import failed: the clipboard doesn't hold image uploader settings as JSON."
+        };
+        self.cell = None;
+        self.tables.insert(UPLOAD_STATUS, status.into());
+        cx.notify();
+    }
+
+    fn export_uploader(&mut self, cx: &mut Context<Self>) {
+        let mut json = Map::new();
+        for (key, value) in [
+            ("Version", "1.0.0".to_owned()),
+            ("Name", "Chatterino Image Uploader Settings".to_owned()),
+            ("RequestMethod", "POST".to_owned()),
+            ("RequestURL", self.text_value(UPLOAD_URL)),
+            ("Body", "MultipartFormData".to_owned()),
+            ("FileFormName", self.text_value(UPLOAD_FIELD)),
+            ("URL", self.text_value(UPLOAD_LINK)),
+            ("DeletionURL", self.text_value(UPLOAD_DELETE)),
+        ] {
+            json.insert(key.to_owned(), value.into());
+        }
+        let headers: Map<String, Value> = self
+            .text_value(UPLOAD_HEADERS)
+            .split(';')
+            .filter_map(|line| line.split_once(':'))
+            .map(|(name, value)| (name.trim().to_owned(), value.trim().into()))
+            .collect();
+        if !headers.is_empty() {
+            json.insert("Headers".to_owned(), headers.into());
+        }
+        let text = serde_json::to_string_pretty(&json).unwrap_or_default();
+        cx.write_to_clipboard(ClipboardItem::new_string(text));
+        let status = "Image uploader settings have been copied to clipboard as JSON.";
+        self.tables.insert(UPLOAD_STATUS, status.into());
+        cx.notify();
+    }
+
+    pub(super) fn external_tools_page(&self, cx: &mut Context<Self>) -> Div {
+        let binary = if cfg!(windows) {
+            "streamlink.exe"
+        } else {
+            "streamlink"
+        };
+        let qualities = ["Choose", "Source", "High", "Medium", "Low", "AudioOnly"]
+            .map(|name| (name.to_owned(), name))
+            .to_vec();
+        let links = |first: Stateful<Div>| div().flex().gap(self.scaled(6.0)).child(first);
+        div()
+            .child(self.heading("Streamlink:"))
+            .child(self.note(
+                "Streamlink is a command-line utility that pipes video streams from various \
+                 services into a video player, such as VLC. Make sure to edit the configuration \
+                 file before you use it!",
+            ))
+            .child(
+                links(self.link("Website", "https://streamlink.github.io/"))
+                    .child(self.link(
+                        "Download",
+                        "https://github.com/streamlink/streamlink/releases/latest",
+                    ))
+                    .child(self.link(
+                        "Documentation",
+                        "https://streamlink.github.io/cli.html#twitch",
+                    )),
+            )
+            .child(self.flag(
+                "/external/streamlink/useCustomPath",
+                "Use custom path (Enable if using non-standard streamlink installation path)",
+                cx,
+            ))
+            .child(self.note(format!(
+                "Chatterino expects the executable to be called \"{binary}\"."
+            )))
+            .child(self.field_row(
+                "Custom streamlink path",
+                "/external/streamlink/customPath",
+                "Path to folder where Streamlink executable can be found",
+                self.is_on("/external/streamlink/useCustomPath"),
+                cx,
+            ))
+            .child(self.dropdown(
+                "Preferred quality",
+                false,
+                self.text_value(QUALITY),
+                qualities,
+                |this: &mut Self, quality: &'static str, cx: &mut Context<Self>| {
+                    this.put(QUALITY, quality.into(), cx);
+                },
+                cx,
+            ))
+            .child(self.field_row(
+                "Additional options",
+                "/external/streamlink/options",
+                "",
+                true,
+                cx,
+            ))
+            .child(self.heading("Custom stream player:"))
+            .child(self.note(
+                "You can open Twitch streams directly in any video player that has built-in \
+                 Twitch support and its own URI Scheme. E.g.: IINA for macOS and PotPlayer (with \
+                 extension) for Windows. The split menu of this version doesn't offer it yet.",
+            ))
+            .child(self.field_row(
+                "URI Scheme",
+                "/external/urischeme",
+                "custom-player-scheme://",
+                true,
+                cx,
+            ))
+            .child(self.heading("Image Uploader:"))
+            .child(self.note(
+                "You can set custom host for uploading images, like imgur.com or s-ul.eu. This \
+                 version saves these but doesn't upload yet.",
+            ))
+            .child(links(self.link(
+                "Check this guide for help",
+                "https://chatterino.com/help/image-uploader",
+            )))
+            .child(self.flag(
+                "/external/imageUploader/enabled",
+                "Enable image uploader",
+                cx,
+            ))
+            .child(self.flag(
+                "/misc/askOnImageUpload",
+                "Ask for confirmation when uploading an image",
+                cx,
+            ))
+            .child(self.field_row("Request URL", UPLOAD_URL, "", true, cx))
+            .child(self.field_row("Form field", UPLOAD_FIELD, "", true, cx))
+            .child(self.field_row("Extra Headers", UPLOAD_HEADERS, "", true, cx))
+            .child(self.field_row("Image link", UPLOAD_LINK, "", true, cx))
+            .child(self.field_row("Deletion link", UPLOAD_DELETE, "", true, cx))
+            .child(
+                div()
+                    .flex()
+                    .gap(self.scaled(6.0))
+                    .py(self.scaled(6.0))
+                    .child(
+                        self.settings_button("import", "Import Settings from Clipboard", true)
+                            .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
+                                this.import_uploader(cx);
+                            })),
+                    )
+                    .child(
+                        self.settings_button("export", "Export Settings to Clipboard", true)
+                            .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
+                                this.export_uploader(cx);
+                            })),
+                    ),
+            )
+            .child(self.text_value(UPLOAD_STATUS))
+    }
+
+    fn group(&self, title: &'static str, body: Div) -> Div {
+        div().pt(self.scaled(8.0)).child(title).child(
+            body.p(self.scaled(16.0))
+                .border_1()
+                .border_color(rgb(0x22_22_22)),
+        )
+    }
+
+    pub(super) fn plugins_page(&self) -> Div {
+        self.group(
+            "General plugin settings",
+            div().child(
+                "Plugins aren't part of this version, so Lua plugins made for Chatterino won't \
+                 load. Your plugin files and settings are left as they are.",
+            ),
+        )
+    }
+
+    pub(super) fn about_page(&self) -> Div {
+        let directory = self
+            .settings_file
+            .as_ref()
+            .and_then(|file| file.parent())
+            .map(std::path::Path::to_path_buf);
+        let line = |before: &'static str, label: &'static str, url: &'static str| {
+            div()
+                .flex()
+                .gap(self.scaled(4.0))
+                .child(before)
+                .child(self.link(label, url))
+        };
+        let mut version = div()
+            .child(format!("Dggerino DGG {}", env!("CARGO_PKG_VERSION")))
+            .child(format!(
+                "Running on {} ({})",
+                std::env::consts::OS,
+                std::env::consts::ARCH
+            ));
+        if let Some(directory) = directory {
+            version = version
+                .child(
+                    div()
+                        .pt(self.scaled(12.0))
+                        .child("Your settings directory is located at"),
+                )
+                .child(
+                    div()
+                        .id("settings-directory")
+                        .cursor_pointer()
+                        .text_color(self.color("accent"))
+                        .underline()
+                        .child(directory.display().to_string())
+                        .on_click(move |_, _, cx| cx.reveal_path(&directory)),
+                );
+        }
+        div()
+            .child(
+                img("settings/aboutlogo.png")
+                    .w(self.scaled(470.0))
+                    .h(self.scaled(110.0)),
+            )
+            .child(self.group("Version", version))
+            .child(
+                self.group(
+                    "About Chatterino…",
+                    div()
+                        .child(line(
+                            "Chatterino Wiki can be found",
+                            "here",
+                            "https://wiki.chatterino.com",
+                        ))
+                        .child(line(
+                            "All about Chatterino's",
+                            "features",
+                            "https://chatterino.com/#features",
+                        ))
+                        .child(line(
+                            "Join the official Chatterino",
+                            "Discord",
+                            "https://discord.gg/7Y5AYhAK4z",
+                        ))
+                        .child(line(
+                            "Join the official DGG",
+                            "Destiny Discord",
+                            "https://discord.com/invite/destiny",
+                        )),
+                ),
+            )
+            .child(self.group(
+                "Open source software used",
+                div().child(
+                    "Built with Rust and GPUI. The licenses are in the LICENSES folder of the \
+                     source.",
+                ),
+            ))
+    }
+}
