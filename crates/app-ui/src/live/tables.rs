@@ -17,14 +17,13 @@ use serde_json::{Map, Value, json};
 use super::ChatWindow;
 use super::pages::{self, CHANNELS};
 use super::settings::Page;
-use crate::saved::{self, save_value};
+use crate::saved::{self, EXCLUDE_OWN, FILTERS, save_value};
 
 const NICKNAMES: &str = saved::NICKNAMES;
 const COMMANDS: &str = "/commands";
 const HIGHLIGHTS: &str = "/highlighting/highlights2";
 const BLACKLIST: &str = "/highlighting/blacklist";
 const IGNORES: &str = "/ignore/phrases";
-const FILTERS: &str = "/filtering/filters";
 const HOTKEYS: &str = "/hotkeys";
 const ACTIONS: &str = "/moderation/actions";
 const LOG_CHANNELS: &str = "/logging/channels";
@@ -287,7 +286,7 @@ impl ChatWindow {
             };
             tables.insert(path, Value::Array(rows));
         }
-        for path in [LOG_ENABLED, LOG_ONLY_LISTED, LOG_SEPARATE] {
+        for path in [LOG_ENABLED, LOG_ONLY_LISTED, LOG_SEPARATE, EXCLUDE_OWN] {
             let on = value(path) == Some(Value::Bool(true));
             tables.insert(path, on.into());
         }
@@ -336,10 +335,17 @@ impl ChatWindow {
                     rows.iter().map(|row| text_of(row, "name").into()).collect();
                 self.save(path, names.into());
             }
+            EXCLUDE_OWN => {
+                self.rules.set_excludes_own(value == Value::Bool(true));
+                self.save(path, value);
+            }
             _ => {
                 self.rules.set_list(path, rows);
                 self.save(path, value);
             }
+        }
+        if matches!(path, FILTERS | EXCLUDE_OWN) {
+            self.refresh_filters(cx);
         }
         cx.notify();
     }
@@ -437,7 +443,7 @@ impl ChatWindow {
         ))
     }
 
-    fn settings_check(&self, on: bool) -> Div {
+    pub(super) fn settings_check(&self, on: bool) -> Div {
         div()
             .flex()
             .flex_none()
@@ -939,9 +945,10 @@ impl ChatWindow {
                 .child(self.table(IGNORES, cx)),
             Page::Filters => root
                 .child(note(
-                    "Filters can be edited here; splits can't apply them yet.",
+                    "Pick the filters of a split with \"Set filters\" in its menu.",
                 ))
-                .child(self.table(FILTERS, cx)),
+                .child(self.table(FILTERS, cx))
+                .child(self.log_check(EXCLUDE_OWN, "Do not filter my own messages", cx)),
             Page::Hotkeys => root.child(self.table(HOTKEYS, cx)),
             Page::Moderation => {
                 let root = root.child(self.tab_bar(&["Logs", "Moderation buttons"], cx));

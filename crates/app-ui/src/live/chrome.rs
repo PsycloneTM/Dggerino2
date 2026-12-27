@@ -43,7 +43,7 @@ const SPLIT_MENU_WIDTH: f32 = 260.0;
 const MENU_ROW_HEIGHT: f32 = 20.0;
 const MENU_PADDING: f32 = 2.0;
 /// The rows of a split's menu besides the stream links.
-const SPLIT_MENU_ROWS: usize = 9;
+const SPLIT_MENU_ROWS: usize = 10;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum Menu {
     Account,
@@ -399,6 +399,13 @@ impl ChatWindow {
                 |this, _: &ClickEvent, _, cx| {
                     this.menu = None;
                     this.open_popup(PopupKind::Search, cx);
+                    cx.notify();
+                },
+            )),
+            row("split-filters-item", "Set filters").on_click(cx.listener(
+                |this, _: &ClickEvent, _, cx| {
+                    this.menu = None;
+                    this.open_filters(cx);
                     cx.notify();
                 },
             )),

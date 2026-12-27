@@ -69,3 +69,5 @@
 | `src/widgets/dialogs/switcher/NewTabItem.cpp`, `NewPopupItem.cpp` | Only destiny.gg is offered, for text that is part of its name; other channel names offer nothing | there is no Twitch chat | `live::switcher` tests |
 | `src/widgets/DggEmbedsWindow.cpp` | The picture is not re-encoded; one click opens a row; there is no "no DGG chat is open" status, as the connection lasts as long as the program | GPUI draws the image itself | `live::embeds` tests |
 | `src/widgets/Notebook.cpp` `toggleTopMostAction_` | Changes the main window and every popup chat window, from whichever one it was chosen in | one setting for all windows | none |
+| `src/widgets/dialogs/SelectChannelFiltersDialog.cpp` | The window is not modal | it is a popup like the others | none |
+| `src/widgets/helper/ChannelView.cpp` `shouldIncludeMessage` | "Do not filter my own messages" goes by the destiny.gg name, where C++ compares the Twitch account's | only destiny.gg chat is shown | none |

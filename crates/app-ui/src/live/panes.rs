@@ -6,12 +6,18 @@
 use app_core::{input_history::InputHistory, notebook::TabId};
 use gpui::{Context, Entity, Subscription, Window};
 
-use super::{BannerView, ChatMessage, ChatWindow, SCROLLBACK, chat_input_style, chat_view, tabs};
+use super::{
+    BannerView, ChatMessage, ChatWindow, SCROLLBACK, chat_input_style, chat_view,
+    filters::SplitFilters, tabs,
+};
 use crate::input;
 
 pub(super) struct Pane {
     pub(super) view: Entity<BannerView>,
     pub(super) input: Entity<input::TextInput>,
+    /// The ids of the split's filters, as saved.
+    pub(super) filter_ids: Vec<String>,
+    pub(super) filters: SplitFilters,
     /// Swapped into the window while this split is the selected one.
     history: InputHistory,
     _events: [Subscription; 2],
@@ -57,7 +63,12 @@ impl ChatWindow {
         }
         self.backlog.push_back(message.clone());
         self.push_card_message(&message, cx);
-        for view in self.chat_views() {
+        let shown: Vec<_> = self
+            .all_panes()
+            .filter(|pane| pane.filters.shows(&message))
+            .map(|pane| pane.view.clone())
+            .collect();
+        for view in shown {
             view.update(cx, |view, cx| view.push(message.clone(), cx));
         }
     }
@@ -71,7 +82,13 @@ impl ChatWindow {
         self.card_view.update(cx, |view, cx| {
             view.replace(previous, replacement.clone(), cx);
         });
-        for view in self.chat_views() {
+        // a split whose filters reject the new version keeps the old one
+        let views: Vec<_> = self
+            .all_panes()
+            .filter(|pane| pane.filters.shows(&replacement))
+            .map(|pane| pane.view.clone())
+            .collect();
+        for view in views {
             view.update(cx, |view, cx| {
                 view.replace(previous, replacement.clone(), cx);
             });
@@ -112,10 +129,11 @@ impl ChatWindow {
         }
     }
 
-    fn new_pane(&self, window: &mut Window, cx: &mut Context<Self>) -> Pane {
+    fn new_pane(&self, filter_ids: &[String], window: &mut Window, cx: &mut Context<Self>) -> Pane {
+        let filters = SplitFilters::new(&self.rules, &self.user_name, filter_ids);
         let (view, view_events) = chat_view(&self.appearance, window, cx);
         view.update(cx, |view, cx| {
-            for message in &self.backlog {
+            for message in self.backlog.iter().filter(|message| filters.shows(message)) {
                 view.push(message.clone(), cx);
             }
         });
@@ -137,6 +155,8 @@ impl ChatWindow {
         Pane {
             view,
             input,
+            filter_ids: filter_ids.to_vec(),
+            filters,
             history: InputHistory::default(),
             _events: [view_events, input_events],
         }
@@ -163,7 +183,17 @@ impl ChatWindow {
         panes.resize_with(splits.len(), || None);
         for (pane, split) in panes.iter_mut().zip(&splits) {
             if split.kind == "dgg" && pane.is_none() {
-                *pane = Some(self.new_pane(window, cx));
+                *pane = Some(self.new_pane(&split.filters, window, cx));
+            }
+        }
+        // a pane kept from before may be given other filters
+        let mut stale = false;
+        for (pane, split) in panes.iter_mut().zip(&splits) {
+            if let Some(pane) = pane
+                && pane.filter_ids != split.filters
+            {
+                pane.filter_ids.clone_from(&split.filters);
+                stale = true;
             }
         }
         let selected = self
@@ -178,6 +208,9 @@ impl ChatWindow {
             .or_else(|| panes.iter().flatten().next())
             .map(|pane| (pane.view.clone(), pane.input.clone()));
         self.panes.insert(tab, panes);
+        if stale {
+            self.refresh_filters(cx);
+        }
         found
     }
 

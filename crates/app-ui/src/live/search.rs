@@ -12,9 +12,13 @@ impl ChatWindow {
     /// Shows the messages that match the search box.
     pub(super) fn fill_search(&mut self, cx: &mut Context<Self>) {
         let predicates = parse_search(&self.search_query);
-        let found: Vec<_> = self
-            .backlog
-            .iter()
+        // what the split holds, so its filters and "Clear Messages" count (`SearchPopup`)
+        let Some(source) = &self.search_source else {
+            return;
+        };
+        let found: Vec<_> = source
+            .read(cx)
+            .messages()
             .filter(|message| {
                 predicates
                     .iter()

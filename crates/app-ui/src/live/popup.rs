@@ -22,6 +22,8 @@ pub(super) enum PopupKind {
     Search,
     UserCard,
     Embeds,
+    /// Picks the filters of a split (see `filters`).
+    Filters,
     /// A popup chat window with its own tabs (see `surfaces`).
     Window(u64),
 }
@@ -35,6 +37,7 @@ impl PopupKind {
             Self::Search => "Search destiny.gg",
             Self::UserCard => "destiny.gg Usercard",
             Self::Embeds => "DGG Embeds",
+            Self::Filters => "Select filters",
             Self::Window(_) => "Dggerino",
         }
     }
@@ -47,6 +50,7 @@ impl PopupKind {
             Self::Search => (500.0, 600.0),
             Self::UserCard => (420.0, 530.0),
             Self::Embeds => (700.0, 400.0),
+            Self::Filters => (360.0, 340.0),
             Self::Window(_) => (300.0, 500.0),
         }
     }
@@ -108,6 +112,7 @@ impl Popup {
             ),
             PopupKind::UserCard => (Some(chat.card_view.clone()), None),
             PopupKind::Embeds => (None, Some(chat.embeds_search.clone())),
+            PopupKind::Filters => (None, None),
             // handled by the chat window's own keys
             PopupKind::Window(_) => return,
         };
@@ -229,6 +234,7 @@ impl ChatWindow {
             PopupKind::Search => body.child(self.search_body()),
             PopupKind::UserCard => body.child(self.user_card_body(cx)),
             PopupKind::Embeds => body.child(self.embeds_body(cx)),
+            PopupKind::Filters => body.child(self.filters_body(cx)),
             // drawn by `popup_window`
             PopupKind::Window(_) => body,
         }
@@ -236,6 +242,10 @@ impl ChatWindow {
 
     /// Opens the window of `kind`, or brings it to the front if it is open.
     pub(super) fn open_popup(&mut self, kind: PopupKind, cx: &mut Context<Self>) {
+        if kind == PopupKind::Search {
+            let pane = self.pane(self.selected_split());
+            self.search_source = pane.map(|pane| pane.view.clone());
+        }
         if let Some(index) = self.popups.iter().position(|(open, _)| *open == kind) {
             let Some(handle) = self.popups[index].1 else {
                 // Still opening.
@@ -243,6 +253,9 @@ impl ChatWindow {
             };
             let raised = handle.update(cx, |_, window, _| window.activate_window());
             if raised.is_ok() {
+                if kind == PopupKind::Search {
+                    self.fill_search(cx);
+                }
                 return;
             }
             // The user closed it.
@@ -277,7 +290,7 @@ impl ChatWindow {
                 self.load_thumbnails();
                 Some(self.embeds_search.clone())
             }
-            PopupKind::Window(_) => None,
+            PopupKind::Filters | PopupKind::Window(_) => None,
         };
         // filled once there is a window; noted first, so that filling it changes nothing
         let zoom = (kind == PopupKind::Settings).then(|| {
