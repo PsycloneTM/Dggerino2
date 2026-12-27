@@ -192,6 +192,10 @@ pub(super) fn window_popup(
         cx.observe_window_activation(window, move |popup: &mut Popup, window, cx| {
             if window.is_window_active() {
                 let _ = popup.chat.update(cx, |chat, _| chat.enter(id));
+            } else {
+                let _ = popup
+                    .chat
+                    .update(cx, |chat, cx| chat.mark_last_read(id, cx));
             }
         })
         .detach();

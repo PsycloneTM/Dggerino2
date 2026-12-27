@@ -2,7 +2,8 @@
 //! The controls of the General page for how chat looks and moves: scrolling, pausing, emote
 //! size, timestamps, links, names and the send button. A change reaches open chats at once.
 
-use gpui::{Context, Div, Modifiers};
+use app_core::notebook::TabId;
+use gpui::{Context, Div, Entity, Modifiers};
 use serde_json::Value;
 
 use super::{BannerView, ChatWindow};
@@ -98,6 +99,39 @@ impl ChatWindow {
         self.apply_display(cx);
     }
 
+    /// Draws the last-read line in the open tab of window `id`.
+    pub(super) fn mark_last_read(&mut self, id: u64, cx: &mut Context<Self>) {
+        let views = self.in_window(id, |this| {
+            this.tabs
+                .selected()
+                .map_or_else(Vec::new, |tab| this.tab_views(tab))
+        });
+        for view in views.unwrap_or_default() {
+            view.update(cx, |view, cx| view.mark_last_read(cx));
+        }
+    }
+
+    /// The chat views of the splits of `tab`, in the window in use.
+    fn tab_views(&self, tab: TabId) -> Vec<Entity<BannerView>> {
+        let panes = self.panes.get(&tab).into_iter().flatten().flatten();
+        panes.map(|pane| pane.view.clone()).collect()
+    }
+
+    /// Leaving a tab marks where its chats were read to.
+    pub(super) fn mark_left_tab(&mut self, cx: &mut Context<Self>) {
+        let Some(selected) = self.tabs.selected() else {
+            return;
+        };
+        match self.shown_tabs.insert(self.current, selected) {
+            Some(left) if left != selected => {
+                for view in self.tab_views(left) {
+                    view.update(cx, |view, cx| view.mark_last_read(cx));
+                }
+            }
+            _ => {}
+        }
+    }
+
     /// Which messages chats leave out now.
     pub(super) fn hide_settings(&self) -> HideSettings {
         HideSettings {
@@ -190,6 +224,9 @@ impl ChatWindow {
                 (keys::FADE_HISTORY, appearance.look.fade_history)
             }
             "Hide deleted messages" => (keys::HIDE_DELETED, appearance.hide_deleted),
+            "Draw a line below the most recent message before switching applications." => {
+                (keys::LAST_LINE, appearance.look.last_line)
+            }
             _ => return None,
         })
     }
@@ -221,6 +258,20 @@ impl ChatWindow {
                     this.set_display_option(keys::STREAMER_MODE, mode.into(), cx);
                 };
                 self.dropdown(label, hint, value, choices, choose, cx)
+            }
+            "Line style" => {
+                let choices = [("Solid", keys::SOLID), ("Dotted", keys::DOTTED)]
+                    .map(|(name, pattern)| (name.to_owned(), pattern))
+                    .to_vec();
+                let value = if appearance.look.dotted_line {
+                    "Dotted"
+                } else {
+                    "Solid"
+                };
+                let choose = |this: &mut Self, pattern: u64, cx: &mut Context<Self>| {
+                    this.set_display_option(keys::LINE_PATTERN, pattern.into(), cx);
+                };
+                self.dropdown(label, hint, value.to_owned(), choices, choose, cx)
             }
             "Pause on mouse hover" => {
                 let choices = [0.0_f32, 0.5, 1.0, 2.0, 5.0, -1.0]

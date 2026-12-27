@@ -7,6 +7,7 @@ use std::path::PathBuf;
 
 use app_core::SettingsStore;
 use chat_layout::ElementSettings;
+use chat_model::color::Rgba;
 use serde_json::Value;
 
 use crate::{
@@ -293,6 +294,11 @@ impl Appearance {
             (ALTERNATE, self.look.alternate.into()),
             (SEPARATORS, self.look.separators.into()),
             (FADE_HISTORY, self.look.fade_history.into()),
+            (LAST_LINE, self.look.last_line.into()),
+            (
+                LINE_PATTERN,
+                if self.look.dotted_line { DOTTED } else { SOLID }.into(),
+            ),
             (HIDE_DELETED, self.hide_deleted.into()),
         ]
     }
@@ -322,6 +328,12 @@ impl Appearance {
             ALTERNATE => flag(&mut self.look.alternate),
             SEPARATORS => flag(&mut self.look.separators),
             FADE_HISTORY => flag(&mut self.look.fade_history),
+            LAST_LINE => flag(&mut self.look.last_line),
+            LINE_PATTERN => {
+                if let Some(pattern) = value.as_u64() {
+                    self.look.dotted_line = pattern == DOTTED;
+                }
+            }
             HIDE_DELETED => flag(&mut self.hide_deleted),
             SCROLL_SPEED => {
                 self.scrolling.multiplier = value.as_f64().unwrap_or(self.scrolling.multiplier);
@@ -395,8 +407,14 @@ pub(crate) const FADE_HISTORY: &str = "/appearance/messages/fadeMessageHistory";
 pub(crate) const HIDE_DELETED: &str = "/appearance/messages/hideModerated";
 pub(crate) const EMPTY_INPUT: &str = "/appearance/showEmptyInputBox";
 pub(crate) const MESSAGE_LENGTH: &str = "/appearance/messages/showMessageLength";
+pub(crate) const LAST_LINE: &str = "/appearance/messages/showLastMessageIndicator";
+pub(crate) const LINE_PATTERN: &str = "/appearance/messages/lastMessagePattern";
+const LINE_COLOR: &str = "/appearance/messages/lastMessageColor";
+/// `Qt::SolidPattern` and `Qt::VerPattern`, as the C++ saves the line style.
+pub(crate) const SOLID: u64 = 1;
+pub(crate) const DOTTED: u64 = 10;
 /// How many settings [`Appearance::options`] lists.
-pub(crate) const OPTIONS: usize = 25;
+pub(crate) const OPTIONS: usize = 27;
 
 fn text(settings: &SettingsStore, path: &str, default: &str) -> String {
     match settings.value(path) {
@@ -511,6 +529,27 @@ fn message_look(settings: &SettingsStore) -> MessageLook {
         alternate: flag(settings, ALTERNATE, default.alternate),
         separators: flag(settings, SEPARATORS, default.separators),
         fade_history: flag(settings, FADE_HISTORY, default.fade_history),
+        last_line: flag(settings, LAST_LINE, default.last_line),
+        dotted_line: settings
+            .value(LINE_PATTERN)
+            .and_then(|value| value.as_u64())
+            == Some(DOTTED),
+        line_color: match settings.value(LINE_COLOR) {
+            Some(Value::String(name)) => hex_color(&name),
+            _ => default.line_color,
+        },
+    }
+}
+
+/// `QColor` of `#RRGGBB` or `#AARRGGBB`.
+fn hex_color(name: &str) -> Option<Rgba> {
+    let digits = name.strip_prefix('#')?;
+    let value = u32::from_str_radix(digits, 16).ok()?;
+    let [a, r, g, b] = value.to_be_bytes();
+    match digits.len() {
+        6 => Some(Rgba::new(r, g, b, 0xff)),
+        8 => Some(Rgba::new(r, g, b, a)),
+        _ => None,
     }
 }
 

@@ -132,6 +132,12 @@ pub struct MessageLook {
     pub separators: bool,
     /// `/appearance/messages/fadeMessageHistory`.
     pub fade_history: bool,
+    /// `/appearance/messages/showLastMessageIndicator`.
+    pub last_line: bool,
+    /// `/appearance/messages/lastMessagePattern` is "Dotted".
+    pub dotted_line: bool,
+    /// `/appearance/messages/lastMessageColor`; none if it can't be read.
+    pub line_color: Option<Rgba>,
 }
 
 impl Default for MessageLook {
@@ -140,6 +146,9 @@ impl Default for MessageLook {
             alternate: false,
             separators: false,
             fade_history: true,
+            last_line: false,
+            dotted_line: false,
+            line_color: Some(Rgba::new(0x7f, 0x20, 0x26, 0xff)),
         }
     }
 }
@@ -354,6 +363,8 @@ pub struct ChannelView<Img, Set> {
     look: MessageLook,
     /// Whether the next message added takes the other background.
     next_alternate: bool,
+    /// The newest message when the chat was last looked away from.
+    last_read: Option<Arc<Message<Img, Set>>>,
     /// A list: there is no newest message to go back to.
     list: bool,
     /// Takes no mouse or key input, so that a click reaches what is around it.
@@ -454,6 +465,7 @@ impl<Img: Clone + PaintImage + 'static, Set: ImageLinks + 'static> ChannelView<I
             hide: HideSettings::default(),
             look: MessageLook::default(),
             next_alternate: false,
+            last_read: None,
             list: false,
             passive: false,
             open_at_top: false,
@@ -484,6 +496,14 @@ impl<Img: Clone + PaintImage + 'static, Set: ImageLinks + 'static> ChannelView<I
     pub fn set_look(&mut self, look: MessageLook, cx: &mut Context<Self>) {
         self.look = look;
         cx.notify();
+    }
+
+    /// `updateLastReadMessage`: the line goes below what is newest now.
+    pub fn mark_last_read(&mut self, cx: &mut Context<Self>) {
+        if let Some(newest) = self.layouts.back() {
+            self.last_read = Some(newest.message().clone());
+            cx.notify();
+        }
     }
 
     /// Chooses which messages are left out.
@@ -681,6 +701,13 @@ impl<Img: Clone + PaintImage + 'static, Set: ImageLinks + 'static> ChannelView<I
             .replace_highlight(index, replacement.scroll_bar_highlight());
         if let Some(layout) = self.layouts.get_mut(index) {
             let alternate = layout.flags & MessageLayoutFlags::ALTERNATE_BACKGROUND;
+            if self
+                .last_read
+                .as_ref()
+                .is_some_and(|read| Arc::ptr_eq(read, previous))
+            {
+                self.last_read = Some(replacement.clone());
+            }
             *layout = MessageLayout::new(replacement);
             layout.flags |= alternate;
         }
@@ -1671,6 +1698,30 @@ impl<Img: Clone + PaintImage + 'static, Set: ImageLinks + 'static> ChannelView<I
             let area = size(self.bounds.size.width, px(1.0));
             let line = color(self.theme.color("splits.messageSeperator"));
             window.paint_quad(fill(Bounds::new(origin, area), line));
+        }
+        let read = self
+            .last_read
+            .as_ref()
+            .is_some_and(|read| Arc::ptr_eq(read, layout.message()));
+        if self.look.last_line
+            && read
+            && layout.height() > 0
+            && let Some(line) = self.look.line_color
+        {
+            let top = origin + point(px(0.0), px(layout.height() as f32 - 1.0));
+            let width = f32::from(self.bounds.size.width);
+            // Dotted: a pixel in every four. Solid: all of it at once.
+            let (step, dot) = if self.look.dotted_line {
+                (4.0, 1.0)
+            } else {
+                (width.max(1.0), width)
+            };
+            let mut x = 0.0;
+            while x < width {
+                let at = top + point(px(x), px(0.0));
+                window.paint_quad(fill(Bounds::new(at, size(px(dot), px(1.0))), color(line)));
+                x += step;
+            }
         }
     }
 }
