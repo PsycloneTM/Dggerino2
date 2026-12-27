@@ -242,18 +242,14 @@ mod tests {
 
         assert_eq!(book.selected(), Some(first));
         assert_eq!(book.tabs().len(), 2);
-        let defaults = book
-            .tabs()
-            .iter()
-            .find(|tab| tab.id == second)
-            .map(|tab| {
-                (
-                    tab.custom_title.as_deref(),
-                    tab.highlights_enabled,
-                    tab.always_show,
-                    tab.content,
-                )
-            });
+        let defaults = book.tabs().iter().find(|tab| tab.id == second).map(|tab| {
+            (
+                tab.custom_title.as_deref(),
+                tab.highlights_enabled,
+                tab.always_show,
+                tab.content,
+            )
+        });
         assert_eq!(defaults, Some((None, true, false, "second")));
     }
 
