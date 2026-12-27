@@ -26,6 +26,7 @@ use super::{
     ChatWindow, PanelKind,
     popup::PopupKind,
     settings::Page,
+    surfaces::MAIN,
     tabs::{CloseTabs, Visibility},
 };
 use crate::saved::{save_accounts, save_value};
@@ -41,7 +42,7 @@ const SPLIT_MENU_WIDTH: f32 = 260.0;
 const MENU_ROW_HEIGHT: f32 = 20.0;
 const MENU_PADDING: f32 = 2.0;
 /// The rows of a split's menu besides the stream links.
-const SPLIT_MENU_ROWS: usize = 8;
+const SPLIT_MENU_ROWS: usize = 9;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum Menu {
     Account,
@@ -178,6 +179,15 @@ impl ChatWindow {
         .detach();
     }
 
+    /// The height of the window's own title bar, which popups don't have.
+    fn bar_height(&self) -> Pixels {
+        if self.current == MAIN {
+            self.scaled(BAR_HEIGHT)
+        } else {
+            px(0.0)
+        }
+    }
+
     /// Where a menu of this size goes, below the title bar and inside the window.
     fn menu_place(
         &self,
@@ -187,7 +197,7 @@ impl ChatWindow {
         window: &Window,
     ) -> (Pixels, Pixels) {
         let size = window.viewport_size();
-        let bar = self.scaled(BAR_HEIGHT);
+        let bar = self.bar_height();
         let left = at.x.min(size.width - self.scaled(width)).max(px(0.0));
         let top = (at.y - bar)
             .min(size.height - bar - self.scaled(height))
@@ -241,9 +251,10 @@ impl ChatWindow {
                 this.duplicate_tab(id, cx);
             })),
             self.account_row("tab-popup-item".into(), "Popup Tab".to_owned(), false)
-                .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
+                .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
                     this.menu = None;
-                    this.popup_tab(id, window, cx);
+                    this.popup_tab(id, cx);
+                    cx.notify();
                 })),
             self.account_row("tab-highlights-item".into(), marks.to_owned(), false)
                 .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
@@ -347,6 +358,13 @@ impl ChatWindow {
                     this.add_split(window, cx);
                 },
             )),
+            row("split-popup-item", "Popup").on_click(cx.listener(
+                |this, _: &ClickEvent, _, cx| {
+                    this.menu = None;
+                    this.popup_split(cx);
+                    cx.notify();
+                },
+            )),
             row("split-search-item", "Search").on_click(cx.listener(
                 |this, _: &ClickEvent, _, cx| {
                     this.menu = None;
@@ -437,7 +455,7 @@ impl ChatWindow {
         };
         div()
             .absolute()
-            .top(self.scaled(BAR_HEIGHT))
+            .top(self.bar_height())
             .left_0()
             .right_0()
             .bottom_0()

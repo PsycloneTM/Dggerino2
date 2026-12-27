@@ -72,13 +72,6 @@ impl ChatWindow {
             .map_or(0, |selection| selection.current())
     }
 
-    /// The selected split of `tab`, including tabs detached into their own windows.
-    pub(super) fn selected_split_for_tab(&self, tab: TabId) -> usize {
-        self.selections
-            .get(&tab)
-            .map_or(0, |selection| selection.current())
-    }
-
     /// Selects a split of the open tab.
     pub(super) fn select_split(&mut self, index: usize, cx: &mut Context<Self>) {
         if let Some(tab) = self.tabs.selected() {
@@ -123,119 +116,6 @@ impl ChatWindow {
             }
             None => self.empty_page(cx),
         }
-    }
-
-    /// Draws a tab's split tree in a separate popup window. Split geometry and pane entities are
-    /// shared with the main notebook; only the native window is separate.
-    pub(super) fn popup_tab_area(&self, tab: TabId, cx: &mut Context<Self>) -> AnyElement {
-        let root = self
-            .tabs
-            .tabs()
-            .iter()
-            .find(|item| item.id == tab)
-            .and_then(|item| item.content.root.as_ref());
-        let Some(root) = root else {
-            return div()
-                .flex_1()
-                .items_center()
-                .justify_center()
-                .text_color(self.color("messages.textColors.system"))
-                .child("This tab has no splits.")
-                .into_any_element();
-        };
-        self.popup_split_node(tab, root, &mut 0, &mut false, cx)
-    }
-
-    fn popup_split_node(
-        &self,
-        tab: TabId,
-        node: &LayoutNode,
-        next: &mut usize,
-        banners_placed: &mut bool,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
-        match &node.node {
-            Node::Split(split) => {
-                let index = *next;
-                *next += 1;
-                let selected = index == self.selected_split_for_tab(tab);
-                let pane = self.pane_in_tab(tab, index);
-                let content = match pane.filter(|_| split.kind == "dgg") {
-                    Some(pane) => {
-                        let banners = !std::mem::replace(banners_placed, true);
-                        self.popup_chat_split(pane, selected, banners, cx)
-                    }
-                    None => self.other_split(split, selected),
-                };
-                let cell = div()
-                    .id(("popup-tab-split", index))
-                    .relative()
-                    .flex()
-                    .flex_col()
-                    .flex_1()
-                    .min_w_0()
-                    .min_h_0()
-                    .child(content);
-                if let Some(pane) = pane.filter(|_| split.kind == "dgg") {
-                    let view = pane.view.clone();
-                    let input = pane.input.clone();
-                    cell.capture_any_mouse_down(cx.listener(
-                        move |this, _: &MouseDownEvent, window, cx| {
-                            this.select_split_for_tab(tab, index, cx);
-                            this.activate(view.clone(), input.clone(), window, cx);
-                        },
-                    ))
-                    .into_any_element()
-                } else {
-                    cell.into_any_element()
-                }
-            }
-            Node::Container { vertical, items } => {
-                let vertical = *vertical;
-                let total: f64 = items
-                    .iter()
-                    .map(|item| weight(item, vertical))
-                    .sum::<f64>()
-                    .max(0.0001);
-                let smallest = self.scaled(48.0);
-                let cells = items
-                    .iter()
-                    .map(|item| {
-                        let share = (weight(item, vertical) / total) as f32;
-                        let content = self.popup_split_node(tab, item, next, banners_placed, cx);
-                        div()
-                            .relative()
-                            .flex()
-                            .flex_col()
-                            .flex_grow(share)
-                            .flex_basis(px(0.0))
-                            .when(vertical, |cell| cell.min_w_0().min_h(smallest))
-                            .when(!vertical, |cell| cell.min_h_0().min_w(smallest))
-                            .overflow_hidden()
-                            .child(content)
-                    })
-                    .collect::<Vec<_>>();
-                div()
-                    .flex()
-                    .when(vertical, |area| area.flex_col())
-                    .flex_1()
-                    .min_w_0()
-                    .min_h_0()
-                    .children(cells)
-                    .into_any_element()
-            }
-        }
-    }
-
-    /// Focuses and selects a split in a detached tab without changing the main notebook's tab.
-    pub(super) fn select_split_for_tab(
-        &mut self,
-        tab: TabId,
-        index: usize,
-        cx: &mut Context<Self>,
-    ) {
-        self.selections.entry(tab).or_default().select(index);
-        cx.notify();
     }
 
     /// A tab without splits (`SplitContainer::paintEvent` and `mouseReleaseEvent`).
@@ -448,37 +328,6 @@ impl ChatWindow {
             .min_h_0()
             // Without the keyboard no split looks focused, as in C++.
             .child(self.header(selected && self.window_active, cx))
-            .children(self.status_bar(cx))
-            .children(banners.then(|| self.pin_banner(cx)).flatten())
-            .children(banners.then(|| self.poll_banner(cx)).flatten())
-            .child(
-                div()
-                    .relative()
-                    .flex_1()
-                    .overflow_hidden()
-                    .child(pane.view.clone())
-                    .children(active.then(|| self.names_layer(cx)).flatten()),
-            )
-            .child(self.input_row(pane, cx))
-    }
-
-    /// The chat content inside a detached tab. It intentionally omits the main-window split
-    /// header/menu, whose actions are scoped to the main notebook's selected split.
-    fn popup_chat_split(
-        &self,
-        pane: &Pane,
-        _selected: bool,
-        banners: bool,
-        cx: &mut Context<Self>,
-    ) -> Div {
-        let active = pane.input == self.input;
-        div()
-            .p(px(1.0))
-            .flex()
-            .flex_col()
-            .flex_1()
-            .min_w_0()
-            .min_h_0()
             .children(self.status_bar(cx))
             .children(banners.then(|| self.pin_banner(cx)).flatten())
             .children(banners.then(|| self.poll_banner(cx)).flatten())

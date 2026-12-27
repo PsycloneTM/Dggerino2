@@ -4,7 +4,6 @@
 //! What they show belongs to the [`ChatWindow`]; a [`Popup`] only draws it, so theme, zoom and
 //! new rows reach it without being copied. Escape closes a popup.
 
-use app_core::notebook::TabId;
 use chat_rules::hotkeys::HotkeyCategory;
 use dgg::{DggLiveEmbed, links::platform_name, site::bigscreen_url};
 use gpui::prelude::*;
@@ -14,7 +13,7 @@ use gpui::{
 };
 use tokio::sync::oneshot;
 
-use super::{ChatWindow, PanelKind, hotkeys, tabs};
+use super::{ChatWindow, PanelKind, hotkeys};
 use crate::{owned, topmost};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -24,8 +23,8 @@ pub(super) enum PopupKind {
     Search,
     UserCard,
     Embeds,
-    /// A tab detached from the main notebook into its own native window.
-    Tab(TabId),
+    /// A popup chat window with its own tabs (see `surfaces`).
+    Window(u64),
 }
 
 impl PopupKind {
@@ -37,7 +36,7 @@ impl PopupKind {
             Self::Search => "Search destiny.gg",
             Self::UserCard => "destiny.gg Usercard",
             Self::Embeds => "DGG Embeds",
-            Self::Tab(_) => "Dggerino Tab",
+            Self::Window(_) => "Dggerino",
         }
     }
 
@@ -49,7 +48,7 @@ impl PopupKind {
             Self::Search => (500.0, 600.0),
             Self::UserCard => (420.0, 530.0),
             Self::Embeds => (560.0, 640.0),
-            Self::Tab(_) => (760.0, 560.0),
+            Self::Window(_) => (300.0, 500.0),
         }
     }
 }
@@ -58,7 +57,6 @@ pub(super) struct Popup {
     chat: WeakEntity<ChatWindow>,
     kind: PopupKind,
     focus: FocusHandle,
-    focused_tab: bool,
 }
 
 /// A compact, readable description of one item in the DGG embeds window.
@@ -123,12 +121,8 @@ impl Popup {
             ),
             PopupKind::UserCard => (Some(chat.card_view.clone()), None),
             PopupKind::Embeds => (None, None),
-            PopupKind::Tab(tab) => {
-                let index = chat.selected_split_for_tab(tab);
-                chat.pane_in_tab(tab, index).map_or((None, None), |pane| {
-                    (Some(pane.view.clone()), Some(pane.input.clone()))
-                })
-            }
+            // handled by the chat window's own keys
+            PopupKind::Window(_) => return,
         };
         for hotkey in hotkeys {
             let first = hotkey.arguments.first().map(String::as_str);
@@ -155,18 +149,15 @@ impl Popup {
 impl Render for Popup {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let kind = self.kind;
-        let initialize_tab = matches!(kind, PopupKind::Tab(_)) && !self.focused_tab;
-        let mut tab_focus = None;
+        if let PopupKind::Window(id) = kind {
+            let content = self
+                .chat
+                .upgrade()
+                .and_then(|chat| chat.update(cx, |chat, cx| chat.popup_window(id, window, cx)));
+            return div().size_full().children(content);
+        }
         let body = self.chat.upgrade().map(|chat| {
             chat.update(cx, |chat, cx| {
-                if let PopupKind::Tab(tab) = kind {
-                    let active = chat.sync_tab_panes(tab, window, cx);
-                    if initialize_tab && let Some((_, input)) = active {
-                        // Keep the main window's active pane independent. The popup's input
-                        // activates its own pane when it receives input or a button click.
-                        tab_focus = Some(input.read(cx).focus_handle.clone());
-                    }
-                }
                 if kind == PopupKind::Settings {
                     let typing = &chat.zoom_input.read(cx).focus_handle;
                     chat.zoom_focused = typing.is_focused(window);
@@ -178,15 +169,9 @@ impl Render for Popup {
                         window.request_animation_frame();
                     }
                 }
-                chat.popup_body(kind, window, cx)
+                chat.popup_body(kind, cx)
             })
         });
-        if let Some(focus) = tab_focus {
-            window.focus(&focus, cx);
-        }
-        if initialize_tab {
-            self.focused_tab = true;
-        }
         div()
             .size_full()
             .track_focus(&self.focus)
@@ -195,53 +180,44 @@ impl Render for Popup {
     }
 }
 
-impl ChatWindow {
-    /// Whether a tab currently lives in its own native window.
-    pub(super) fn is_popped_tab(&self, tab: TabId) -> bool {
-        self.popups
-            .iter()
-            .any(|(kind, _)| *kind == PopupKind::Tab(tab))
-    }
-
-    /// Detaches a tab into its own window. The tab remains in the notebook so its split tree,
-    /// panes, history and message state stay shared with the main chat window.
-    pub(super) fn popup_tab(&mut self, tab: TabId, window: &mut Window, cx: &mut Context<Self>) {
-        if !self.tabs.contains(tab) {
-            return;
-        }
-        self.open_popup(PopupKind::Tab(tab), cx);
-        if !self.is_popped_tab(tab) {
-            return;
-        }
-        if self.tabs.selected() == Some(tab) {
-            let next = self
-                .tabs
-                .tabs()
-                .iter()
-                .map(|item| item.id)
-                .find(|&id| id != tab && !self.is_popped_tab(id));
-            if let Some(next) = next {
-                self.tabs.select(next);
-            } else {
-                let empty = self.tabs.add(tabs::empty_tab());
-                self.tabs.select(empty);
+/// The root of popup chat window `id`.
+pub(super) fn window_popup(
+    id: u64,
+    chat: &gpui::Entity<ChatWindow>,
+    window: &mut Window,
+    cx: &mut App,
+) -> gpui::Entity<Popup> {
+    let closing = chat.downgrade();
+    window.on_window_should_close(cx, move |window, cx| {
+        let size = window.window_bounds().get_bounds().size;
+        // fails only once the application is going
+        let _ = closing.update(cx, |chat, _| chat.popup_closed(id, size));
+        true
+    });
+    let focus = cx.focus_handle();
+    cx.new(|cx| {
+        cx.observe(chat, |_, _, cx| cx.notify()).detach();
+        cx.observe_window_activation(window, move |popup: &mut Popup, window, cx| {
+            if window.is_window_active() {
+                let _ = popup.chat.update(cx, |chat, _| chat.enter(id));
             }
-            self.sync_panes(window, cx);
+        })
+        .detach();
+        cx.observe_window_bounds(window, move |popup: &mut Popup, window, cx| {
+            let _ = popup.chat.update(cx, |chat, cx| {
+                chat.in_window(id, |chat| chat.placement_changed(window, cx));
+            });
+        })
+        .detach();
+        Popup {
+            chat: chat.downgrade(),
+            kind: PopupKind::Window(id),
+            focus,
         }
-        self.save_layout();
-        cx.notify();
-    }
+    })
+}
 
-    /// Returns a detached tab to the main tab strip when its popup window closes.
-    pub(super) fn reattach_tab(&mut self, tab: TabId, cx: &mut Context<Self>) {
-        self.popups.retain(|(kind, _)| *kind != PopupKind::Tab(tab));
-        if self.tabs.contains(tab) {
-            self.tabs.select(tab);
-        }
-        self.save_layout();
-        cx.notify();
-    }
-
+impl ChatWindow {
     /// The live embeds reported by destiny.gg. Selecting an item opens the site's bigscreen
     /// player, which is the website's canonical destination for an embed.
     fn embeds_body(&self, cx: &mut Context<Self>) -> Div {
@@ -294,7 +270,7 @@ impl ChatWindow {
     }
 
     /// What a popup shows, in the theme's colours and fonts.
-    fn popup_body(&mut self, kind: PopupKind, window: &mut Window, cx: &mut Context<Self>) -> Div {
+    fn popup_body(&mut self, kind: PopupKind, cx: &mut Context<Self>) -> Div {
         let body = div()
             .size_full()
             .overflow_hidden()
@@ -317,46 +293,9 @@ impl ChatWindow {
             PopupKind::Search => body.child(self.search_body()),
             PopupKind::UserCard => body.child(self.user_card_body(cx)),
             PopupKind::Embeds => body.child(self.embeds_body(cx)),
-            PopupKind::Tab(tab) => body.child(self.tab_popup_body(tab, window, cx)),
+            // drawn by `popup_window`
+            PopupKind::Window(_) => body,
         }
-    }
-
-    /// The contents of one detached tab, without a second tab strip.
-    fn tab_popup_body(&self, tab: TabId, _window: &mut Window, cx: &mut Context<Self>) -> Div {
-        let title = self
-            .tabs
-            .tabs()
-            .iter()
-            .find(|item| item.id == tab)
-            .map(|item| tabs::title(&item.content))
-            .unwrap_or_else(|| "Closed tab".to_owned());
-        let return_to_main = self
-            .account_row(
-                "tab-popup-return".into(),
-                "Return to main window".to_owned(),
-                false,
-            )
-            .on_click(cx.listener(|_, _: &gpui::ClickEvent, window, _| {
-                window.remove_window();
-            }));
-        div()
-            .size_full()
-            .flex()
-            .flex_col()
-            .child(
-                div()
-                    .flex_none()
-                    .flex()
-                    .items_center()
-                    .justify_between()
-                    .px(self.scaled(10.0))
-                    .py(self.scaled(7.0))
-                    .border_b_1()
-                    .border_color(self.color("splits.messageSeperator"))
-                    .child(title)
-                    .child(return_to_main),
-            )
-            .child(div().flex_1().min_h_0().child(self.popup_tab_area(tab, cx)))
     }
 
     /// Opens the window of `kind`, or brings it to the front if it is open.
@@ -396,7 +335,7 @@ impl ChatWindow {
                 None
             }
             PopupKind::Embeds => None,
-            PopupKind::Tab(_) => None,
+            PopupKind::Window(_) => None,
         };
         // filled once there is a window; noted first, so that filling it changes nothing
         let zoom = (kind == PopupKind::Settings).then(|| {
@@ -404,16 +343,7 @@ impl ChatWindow {
             (self.zoom_input.clone(), self.zoom_text.clone())
         });
         let (width, height) = kind.size();
-        let title = match kind {
-            PopupKind::Tab(id) => self
-                .tabs
-                .tabs()
-                .iter()
-                .find(|tab| tab.id == id)
-                .map(|tab| format!("Dggerino — {}", tabs::title(&tab.content)))
-                .unwrap_or_else(|| kind.title().to_owned()),
-            _ => kind.title().to_owned(),
-        };
+        let title = kind.title();
         // As in C++, a card that closes by itself has no title bar.
         let frameless = kind == PopupKind::UserCard && self.card_auto_closes();
         let options = WindowOptions {
@@ -442,13 +372,6 @@ impl ChatWindow {
         let opened = cx.open_window(options, move |window: &mut Window, cx: &mut App| {
             // the receiver waits below
             let _ = handle_found.send(owned::native_handle(window));
-            if let PopupKind::Tab(tab) = kind {
-                let closing_chat = chat.clone();
-                window.on_window_should_close(cx, move |_, cx| {
-                    closing_chat.update(cx, |chat, cx| chat.reattach_tab(tab, cx));
-                    true
-                });
-            }
             // Otherwise it would open behind the chat.
             if on_top {
                 topmost::set_on_top(window, true, cx);
@@ -489,7 +412,6 @@ impl ChatWindow {
                     chat: chat.downgrade(),
                     kind,
                     focus,
-                    focused_tab: false,
                 }
             })
         });
@@ -514,21 +436,11 @@ impl ChatWindow {
                     let _ = handle.update(cx, |_, window, _| window.activate_window());
                 }
             }
-            // Fails only while shutting down. A tab popup may have been closed while its
-            // native window was still being created; do not resurrect a stale popup entry.
-            let _ = this.update(cx, |this: &mut Self, cx| {
-                let still_pending = this.popups.iter().any(|(open, _)| *open == kind);
-                if matches!(kind, PopupKind::Tab(_)) && !still_pending {
-                    if let Some(handle) = &handle {
-                        let _ = handle.update(cx, |_, window, _| window.remove_window());
-                    }
-                    return;
-                }
+            // Fails only while shutting down.
+            let _ = this.update(cx, |this: &mut Self, _| {
                 this.popups.retain(|(open, _)| *open != kind);
                 if let Some(handle) = handle {
                     this.popups.push((kind, Some(handle)));
-                } else if let PopupKind::Tab(tab) = kind {
-                    this.reattach_tab(tab, cx);
                 }
             });
         })

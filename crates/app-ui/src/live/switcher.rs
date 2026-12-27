@@ -94,6 +94,7 @@ impl ChatWindow {
         let events = cx.observe(&input, |this: &mut Self, input, cx| {
             let text = input.read(cx).content.to_string();
             if let Some(switcher) = &mut this.switcher
+                && switcher.input == input
                 && switcher.query != text
             {
                 switcher.query = text;
@@ -123,15 +124,9 @@ impl ChatWindow {
             .tabs
             .tabs()
             .iter()
-            .filter(|tab| !self.is_popped_tab(tab.id))
             .map(|tab| searched(tab.id, &tab.content))
             .collect();
-        let visited = self
-            .tabs
-            .visited()
-            .into_iter()
-            .filter(|tab| !self.is_popped_tab(*tab))
-            .collect::<Vec<_>>();
+        let visited = self.tabs.visited();
         entries(&tabs, &visited, query)
     }
 
