@@ -74,6 +74,14 @@ impl Popup {
             cx.stop_propagation();
             return;
         }
+        let plain = !event.keystroke.modifiers.modified();
+        if self.kind == PopupKind::Embeds
+            && plain
+            && chat.update(cx, |chat, cx| chat.embeds_key(&event.keystroke.key, cx))
+        {
+            cx.stop_propagation();
+            return;
+        }
         let chat = chat.read(cx);
         let hotkeys: Vec<_> = chat
             .rules
@@ -265,6 +273,8 @@ impl ChatWindow {
             PopupKind::Embeds => {
                 self.embed_menu = None;
                 self.embeds_query.clear();
+                self.embeds_view.opened();
+                self.load_thumbnails();
                 Some(self.embeds_search.clone())
             }
             PopupKind::Window(_) => None,

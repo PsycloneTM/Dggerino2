@@ -10,7 +10,7 @@
 
 use app_core::{
     settings::SettingsStore,
-    window_layout::{TabDescriptor, WindowType},
+    window_layout::{SplitDescriptor, TabDescriptor, WindowType},
 };
 use gpui::Bounds;
 
@@ -183,6 +183,19 @@ impl ChatWindow {
         let (_, splits) = tabs::indexed(self.selected_root().cloned());
         let Some(split) = splits.into_iter().nth(self.selected_split()) else {
             return;
+        };
+        let mut book = Notebook::default();
+        let id = book.add(tabs::empty_tab());
+        tabs::insert_split(&mut book, id, split);
+        book.select(id);
+        self.new_popup(book, cx);
+    }
+
+    /// A new popup window with a destiny.gg split (`NewPopupItem::action`).
+    pub(super) fn popup_channel(&mut self, cx: &mut Context<Self>) {
+        let split = SplitDescriptor {
+            kind: "dgg".to_owned(),
+            ..SplitDescriptor::default()
         };
         let mut book = Notebook::default();
         let id = book.add(tabs::empty_tab());

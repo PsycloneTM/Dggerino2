@@ -36,6 +36,7 @@ const BAR_HEIGHT: f32 = 30.0;
 /// The size of a tab's menu at scale 1.
 const TAB_MENU_WIDTH: f32 = 210.0;
 const TAB_MENU_HEIGHT: f32 = 240.0;
+const STRIP_MENU_HEIGHT: f32 = 90.0;
 /// The size of a split's menu at scale 1.
 const SPLIT_MENU_WIDTH: f32 = 260.0;
 /// The height of one menu row and of the space around the rows, at scale 1.
@@ -60,6 +61,11 @@ pub(super) enum Menu {
     },
     /// The \"Tab visibility\" entries of a tab's menu, in the menu's place.
     Visibility {
+        left: Pixels,
+        top: Pixels,
+    },
+    /// The menu of the empty part of the tab strip.
+    Strip {
         left: Pixels,
         top: Pixels,
     },
@@ -115,6 +121,18 @@ impl ChatWindow {
     ) {
         let (left, top) = self.menu_place(at, TAB_MENU_WIDTH, TAB_MENU_HEIGHT, window);
         self.menu = Some(Menu::Tab { id, left, top });
+        cx.notify();
+    }
+
+    /// Opens the menu of the tab strip itself (`Notebook::mousePressEvent`).
+    pub(super) fn open_strip_menu(
+        &mut self,
+        at: Point<Pixels>,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) {
+        let (left, top) = self.menu_place(at, TAB_MENU_WIDTH, STRIP_MENU_HEIGHT, window);
+        self.menu = Some(Menu::Strip { left, top });
         cx.notify();
     }
 
@@ -221,7 +239,7 @@ impl ChatWindow {
             .tabs()
             .iter()
             .any(|tab| tab.id == id && tab.content.always_show);
-        let rows = vec![
+        let mut rows = vec![
             self.account_row("tab-rename-item".into(), "Rename Tab…".to_owned(), false)
                 .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
                     this.menu = None;
@@ -270,6 +288,19 @@ impl ChatWindow {
                 this.menu = None;
                 this.toggle_always_show(id, cx);
             })),
+        ];
+        rows.extend(self.notebook_rows(left, top, cx));
+        self.context_menu(left, top, TAB_MENU_WIDTH, rows, cx)
+    }
+
+    /// The entries about all tabs (`addNotebookActionsToMenu`).
+    fn notebook_rows(
+        &self,
+        left: Pixels,
+        top: Pixels,
+        cx: &mut Context<Self>,
+    ) -> Vec<Stateful<Div>> {
+        vec![
             self.account_row(
                 "tab-lock-item".into(),
                 checked("Lock Tab Layout", self.appearance.tabs.locked),
@@ -311,8 +342,7 @@ impl ChatWindow {
                 this.menu = Some(Menu::Visibility { left, top });
                 cx.notify();
             })),
-        ];
-        self.context_menu(left, top, TAB_MENU_WIDTH, rows, cx)
+        ]
     }
 
     fn close_tabs_menu(&self, id: TabId, left: Pixels, top: Pixels, cx: &mut Context<Self>) -> Div {
@@ -627,6 +657,10 @@ impl ChatWindow {
             }
             Menu::Visibility { left, top } => {
                 return Some(self.visibility_menu(left, top, cx));
+            }
+            Menu::Strip { left, top } => {
+                let rows = self.notebook_rows(left, top, cx);
+                return Some(self.context_menu(left, top, TAB_MENU_WIDTH, rows, cx));
             }
             Menu::Split { left, top } => return Some(self.split_menu(left, top, cx)),
             Menu::Account => {}

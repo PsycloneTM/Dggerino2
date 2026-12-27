@@ -66,3 +66,6 @@
 | `src/widgets/helper/ResizingTextEdit.cpp` key handling | A hotkey on a key the input box binds itself (arrows, Backspace, Delete, Ctrl+A, C, V, X) loses to the input box | GPUI runs key bindings before key listeners | none yet |
 | `src/widgets/splits/SplitContainer.cpp` `ResizeHandle` | The new sizes are saved when the drag ends; saved shares are not rewritten to add up to the number of splits | the layout is only written after a change; the shares are relative either way | `app-core` `split_tree` tests |
 | `cmake/AVIF.cmake` (Qt AVIF plugin) | `grid` AVIF images are not decoded | own HEIF reader, chosen to avoid MPL-2.0 `mp4parse` (ADR-010) | none |
+| `src/widgets/dialogs/switcher/NewTabItem.cpp`, `NewPopupItem.cpp` | Only destiny.gg is offered, for text that is part of its name; other channel names offer nothing | there is no Twitch chat | `live::switcher` tests |
+| `src/widgets/DggEmbedsWindow.cpp` | The picture is not re-encoded; one click opens a row; there is no "no DGG chat is open" status, as the connection lasts as long as the program | GPUI draws the image itself | `live::embeds` tests |
+| `src/widgets/Notebook.cpp` `toggleTopMostAction_` | Changes the main window and every popup chat window, from whichever one it was chosen in | one setting for all windows | none |

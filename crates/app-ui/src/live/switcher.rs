@@ -1,14 +1,14 @@
 // SPDX-License-Identifier: MIT
 //! The quick switcher (`widgets/dialogs/switcher/QuickSwitcherPopup`), drawn over the window.
 //! With nothing typed it lists the tabs visited before, the latest first, followed by New tab;
-//! otherwise it lists matching tabs and offers New tab for matching queries. Opening an arbitrary
-//! channel in a separate popup awaits the multi-provider channel dialog.
+//! otherwise it lists matching tabs. Text that is part of "destiny.gg" also offers that channel
+//! in a new tab or popup. There are no other channels yet.
 
 use app_core::{notebook::TabId, window_layout::TabDescriptor};
 use gpui::prelude::*;
 use gpui::{
-    ClickEvent, Context, Div, Entity, Focusable, KeyDownEvent, MouseButton, Subscription, Window,
-    div,
+    ClickEvent, Context, Div, Entity, Focusable, KeyDownEvent, MouseButton, ScrollEvent,
+    Subscription, Window, div,
 };
 
 use super::{ChatWindow, input_style, tabs};
@@ -18,12 +18,19 @@ use crate::input;
 const WIDTH: f32 = 360.0;
 /// The rows drawn at once.
 const ROWS: usize = 10;
+/// The wheel's travel that scrolls one row, at scale 1.
+const ROW_HEIGHT: f32 = 20.0;
+const CHANNEL: &str = "destiny.gg";
 
 pub(super) struct Switcher {
     input: Entity<input::TextInput>,
     query: String,
     /// The entry Enter takes.
     at: usize,
+    /// The first entry drawn.
+    first: usize,
+    /// Wheel travel that has not made up a row yet.
+    wheel: f32,
     _events: Subscription,
 }
 
@@ -31,8 +38,15 @@ pub(super) struct Switcher {
 /// empty, and appears for queries that mention a new tab.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Entry {
-    Tab { tab: TabId, split: Option<usize> },
+    Tab {
+        tab: TabId,
+        split: Option<usize>,
+    },
     NewTab,
+    /// destiny.gg in a new tab, or in a popup window.
+    NewChannel {
+        popup: bool,
+    },
 }
 
 /// A tab as it is searched.
@@ -60,8 +74,10 @@ fn entries(tabs: &[Searched], visited: &[TabId], query: &str) -> Vec<Entry> {
             .collect()
     };
 
-    // With no channel to open yet, New tab is only offered when nothing else is asked for.
-    if "new tab".contains(&query.trim().to_lowercase()) {
+    let asked = query.trim().to_lowercase();
+    if !asked.is_empty() && CHANNEL.contains(&asked) {
+        found.extend([false, true].map(|popup| Entry::NewChannel { popup }));
+    } else if "new tab".contains(&asked) {
         found.push(Entry::NewTab);
     }
     found
@@ -95,6 +111,7 @@ impl ChatWindow {
             {
                 switcher.query = text;
                 switcher.at = 0;
+                switcher.first = 0;
                 cx.notify();
             }
         });
@@ -103,6 +120,8 @@ impl ChatWindow {
             input,
             query: String::new(),
             at: 0,
+            first: 0,
+            wheel: 0.0,
             _events: events,
         });
         cx.notify();
@@ -132,6 +151,11 @@ impl ChatWindow {
     fn take_entry(&mut self, entry: &Entry, window: &mut Window, cx: &mut Context<Self>) {
         match *entry {
             Entry::NewTab => self.add_tab(cx),
+            Entry::NewChannel { popup: false } => {
+                self.add_tab(cx);
+                self.add_split(window, cx);
+            }
+            Entry::NewChannel { popup: true } => self.popup_channel(cx),
             Entry::Tab { tab, split } => {
                 self.switch_tab(cx, |tabs| tabs.select(tab));
                 if let Some(split) = split {
@@ -171,6 +195,35 @@ impl ChatWindow {
         cx.stop_propagation();
         if let Some(switcher) = &mut self.switcher {
             switcher.at = next.checked_rem(found.len()).unwrap_or(0);
+            // keeps the chosen row in sight
+            switcher.first = switcher
+                .first
+                .min(switcher.at)
+                .max(switcher.at.saturating_sub(ROWS - 1));
+            cx.notify();
+        }
+    }
+
+    fn switcher_wheel(&mut self, event: &ScrollEvent, _: &mut Window, cx: &mut Context<Self>) {
+        cx.stop_propagation();
+        let Some(switcher) = &self.switcher else {
+            return;
+        };
+        let last = self
+            .switcher_entries(&switcher.query)
+            .1
+            .len()
+            .saturating_sub(ROWS);
+        let row = self.scaled(ROW_HEIGHT);
+        let travel = f32::from(event.delta.pixel_delta(row).y);
+        if let Some(switcher) = &mut self.switcher {
+            switcher.wheel += travel;
+            let rows = (switcher.wheel / f32::from(row)).trunc();
+            switcher.wheel -= rows * f32::from(row);
+            // the wheel turned towards the user is negative, and goes down the list
+            #[allow(clippy::cast_possible_truncation)]
+            let down = -(rows as isize);
+            switcher.first = switcher.first.saturating_add_signed(down).min(last);
             cx.notify();
         }
     }
@@ -179,7 +232,7 @@ impl ChatWindow {
     pub(super) fn switcher_layer(&self, cx: &mut Context<Self>) -> Option<Div> {
         let switcher = self.switcher.as_ref()?;
         let (tabs, found) = self.switcher_entries(&switcher.query);
-        let first = switcher.at.saturating_sub(ROWS - 1);
+        let first = switcher.first.min(found.len().saturating_sub(ROWS));
         let rows: Vec<_> = found
             .into_iter()
             .enumerate()
@@ -188,6 +241,10 @@ impl ChatWindow {
             .filter_map(|(index, entry)| {
                 let (name, beside) = match entry {
                     Entry::NewTab => ("New tab".to_owned(), None),
+                    Entry::NewChannel { popup } => {
+                        let place = if popup { "popup" } else { "tab" };
+                        (format!("Open channel \"{CHANNEL}\" in new {place}"), None)
+                    }
                     Entry::Tab { tab, split } => {
                         let tab = tabs.iter().find(|item| item.id == tab)?;
                         match split.and_then(|at| tab.splits.get(at)) {
@@ -222,6 +279,7 @@ impl ChatWindow {
             .occlude()
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
             .on_key_down(cx.listener(Self::switcher_key))
+            .on_scroll(cx.listener(Self::switcher_wheel))
             .child(switcher.input.clone())
             .children(rows);
         let outside = div()
@@ -273,6 +331,8 @@ mod tests {
                     tab: b,
                     split: None
                 },
+                Entry::NewChannel { popup: false },
+                Entry::NewChannel { popup: true },
             ]
         );
         assert!(entries(&tabs, &[], "nothing").is_empty());
