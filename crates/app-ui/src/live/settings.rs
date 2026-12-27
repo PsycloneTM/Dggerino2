@@ -7,10 +7,11 @@ use std::rc::Rc;
 use dgg::site::{profile_url, site_url};
 use gpui::prelude::*;
 use gpui::{
-    Background, Bounds, ClickEvent, Context, DispatchPhase, Div, FontWeight, HighlightStyle, Hsla,
-    InteractiveText, KeyDownEvent, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent,
-    Pixels, ScrollHandle, SharedString, Stateful, StyledText, UnderlineStyle, Window, canvas,
-    deferred, div, fill, img, linear_color_stop, linear_gradient, point, px, rgb, size, svg,
+    Background, Bounds, BoxShadow, ClickEvent, Context, DispatchPhase, Div, FontWeight,
+    HighlightStyle, Hsla, InteractiveText, KeyDownEvent, MouseButton, MouseDownEvent,
+    MouseMoveEvent, MouseUpEvent, PathBuilder, Pixels, Point, ScrollHandle, SharedString, Stateful,
+    StyledText, UnderlineStyle, Window, canvas, deferred, div, fill, linear_color_stop,
+    linear_gradient, point, px, rgb, rgba, size, svg,
 };
 
 use super::{
@@ -20,6 +21,7 @@ use super::{
 };
 use crate::{
     appearance::{HeaderParts, TabPosition, TabSettings},
+    icons::sharp_svg,
     poll_banner::PollSize,
     theme::Theme,
 };
@@ -45,6 +47,62 @@ pub(super) fn face() -> Background {
         linear_color_stop(rgb(0x52_52_52), 1.0),
     )
 }
+
+/// The dark line Fusion draws round a control.
+pub(super) const RING: u32 = 0x10_10_10;
+
+/// The light edge of a raised control. Over `face` it is lighter at the top than at the bottom.
+pub(super) fn bevel() -> Hsla {
+    rgba(0xff_ff_ff_1b).into()
+}
+
+/// A line of `color`, `width` wide, round the outside of a control. It takes no room.
+pub(super) fn ring(width: Pixels, color: u32) -> Vec<BoxShadow> {
+    vec![BoxShadow {
+        color: rgb(color).into(),
+        offset: point(px(0.0), px(0.0)),
+        blur_radius: px(0.0),
+        spread_radius: width,
+        inset: false,
+    }]
+}
+
+// The arrows as Fusion anti-aliases them: `#` is solid, `+` half and `.` faint.
+const COMBO_ARROW: [&str; 5] = [
+    ".+++++++.",
+    " +#####+ ",
+    "  +###+  ",
+    "   +#+   ",
+    "    .    ",
+];
+const SCROLL_UP: [&str; 4] = ["   ++   ", "  +##+  ", " +####+ ", "+######+"];
+const SCROLL_DOWN: [&str; 4] = ["+######+", " +####+ ", "  +##+  ", "   ++   "];
+
+fn paint_glyph(
+    window: &mut Window,
+    origin: Point<Pixels>,
+    pixel: Pixels,
+    rows: &[&str],
+    color: u32,
+) {
+    for (y, row) in (0u8..).zip(rows) {
+        for (x, cell) in (0u8..).zip(row.bytes()) {
+            let alpha = match cell {
+                b'#' => 0xff,
+                b'+' => 0x80,
+                b'.' => 0x30,
+                _ => continue,
+            };
+            let at = point(
+                origin.x + pixel * f32::from(x),
+                origin.y + pixel * f32::from(y),
+            );
+            let dot = Bounds::new(at, size(pixel, pixel));
+            window.paint_quad(fill(dot, rgba((color << 8) | alpha)));
+        }
+    }
+}
+
 /// The zoom levels offered, in percent.
 const ZOOMS: [f32; 16] = [
     0.5, 0.6, 0.7, 0.8, 0.9, 1.0, 1.2, 1.4, 1.6, 1.8, 2.0, 2.33, 2.66, 3.0, 3.5, 4.0,
@@ -330,18 +388,34 @@ impl ChatWindow {
     }
 
     fn check_box(&self, on: bool) -> Div {
+        let pixel = self.scaled(1.0);
+        let tick = move || {
+            canvas(
+                |_, _, _| (),
+                move |bounds, (), window, _| {
+                    let at =
+                        |x: f32, y: f32| point(bounds.left() + pixel * x, bounds.top() + pixel * y);
+                    let mut path = PathBuilder::stroke(pixel * 1.7);
+                    path.move_to(at(2.3, 5.3));
+                    path.line_to(at(4.6, 10.0));
+                    path.line_to(at(9.3, 1.2));
+                    // Fails only for a path without any length.
+                    if let Ok(path) = path.build() {
+                        window.paint_path(path, rgb(0xd4_d4_d4));
+                    }
+                },
+            )
+            .size_full()
+        };
         div()
-            .flex()
             .flex_none()
-            .items_center()
-            .justify_center()
             .w(self.scaled(14.0))
             .h(self.scaled(14.0))
-            .line_height(self.scaled(12.0))
-            .font_weight(FontWeight::BOLD)
+            .border_1()
+            .border_color(rgb(0x26_26_26))
             .rounded(self.scaled(2.0))
             .bg(rgb(0x33_33_33))
-            .child(if on { "✓" } else { "" })
+            .children(on.then(tick))
     }
 
     fn checkbox(&self, id: &'static str, label: &'static str, on: bool) -> Stateful<Div> {
@@ -358,10 +432,7 @@ impl ChatWindow {
 
     /// The info icon beside a label that C++ explains in a tooltip.
     fn hint(&self, side: f32) -> impl IntoElement + use<> {
-        img("settings/hint.svg")
-            .flex_none()
-            .w(self.scaled(side))
-            .h(self.scaled(side))
+        sharp_svg("settings/hint.svg", self.scaled(side))
     }
 
     fn label(&self, text: &'static str, hint: bool) -> Div {
@@ -373,24 +444,48 @@ impl ChatWindow {
             .children(hint.then(|| self.hint(12.0)))
     }
 
-    /// The box of a value that isn't picked from a list.
-    fn value_box(&self, value: String) -> Div {
+    /// A sunken box: a dark ring, and a shade under its top edge.
+    fn sunken(&self, ring_color: u32) -> Div {
         div()
+            .relative()
             .flex()
             .items_center()
-            .min_w(self.scaled(148.0))
             .h(self.scaled(25.0))
-            .px(self.scaled(5.0))
+            .rounded(self.scaled(2.0))
             .bg(rgb(0x33_33_33))
+            .shadow(ring(self.scaled(1.0), ring_color))
+            .child(
+                div()
+                    .absolute()
+                    .top_0()
+                    .left_0()
+                    .right_0()
+                    .h(self.scaled(1.0))
+                    .bg(rgb(0x2f_2f_2f)),
+            )
+    }
+
+    /// The box of a value that isn't picked from a list.
+    fn value_box(&self, value: String) -> Div {
+        self.sunken(RING)
+            .min_w(self.scaled(148.0))
+            .px(self.scaled(5.0))
             .child(value)
     }
 
     /// The arrow of a dropdown.
-    fn arrow(&self, greyed: bool) -> Div {
-        div()
-            .text_size(self.scaled(8.0))
-            .text_color(rgb(if greyed { 0x6e_6e_6e } else { 0xc8_c8_c8 }))
-            .child("▼")
+    fn arrow(&self, greyed: bool) -> impl IntoElement + use<> {
+        let pixel = self.scaled(1.0);
+        let color = if greyed { 0x71_71_71 } else { 0xc2_c2_c2 };
+        canvas(
+            |_, _, _| (),
+            move |bounds, (), window, _| {
+                paint_glyph(window, bounds.origin, pixel, &COMBO_ARROW, color);
+            },
+        )
+        .flex_none()
+        .w(pixel * 9.0)
+        .h(pixel * 5.0)
     }
 
     /// A closed `QComboBox`.
@@ -405,36 +500,48 @@ impl ChatWindow {
             .rounded(self.scaled(3.0))
             .overflow_hidden()
             .bg(face())
-            .border_color(rgb(0x76_76_76))
+            .border_color(bevel())
+            .shadow(ring(self.scaled(1.0), RING))
             .when(greyed, |combo| combo.text_color(rgb(0x7f_7f_7f)))
             .child(div().px(self.scaled(4.0)).child(value))
-            .child(div().pr(self.scaled(6.0)).child(self.arrow(greyed)))
+            .child(div().pr(self.scaled(5.0)).child(self.arrow(greyed)))
+    }
+
+    /// The line between the field and the button of a `QComboBox` that can be typed in.
+    fn split_line(&self) -> Div {
+        div()
+            .flex_none()
+            .w(self.scaled(1.0))
+            .h_full()
+            .bg(rgb(0x11_11_11))
+    }
+
+    /// The arrow button of a `QComboBox` that can be typed in.
+    fn drop_button(&self) -> Div {
+        div()
+            .flex()
+            .flex_none()
+            .items_center()
+            .justify_center()
+            .w(self.scaled(19.0))
+            .h_full()
+            .border_t_1()
+            .border_r_1()
+            .border_b_1()
+            .border_color(bevel())
+            .rounded_tr(self.scaled(2.0))
+            .rounded_br(self.scaled(2.0))
+            .bg(face())
+            .child(self.arrow(false))
     }
 
     /// A closed `QComboBox` that can be typed in: a field, and the arrow as its own button.
     fn edit_box(&self, value: &'static str) -> Div {
-        div()
-            .flex()
-            .items_center()
-            .w(self.scaled(150.0))
-            .h(self.scaled(25.0))
-            .border_1()
-            .rounded(self.scaled(3.0))
-            .overflow_hidden()
-            .bg(rgb(0x33_33_33))
-            .border_color(rgb(0x1a_1a_1a))
-            .child(div().flex_1().min_w_0().pl(self.scaled(3.0)).child(value))
-            .child(
-                div()
-                    .flex()
-                    .flex_none()
-                    .items_center()
-                    .justify_center()
-                    .w(self.scaled(20.0))
-                    .h_full()
-                    .bg(face())
-                    .child(self.arrow(false)),
-            )
+        self.sunken(RING)
+            .w(self.scaled(148.0))
+            .child(div().flex_1().min_w_0().pl(self.scaled(4.0)).child(value))
+            .child(self.split_line())
+            .child(self.drop_button())
     }
 
     /// Grey explanatory text, as a `DescriptionLabel`.
@@ -516,18 +623,11 @@ impl ChatWindow {
     fn zoom_row(&self, name: &'static str, hint: bool, cx: &mut Context<Self>) -> Div {
         let open = self.dropdown == Some(name);
         let arrow_bounds = self.zoom_arrow.clone();
-        let button = div()
+        let button = self
+            .drop_button()
             .id("zoom-arrow")
             .relative()
-            .flex()
-            .flex_none()
-            .items_center()
-            .justify_center()
-            .w(self.scaled(20.0))
-            .h_full()
-            .bg(face())
             .cursor_pointer()
-            .child(self.arrow(false))
             .child(
                 canvas(
                     move |bounds, _, _| arrow_bounds.set(bounds),
@@ -544,27 +644,17 @@ impl ChatWindow {
                 }
                 cx.notify();
             }));
-        let field = div()
-            .flex()
-            .items_center()
-            .w(self.scaled(150.0))
-            .h(self.scaled(25.0))
-            .border_1()
-            .rounded(self.scaled(3.0))
-            .overflow_hidden()
-            .bg(rgb(0x33_33_33))
-            .border_color(rgb(if self.zoom_focused {
-                0x66_bc_ff
-            } else {
-                0x1a_1a_1a
-            }))
+        let field = self
+            .sunken(if self.zoom_focused { 0x66_bc_ff } else { RING })
+            .w(self.scaled(148.0))
             .child(
                 div()
                     .flex_1()
                     .min_w_0()
-                    .pl(self.scaled(3.0))
+                    .pl(self.scaled(4.0))
                     .child(self.zoom_input.clone()),
             )
+            .child(self.split_line())
             .child(button)
             .on_key_down(cx.listener(|this, event: &KeyDownEvent, _, cx| {
                 if matches!(event.keystroke.key.as_str(), "enter" | "escape") {
@@ -631,7 +721,7 @@ impl ChatWindow {
             div()
                 .absolute()
                 .top(self.scaled(25.0))
-                .left_0()
+                .left(-self.scaled(1.0))
                 .w(self.scaled(150.0))
                 .flex()
                 .h(self.scaled(ZOOM_ROW) * ZOOM_ROWS as f32 + px(2.0))
@@ -681,7 +771,7 @@ impl ChatWindow {
     ) -> impl IntoElement + use<> {
         let handle = handle.clone();
         let drag = drag.clone();
-        let arrow = self.scaled(14.0);
+        let arrow = self.scaled(13.0);
         let step = self.scaled(step);
         let pixel = self.scaled(1.0);
         canvas(
@@ -701,25 +791,75 @@ impl ChatWindow {
                 let room = track - thumb;
                 let thumb_top = track_top + room * at;
 
-                window.paint_quad(fill(bounds, rgb(0x37_37_37)));
-                let button = size(width, arrow);
+                let (left, right) = (bounds.left(), bounds.right());
                 let bottom = bounds.bottom() - arrow;
-                for (top, up) in [(bounds.top(), true), (bottom, false)] {
-                    let origin = point(bounds.left(), top);
-                    window.paint_quad(fill(Bounds::new(origin, button), face()));
-                    // a small triangle, a line at a time
-                    for line in 0..4u8 {
-                        let wide = if up { line } else { 3 - line };
-                        let half = pixel * (f32::from(wide) + 0.5);
-                        let left = bounds.left() + width * 0.5 - half;
-                        let y = top + arrow * 0.5 + pixel * (f32::from(line) - 2.0);
-                        let shape = Bounds::new(point(left, y), size(half * 2.0, pixel));
-                        window.paint_quad(fill(shape, rgb(0xc8_c8_c8)));
-                    }
+                let rect = |window: &mut Window,
+                            x: Pixels,
+                            y: Pixels,
+                            w: Pixels,
+                            h: Pixels,
+                            color: u32| {
+                    let area = Bounds::new(point(x, y), size(w, h));
+                    window.paint_quad(fill(area, rgb(color)));
+                };
+                let across = |from: u32, to: u32| {
+                    linear_gradient(
+                        90.0,
+                        linear_color_stop(rgb(from), 0.0),
+                        linear_color_stop(rgb(to), 1.0),
+                    )
+                };
+
+                // the track, shaded at its sides and next to the buttons
+                window.paint_quad(fill(bounds, rgb(0x35_35_35)));
+                for x in [left, right - pixel] {
+                    rect(window, x, track_top, pixel, track, 0x2f_2f_2f);
                 }
-                let origin = point(bounds.left() + pixel, thumb_top);
-                let shape = Bounds::new(origin, size(width - pixel * 2.0, thumb));
-                window.paint_quad(fill(shape, rgb(0x5a_5a_5a)));
+                rect(window, left, track_top, width, pixel, 0x1b_1b_1b);
+                rect(window, left, track_top + pixel, width, pixel, 0x2f_2f_2f);
+                rect(window, left, bottom - pixel * 2.0, width, pixel, 0x2f_2f_2f);
+                rect(window, left, bottom - pixel, width, pixel, 0x1b_1b_1b);
+                // the shadow it casts on what is at its left
+                rect(window, left - pixel, track_top, pixel, track, 0x18_18_18);
+
+                for (top, glyph) in [(bounds.top(), SCROLL_UP), (bottom, SCROLL_DOWN)] {
+                    rect(window, left - pixel, top, pixel, arrow, 0x12_12_12);
+                    let button = Bounds::new(point(left, top), size(width, arrow));
+                    window.paint_quad(fill(button, across(0x5d_5d_5d, 0x5a_5a_5a)));
+                    let inner = Bounds::new(
+                        point(left + pixel, top + pixel),
+                        size(width - pixel * 2.0, arrow - pixel * 2.0),
+                    );
+                    window.paint_quad(fill(inner, across(0x59_59_59, 0x54_54_54)));
+                    for y in [top, top + arrow - pixel] {
+                        rect(window, left, y, pixel, pixel, 0x54_54_54);
+                        rect(window, right - pixel, y, pixel, pixel, 0x52_52_52);
+                    }
+                    let at = point(left + pixel * 3.0, top + pixel * 5.0);
+                    paint_glyph(window, at, pixel, &glyph, 0xc0_c0_c0);
+                }
+
+                // the thumb: raised, with a dark line above and below it
+                let end = thumb_top + thumb;
+                rect(window, left - pixel, thumb_top, pixel, thumb, 0x1b_1b_1b);
+                rect(window, left, thumb_top, width, pixel, 0x14_14_14);
+                rect(window, left, end - pixel, width, pixel, 0x20_20_20);
+                let raised = thumb - pixel * 2.0;
+                rect(window, left, thumb_top + pixel, width, raised, 0x6c_6c_6c);
+                rect(
+                    window,
+                    right - pixel,
+                    thumb_top + pixel,
+                    pixel,
+                    raised,
+                    0x53_53_53,
+                );
+                for y in [thumb_top + pixel, end - pixel * 2.0] {
+                    rect(window, right - pixel, y, pixel, pixel, 0x45_45_45);
+                }
+                let inside = size(width - pixel * 2.0, thumb - pixel * 4.0);
+                let at = point(left + pixel, thumb_top + pixel * 2.0);
+                window.paint_quad(fill(Bounds::new(at, inside), rgb(0x58_58_58)));
 
                 let scroll = {
                     let handle = handle.clone();
@@ -1001,7 +1141,8 @@ impl ChatWindow {
                                 .h(self.scaled(21.0))
                                 .border_1()
                                 .rounded(self.scaled(3.0))
-                                .border_color(rgb(0x76_76_76))
+                                .border_color(bevel())
+                                .shadow(ring(self.scaled(1.0), RING))
                                 .bg(face())
                                 .child(
                                     svg()
@@ -1238,12 +1379,7 @@ impl ChatWindow {
                     .when(shown == page, |item| {
                         item.bg(rgb(0x22_22_22)).text_color(rgb(TITLE_BLUE))
                     })
-                    .child(
-                        img(icon)
-                            .flex_none()
-                            .w(self.scaled(20.0))
-                            .h(self.scaled(20.0)),
-                    )
+                    .child(sharp_svg(icon, self.scaled(20.0)))
                     .child(label)
                     .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
                         this.settings_page = page;
@@ -1357,14 +1493,10 @@ impl ChatWindow {
             .bg(rgb(0x11_11_11))
             .text_color(rgb(0xff_ff_ff))
             .child(
-                div()
-                    .flex()
+                self.sunken(RING)
                     .flex_none()
-                    .items_center()
-                    .h(self.scaled(25.0))
                     .mb(self.scaled(12.0))
                     .px(self.scaled(4.0))
-                    .bg(rgb(0x33_33_33))
                     .child(div().flex_1().child(self.settings_search.clone())),
             )
             .child(

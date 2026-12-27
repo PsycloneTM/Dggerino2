@@ -469,7 +469,11 @@ impl ChatWindow {
             .bg(super::settings::face())
             .border_1()
             .rounded(self.scaled(3.0))
-            .border_color(rgb(0x76_76_76))
+            .border_color(super::settings::bevel())
+            .shadow(super::settings::ring(
+                self.scaled(1.0),
+                super::settings::RING,
+            ))
             .when(enabled, |button| {
                 button
                     .cursor_pointer()
