@@ -171,6 +171,10 @@ pub(crate) struct Appearance {
     pub look: MessageLook,
     /// `/appearance/messages/hideModerated`.
     pub hide_deleted: bool,
+    /// `/appearance/messages/hideMessageTimestampsWhenLive`.
+    pub hide_live_timestamps: bool,
+    /// Whether the stream is live now. Not a setting.
+    pub live: bool,
     /// `/appearance/messages/showTimestamps`.
     pub timestamps: bool,
     /// `/behaviour/pauseOnHoverDuration`: seconds, negative for as long as the pointer stays.
@@ -204,6 +208,8 @@ impl Appearance {
                 streamer: StreamerOptions::default(),
                 look: MessageLook::default(),
                 hide_deleted: false,
+                hide_live_timestamps: false,
+                live: false,
                 timestamps: true,
                 pause_on_hover: 0.0,
                 pause_modifier: 0,
@@ -225,6 +231,8 @@ impl Appearance {
             streamer: streamer_options(settings),
             look: message_look(settings),
             hide_deleted: flag(settings, HIDE_DELETED, false),
+            hide_live_timestamps: flag(settings, HIDE_LIVE_TIMESTAMPS, false),
+            live: false,
             timestamps: flag(settings, SHOW_TIMESTAMPS, true),
             pause_on_hover: number(settings, PAUSE_ON_HOVER).map_or(0.0, |time| time as f32),
             pause_modifier: settings
@@ -300,6 +308,7 @@ impl Appearance {
                 if self.look.dotted_line { DOTTED } else { SOLID }.into(),
             ),
             (HIDE_DELETED, self.hide_deleted.into()),
+            (HIDE_LIVE_TIMESTAMPS, self.hide_live_timestamps.into()),
         ]
     }
 
@@ -335,6 +344,7 @@ impl Appearance {
                 }
             }
             HIDE_DELETED => flag(&mut self.hide_deleted),
+            HIDE_LIVE_TIMESTAMPS => flag(&mut self.hide_live_timestamps),
             SCROLL_SPEED => {
                 self.scrolling.multiplier = value.as_f64().unwrap_or(self.scrolling.multiplier);
             }
@@ -413,8 +423,9 @@ const LINE_COLOR: &str = "/appearance/messages/lastMessageColor";
 /// `Qt::SolidPattern` and `Qt::VerPattern`, as the C++ saves the line style.
 pub(crate) const SOLID: u64 = 1;
 pub(crate) const DOTTED: u64 = 10;
+pub(crate) const HIDE_LIVE_TIMESTAMPS: &str = "/appearance/messages/hideMessageTimestampsWhenLive";
 /// How many settings [`Appearance::options`] lists.
-pub(crate) const OPTIONS: usize = 27;
+pub(crate) const OPTIONS: usize = 28;
 
 fn text(settings: &SettingsStore, path: &str, default: &str) -> String {
     match settings.value(path) {

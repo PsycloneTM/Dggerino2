@@ -48,7 +48,7 @@ pub(super) fn chat_flags(appearance: &Appearance) -> Flags {
         | Flags::BADGE_VANITY
         | Flags::EMOJI_TEXT
         | Flags::ALWAYS_SHOW;
-    if appearance.timestamps {
+    if appearance.timestamps && !(appearance.hide_live_timestamps && appearance.live) {
         flags |= Flags::TIMESTAMP;
     }
     flags
@@ -152,7 +152,7 @@ impl ChatWindow {
         cx.notify();
     }
 
-    fn apply_display(&mut self, cx: &mut Context<Self>) {
+    pub(super) fn apply_display(&mut self, cx: &mut Context<Self>) {
         let streamer = self.appearance.streamer;
         self.rules
             .set_streaming(streamer.mode, streamer.mute_mentions);
@@ -222,6 +222,9 @@ impl ChatWindow {
             "Separate with lines" => (keys::SEPARATORS, appearance.look.separators),
             "Reduce opacity of message history" => {
                 (keys::FADE_HISTORY, appearance.look.fade_history)
+            }
+            "Hide message timestamps when channel is live" => {
+                (keys::HIDE_LIVE_TIMESTAMPS, appearance.hide_live_timestamps)
             }
             "Hide deleted messages" => (keys::HIDE_DELETED, appearance.hide_deleted),
             "Draw a line below the most recent message before switching applications." => {

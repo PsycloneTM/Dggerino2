@@ -1222,7 +1222,12 @@ impl ChatWindow {
                 cx.notify();
             }
             Update::Stream(stream) => {
+                let changed = self.appearance.live != stream.is_live;
+                self.appearance.live = stream.is_live;
                 self.stream = stream;
+                if changed && self.appearance.hide_live_timestamps {
+                    self.apply_display(cx);
+                }
                 cx.notify();
             }
             Update::Embeds(embeds) => {
