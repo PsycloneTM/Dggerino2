@@ -60,12 +60,8 @@ fn entries(tabs: &[Searched], visited: &[TabId], query: &str) -> Vec<Entry> {
             .collect()
     };
 
-    let query = query.trim().to_ascii_lowercase();
-    let wants_new_tab = query.is_empty()
-        || ["new tab", "new", "tab"]
-            .iter()
-            .any(|label| label.contains(&query));
-    if wants_new_tab {
+    // With no channel to open yet, New tab is only offered when nothing else is asked for.
+    if "new tab".contains(&query.trim().to_lowercase()) {
         found.push(Entry::NewTab);
     }
     found
@@ -119,7 +115,8 @@ impl ChatWindow {
         cx.notify();
     }
 
-    fn switcher_entries(&self, query: &str) -> Vec<Entry> {
+    /// The tabs as they are searched, and the entries `query` finds among them.
+    fn switcher_entries(&self, query: &str) -> (Vec<Searched>, Vec<Entry>) {
         let tabs: Vec<_> = self
             .tabs
             .tabs()
@@ -127,18 +124,15 @@ impl ChatWindow {
             .map(|tab| searched(tab.id, &tab.content))
             .collect();
         let visited = self.tabs.visited();
-        entries(&tabs, &visited, query)
+        let found = entries(&tabs, &visited, query);
+        (tabs, found)
     }
 
     /// Takes a tab or action from the quick switcher.
     fn take_entry(&mut self, entry: &Entry, window: &mut Window, cx: &mut Context<Self>) {
         match *entry {
-            Entry::NewTab => {
-                self.switcher = None;
-                self.add_tab(cx);
-            }
+            Entry::NewTab => self.add_tab(cx),
             Entry::Tab { tab, split } => {
-                self.switcher = None;
                 self.switch_tab(cx, |tabs| tabs.select(tab));
                 if let Some(split) = split {
                     self.select_split(split, cx);
@@ -153,7 +147,7 @@ impl ChatWindow {
         let Some(switcher) = &self.switcher else {
             return;
         };
-        let (at, found) = (switcher.at, self.switcher_entries(&switcher.query));
+        let (at, (_, found)) = (switcher.at, self.switcher_entries(&switcher.query));
         let back = event.keystroke.modifiers.shift;
         let next = match event.keystroke.key.as_str() {
             "escape" => {
@@ -184,7 +178,7 @@ impl ChatWindow {
     /// The open switcher. A click anywhere else closes it.
     pub(super) fn switcher_layer(&self, cx: &mut Context<Self>) -> Option<Div> {
         let switcher = self.switcher.as_ref()?;
-        let found = self.switcher_entries(&switcher.query);
+        let (tabs, found) = self.switcher_entries(&switcher.query);
         let first = switcher.at.saturating_sub(ROWS - 1);
         let rows: Vec<_> = found
             .into_iter()
@@ -195,12 +189,10 @@ impl ChatWindow {
                 let (name, beside) = match entry {
                     Entry::NewTab => ("New tab".to_owned(), None),
                     Entry::Tab { tab, split } => {
-                        let tab = self.tabs.tabs().iter().find(|item| item.id == tab)?;
-                        let tab = searched(tab.id, &tab.content);
-                        let split = split.and_then(|at| tab.splits.get(at).cloned());
-                        match split {
-                            Some(split) => (split, Some(tab.title)),
-                            None => (tab.title, None),
+                        let tab = tabs.iter().find(|item| item.id == tab)?;
+                        match split.and_then(|at| tab.splits.get(at)) {
+                            Some(split) => (split.clone(), Some(tab.title.clone())),
+                            None => (tab.title.clone(), None),
                         }
                     }
                 };
