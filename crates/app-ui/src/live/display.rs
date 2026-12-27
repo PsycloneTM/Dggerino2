@@ -2,12 +2,12 @@
 //! The controls of the General page for how chat looks and moves: scrolling, pausing, emote
 //! size, timestamps, links, names and the send button. A change reaches open chats at once.
 
-use gpui::prelude::*;
 use gpui::{Context, Div, Modifiers};
 use serde_json::Value;
 
 use super::{BannerView, ChatWindow};
 use crate::appearance::{self as keys, Appearance};
+use chat_layout::message_layout::HideSettings;
 use chat_model::element_flags::MessageElementFlags as Flags;
 
 /// `Qt::ShiftModifier`, `Qt::ControlModifier` and `Qt::AltModifier`.
@@ -98,7 +98,30 @@ impl ChatWindow {
         self.apply_display(cx);
     }
 
+    /// Which messages chats leave out now.
+    pub(super) fn hide_settings(&self) -> HideSettings {
+        HideSettings {
+            moderation_actions: self.streaming && self.appearance.streamer.hide_mod_actions,
+            ..HideSettings::default()
+        }
+    }
+
+    /// Looks whether streamer mode is on and shows its effect in every chat.
+    pub(super) fn apply_streaming(&mut self, cx: &mut Context<Self>) {
+        self.streaming = self.rules.is_streaming();
+        let hide = self.hide_settings();
+        let chats = self.chat_views();
+        for view in chats.iter().chain([&self.search_view, &self.card_view]) {
+            view.update(cx, |view, cx| view.set_hide(hide, cx));
+        }
+        cx.notify();
+    }
+
     fn apply_display(&mut self, cx: &mut Context<Self>) {
+        let streamer = self.appearance.streamer;
+        self.rules
+            .set_streaming(streamer.mode, streamer.mute_mentions);
+        self.apply_streaming(cx);
         let elements = self.appearance.elements.clone();
         let scrolling = self.appearance.scrolling;
         let flags = chat_flags(&self.appearance);
@@ -148,6 +171,12 @@ impl ChatWindow {
             "Bold @usernames" => (keys::BOLD_NAMES, appearance.elements.bold_usernames),
             "Color @usernames" => (keys::COLOR_NAMES, appearance.elements.color_usernames),
             "Show send message button" => (keys::SEND_BUTTON, appearance.send_button),
+            "Hide usercard avatars" => (keys::HIDE_AVATARS, appearance.streamer.hide_avatars),
+            "Hide moderation actions" => {
+                (keys::HIDE_MOD_ACTIONS, appearance.streamer.hide_mod_actions)
+            }
+            "Hide user notes" => (keys::HIDE_NOTES, appearance.streamer.hide_notes),
+            "Mute mention sounds" => (keys::MUTE_MENTIONS, appearance.streamer.mute_mentions),
             _ => return None,
         })
     }
@@ -161,6 +190,25 @@ impl ChatWindow {
     ) -> Option<Div> {
         let appearance = &self.appearance;
         Some(match label {
+            "Enable Streamer Mode" => {
+                let choices = [
+                    ("Disabled", 0_u64),
+                    ("Enabled", 1),
+                    ("Automatic (Detect streaming software)", 2),
+                ]
+                .map(|(name, mode)| (name.to_owned(), mode))
+                .to_vec();
+                let value = choices
+                    .iter()
+                    .find(|(_, mode)| *mode == appearance.streamer.mode)
+                    .unwrap_or(&choices[2])
+                    .0
+                    .clone();
+                let choose = |this: &mut Self, mode: u64, cx: &mut Context<Self>| {
+                    this.set_display_option(keys::STREAMER_MODE, mode.into(), cx);
+                };
+                self.dropdown(label, hint, value, choices, choose, cx)
+            }
             "Pause on mouse hover" => {
                 let choices = [0.0_f32, 0.5, 1.0, 2.0, 5.0, -1.0]
                     .map(|time| (hover_label(time), time))

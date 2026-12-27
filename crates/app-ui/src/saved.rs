@@ -2,7 +2,7 @@
 //! The few things the window itself remembers in `settings.json`.
 
 use std::path::Path;
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicU8, Ordering};
 use std::sync::{PoisonError, RwLock, RwLockReadGuard};
 
 use app_core::{SettingsStore, accounts};
@@ -46,6 +46,17 @@ pub(crate) enum StreamerMode {
     Detect,
 }
 
+impl StreamerMode {
+    /// The C++ saves the choice as a number.
+    fn from_number(number: u64) -> Self {
+        match number {
+            0 => Self::Off,
+            1 => Self::On,
+            _ => Self::Detect,
+        }
+    }
+}
+
 /// The saved rules for chat messages.
 #[derive(Debug, Default)]
 pub(crate) struct Rules {
@@ -72,9 +83,10 @@ pub(crate) struct Rules {
     pub always_play_sound: bool,
     /// Don't close the audio device between sounds.
     pub keep_sound_open: bool,
-    pub streamer_mode: StreamerMode,
+    /// The number of a [`StreamerMode`].
+    streamer_mode: AtomicU8,
     /// Streamer mode silences highlights.
-    pub mute_mentions: bool,
+    mute_mentions: AtomicBool,
 }
 
 /// The entries of a list that can be read.
@@ -169,7 +181,7 @@ impl Rules {
 
     /// Whether streamer mode is on now.
     pub(crate) fn is_streaming(&self) -> bool {
-        match self.streamer_mode {
+        match StreamerMode::from_number(u64::from(self.streamer_mode.load(Ordering::Relaxed))) {
             StreamerMode::Off => false,
             StreamerMode::On => true,
             StreamerMode::Detect => platform::streaming::is_broadcasting(),
@@ -178,7 +190,15 @@ impl Rules {
 
     /// Whether highlights are to stay silent because of streamer mode.
     pub(crate) fn mutes_for_streaming(&self) -> bool {
-        self.mute_mentions && self.is_streaming()
+        self.mute_mentions.load(Ordering::Relaxed) && self.is_streaming()
+    }
+
+    /// Takes the streamer mode settings as changed on the General page.
+    pub(crate) fn set_streaming(&self, mode: u64, mute_mentions: bool) {
+        // only 0, 1 and 2 are saved; anything else detects
+        let mode = u8::try_from(mode).unwrap_or(2);
+        self.streamer_mode.store(mode, Ordering::Relaxed);
+        self.mute_mentions.store(mute_mentions, Ordering::Relaxed);
     }
 }
 
@@ -215,13 +235,18 @@ pub(crate) fn rules(saved: &Saved) -> Rules {
         ),
         always_play_sound: flag(ALWAYS_PLAY_SOUND),
         keep_sound_open: flag(KEEP_SOUND_OPEN),
-        streamer_mode: match saved.settings.value(STREAMER_MODE).and_then(|v| v.as_u64()) {
-            Some(0) => StreamerMode::Off,
-            Some(1) => StreamerMode::On,
-            _ => StreamerMode::Detect,
-        },
+        streamer_mode: AtomicU8::new(
+            saved
+                .settings
+                .value(STREAMER_MODE)
+                .and_then(|v| v.as_u64())
+                .and_then(|mode| u8::try_from(mode).ok())
+                .unwrap_or(2),
+        ),
         // on unless turned off
-        mute_mentions: saved.settings.value(MUTE_MENTIONS) != Some(Value::Bool(false)),
+        mute_mentions: AtomicBool::new(
+            saved.settings.value(MUTE_MENTIONS) != Some(Value::Bool(false)),
+        ),
     }
 }
 

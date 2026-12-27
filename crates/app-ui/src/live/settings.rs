@@ -202,7 +202,7 @@ pub(super) struct Snapshot {
     tabs: TabSettings,
     poll_size: PollSize,
     live_only: bool,
-    display: [(&'static str, serde_json::Value); 14],
+    display: [(&'static str, serde_json::Value); crate::appearance::OPTIONS],
     tables: std::collections::HashMap<&'static str, serde_json::Value>,
 }
 

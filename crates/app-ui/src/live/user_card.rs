@@ -99,8 +99,6 @@ struct Notes {
     /// Where `user-data.json` keeps them.
     path: String,
     text: String,
-    /// Streamer mode hides them.
-    hidden: bool,
 }
 
 /// The picture's width and height before the zoom, as in C++.
@@ -232,6 +230,8 @@ impl ChatWindow {
             .as_ref()
             .and_then(|(_, image)| image.bitmap_or_load())
             .and_then(|bitmap| self.card_images.borrow_mut().get(bitmap));
+        let hidden = self.rules.is_streaming() && self.appearance.streamer.hide_avatars;
+        let picture = picture.filter(|_| !hidden);
         div()
             .id("usercard-avatar")
             .flex_none()
@@ -245,6 +245,9 @@ impl ChatWindow {
             .when_some(picture, |frame, picture| {
                 // `PixmapButton` keeps a margin of 6 around its picture.
                 frame.child(img(picture).size(self.scaled(f32::from(AVATAR_SIZE) - 12.0)))
+            })
+            .when(hidden, |frame| {
+                frame.child(img("streamerMode.png").size(self.scaled(f32::from(AVATAR_SIZE) - 12.0)))
             })
             .on_click(cx.listener(move |_, _, _, cx| cx.open_url(profile.as_str())))
             .on_mouse_down(
@@ -522,13 +525,8 @@ impl ChatWindow {
         let text = saved::read_value(&settings.with_file_name(USER_DATA), &path)
             .and_then(|value| value.as_str().map(str::to_owned))
             .unwrap_or_default();
-        let hidden = self.rules.is_streaming()
-            && self
-                .settings_value("/streamerMode/hideUserNotes")
-                .and_then(|value| value.as_bool())
-                .unwrap_or(true);
         if let Some(card) = &mut self.user_card {
-            card.notes = Some(Notes { path, text, hidden });
+            card.notes = Some(Notes { path, text });
         }
     }
 
@@ -568,11 +566,16 @@ impl ChatWindow {
         cx.notify();
     }
 
+    /// Whether streamer mode keeps the notes off the screen.
+    fn hides_notes(&self) -> bool {
+        self.rules.is_streaming() && self.appearance.streamer.hide_notes
+    }
+
     /// The notes, or the box they are written in.
     fn notes_section(&self, card: &UserCard, cx: &mut Context<Self>) -> Option<Div> {
         let notes = card.notes.as_ref()?;
         let section = div().flex().flex_col().gap(self.scaled(6.0));
-        if notes.hidden {
+        if self.hides_notes() {
             return Some(section.child("Notes hidden in streamer mode."));
         }
         let buttons = div().flex().gap(self.scaled(8.0));
@@ -618,7 +621,7 @@ impl ChatWindow {
         let notes = card
             .notes
             .as_ref()
-            .filter(|notes| !notes.hidden && !card.editing);
+            .filter(|_| !self.hides_notes() && !card.editing);
         div()
             .flex()
             .flex_wrap()

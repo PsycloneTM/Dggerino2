@@ -860,6 +860,8 @@ fn is_dark(appearance: WindowAppearance) -> bool {
 
 struct ChatWindow {
     appearance: Appearance,
+    /// Whether streamer mode was on when the chats were last told.
+    streaming: bool,
     /// Whether the window had the keyboard when it was last drawn.
     window_active: bool,
     /// Where a dismissed pin is remembered.
@@ -1282,6 +1284,10 @@ impl ChatWindow {
     fn tick(&mut self, cx: &mut Context<Self>) {
         let now = Instant::now();
         advance_animations(self.clock.tick(now));
+        // streaming software can start or stop at any time
+        if self.streaming != self.rules.is_streaming() {
+            self.apply_streaming(cx);
+        }
         let chats = self.chat_views();
         for view in &chats {
             view.update(cx, |view, cx| view.expire_pauses(now, cx));
@@ -2456,6 +2462,8 @@ pub(crate) fn open_chat(saved: Option<Saved>, replaced: Option<AnyWindowHandle>,
         user_popup: flag("/behaviour/autocompletion/showUsernameCompletionMenu", true),
     };
     let rules = Arc::new(saved.as_ref().map(rules).unwrap_or_default());
+    // also for a run without saved settings
+    rules.set_streaming(appearance.streamer.mode, appearance.streamer.mute_mentions);
     let tabs = tabs::load(saved.as_ref());
     let popups = surfaces::saved_popups(saved.as_ref());
     let placement = geometry::saved(saved.as_ref());
@@ -2645,6 +2653,7 @@ pub(crate) fn open_chat(saved: Option<Saved>, replaced: Option<AnyWindowHandle>,
                 .detach();
                 ChatWindow {
                     appearance,
+                    streaming: false,
                     settings_file,
                     cache_directory,
                     tabs,
