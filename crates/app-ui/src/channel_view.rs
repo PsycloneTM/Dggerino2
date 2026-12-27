@@ -310,6 +310,8 @@ pub struct ChannelView<Img, Set> {
     pointer: Option<gpui::Point<Pixels>>,
     /// The pointer is on the scrollbar, or drags it, so the thumb is drawn wide.
     over_bar: bool,
+    /// The pointer is on the button back to the newest message, which lights up.
+    on_jump: bool,
     /// The emote or badge the tooltip was last painted for: message and element.
     hovered: Option<(usize, usize)>,
     stats: PaintStats,
@@ -412,6 +414,7 @@ impl<Img: Clone + PaintImage + 'static, Set: ImageLinks + 'static> ChannelView<I
             animated_images: 0,
             pointer: None,
             over_bar: false,
+            on_jump: false,
             hovered: None,
             stats: PaintStats::default(),
             focus: None,
@@ -788,7 +791,7 @@ impl<Img: Clone + PaintImage + 'static, Set: ImageLinks + 'static> ChannelView<I
 
     /// The element under `position`: message and element.
     fn element_at(&self, position: gpui::Point<Pixels>) -> Option<(usize, usize)> {
-        if !self.bounds.contains(&position) {
+        if !self.bounds.contains(&position) || self.over_jump(position) {
             return None;
         }
         let p = self.local(position);
@@ -844,7 +847,7 @@ impl<Img: Clone + PaintImage + 'static, Set: ImageLinks + 'static> ChannelView<I
 
     /// The emote or badge with a tooltip under `position`: message and element.
     fn emote_at(&self, position: gpui::Point<Pixels>) -> Option<(usize, usize)> {
-        if !self.bounds.contains(&position) {
+        if !self.bounds.contains(&position) || self.over_jump(position) {
             return None;
         }
         let p = self.local(position);
@@ -1009,15 +1012,15 @@ impl<Img: Clone + PaintImage + 'static, Set: ImageLinks + 'static> ChannelView<I
             cx.notify();
             return;
         }
+        if self.over_jump(event.position) {
+            self.scrollbar.jump_to_bottom();
+            cx.notify();
+            return;
+        }
         if self.over_scrollbar(event.position) {
             let (y, height) = self.bar_position(event.position);
             self.scrollbar.press(y, height);
             self.dragging_bar = true;
-            return;
-        }
-        if self.over_jump(event.position) {
-            self.scrollbar.scroll_to_bottom(true);
-            cx.notify();
             return;
         }
         let Some(item) = self.selection_item(event.position, window) else {
@@ -1069,7 +1072,7 @@ impl<Img: Clone + PaintImage + 'static, Set: ImageLinks + 'static> ChannelView<I
     ) {
         self.menu = None;
         cx.notify();
-        if self.over_scrollbar(event.position) {
+        if self.over_scrollbar(event.position) || self.over_jump(event.position) {
             return;
         }
         let link = self
@@ -1134,7 +1137,10 @@ impl<Img: Clone + PaintImage + 'static, Set: ImageLinks + 'static> ChannelView<I
         }
         // A drag that began in the chat isn't the scrollbar's.
         let over_bar = (self.dragging_bar && event.dragging())
-            || (!self.selecting && self.pointer.is_some_and(|p| self.over_scrollbar(p)));
+            || (!self.selecting
+                && self
+                    .pointer
+                    .is_some_and(|p| self.over_scrollbar(p) && !self.over_jump(p)));
         if over_bar != self.over_bar {
             self.over_bar = over_bar;
             cx.notify();
@@ -1166,7 +1172,12 @@ impl<Img: Clone + PaintImage + 'static, Set: ImageLinks + 'static> ChannelView<I
         }
         // Also covers a release that never reached the window.
         self.selecting = false;
-        let over_link = self.link_at(event.position).is_some() || self.over_jump(event.position);
+        let on_jump = self.over_jump(event.position);
+        if on_jump != self.on_jump {
+            self.on_jump = on_jump;
+            cx.notify();
+        }
+        let over_link = on_jump || self.link_at(event.position).is_some();
         if over_link != self.over_link {
             self.over_link = over_link;
             cx.notify();
@@ -1318,8 +1329,9 @@ impl<Img: Clone + PaintImage + 'static, Set: ImageLinks + 'static> ChannelView<I
                 self.resized = true;
             }
         } else {
-            self.paint_scrollbar(window);
             self.paint_jump_button(window, cx);
+            // over the button, so that the thumb stays in sight and can be dragged there
+            self.paint_scrollbar(window);
         }
         self.paint_paused(window, cx);
         self.paint_tooltip(window, cx);
@@ -1414,11 +1426,14 @@ impl<Img: Clone + PaintImage + 'static, Set: ImageLinks + 'static> ChannelView<I
         }
         let height = self.jump_height();
         let origin = point(self.bounds.left(), self.bounds.bottom() - height);
-        let width = self.bounds.size.width - px(self.scrollbar_width());
-        window.paint_quad(fill(
-            Bounds::new(origin, size(width, height)),
-            color(Rgba::new(0x10, 0x10, 0x10, 0xD0)),
-        ));
+        // As in C++ it spans the whole view, over the end of the scrollbar.
+        let width = self.bounds.size.width;
+        let area = Bounds::new(origin, size(width, height));
+        // `LabelButton` lights up beneath its black label, so hovering stays dark.
+        if self.pointer.is_some_and(|p| self.over_jump(p)) {
+            window.paint_quad(fill(area, color(Rgba::new(0xFF, 0xFF, 0xFF, 0x2D))));
+        }
+        window.paint_quad(fill(area, color(Rgba::new(0, 0, 0, 0xA8))));
         let line = self.label("More messages below", window);
         let at = origin + point((width - line.width()) * 0.5, px(0.0));
         if let Err(error) = line.paint(at, height, TextAlign::Left, None, window, cx) {

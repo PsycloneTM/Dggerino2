@@ -260,6 +260,12 @@ impl<H: Clone> Scrollbar<H> {
         self.set_desired_value(self.bottom(), animate);
     }
 
+    /// To the newest message at once, also ending a scroll that is under way.
+    pub fn jump_to_bottom(&mut self) {
+        self.animation = None;
+        self.set_desired_value(self.bottom(), false);
+    }
+
     /// Scrolls to the top.
     pub fn scroll_to_top(&mut self, animate: bool) {
         self.set_desired_value(self.minimum, animate);
