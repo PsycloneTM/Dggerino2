@@ -247,7 +247,8 @@ impl ChatWindow {
                 frame.child(img(picture).size(self.scaled(f32::from(AVATAR_SIZE) - 12.0)))
             })
             .when(hidden, |frame| {
-                frame.child(img("streamerMode.png").size(self.scaled(f32::from(AVATAR_SIZE) - 12.0)))
+                frame
+                    .child(img("streamerMode.png").size(self.scaled(f32::from(AVATAR_SIZE) - 12.0)))
             })
             .on_click(cx.listener(move |_, _, _, cx| cx.open_url(profile.as_str())))
             .on_mouse_down(
