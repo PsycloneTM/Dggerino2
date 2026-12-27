@@ -1155,6 +1155,27 @@ impl ChatWindow {
                 .row()
                 .child(self.label(label, hint))
                 .child(self.edit_box(value)),
+            Row::Input(label @ ("Search engine URL" | "Search engine name"), _, hint) => {
+                let path = if label == "Search engine URL" {
+                    crate::appearance::SEARCH_URL
+                } else {
+                    crate::appearance::SEARCH_NAME
+                };
+                let enabled = self.appearance.search_enabled;
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(self.scaled(6.0))
+                    .py(self.scaled(4.0))
+                    .child(self.label(label, hint).flex_none())
+                    .child(
+                        div()
+                            .flex()
+                            .flex_1()
+                            .min_w_0()
+                            .child(self.text_field(path, "", enabled, cx)),
+                    )
+            }
             Row::Input(label, placeholder, hint) => div()
                 .flex()
                 .items_center()
@@ -1362,6 +1383,15 @@ impl ChatWindow {
                 self.checkbox("autostart", label, on).on_click(cx.listener(
                     move |this, _: &ClickEvent, _, cx| this.set_start_with_windows(!on, cx),
                 ))
+            }
+            // ticked while moderation messages are not hidden
+            "Show moderation messages" => {
+                let hidden = self.appearance.hide_moderation;
+                self.checkbox("mod-messages", label, !hidden)
+                    .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                        let key = crate::appearance::HIDE_MODERATION;
+                        this.set_display_option(key, (!hidden).into(), cx);
+                    }))
             }
             "Disable renaming of tabs on double-click" => {
                 let on = self.appearance.tabs.rename_on_click;

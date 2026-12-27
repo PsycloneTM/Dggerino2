@@ -17,7 +17,7 @@ use serde_json::{Map, Value, json};
 use super::ChatWindow;
 use super::pages::{self, CHANNELS};
 use super::settings::Page;
-use crate::appearance::LINE_COLOR;
+use crate::appearance::{LINE_COLOR, SEARCH_NAME, SEARCH_URL};
 use crate::saved::{self, EXCLUDE_OWN, FILTERS, save_value};
 
 const NICKNAMES: &str = saved::NICKNAMES;
@@ -303,6 +303,9 @@ impl ChatWindow {
         }
         let color = value(LINE_COLOR).unwrap_or_else(|| DEFAULT_LINE_COLOR.into());
         tables.insert(LINE_COLOR, color);
+        for path in [SEARCH_URL, SEARCH_NAME] {
+            tables.insert(path, value(path).unwrap_or_else(|| "".into()));
+        }
         // a list of names, edited as rows
         let channels = list(CHANNELS)
             .into_iter()
@@ -341,7 +344,7 @@ impl ChatWindow {
                     rows.iter().map(|row| text_of(row, "name").into()).collect();
                 self.save(path, names.into());
             }
-            LINE_COLOR => {
+            LINE_COLOR | SEARCH_URL | SEARCH_NAME => {
                 self.appearance.set_option(path, &value);
                 self.save(path, value);
                 self.apply_display(cx);

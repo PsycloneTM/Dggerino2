@@ -171,6 +171,14 @@ pub(crate) struct Appearance {
     pub look: MessageLook,
     /// `/appearance/messages/hideModerated`.
     pub hide_deleted: bool,
+    /// `/appearance/messages/hideModerationActions`.
+    pub hide_moderation: bool,
+    /// `/appearance/messages/header/showTimestamps`.
+    pub header_timestamps: bool,
+    /// `/appearance/messages/announcements/showHeader`.
+    pub announcement_header: bool,
+    /// `/appearance/messages/subscriptions/showHeader`.
+    pub subscription_header: bool,
     /// `/appearance/messages/hideMessageTimestampsWhenLive`.
     pub hide_live_timestamps: bool,
     /// Whether the stream is live now. Not a setting.
@@ -256,6 +264,10 @@ impl Appearance {
                 streamer: StreamerOptions::default(),
                 look: MessageLook::default(),
                 hide_deleted: false,
+                hide_moderation: false,
+                header_timestamps: false,
+                announcement_header: true,
+                subscription_header: true,
                 hide_live_timestamps: false,
                 live: false,
                 colon_popup: true,
@@ -303,6 +315,10 @@ impl Appearance {
             streamer: streamer_options(settings),
             look: message_look(settings),
             hide_deleted: flag(settings, HIDE_DELETED, false),
+            hide_moderation: flag(settings, HIDE_MODERATION, false),
+            header_timestamps: flag(settings, HEADER_TIMESTAMPS, false),
+            announcement_header: flag(settings, ANNOUNCEMENT_HEADER, true),
+            subscription_header: flag(settings, SUBSCRIPTION_HEADER, true),
             hide_live_timestamps: flag(settings, HIDE_LIVE_TIMESTAMPS, false),
             live: false,
             colon_popup: flag(settings, COLON_POPUP, true),
@@ -407,6 +423,10 @@ impl Appearance {
                 if self.look.dotted_line { DOTTED } else { SOLID }.into(),
             ),
             (HIDE_DELETED, self.hide_deleted.into()),
+            (HIDE_MODERATION, self.hide_moderation.into()),
+            (HEADER_TIMESTAMPS, self.header_timestamps.into()),
+            (ANNOUNCEMENT_HEADER, self.announcement_header.into()),
+            (SUBSCRIPTION_HEADER, self.subscription_header.into()),
             (HIDE_LIVE_TIMESTAMPS, self.hide_live_timestamps.into()),
             (COLON_POPUP, self.colon_popup.into()),
             (USER_POPUP, self.user_popup.into()),
@@ -482,6 +502,10 @@ impl Appearance {
                 }
             }
             HIDE_DELETED => flag(&mut self.hide_deleted),
+            HIDE_MODERATION => flag(&mut self.hide_moderation),
+            HEADER_TIMESTAMPS => flag(&mut self.header_timestamps),
+            ANNOUNCEMENT_HEADER => flag(&mut self.announcement_header),
+            SUBSCRIPTION_HEADER => flag(&mut self.subscription_header),
             HIDE_LIVE_TIMESTAMPS => flag(&mut self.hide_live_timestamps),
             COLON_POPUP => flag(&mut self.colon_popup),
             USER_POPUP => flag(&mut self.user_popup),
@@ -624,6 +648,10 @@ pub(crate) const ALTERNATE: &str = "/appearance/messages/alternateMessageBackgro
 pub(crate) const SEPARATORS: &str = "/appearance/messages/separateMessages";
 pub(crate) const FADE_HISTORY: &str = "/appearance/messages/fadeMessageHistory";
 pub(crate) const HIDE_DELETED: &str = "/appearance/messages/hideModerated";
+pub(crate) const HIDE_MODERATION: &str = "/appearance/messages/hideModerationActions";
+pub(crate) const HEADER_TIMESTAMPS: &str = "/appearance/messages/header/showTimestamps";
+pub(crate) const ANNOUNCEMENT_HEADER: &str = "/appearance/messages/announcements/showHeader";
+pub(crate) const SUBSCRIPTION_HEADER: &str = "/appearance/messages/subscriptions/showHeader";
 pub(crate) const EMPTY_INPUT: &str = "/appearance/showEmptyInputBox";
 pub(crate) const MESSAGE_LENGTH: &str = "/appearance/messages/showMessageLength";
 pub(crate) const LAST_LINE: &str = "/appearance/messages/showLastMessageIndicator";
@@ -665,7 +693,7 @@ pub(crate) const DEFAULT_SCROLLBACK: u64 = 1000;
 /// `Qt::ShiftModifier`.
 const SHIFT_MODIFIER: u64 = 0x0200_0000;
 /// How many settings [`Appearance::options`] lists.
-pub(crate) const OPTIONS: usize = 53;
+pub(crate) const OPTIONS: usize = 57;
 
 fn whole(settings: &SettingsStore, path: &str, default: u64) -> u64 {
     settings
