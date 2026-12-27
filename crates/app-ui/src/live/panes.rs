@@ -132,7 +132,9 @@ impl ChatWindow {
     fn new_pane(&self, filter_ids: &[String], window: &mut Window, cx: &mut Context<Self>) -> Pane {
         let filters = SplitFilters::new(&self.rules, &self.user_name, filter_ids);
         let (view, view_events) = chat_view(&self.appearance, window, cx);
+        let hide = self.hide_settings();
         view.update(cx, |view, cx| {
+            view.set_hide(hide, cx);
             for message in self.backlog.iter().filter(|message| filters.shows(message)) {
                 view.push(message.clone(), cx);
             }

@@ -327,6 +327,8 @@ pub struct ChannelView<Img, Set> {
     banner: bool,
     /// The height all emotes are drawn at, if not their own; emoji keep theirs.
     emote_height: Option<f32>,
+    /// Messages left out.
+    hide: HideSettings,
     /// A list: there is no newest message to go back to.
     list: bool,
     /// Takes no mouse or key input, so that a click reaches what is around it.
@@ -424,6 +426,7 @@ impl<Img: Clone + PaintImage + 'static, Set: ImageLinks + 'static> ChannelView<I
             pause_modifiers: None,
             banner: false,
             emote_height: None,
+            hide: HideSettings::default(),
             list: false,
             passive: false,
             open_at_top: false,
@@ -448,6 +451,12 @@ impl<Img: Clone + PaintImage + 'static, Set: ImageLinks + 'static> ChannelView<I
     pub fn set_scrolling(&mut self, scrolling: Scrolling) {
         self.scrollbar.smooth_scrolling = scrolling.smooth;
         self.scrolling = scrolling;
+    }
+
+    /// Chooses which messages are left out.
+    pub fn set_hide(&mut self, hide: HideSettings, cx: &mut Context<Self>) {
+        self.hide = hide;
+        self.relayout(cx);
     }
 
     /// Draws all emotes this high.
@@ -711,7 +720,7 @@ impl<Img: Clone + PaintImage + 'static, Set: ImageLinks + 'static> ChannelView<I
                 remove_spaces_between_emotes: false,
             },
             settings: &self.settings,
-            hide: HideSettings::default(),
+            hide: self.hide,
             measurer: &measurer,
             images: self.images.as_ref(),
         };

@@ -102,6 +102,43 @@ impl Default for TabSettings {
     }
 }
 
+/// The `/streamerMode/*` settings of the General page.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct StreamerOptions {
+    /// `enabled`: 0 off, 1 on, 2 while streaming software runs.
+    pub mode: u64,
+    pub hide_avatars: bool,
+    pub hide_mod_actions: bool,
+    pub hide_notes: bool,
+    pub mute_mentions: bool,
+}
+
+impl Default for StreamerOptions {
+    fn default() -> Self {
+        Self {
+            mode: 2,
+            hide_avatars: true,
+            hide_mod_actions: true,
+            hide_notes: true,
+            mute_mentions: true,
+        }
+    }
+}
+
+fn streamer_options(settings: &SettingsStore) -> StreamerOptions {
+    let default = StreamerOptions::default();
+    StreamerOptions {
+        mode: settings
+            .value(STREAMER_MODE)
+            .and_then(|value| value.as_u64())
+            .unwrap_or(default.mode),
+        hide_avatars: flag(settings, HIDE_AVATARS, default.hide_avatars),
+        hide_mod_actions: flag(settings, HIDE_MOD_ACTIONS, default.hide_mod_actions),
+        hide_notes: flag(settings, HIDE_NOTES, default.hide_notes),
+        mute_mentions: flag(settings, MUTE_MENTIONS, default.mute_mentions),
+    }
+}
+
 /// The looks of a window.
 #[derive(Debug, Clone)]
 pub(crate) struct Appearance {
@@ -120,6 +157,7 @@ pub(crate) struct Appearance {
     pub always_on_top: bool,
     /// `/ui/showSendButton`.
     pub send_button: bool,
+    pub streamer: StreamerOptions,
     /// `/appearance/messages/showTimestamps`.
     pub timestamps: bool,
     /// `/behaviour/pauseOnHoverDuration`: seconds, negative for as long as the pointer stays.
@@ -148,6 +186,7 @@ impl Appearance {
                 emoji_set: "Twitter".to_owned(),
                 always_on_top: false,
                 send_button: false,
+                streamer: StreamerOptions::default(),
                 timestamps: true,
                 pause_on_hover: 0.0,
                 pause_modifier: 0,
@@ -164,6 +203,7 @@ impl Appearance {
             emoji_set: text(settings, "/emotes/emojiSet", "Twitter"),
             always_on_top: flag(settings, "/appearance/windowAlwaysOnTop", false),
             send_button: flag(settings, SEND_BUTTON, false),
+            streamer: streamer_options(settings),
             timestamps: flag(settings, SHOW_TIMESTAMPS, true),
             pause_on_hover: number(settings, PAUSE_ON_HOVER).map_or(0.0, |time| time as f32),
             pause_modifier: settings
@@ -205,7 +245,7 @@ impl Appearance {
     }
 
     /// The settings of the General page that [`Appearance::set_option`] takes, as they are.
-    pub fn options(&self) -> [(&'static str, Value); 14] {
+    pub fn options(&self) -> [(&'static str, Value); OPTIONS] {
         let elements = &self.elements;
         let scrolling = self.scrolling;
         [
@@ -223,6 +263,11 @@ impl Appearance {
             (BOLD_NAMES, elements.bold_usernames.into()),
             (COLOR_NAMES, elements.color_usernames.into()),
             (SEND_BUTTON, self.send_button.into()),
+            (STREAMER_MODE, self.streamer.mode.into()),
+            (HIDE_AVATARS, self.streamer.hide_avatars.into()),
+            (HIDE_MOD_ACTIONS, self.streamer.hide_mod_actions.into()),
+            (HIDE_NOTES, self.streamer.hide_notes.into()),
+            (MUTE_MENTIONS, self.streamer.mute_mentions.into()),
         ]
     }
 
@@ -239,6 +284,13 @@ impl Appearance {
             BOLD_NAMES => flag(&mut self.elements.bold_usernames),
             COLOR_NAMES => flag(&mut self.elements.color_usernames),
             SEND_BUTTON => flag(&mut self.send_button),
+            STREAMER_MODE => {
+                self.streamer.mode = value.as_u64().unwrap_or(self.streamer.mode);
+            }
+            HIDE_AVATARS => flag(&mut self.streamer.hide_avatars),
+            HIDE_MOD_ACTIONS => flag(&mut self.streamer.hide_mod_actions),
+            HIDE_NOTES => flag(&mut self.streamer.hide_notes),
+            MUTE_MENTIONS => flag(&mut self.streamer.mute_mentions),
             SCROLL_SPEED => {
                 self.scrolling.multiplier = value.as_f64().unwrap_or(self.scrolling.multiplier);
             }
@@ -300,6 +352,13 @@ pub(crate) const LOWERCASE_DOMAINS: &str = "/links/linkLowercase";
 pub(crate) const BOLD_NAMES: &str = "/appearance/messages/boldUsernames";
 pub(crate) const COLOR_NAMES: &str = "/appearance/messages/colorUsernames";
 pub(crate) const SEND_BUTTON: &str = "/ui/showSendButton";
+pub(crate) const STREAMER_MODE: &str = "/streamerMode/enabled";
+pub(crate) const HIDE_AVATARS: &str = "/streamerMode/hideUsercardAvatars";
+pub(crate) const HIDE_MOD_ACTIONS: &str = "/streamerMode/hideModActions";
+pub(crate) const HIDE_NOTES: &str = "/streamerMode/hideUserNotes";
+pub(crate) const MUTE_MENTIONS: &str = "/streamerMode/muteMentions";
+/// How many settings [`Appearance::options`] lists.
+pub(crate) const OPTIONS: usize = 19;
 
 fn text(settings: &SettingsStore, path: &str, default: &str) -> String {
     match settings.value(path) {
