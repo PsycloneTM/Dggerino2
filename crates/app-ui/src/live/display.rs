@@ -226,6 +226,7 @@ impl ChatWindow {
             "Hide message timestamps when channel is live" => {
                 (keys::HIDE_LIVE_TIMESTAMPS, appearance.hide_live_timestamps)
             }
+            "Mark tabs with live channels" => (keys::MARK_LIVE_TABS, appearance.mark_live_tabs),
             "Animate" => (keys::ANIMATE, appearance.animate),
             "Animate only when Chatterino is focused" => {
                 (keys::ANIMATE_FOCUSED, appearance.animate_focused_only)
