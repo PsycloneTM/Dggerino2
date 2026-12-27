@@ -4,7 +4,7 @@
 This was checked by reading the code, not by clicking through the running app.
 Counts are for Windows.
 
-## General page: complete (67 of 181)
+## General page: complete (74 of 181)
 
 ### Interface
 
@@ -43,6 +43,9 @@ Counts are for Windows.
 - Alternate background color
 - Reduce opacity of message history
 - Hide deleted messages
+- Show header timestamps (written 2026-12-27, not compiled)
+- Show announcement header (written 2026-12-27, not compiled)
+- Show subscription header (written 2026-12-27, not compiled)
 - Hide message timestamps when channel is live
 - Message timestamp format
 - Draw a line below the most recent message before switching applications.
@@ -82,6 +85,10 @@ Counts are for Windows.
 - Vanity
 - Enable search in right-click context menu
 - Search engine preset
+- Search engine URL (written 2026-12-27, not compiled)
+- Search engine name (written 2026-12-27, not compiled)
+- Show moderation messages (written 2026-12-27, not compiled)
+- Automatically close user popup when it loses focus
 - Lowercase domains (anti-phishing)
 - Bold @usernames
 - Color @usernames
@@ -120,14 +127,14 @@ Counts are for Windows.
 - [ ] External tools: image uploader settings are saved but unused (WP-504).
 - [ ] Plugins: not part of this version; WP-303 explicitly excludes the Plugins page (OUT).
 
-## General page: not complete (114)
+## General page: not complete (107)
 
-The Windows General page has 114 controls whose effects are not wired. The triage below uses the
+The Windows General page has 107 controls whose effects are not wired. The triage below uses the
 current M3 target (a usable DGG beta), the ownership in Appendix B of `RUST_PORT_PLAN.md`, and
 whether the C++ behaviour has a DGG counterpart. Every checkbox below is still **NOT DONE**; this
 is a scope decision, not a claim that the setting is implemented.
 
-### M3 — required for the DGG beta (33 controls, NOT DONE)
+### M3 — required for the DGG beta (17 controls, NOT DONE)
 
 These are common application settings or settings whose source owner is in M3 and whose behaviour
 can affect the DGG client. They remain outstanding in WP-303 or the named M3 package.
@@ -140,13 +147,6 @@ can affect the DGG client. They remain outstanding in WP-303 or the named M3 pac
 #### Chat input (WP-302 / WP-303)
 
 - [ ] Pulse text input when one of your messages is successfully sent
-
-#### Messages (WP-201 / WP-301 / WP-303)
-
-- [ ] Show header timestamps
-- [ ] Show announcement header
-- [ ] Show subscription header
-- [ ] Show watch streak header
 
 #### Emotes (WP-103 / WP-105 / WP-303)
 
@@ -166,26 +166,11 @@ can affect the DGG client. They remain outstanding in WP-303 or the named M3 pac
 - [ ] Sound backend (requires restart)
 - [ ] Keep sound backend alive (requires restart)
 
-#### Advanced — badge visibility (WP-301 / WP-303)
-
-- [ ] Authority
-- [ ] Predictions
-- [ ] Channel
-- [ ] Subscriber
-- [ ] Chatterino
-- [ ] FrankerFaceZ
-- [ ] 7TV
-- [ ] BetterTTV
-
 #### Advanced — search, links and DGG UI (WP-203 / WP-301 / WP-302 / WP-305 / WP-307)
 
-- [ ] Search engine URL
-- [ ] Search engine name
 - [ ] Search in incognito/private mode
 - [ ] Open links in incognito/private mode
-- [ ] Show moderation messages
 - [ ] Show blocked term automod messages
-- [ ] Automatically close user popup when it loses focus
 - [ ] Always include broadcaster in user completions
 - [ ] Messages in /mentions highlights tab
 
@@ -292,6 +277,9 @@ These controls exist in the source inventory, but the corresponding C++ behaviou
 DGG messages in the current product. Keep their settings keys for compatibility; do not add inert
 DGG UI or invent a DGG-specific effect.
 
+- Show watch streak header — destiny.gg messages have no watch streak header.
+- Visible badges: Authority, Predictions, Channel, Subscriber, Chatterino, FrankerFaceZ, 7TV and
+  BetterTTV. `DggMessageBuilder` only adds vanity badges (`BadgeVanity`, already wired).
 - Limit message height — DGG messages are not marked as collapsible.
 - Mention users with a comma — disabled for DGG.
 - Only search for username autocompletion with an @ — DGG usernames do not use an @ prefix.

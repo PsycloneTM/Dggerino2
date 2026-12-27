@@ -56,6 +56,16 @@ pub(super) fn chat_flags(appearance: &Appearance) -> Flags {
     if appearance.timestamps && !(appearance.hide_live_timestamps && appearance.live) {
         flags |= Flags::TIMESTAMP;
     }
+    if appearance.header_timestamps {
+        flags |= Flags::HEADER_TIMESTAMP;
+    }
+    // Without these the headers of broadcasts, subscriptions and the like are not drawn.
+    if appearance.announcement_header {
+        flags |= Flags::ANNOUNCEMENT_HEADER;
+    }
+    if appearance.subscription_header {
+        flags |= Flags::SUBSCRIPTION_HEADER;
+    }
     flags
 }
 
@@ -98,11 +108,11 @@ pub(super) fn chat_clicks(appearance: &Appearance) -> Clicks {
         },
         double_click_links: appearance.double_click_links,
         search: searches.then(|| Search {
-            label: match appearance.search_name.as_str() {
-                "DuckDuckGo" => "Search with DuckDuckGo",
-                "Bing" => "Search with Bing",
-                "Google" => "Search with Google",
-                _ => "Search",
+            label: if appearance.search_name.is_empty() {
+                "Search".into()
+            } else {
+                // a painted line cannot hold a line break
+                format!("Search with {}", appearance.search_name.replace('\n', " ")).into()
             },
             url: appearance.search_url.clone(),
         }),
@@ -150,6 +160,10 @@ impl ChatWindow {
         cx: &mut Context<Self>,
     ) {
         self.appearance.set_option(path, &value);
+        // the search engine's text boxes show what a preset chose
+        if path == keys::SEARCH_URL || path == keys::SEARCH_NAME {
+            self.tables.insert(path, value.clone());
+        }
         self.save(path, value);
         self.apply_display(cx);
         if path == keys::BOLD_SCALE {
@@ -196,7 +210,8 @@ impl ChatWindow {
     pub(super) fn hide_settings(&self) -> HideSettings {
         HideSettings {
             moderated: self.appearance.hide_deleted,
-            moderation_actions: self.streaming && self.appearance.streamer.hide_mod_actions,
+            moderation_actions: self.appearance.hide_moderation
+                || (self.streaming && self.appearance.streamer.hide_mod_actions),
             ..HideSettings::default()
         }
     }
@@ -320,6 +335,13 @@ impl ChatWindow {
                 (keys::ANIMATE_FOCUSED, appearance.animate_focused_only)
             }
             "Hide deleted messages" => (keys::HIDE_DELETED, appearance.hide_deleted),
+            "Show header timestamps" => (keys::HEADER_TIMESTAMPS, appearance.header_timestamps),
+            "Show announcement header" => {
+                (keys::ANNOUNCEMENT_HEADER, appearance.announcement_header)
+            }
+            "Show subscription header" => {
+                (keys::SUBSCRIPTION_HEADER, appearance.subscription_header)
+            }
             "Draw a line below the most recent message before switching applications." => {
                 (keys::LAST_LINE, appearance.look.last_line)
             }

@@ -2376,6 +2376,7 @@ fn chat_view(
         view.set_clicks(display::chat_clicks(appearance));
         let hide = HideSettings {
             moderated: appearance.hide_deleted,
+            moderation_actions: appearance.hide_moderation,
             ..HideSettings::default()
         };
         view.set_hide(hide, cx);

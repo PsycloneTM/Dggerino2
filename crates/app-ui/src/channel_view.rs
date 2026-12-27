@@ -222,7 +222,7 @@ pub enum Preview {
 #[derive(Debug, Clone)]
 pub struct Search {
     /// What the menu calls the entry.
-    pub label: &'static str,
+    pub label: SharedString,
     /// The text searched for goes on the end.
     pub url: String,
 }
@@ -1347,22 +1347,26 @@ impl<Img: Clone + PaintImage + 'static, Set: ImageLinks + 'static> ChannelView<I
             return;
         }
 
-        let mut items = self.emote_items(event.position);
+        let mut items: Vec<(SharedString, Action)> = self
+            .emote_items(event.position)
+            .into_iter()
+            .map(|(label, action)| (label.into(), action))
+            .collect();
         if let Some(link) = link
             && link.is_url()
         {
             if is_web_url(&link.value) {
-                items.push(("Open link", Action::Open(link.value.clone())));
+                items.push(("Open link".into(), Action::Open(link.value.clone())));
             }
-            items.push(("Copy link", Action::Copy(link.value)));
+            items.push(("Copy link".into(), Action::Copy(link.value)));
         }
         if !self.selection.is_empty() {
             let text = self.selected_text(window);
             if let Some(search) = &self.clicks.search {
                 let url = format!("{}{}", search.url, percent_encoded(text.trim()));
-                items.push((search.label, Action::Open(url)));
+                items.push((search.label.clone(), Action::Open(url)));
             }
-            items.push(("Copy selection", Action::Copy(text)));
+            items.push(("Copy selection".into(), Action::Copy(text)));
         }
         let p = self.local(event.position);
         let row = self.rows.iter().rev().find(|(_, top)| p.y >= *top).copied();
@@ -1375,14 +1379,10 @@ impl<Img: Clone + PaintImage + 'static, Set: ImageLinks + 'static> ChannelView<I
             ] {
                 let mut text = String::new();
                 container.add_selection_text(&mut text, 0, container.last_character_index(), mode);
-                items.push((label, Action::Copy(text)));
+                items.push((label.into(), Action::Copy(text)));
             }
         }
         let commands = row.and_then(|(index, _)| self.command_entries(index, window));
-        let mut items: Vec<(SharedString, Action)> = items
-            .into_iter()
-            .map(|(label, action)| (label.into(), action))
-            .collect();
         if let Some(commands) = commands {
             items.push(("Execute command".into(), Action::Submenu(commands)));
         }
