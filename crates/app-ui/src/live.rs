@@ -118,7 +118,7 @@ use crate::{
     icons::Icons,
     images::ImageSetSource,
     input, owned,
-    poll_banner::{PollState, all_votes},
+    poll_banner::{self, PollState, all_votes, votes_text},
     restore::{self, Start},
     saved::{Rules, dismissed_pin, rules, save_dismissed_pin},
     topmost,
@@ -1664,34 +1664,36 @@ impl ChatWindow {
         }
     }
 
-    /// The running poll, or the result of the one that just ended.
+    /// The running poll, or the result of the one that just ended, laid out as
+    /// `DggPollBanner` is.
     fn poll_banner(&self, cx: &mut Context<Self>) -> Option<impl IntoElement + use<>> {
         let poll = self.poll.shown()?;
         let metrics = self.appearance.poll_size.metrics();
         let scale = self.appearance.scale;
-        let header = px(metrics.header_points * PX_PER_POINT * scale);
         let all = all_votes(poll);
         let best = poll.totals.iter().copied().max().unwrap_or(0);
-        let mut kind = if poll.weighted {
-            "sub-weighted poll"
-        } else {
-            "poll"
-        }
-        .to_owned();
-        if poll.hidden {
-            kind = format!("hidden {kind}");
-        }
         let status = if poll.ended {
-            format!("Poll ended · {} votes", poll.votes_cast)
+            format!("Poll ended · {}", votes_text(poll.votes_cast))
         } else {
             let seconds = self.poll.seconds();
             format!(
-                "{} votes · {}:{:02}",
-                poll.votes_cast,
+                "{} · {}:{:02}",
+                votes_text(poll.votes_cast),
                 seconds / 60,
                 seconds % 60
             )
         };
+        let accent = self.color("accent");
+        let text = self.color("splits.header.text");
+        let tinted = |color: gpui::Rgba, alpha: u8| gpui::Rgba {
+            a: f32::from(alpha) / 255.0,
+            ..color
+        };
+        // In whole pixels, as C++ has them.
+        let gap = (metrics.gap * scale).trunc().max(1.0);
+        let padding_x = (metrics.text_padding * scale).trunc();
+        // C++ counts the gaps around a bar as part of its row's padding.
+        let padding_y = (((metrics.row_padding * scale).trunc() - 2.0 * gap) / 2.0).max(0.0);
         let rows: Vec<_> = if self.poll.collapsed {
             Vec::new()
         } else {
@@ -1709,91 +1711,149 @@ impl ChatWindow {
                     let shown = if poll.hidden {
                         "?".to_owned()
                     } else {
-                        format!("{:.0}% ({votes})", share * 100.0)
+                        format!("{:.0}% ({})", (share * 100.0).round(), votes_text(votes))
                     };
                     let leads = poll.ended && best > 0 && votes == best;
                     let mine = usize::try_from(poll.my_vote).is_ok_and(|mine| mine == number);
                     let width = if poll.hidden { 0.0 } else { share as f32 };
-                    div()
-                        .id(("poll-option", index))
+                    // While a hidden poll runs every bar is faintly full, so none reads as zero.
+                    let alpha = match (poll.hidden, leads) {
+                        (true, _) => 40,
+                        (false, true) => 200,
+                        (false, false) => 110,
+                    };
+                    let bar = || {
+                        div()
+                            .absolute()
+                            .top_0()
+                            .left_0()
+                            .h_full()
+                            .rounded(px(3.0))
+                            .bg(tinted(accent, alpha))
+                    };
+                    let option = div()
                         .relative()
-                        .mt(px(metrics.gap * scale))
-                        .border_1()
-                        .border_color(self.color(if mine {
-                            "accent"
-                        } else {
-                            "splits.messageSeperator"
-                        }))
-                        .when(!poll.ended && poll.can_vote, |row| row.cursor_pointer())
+                        .flex()
+                        .items_center()
+                        .gap(px(padding_x))
+                        .px(px(padding_x))
+                        .py(px(padding_y))
+                        .rounded(px(3.0))
+                        .bg(tinted(text, 24))
+                        .when(poll.hidden, |option| option.child(bar().w_full()))
+                        .when(width > 0.0, |option| {
+                            option.child(bar().w(relative(width.min(1.0))).min_w(px(1.0)))
+                        })
+                        .when(mine, |option| {
+                            option.child(
+                                div()
+                                    .absolute()
+                                    .top_0()
+                                    .left_0()
+                                    .size_full()
+                                    .rounded(px(3.0))
+                                    .border_1()
+                                    .border_color(accent),
+                            )
+                        })
                         .child(
-                            div()
-                                .absolute()
-                                .top_0()
-                                .left_0()
-                                .h_full()
-                                .w(relative(width.clamp(0.0, 1.0)))
-                                // See-through, so the text stays readable on a light theme.
-                                .bg(gpui::Rgba {
-                                    a: if leads { 0.55 } else { 0.3 },
-                                    ..self.color("accent")
-                                }),
+                            div().relative().flex_1().min_w_0().children(
+                                self.poll_views
+                                    .get(number)
+                                    .map(|view| banner_text(view, cx)),
+                            ),
                         )
                         .child(
                             div()
                                 .relative()
-                                .px(px(metrics.text_padding * scale))
-                                .py(px(metrics.row_padding * scale))
+                                .flex_none()
                                 .text_size(px(metrics.option_points * PX_PER_POINT * scale))
-                                .flex()
-                                .justify_between()
-                                .gap_2()
-                                .child(
-                                    div().flex_1().children(
-                                        self.poll_views
-                                            .get(number)
-                                            .map(|view| banner_text(view, cx)),
-                                    ),
-                                )
                                 .child(shown),
-                        )
+                        );
+                    // The gaps belong to the row, so a click there votes too.
+                    div()
+                        .id(("poll-option", index))
+                        .py(px(gap))
+                        .when(!poll.ended && poll.can_vote, |row| row.cursor_pointer())
+                        .child(option)
                         .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
                             this.vote(number, cx);
                         }))
                 })
                 .collect()
         };
+        let collapsed = self.poll.collapsed;
+        let tip_background = self.color("splits.background");
+        let tip_foreground = self.color("messages.textColors.regular");
+        let header = div()
+            .flex()
+            .items_center()
+            .gap(px(6.0))
+            .h(self.scaled(metrics.close_size))
+            .text_size(px(metrics.header_points * PX_PER_POINT * scale))
+            .child(
+                div()
+                    .flex()
+                    .flex_1()
+                    .min_w_0()
+                    .gap(self.scaled(3.0))
+                    .child(poll_banner::title(poll))
+                    .child(div().font_weight(FontWeight::BOLD).child(poll.nick.clone())),
+            )
+            .child(div().text_color(rgb(0xad_ad_b8)).child(status))
+            .child(
+                div()
+                    .id("toggle-poll")
+                    .flex()
+                    .flex_none()
+                    .items_center()
+                    .justify_center()
+                    .size(self.scaled(metrics.close_size))
+                    .cursor_pointer()
+                    .child(if collapsed { "▾" } else { "▴" })
+                    .tooltip(move |_, cx| {
+                        cx.new(|_| Tip {
+                            text: if collapsed {
+                                "Show the options"
+                            } else {
+                                "Collapse the poll"
+                            },
+                            background: tip_background,
+                            foreground: tip_foreground,
+                        })
+                        .into()
+                    })
+                    .on_click(cx.listener(Self::toggle_poll)),
+            );
         Some(
             div()
-                .px(self.scaled(8.0))
-                .py(self.scaled(4.0))
+                .relative()
+                .flex()
+                .flex_col()
+                .gap(px(3.0))
+                // with the 1 px borders: 8, 6, 8 and 9 px, the room at the bottom for the countdown
+                .px(px(8.0))
+                .pt(px(5.0))
+                .pb(px(8.0))
+                .border_t_1()
                 .border_b_1()
-                .border_color(self.color("splits.messageSeperator"))
-                .child(
-                    div()
-                        .flex()
-                        .justify_between()
-                        .text_color(self.color("messages.textColors.system"))
-                        .text_size(header)
-                        .child(format!("{kind} by {}", poll.nick))
-                        .child(status)
-                        .child(
-                            div()
-                                .id("toggle-poll")
-                                .cursor_pointer()
-                                .text_color(self.color("messages.textColors.link"))
-                                .child(if self.poll.collapsed { "Show" } else { "Hide" })
-                                .on_click(cx.listener(Self::toggle_poll)),
-                        ),
-                )
+                .border_color(self.color("splits.header.border"))
+                .bg(self.color("splits.header.background"))
+                .text_color(text)
+                .child(header)
                 .children(self.poll_views.first().map(|view| banner_text(view, cx)))
-                .children(rows)
+                .when(!rows.is_empty(), |banner| {
+                    banner.child(div().children(rows))
+                })
                 .when(!poll.ended, |banner| {
                     banner.child(
                         div()
-                            .mt(self.scaled(3.0))
-                            .h(self.scaled(3.0))
+                            .absolute()
+                            .left_0()
+                            .bottom_0()
+                            .h(px((3.0 * scale).trunc().max(2.0)))
                             .w(relative(self.poll.remaining()))
-                            .bg(self.color("accent")),
+                            .bg(accent),
                     )
                 }),
         )

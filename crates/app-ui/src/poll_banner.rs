@@ -29,6 +29,8 @@ pub(crate) struct PollMetrics {
     pub header_points: f32,
     /// Font size of the options in points.
     pub option_points: f32,
+    /// Side of the button that folds the options away.
+    pub close_size: f32,
 }
 
 impl PollSize {
@@ -45,11 +47,15 @@ impl PollSize {
 
     /// `metricsFor`.
     pub fn metrics(self) -> PollMetrics {
-        let (text_factor, gap, row_padding, text_padding, header_points, option_points) = match self
-        {
-            Self::Small => (0.8, 1.0, 4.0, 4.0, 8.0, 8.5),
-            Self::Medium => (0.9, 2.0, 6.0, 5.0, 8.75, 9.25),
-            Self::Large => (1.0, 2.0, 8.0, 6.0, 9.5, 10.0),
+        let (text_factor, gap, row_padding, text_padding) = match self {
+            Self::Small => (0.8, 1.0, 4.0, 4.0),
+            Self::Medium => (0.9, 2.0, 6.0, 5.0),
+            Self::Large => (1.0, 2.0, 8.0, 6.0),
+        };
+        let (header_points, option_points, close_size) = match self {
+            Self::Small => (8.0, 8.5, 22.0),
+            Self::Medium => (8.75, 9.25, 25.0),
+            Self::Large => (9.5, 10.0, 28.0),
         };
         PollMetrics {
             text_factor,
@@ -58,6 +64,7 @@ impl PollSize {
             text_padding,
             header_points,
             option_points,
+            close_size,
         }
     }
 }
@@ -162,4 +169,23 @@ pub(crate) fn all_votes(poll: &DggPoll) -> i64 {
         .iter()
         .fold(0_i64, |sum, &t| sum.saturating_add(t));
     poll.votes_cast.max(sum)
+}
+
+/// The first words of the banner, before the name of who started the poll.
+pub(crate) fn title(poll: &DggPoll) -> &'static str {
+    match (poll.hidden, poll.weighted) {
+        (false, false) => "Poll started by",
+        (false, true) => "Sub-weighted poll started by",
+        (true, false) => "Hidden poll started by",
+        (true, true) => "Hidden sub-weighted poll started by",
+    }
+}
+
+/// "1 vote", "2 votes".
+pub(crate) fn votes_text(votes: i64) -> String {
+    if votes == 1 {
+        "1 vote".to_owned()
+    } else {
+        format!("{votes} votes")
+    }
 }
