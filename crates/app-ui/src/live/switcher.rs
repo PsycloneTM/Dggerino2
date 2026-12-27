@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: MIT
 //! The quick switcher (`widgets/dialogs/switcher/QuickSwitcherPopup`), drawn over the window.
-//! With nothing typed it lists the tabs visited before, the latest first; otherwise the tabs
-//! with a split or a title that has the text. The C++ entries that open a channel in a new tab
-//! or popup are missing, as only destiny.gg chat can be shown so far.
+//! With nothing typed it lists the tabs visited before, the latest first, followed by New tab;
+//! otherwise it lists matching tabs and offers New tab for matching queries. Opening an arbitrary
+//! channel in a separate popup awaits the multi-provider channel dialog.
 
 use app_core::{notebook::TabId, window_layout::TabDescriptor};
 use gpui::prelude::*;
@@ -27,11 +27,12 @@ pub(super) struct Switcher {
     _events: Subscription,
 }
 
-/// One entry: a tab, and the split in it that matched.
-#[derive(Debug, Clone, PartialEq, Eq)]
-struct Entry {
-    tab: TabId,
-    split: Option<usize>,
+/// One entry in the quick switcher. The new-tab action is always available when the search is
+/// empty, and appears for queries that mention a new tab.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Entry {
+    Tab { tab: TabId, split: Option<usize> },
+    NewTab,
 }
 
 /// A tab as it is searched.
@@ -43,18 +44,32 @@ struct Searched {
 
 /// The entries for `query`. `visited` is used while nothing is typed.
 fn entries(tabs: &[Searched], visited: &[TabId], query: &str) -> Vec<Entry> {
-    if query.is_empty() {
-        let entry = |&tab| Entry { tab, split: None };
-        return visited.iter().map(entry).collect();
+    let mut found: Vec<Entry> = if query.is_empty() {
+        visited
+            .iter()
+            .map(|&tab| Entry::Tab { tab, split: None })
+            .collect()
+    } else {
+        let query = query.to_lowercase();
+        let has = |text: &str| text.to_lowercase().contains(&query);
+        tabs.iter()
+            .filter_map(|tab| {
+                let split = tab.splits.iter().position(|name| has(name));
+                (split.is_some() || has(&tab.title))
+                    .then_some(Entry::Tab { tab: tab.id, split })
+            })
+            .collect()
+    };
+
+    let query = query.trim().to_ascii_lowercase();
+    let wants_new_tab = query.is_empty()
+        || ["new tab", "new", "tab"]
+            .iter()
+            .any(|label| label.contains(&query));
+    if wants_new_tab {
+        found.push(Entry::NewTab);
     }
-    let query = query.to_lowercase();
-    let has = |text: &str| text.to_lowercase().contains(&query);
-    tabs.iter()
-        .filter_map(|tab| {
-            let split = tab.splits.iter().position(|name| has(name));
-            (split.is_some() || has(&tab.title)).then_some(Entry { tab: tab.id, split })
-        })
-        .collect()
+    found
 }
 
 fn searched(id: TabId, tab: &TabDescriptor) -> Searched {
@@ -114,14 +129,22 @@ impl ChatWindow {
         entries(&tabs, &self.tabs.visited(), query)
     }
 
-    /// Goes to the tab, and the split, of an entry.
+    /// Takes a tab or action from the quick switcher.
     fn take_entry(&mut self, entry: &Entry, window: &mut Window, cx: &mut Context<Self>) {
-        self.switcher = None;
-        self.switch_tab(cx, |tabs| tabs.select(entry.tab));
-        if let Some(split) = entry.split {
-            self.select_split(split, cx);
+        match *entry {
+            Entry::NewTab => {
+                self.switcher = None;
+                self.add_tab(cx);
+            }
+            Entry::Tab { tab, split } => {
+                self.switcher = None;
+                self.switch_tab(cx, |tabs| tabs.select(tab));
+                if let Some(split) = split {
+                    self.select_split(split, cx);
+                }
+                self.sync_panes(window, cx);
+            }
         }
-        self.sync_panes(window, cx);
         self.close_switcher(window, cx);
     }
 
@@ -168,12 +191,17 @@ impl ChatWindow {
             .skip(first)
             .take(ROWS)
             .filter_map(|(index, entry)| {
-                let tab = self.tabs.tabs().iter().find(|tab| tab.id == entry.tab)?;
-                let tab = searched(tab.id, &tab.content);
-                let split = entry.split.and_then(|at| tab.splits.get(at).cloned());
-                let (name, beside) = match split {
-                    Some(split) => (split, Some(tab.title)),
-                    None => (tab.title, None),
+                let (name, beside) = match entry {
+                    Entry::NewTab => ("New tab".to_owned(), None),
+                    Entry::Tab { tab, split } => {
+                        let tab = self.tabs.tabs().iter().find(|item| item.id == tab)?;
+                        let tab = searched(tab.id, &tab.content);
+                        let split = split.and_then(|at| tab.splits.get(at).cloned());
+                        match split {
+                            Some(split) => (split, Some(tab.title)),
+                            None => (tab.title, None),
+                        }
+                    }
                 };
                 let row = self
                     .account_row(
@@ -244,11 +272,11 @@ mod tests {
         assert_eq!(
             entries(&tabs, &[], "DESTINY"),
             [
-                Entry {
+                Entry::Tab {
                     tab: a,
                     split: Some(1)
                 },
-                Entry {
+                Entry::Tab {
                     tab: b,
                     split: None
                 },
@@ -257,10 +285,18 @@ mod tests {
         assert!(entries(&tabs, &[], "nothing").is_empty());
         assert_eq!(
             entries(&tabs, &[b], ""),
-            [Entry {
-                tab: b,
-                split: None
-            }]
+            [
+                Entry::Tab {
+                    tab: b,
+                    split: None
+                },
+                Entry::NewTab,
+            ]
         );
+        assert_eq!(entries(&tabs, &[], ""), [Entry::NewTab]);
+        assert_eq!(entries(&tabs, &[], "new"), [Entry::NewTab]);
+        assert_eq!(entries(&tabs, &[], "ne"), [Entry::NewTab]);
+        assert_eq!(entries(&tabs, &[], "tab"), [Entry::NewTab]);
+        assert_eq!(entries(&tabs, &[], "ew t"), [Entry::NewTab]);
     }
 }
