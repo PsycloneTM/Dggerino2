@@ -290,7 +290,7 @@ From `CommandController.cpp` (`registerCommand`). Plus: `/w` and `.w` (the `TWIT
 | 18 | `/marker` | `marker` | `builtin/Misc.cpp` | WP-305 |  | PORTED |
 | 19 | `/streamlink` | `streamlink` | `builtin/Misc.cpp` | WP-305 |  | TODO |
 | 20 | `/popout` | `popout` | `builtin/Misc.cpp` | WP-305 |  | PORTED |
-| 21 | `/popup` | `popup` | `builtin/Misc.cpp` | WP-305 |  | TODO |
+| 21 | `/popup` | `popup` | `builtin/Misc.cpp` | WP-305 |  | PORTED |
 | 22 | `/clearmessages` | `clearmessages` | `builtin/Misc.cpp` | WP-305 |  | PORTED |
 | 23 | `/settitle` | `setTitle` | `builtin/twitch/UpdateChannel.cpp` | WP-409 |  | TODO |
 | 24 | `/setgame` | `setGame` | `builtin/twitch/UpdateChannel.cpp` | WP-409 |  | TODO |
