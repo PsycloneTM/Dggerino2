@@ -153,6 +153,38 @@ impl Default for MessageLook {
     }
 }
 
+/// What a click or the right-click menu does, where settings change it.
+#[derive(Debug, Clone, Default)]
+pub struct Clicks {
+    /// `/links/doubleClickToOpen`.
+    pub double_click_links: bool,
+    /// The menu's entry for searching the selected text, if searching is on.
+    pub search: Option<Search>,
+}
+
+/// A search engine.
+#[derive(Debug, Clone)]
+pub struct Search {
+    /// What the menu calls the entry.
+    pub label: &'static str,
+    /// The text searched for goes on the end.
+    pub url: String,
+}
+
+/// `QUrl::toPercentEncoding`: all but the unreserved characters are written as `%XX`.
+fn percent_encoded(text: &str) -> String {
+    let mut encoded = String::new();
+    for byte in text.bytes() {
+        if byte.is_ascii_alphanumeric() || b"-._~".contains(&byte) {
+            encoded.push(char::from(byte));
+        } else {
+            // writing to a String cannot fail
+            let _ = std::fmt::Write::write_fmt(&mut encoded, format_args!("%{byte:02X}"));
+        }
+    }
+    encoded
+}
+
 /// What the view asks of its owner.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ViewEvent {
@@ -361,6 +393,7 @@ pub struct ChannelView<Img, Set> {
     /// Messages left out.
     hide: HideSettings,
     look: MessageLook,
+    clicks: Clicks,
     /// Whether the next message added takes the other background.
     next_alternate: bool,
     /// The newest message when the chat was last looked away from.
@@ -464,6 +497,7 @@ impl<Img: Clone + PaintImage + 'static, Set: ImageLinks + 'static> ChannelView<I
             emote_height: None,
             hide: HideSettings::default(),
             look: MessageLook::default(),
+            clicks: Clicks::default(),
             next_alternate: false,
             last_read: None,
             list: false,
@@ -496,6 +530,11 @@ impl<Img: Clone + PaintImage + 'static, Set: ImageLinks + 'static> ChannelView<I
     pub fn set_look(&mut self, look: MessageLook, cx: &mut Context<Self>) {
         self.look = look;
         cx.notify();
+    }
+
+    /// Sets what clicks and the right-click menu do.
+    pub fn set_clicks(&mut self, clicks: Clicks) {
+        self.clicks = clicks;
     }
 
     /// `updateLastReadMessage`: the line goes below what is newest now.
@@ -1112,7 +1151,10 @@ impl<Img: Clone + PaintImage + 'static, Set: ImageLinks + 'static> ChannelView<I
         let Some(item) = self.selection_item(event.position, window) else {
             return;
         };
+        // With "Double click to open links", the second click is for the link, if it is on one.
+        let opens = self.clicks.double_click_links && self.link_at(event.position).is_some();
         if event.click_count == 2
+            && !opens
             && let Some((start, end)) = self.word_at(event.position, window)
         {
             self.selection = Selection::new(start, end);
@@ -1186,6 +1228,10 @@ impl<Img: Clone + PaintImage + 'static, Set: ImageLinks + 'static> ChannelView<I
         }
         if !self.selection.is_empty() {
             let text = self.selected_text(window);
+            if let Some(search) = &self.clicks.search {
+                let url = format!("{}{}", search.url, percent_encoded(text.trim()));
+                items.push((search.label, Action::Open(url)));
+            }
             items.push(("Copy selection", Action::Copy(text)));
         }
         let p = self.local(event.position);
@@ -1290,6 +1336,9 @@ impl<Img: Clone + PaintImage + 'static, Set: ImageLinks + 'static> ChannelView<I
         let Some(pressed) = self.pressed_link.take() else {
             return;
         };
+        if self.clicks.double_click_links && event.click_count < 2 {
+            return;
+        }
         if !self.selection.is_empty() || self.link_at(event.position) != Some(pressed) {
             return;
         }

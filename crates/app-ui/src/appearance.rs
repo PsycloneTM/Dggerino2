@@ -181,6 +181,20 @@ pub(crate) struct Appearance {
     pub user_popup: bool,
     /// `/behaviour/autocompletion/prefixOnlyCompletion`.
     pub prefix_only: bool,
+    /// `/emotes/enableEmoteImages`: without them emotes are written out.
+    pub emote_images: bool,
+    /// `/appearance/badges/vanity`: destiny.gg's flairs.
+    pub vanity_badges: bool,
+    /// `/links/doubleClickToOpen`.
+    pub double_click_links: bool,
+    /// `/behaviour/autoCloseUserPopup`.
+    pub auto_close_card: bool,
+    /// `/behaviour/search/enabled`.
+    pub search_enabled: bool,
+    /// `/behaviour/search/engineUrl`.
+    pub search_url: String,
+    /// `/behaviour/search/engineName`.
+    pub search_name: String,
     /// `/appearance/showTabLiveButton`: a dot on tabs whose stream is live.
     pub mark_live_tabs: bool,
     /// `/emotes/enableGifAnimations`.
@@ -225,6 +239,13 @@ impl Appearance {
                 colon_popup: true,
                 user_popup: true,
                 prefix_only: true,
+                emote_images: true,
+                vanity_badges: true,
+                double_click_links: false,
+                auto_close_card: true,
+                search_enabled: false,
+                search_url: String::new(),
+                search_name: String::new(),
                 mark_live_tabs: true,
                 animate: true,
                 animate_focused_only: false,
@@ -254,6 +275,13 @@ impl Appearance {
             colon_popup: flag(settings, COLON_POPUP, true),
             user_popup: flag(settings, USER_POPUP, true),
             prefix_only: flag(settings, PREFIX_ONLY, true),
+            emote_images: flag(settings, EMOTE_IMAGES, true),
+            vanity_badges: flag(settings, VANITY_BADGES, true),
+            double_click_links: flag(settings, DOUBLE_CLICK_LINKS, false),
+            auto_close_card: flag(settings, AUTO_CLOSE_CARD, true),
+            search_enabled: flag(settings, SEARCH_ENABLED, false),
+            search_url: text(settings, SEARCH_URL, ""),
+            search_name: text(settings, SEARCH_NAME, ""),
             mark_live_tabs: flag(settings, MARK_LIVE_TABS, true),
             animate: flag(settings, ANIMATE, true),
             animate_focused_only: flag(settings, ANIMATE_FOCUSED, false),
@@ -336,6 +364,13 @@ impl Appearance {
             (COLON_POPUP, self.colon_popup.into()),
             (USER_POPUP, self.user_popup.into()),
             (PREFIX_ONLY, self.prefix_only.into()),
+            (EMOTE_IMAGES, self.emote_images.into()),
+            (VANITY_BADGES, self.vanity_badges.into()),
+            (DOUBLE_CLICK_LINKS, self.double_click_links.into()),
+            (AUTO_CLOSE_CARD, self.auto_close_card.into()),
+            (SEARCH_ENABLED, self.search_enabled.into()),
+            (SEARCH_URL, self.search_url.clone().into()),
+            (SEARCH_NAME, self.search_name.clone().into()),
             (MARK_LIVE_TABS, self.mark_live_tabs.into()),
             (ANIMATE, self.animate.into()),
             (ANIMATE_FOCUSED, self.animate_focused_only.into()),
@@ -378,6 +413,21 @@ impl Appearance {
             COLON_POPUP => flag(&mut self.colon_popup),
             USER_POPUP => flag(&mut self.user_popup),
             PREFIX_ONLY => flag(&mut self.prefix_only),
+            EMOTE_IMAGES => flag(&mut self.emote_images),
+            VANITY_BADGES => flag(&mut self.vanity_badges),
+            DOUBLE_CLICK_LINKS => flag(&mut self.double_click_links),
+            AUTO_CLOSE_CARD => flag(&mut self.auto_close_card),
+            SEARCH_ENABLED => flag(&mut self.search_enabled),
+            SEARCH_URL => {
+                if let Some(url) = value.as_str() {
+                    url.clone_into(&mut self.search_url);
+                }
+            }
+            SEARCH_NAME => {
+                if let Some(name) = value.as_str() {
+                    name.clone_into(&mut self.search_name);
+                }
+            }
             MARK_LIVE_TABS => flag(&mut self.mark_live_tabs),
             ANIMATE => flag(&mut self.animate),
             ANIMATE_FOCUSED => flag(&mut self.animate_focused_only),
@@ -466,8 +516,15 @@ pub(crate) const MARK_LIVE_TABS: &str = "/appearance/showTabLiveButton";
 pub(crate) const COLON_POPUP: &str = "/behaviour/autocompletion/emoteCompletionWithColon";
 pub(crate) const USER_POPUP: &str = "/behaviour/autocompletion/showUsernameCompletionMenu";
 pub(crate) const PREFIX_ONLY: &str = "/behaviour/autocompletion/prefixOnlyCompletion";
+pub(crate) const EMOTE_IMAGES: &str = "/emotes/enableEmoteImages";
+pub(crate) const VANITY_BADGES: &str = "/appearance/badges/vanity";
+pub(crate) const DOUBLE_CLICK_LINKS: &str = "/links/doubleClickToOpen";
+pub(crate) const AUTO_CLOSE_CARD: &str = "/behaviour/autoCloseUserPopup";
+pub(crate) const SEARCH_ENABLED: &str = "/behaviour/search/enabled";
+pub(crate) const SEARCH_URL: &str = "/behaviour/search/engineUrl";
+pub(crate) const SEARCH_NAME: &str = "/behaviour/search/engineName";
 /// How many settings [`Appearance::options`] lists.
-pub(crate) const OPTIONS: usize = 34;
+pub(crate) const OPTIONS: usize = 41;
 
 fn text(settings: &SettingsStore, path: &str, default: &str) -> String {
     match settings.value(path) {
