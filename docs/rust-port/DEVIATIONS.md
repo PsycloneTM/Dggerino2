@@ -72,4 +72,6 @@
 | `src/widgets/dialogs/SelectChannelFiltersDialog.cpp` | The window is not modal | it is a popup like the others | none |
 | `src/widgets/helper/ChannelView.cpp` `shouldIncludeMessage` | "Do not filter my own messages" goes by the destiny.gg name, where C++ compares the Twitch account's | only destiny.gg chat is shown | none |
 | `src/controllers/commands/builtin/Misc.cpp` `popup` | Only `destiny.gg` can be named; another name gives a notice. With no name, the split of the window in use is copied, where C++ takes the main window's | there is no Twitch chat | `chat-rules` `builtins` tests |
+| `src/widgets/helper/FontSettingWidget.cpp` | The family is typed into a box and size and weight are lists, where C++ opens a font dialog | GPUI has no font dialog | none yet |
+| `src/providers/emoji/Emojis.cpp` `loadEmojiSet` | A new emoji style shows after a restart (the emote menu uses it at once) | the chat thread builds its emoji images once, at the start | none |
 | `src/widgets/helper/ChannelView.cpp` `addCommandExecutionContextMenuItems` | "Execute command" replaces the menu with the commands instead of opening a submenu beside it; `{element.copytext}` gets its alternative text, not the word under the pointer | the chat's own menu has no submenus, and the view does not yet give an element's copy text | none yet |

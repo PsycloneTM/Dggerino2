@@ -161,12 +161,20 @@ impl ChatWindow {
     ) {
         self.appearance.set_option(path, &value);
         // the search engine's text boxes show what a preset chose
-        if path == keys::SEARCH_URL || path == keys::SEARCH_NAME {
+        // and the font's box what Cancel put back
+        if [keys::SEARCH_URL, keys::SEARCH_NAME, keys::FONT_FAMILY].contains(&path) {
             self.tables.insert(path, value.clone());
         }
         self.save(path, value);
         self.apply_display(cx);
-        if path == keys::BOLD_SCALE {
+        if [
+            keys::BOLD_SCALE,
+            keys::FONT_FAMILY,
+            keys::FONT_SIZE,
+            keys::FONT_WEIGHT,
+        ]
+        .contains(&path)
+        {
             self.apply_scale(cx);
         } else if path == keys::MESSAGE_OVERFLOW {
             self.style_inputs(cx);
@@ -505,6 +513,38 @@ impl ChatWindow {
                 let choose = |this: &mut Self, number: u64, cx: &mut Context<Self>| {
                     this.set_display_option(keys::MESSAGE_OVERFLOW, number.into(), cx);
                 };
+                self.dropdown(label, hint, value, choices, choose, cx)
+            }
+            "Emoji style (requires restart)" => {
+                let choices: Vec<(String, &'static str)> =
+                    ["Twitter", "Facebook", "Apple", "Google"]
+                        .map(|set| (set.to_owned(), set))
+                        .to_vec();
+                let choose = |this: &mut Self, set: &'static str, cx: &mut Context<Self>| {
+                    this.set_display_option(keys::EMOJI_SET, set.into(), cx);
+                };
+                let value = appearance.emoji_set.clone();
+                self.dropdown(label, hint, value, choices, choose, cx)
+            }
+            "Font size" => {
+                let choices: Vec<(String, i32)> =
+                    [8, 9, 10, 11, 12, 13, 14, 16, 18, 20, 24, 28, 32]
+                        .map(|size| (size.to_string(), size))
+                        .to_vec();
+                let choose = |this: &mut Self, size: i32, cx: &mut Context<Self>| {
+                    this.set_display_option(keys::FONT_SIZE, size.into(), cx);
+                };
+                let value = appearance.fonts.size.to_string();
+                self.dropdown(label, hint, value, choices, choose, cx)
+            }
+            "Font weight" => {
+                let choices: Vec<(String, i32)> = [100, 200, 300, 400, 500, 600, 700, 800, 900]
+                    .map(|weight| (weight.to_string(), weight))
+                    .to_vec();
+                let choose = |this: &mut Self, weight: i32, cx: &mut Context<Self>| {
+                    this.set_display_option(keys::FONT_WEIGHT, weight.into(), cx);
+                };
+                let value = appearance.fonts.weight.to_string();
                 self.dropdown(label, hint, value, choices, choose, cx)
             }
             "Username font weight" => {

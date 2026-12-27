@@ -307,7 +307,7 @@ impl Appearance {
         let follows = text(settings, "/appearance/theme/name", "Dark") == "System";
         Self {
             theme: theme(dark_system),
-            emoji_set: text(settings, "/emotes/emojiSet", "Twitter"),
+            emoji_set: text(settings, EMOJI_SET, "Twitter"),
             always_on_top: flag(settings, "/appearance/windowAlwaysOnTop", false),
             send_button: flag(settings, SEND_BUTTON, false),
             show_empty_input: flag(settings, EMPTY_INPUT, true),
@@ -459,6 +459,10 @@ impl Appearance {
             ),
             (MESSAGE_OVERFLOW, self.message_overflow.into()),
             (BOLD_SCALE, f64::from(self.fonts.bold_scale).into()),
+            (FONT_FAMILY, self.fonts.family.to_string().into()),
+            (FONT_SIZE, self.fonts.size.into()),
+            (FONT_WEIGHT, self.fonts.weight.into()),
+            (EMOJI_SET, self.emoji_set.clone().into()),
             (SPLIT_LIMIT, self.split_limit.into()),
             (CARD_LIMIT, self.card_limit.into()),
         ]
@@ -556,6 +560,27 @@ impl Appearance {
                     .as_f64()
                     .map_or(self.fonts.bold_scale, |bold| bold as f32);
             }
+            FONT_FAMILY => {
+                if let Some(family) = value.as_str() {
+                    self.fonts.family = family_or_default(family).to_owned().into();
+                }
+            }
+            // a size that can't be drawn would hide the chat
+            FONT_SIZE => {
+                if let Some(size) = value.as_i64().filter(|size| (1..=200).contains(size)) {
+                    self.fonts.size = size as i32;
+                }
+            }
+            FONT_WEIGHT => {
+                if let Some(weight) = value.as_i64().filter(|weight| (1..=1000).contains(weight)) {
+                    self.fonts.weight = weight as i32;
+                }
+            }
+            EMOJI_SET => {
+                if let Some(set) = value.as_str() {
+                    set.clone_into(&mut self.emoji_set);
+                }
+            }
             SPLIT_LIMIT => self.split_limit = value.as_u64().unwrap_or(self.split_limit),
             CARD_LIMIT => self.card_limit = value.as_u64().unwrap_or(self.card_limit),
             SCROLL_SPEED => {
@@ -647,6 +672,10 @@ pub(crate) const MUTE_MENTIONS: &str = "/streamerMode/muteMentions";
 pub(crate) const ALTERNATE: &str = "/appearance/messages/alternateMessageBackground";
 pub(crate) const SEPARATORS: &str = "/appearance/messages/separateMessages";
 pub(crate) const FADE_HISTORY: &str = "/appearance/messages/fadeMessageHistory";
+pub(crate) const FONT_FAMILY: &str = "/appearance/currentFontFamily";
+pub(crate) const FONT_SIZE: &str = "/appearance/currentFontSize";
+pub(crate) const FONT_WEIGHT: &str = "/appearance/currentFontWeight";
+pub(crate) const EMOJI_SET: &str = "/emotes/emojiSet";
 pub(crate) const HIDE_DELETED: &str = "/appearance/messages/hideModerated";
 pub(crate) const HIDE_MODERATION: &str = "/appearance/messages/hideModerationActions";
 pub(crate) const HEADER_TIMESTAMPS: &str = "/appearance/messages/header/showTimestamps";
@@ -693,7 +722,7 @@ pub(crate) const DEFAULT_SCROLLBACK: u64 = 1000;
 /// `Qt::ShiftModifier`.
 const SHIFT_MODIFIER: u64 = 0x0200_0000;
 /// How many settings [`Appearance::options`] lists.
-pub(crate) const OPTIONS: usize = 57;
+pub(crate) const OPTIONS: usize = 61;
 
 fn whole(settings: &SettingsStore, path: &str, default: u64) -> u64 {
     settings
@@ -724,15 +753,26 @@ fn theme_key(settings: &SettingsStore, dark_system: bool) -> String {
     }
 }
 
+/// The default family, if `family` names none.
+fn family_or_default(family: &str) -> &str {
+    if family.trim().is_empty() {
+        crate::fonts::DEFAULT_FAMILY
+    } else {
+        family
+    }
+}
+
 fn fonts(settings: &SettingsStore) -> FontSettings {
     let default = FontSettings::default();
     FontSettings {
-        family: text(settings, "/appearance/currentFontFamily", &default.family).into(),
+        family: family_or_default(&text(settings, FONT_FAMILY, &default.family))
+            .to_owned()
+            .into(),
         // A size that can't be drawn would hide the chat.
-        size: number(settings, "/appearance/currentFontSize")
+        size: number(settings, FONT_SIZE)
             .filter(|size| (1.0..=200.0).contains(size))
             .map_or(default.size, |size| size as i32),
-        weight: number(settings, "/appearance/currentFontWeight")
+        weight: number(settings, FONT_WEIGHT)
             .filter(|weight| (1.0..=1000.0).contains(weight))
             .map_or(default.weight, |weight| weight as i32),
         bold_scale: number(settings, "/appearance/boldScale")

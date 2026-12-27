@@ -11,7 +11,7 @@ use gpui::{
     HighlightStyle, Hsla, InteractiveText, KeyDownEvent, MouseButton, MouseDownEvent,
     MouseMoveEvent, MouseUpEvent, PathBuilder, Pixels, Point, ScrollHandle, SharedString, Stateful,
     StyledText, UnderlineStyle, Window, canvas, deferred, div, fill, linear_color_stop,
-    linear_gradient, point, px, rgb, rgba, size, svg,
+    linear_gradient, point, px, rgb, rgba, size,
 };
 
 use super::{
@@ -1231,36 +1231,29 @@ impl ChatWindow {
                     .border_color(rgb(0x76_76_76))
                     .bg(rgb(color)),
             ),
-            // plain text and a pencil, as C++ shows the font
-            Row::Field(label @ "Font", value, hint) => {
-                self.row().child(self.label(label, hint)).child(
+            // the family typed in, then size and weight, where C++ opens a font dialog
+            Row::Field(label @ "Font", _, hint) => div()
+                .flex()
+                .flex_col()
+                .child(
                     div()
                         .flex()
                         .items_center()
-                        .gap(self.scaled(8.0))
-                        .child(value)
-                        .child(
-                            div()
-                                .flex()
-                                .items_center()
-                                .justify_center()
-                                .w(self.scaled(22.0))
-                                .h(self.scaled(21.0))
-                                .border_1()
-                                .rounded(self.scaled(3.0))
-                                .border_color(bevel())
-                                .shadow(ring(self.scaled(1.0), RING))
-                                .bg(face())
-                                .child(
-                                    svg()
-                                        .path("buttons/edit.svg")
-                                        .w(self.scaled(14.0))
-                                        .h(self.scaled(14.0))
-                                        .text_color(rgb(0xff_ff_ff)),
-                                ),
-                        ),
+                        .gap(self.scaled(6.0))
+                        .py(self.scaled(4.0))
+                        .child(self.label(label, hint).flex_none())
+                        .child(div().flex().flex_1().min_w_0().child(self.text_field(
+                            crate::appearance::FONT_FAMILY,
+                            crate::fonts::DEFAULT_FAMILY,
+                            true,
+                            cx,
+                        ))),
                 )
-            }
+                .children(
+                    ["Font size", "Font weight"]
+                        .into_iter()
+                        .filter_map(|name| self.display_pick(name, false, cx)),
+                ),
             Row::Field(label, value, hint)
                 if label.ends_with("scrollback limit (requires restart)") =>
             {
