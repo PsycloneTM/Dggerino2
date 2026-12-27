@@ -146,7 +146,7 @@ pub(super) const GENERAL: &[Row] = &[
     Check("Show unlisted 7TV emotes", false, false),
     Pick("Show emote & badge thumbnail on hover", "Always show", false),
     Pick("Emote & badge thumbnail size on hover", "Medium (default)", false),
-    Pick("Emoji style", "Twitter", false),
+    Pick("Emoji style (requires restart)", "Twitter", false),
     Check("Show BetterTTV global emotes", true, false),
     Check("Show BetterTTV channel emotes", true, false),
     Check("Enable BetterTTV live emote updates (requires restart)", true, false),

@@ -17,7 +17,7 @@ use serde_json::{Map, Value, json};
 use super::ChatWindow;
 use super::pages::{self, CHANNELS};
 use super::settings::Page;
-use crate::appearance::{LINE_COLOR, SEARCH_NAME, SEARCH_URL};
+use crate::appearance::{FONT_FAMILY, LINE_COLOR, SEARCH_NAME, SEARCH_URL};
 use crate::saved::{self, EXCLUDE_OWN, FILTERS, save_value};
 
 const NICKNAMES: &str = saved::NICKNAMES;
@@ -312,6 +312,8 @@ impl ChatWindow {
             .map(|name| json!({ "name": name }))
             .collect();
         tables.insert(CHANNELS, Value::Array(channels));
+        let family = value(FONT_FAMILY).unwrap_or_else(|| crate::fonts::DEFAULT_FAMILY.into());
+        tables.insert(FONT_FAMILY, family);
         self.tables = tables;
         self.table_row = None;
     }
@@ -348,6 +350,11 @@ impl ChatWindow {
                 self.appearance.set_option(path, &value);
                 self.save(path, value);
                 self.apply_display(cx);
+            }
+            FONT_FAMILY => {
+                self.appearance.set_option(path, &value);
+                self.save(path, value);
+                self.apply_scale(cx);
             }
             EXCLUDE_OWN => {
                 self.rules.set_excludes_own(value == Value::Bool(true));

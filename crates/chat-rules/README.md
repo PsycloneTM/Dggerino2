@@ -9,7 +9,7 @@ Highlights, filters (+ filter expression language), ignores, nicknames, hotkeys,
 - **Status:** ignored phrases and nicknames (WP-304, compiles). The chat shows nicknames and
   highlights messages (the user's name, phrases, senders, whispers, own messages, destiny.gg
   events and filters), with a sound and window alert that streamer mode can silence
-  (`highlights`, `filters`, `app-ui`; not compiled). `userdata` and `FilterSet` have no caller
+  (`highlights`, `filters`, `app-ui`; compiles). `userdata` and `FilterSet` have no caller
   yet. Ignored phrases wait for Twitch (WP-404): the C++ does not apply them to destiny.gg
   chat. Highlights use the built-in sounds and muted channels of WP-306; its notification logic
   is not called yet. The hotkeys (`keymap`) are dispatched by `app-ui` (not compiled); there is no
