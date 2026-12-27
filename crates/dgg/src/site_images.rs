@@ -41,15 +41,20 @@ fn path_prefix(before: &str) -> &str {
     let relative = relative.rsplit("//").next().unwrap_or_default();
     let relative_start =
         (!relative.is_empty() && !relative.starts_with('/')).then(|| token.len() - relative.len());
-    let start = [
-        token.find("https://"),
-        token.find("http://"),
-        token.find('/'),
-        relative_start,
-    ]
-    .into_iter()
-    .flatten()
-    .min();
+    // HTML-escaped JSON can put several URLs in one token, e.g.:
+    // `...buddy.png&quot;,&quot;alien&quot;:&quot;https://.../img/`.
+    // In that case use the last absolute URL, not the first one, or the later
+    // profile-photo entries inherit the earlier URL as part of their path.
+    let absolute_start = [token.rfind("https://"), token.rfind("http://")]
+        .into_iter()
+        .flatten()
+        .max();
+    let start = absolute_start.or_else(|| {
+        [token.find('/'), relative_start]
+            .into_iter()
+            .flatten()
+            .min()
+    });
     start.map_or("", |start| &token[start..])
 }
 
@@ -210,6 +215,45 @@ mod tests {
         let page = "<a href=é><link href='theme.css'><img src=ü".as_bytes();
         let urls = SiteImages::stylesheet_urls(page, &page_url);
         assert_eq!(urls.len(), 1);
+    }
+
+    #[test]
+    fn learns_each_profile_photo_from_html_escaped_config() {
+        let page_url = Url::parse("https://www.destiny.gg/embed/chat").unwrap();
+        let mut images = SiteImages::default();
+        // Some pages/diagnostic copies HTML-escape the quotes between adjacent JSON
+        // properties. Each image must still keep only its own CDN URL as the prefix.
+        let page = br#"{"profilePhotos":{"buddy":"https://cdn.destiny.gg/img/profile-photo-buddy.875c5b0a80727bf1689a.png&quot;,&quot;alien&quot;:&quot;https://cdn.destiny.gg/img/profile-photo-alien.04689060b2c0eff56066.png&quot;,&quot;mmmm&quot;:&quot;https://cdn.destiny.gg/img/profile-photo-mmmm.141a6529c7265826044a.png"}}"#;
+
+        assert_eq!(images.learn(page, &page_url), 3);
+        let photo_url = |name| images.photo_url(name);
+        assert_eq!(
+            photo_url("buddy"),
+            Some(
+                Url::parse(
+                    "https://cdn.destiny.gg/img/profile-photo-buddy.875c5b0a80727bf1689a.png"
+                )
+                .unwrap()
+            )
+        );
+        assert_eq!(
+            photo_url("alien"),
+            Some(
+                Url::parse(
+                    "https://cdn.destiny.gg/img/profile-photo-alien.04689060b2c0eff56066.png"
+                )
+                .unwrap()
+            )
+        );
+        assert_eq!(
+            photo_url("mmmm"),
+            Some(
+                Url::parse(
+                    "https://cdn.destiny.gg/img/profile-photo-mmmm.141a6529c7265826044a.png"
+                )
+                .unwrap()
+            )
+        );
     }
 
     #[test]
