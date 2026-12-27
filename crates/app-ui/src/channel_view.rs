@@ -581,6 +581,12 @@ impl<Img: Clone + PaintImage + 'static, Set: ImageLinks + 'static> ChannelView<I
         self.scrolling = scrolling;
     }
 
+    /// Changes how many messages are kept. This empties the view.
+    pub fn set_limit(&mut self, limit: usize, cx: &mut Context<Self>) {
+        self.limit = limit;
+        self.clear_messages(cx);
+    }
+
     /// Sets how messages are told apart.
     pub fn set_look(&mut self, look: MessageLook, cx: &mut Context<Self>) {
         self.look = look;

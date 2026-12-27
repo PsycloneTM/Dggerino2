@@ -881,7 +881,8 @@ impl ChatWindow {
                         .text_system()
                         .shape_line(name.clone(), px(font_size), &[run], None);
                 let advance = f32::from(line.width());
-                let look = TabLook::new(selected == Some(tab.id), scale);
+                let look = TabLook::new(selected == Some(tab.id), scale)
+                    .compact(self.appearance.compact_tabs);
                 (name, advance, look.width(advance, has_close, scale))
             })
             .collect();
@@ -904,7 +905,7 @@ impl ChatWindow {
             .map(|(index, (tab, (name, advance, width)))| {
                 let id = tab.id;
                 let is_selected = selected == Some(id);
-                let look = TabLook::new(is_selected, scale);
+                let look = TabLook::new(is_selected, scale).compact(self.appearance.compact_tabs);
                 let state = if focused { "regular" } else { "unfocused" };
                 let kind = match self.marks.get(&id) {
                     _ if is_selected => "selected",

@@ -51,6 +51,8 @@ pub(crate) struct InputStyle {
     pub placeholder: Rgba,
     /// The UI scale.
     pub scale: f32,
+    /// Characters after this many are drawn red.
+    pub limit: Option<usize>,
 }
 
 pub(crate) struct TextInput {
@@ -77,6 +79,29 @@ pub(crate) struct TextInput {
     is_selecting: bool,
     /// Whether the box keeps line breaks. Only the chat boxes do.
     multiline: bool,
+}
+
+/// Colours the text of `runs` from byte `from` on red.
+fn redden(runs: &mut Vec<TextRun>, from: usize) {
+    let mut start = 0;
+    for run in std::mem::take(runs) {
+        let end = start + run.len;
+        let keep = from.saturating_sub(start).min(run.len);
+        if keep > 0 {
+            runs.push(TextRun {
+                len: keep,
+                ..run.clone()
+            });
+        }
+        if keep < run.len {
+            runs.push(TextRun {
+                len: run.len - keep,
+                color: gpui::rgb(0xff_00_00).into(),
+                ..run
+            });
+        }
+        start = end;
+    }
 }
 
 /// The index of the line that holds `offset`. `line_starts` begins with 0.
@@ -674,6 +699,13 @@ impl Element for TextElement {
             strikethrough: None,
         };
 
+        // The byte of `content` where it gets too long.
+        let red_from = input
+            .style
+            .limit
+            .and_then(|limit| content.char_indices().nth(limit))
+            .map(|(at, _)| at);
+
         let marked = input.marked_range.clone();
         let segments: Vec<&str> = display_text.split('\n').collect();
         // Byte offset where each `\n`-separated line starts within `content`.
@@ -729,6 +761,9 @@ impl Element for TextElement {
                     len: segment.len(),
                     ..base_run.clone()
                 });
+            }
+            if let Some(from) = red_from.filter(|&from| from < seg_end) {
+                redden(&mut runs, from.saturating_sub(seg_start));
             }
             let line = window.text_system().shape_line(
                 SharedString::from(*segment),

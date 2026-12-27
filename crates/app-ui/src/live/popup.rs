@@ -8,7 +8,7 @@ use chat_rules::hotkeys::HotkeyCategory;
 use gpui::prelude::*;
 use gpui::{
     App, Bounds, Context, Div, FocusHandle, KeyDownEvent, TitlebarOptions, WeakEntity, Window,
-    WindowBounds, WindowDecorations, WindowHandle, WindowOptions, div, px, size,
+    WindowBounds, WindowDecorations, WindowHandle, WindowOptions, div, img, px, size,
 };
 use tokio::sync::oneshot;
 
@@ -24,6 +24,10 @@ pub(super) enum PopupKind {
     Embeds,
     /// Picks the filters of a split (see `filters`).
     Filters,
+    /// "How to... move split" (`Split::explainMoving`).
+    Moving,
+    /// "How to... add/split" (`Split::explainSplitting`).
+    Splitting,
     /// A popup chat window with its own tabs (see `surfaces`).
     Window(u64),
 }
@@ -38,6 +42,8 @@ impl PopupKind {
             Self::UserCard => "destiny.gg Usercard",
             Self::Embeds => "DGG Embeds",
             Self::Filters => "Select filters",
+            Self::Moving => "Moving",
+            Self::Splitting => "Splitting",
             Self::Window(_) => "Dggerino",
         }
     }
@@ -51,6 +57,7 @@ impl PopupKind {
             Self::UserCard => (420.0, 530.0),
             Self::Embeds => (700.0, 400.0),
             Self::Filters => (360.0, 340.0),
+            Self::Moving | Self::Splitting => (470.0, 420.0),
             Self::Window(_) => (300.0, 500.0),
         }
     }
@@ -112,7 +119,7 @@ impl Popup {
             ),
             PopupKind::UserCard => (Some(chat.card_view.clone()), None),
             PopupKind::Embeds => (None, Some(chat.embeds_search.clone())),
-            PopupKind::Filters => (None, None),
+            PopupKind::Filters | PopupKind::Moving | PopupKind::Splitting => (None, None),
             // handled by the chat window's own keys
             PopupKind::Window(_) => return,
         };
@@ -239,9 +246,29 @@ impl ChatWindow {
             PopupKind::UserCard => body.child(self.user_card_body(cx)),
             PopupKind::Embeds => body.child(self.embeds_body(cx)),
             PopupKind::Filters => body.child(self.filters_body(cx)),
+            PopupKind::Moving => {
+                body.child(self.how_to("Hold <Ctrl+Alt> to move splits.", "examples/moving.gif"))
+            }
+            PopupKind::Splitting => body.child(self.how_to(
+                "Hold <Ctrl+Alt> to add new splits.",
+                "examples/splitting.gif",
+            )),
             // drawn by `popup_window`
             PopupKind::Window(_) => body,
         }
+    }
+
+    /// A hint with the animation of it being done (`showTutorialVideo`).
+    fn how_to(&self, text: &'static str, video: &'static str) -> Div {
+        div()
+            .p(self.scaled(10.0))
+            .flex()
+            .flex_col()
+            .gap(self.scaled(10.0))
+            .child(text)
+            .child("Example:")
+            // the id keeps the frame between paints, so that it plays
+            .child(img(video).id(video).w(px(445.0)).h(px(341.0)))
     }
 
     /// Opens the window of `kind`, or brings it to the front if it is open.
@@ -294,7 +321,10 @@ impl ChatWindow {
                 self.load_thumbnails();
                 Some(self.embeds_search.clone())
             }
-            PopupKind::Filters | PopupKind::Window(_) => None,
+            PopupKind::Filters
+            | PopupKind::Moving
+            | PopupKind::Splitting
+            | PopupKind::Window(_) => None,
         };
         // filled once there is a window; noted first, so that filling it changes nothing
         let zoom = (kind == PopupKind::Settings).then(|| {

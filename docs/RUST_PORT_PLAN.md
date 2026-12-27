@@ -374,8 +374,8 @@ Checked against the code. A tick means it is written and compiles, not that it w
 - [x] WP-306 sound, notifications, logging (already `DONE`)
 - [ ] WP-301 tabs, splits, windows
   - [x] Tabs, splits, drag and drop, search popup, quick switcher (including New Tab), saved layout, tab selection, off-screen question
-  - [ ] Popup and extra windows, Popup Tab, channel dialog
-  - [ ] Split menu: Change channel, Popup, Popup overlay, Set filters, How to, moderation mode
+  - [ ] Channel dialog (popup and extra windows and Popup Tab are done)
+  - [ ] Split menu: Change channel, Popup overlay, moderation mode (Popup and Set filters are done; How to is written, not compiled)
     - [x] DGG Embeds popup backed by live-socket data (build checks passed; visual parity comparison remains)
   - [ ] `NotebookTab` UI tests (the `Notebook` model now has 13 Rust unit tests; TabHistory has 17 focused regression tests; exact one-to-one C++ mapping remains unverified)
 - [ ] WP-302 input and completion

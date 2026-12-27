@@ -18,7 +18,8 @@ const QT_CONTROL: u64 = 0x0400_0000;
 const QT_ALT: u64 = 0x0800_0000;
 
 /// The dropdowns handled here that the General page lists as boxes one can type in.
-pub(super) const COMBOS: [&str; 4] = [
+pub(super) const COMBOS: [&str; 5] = [
+    "Username font weight",
     "Pause on mouse hover",
     "Mousewheel scroll speed",
     "Message timestamp format",
@@ -151,6 +152,11 @@ impl ChatWindow {
         self.appearance.set_option(path, &value);
         self.save(path, value);
         self.apply_display(cx);
+        if path == keys::BOLD_SCALE {
+            self.apply_scale(cx);
+        } else if path == keys::MESSAGE_OVERFLOW {
+            self.style_inputs(cx);
+        }
     }
 
     /// Draws the last-read line in the open tab of window `id`.
@@ -214,6 +220,7 @@ impl ChatWindow {
         self.completion.colon_popup = self.appearance.colon_popup;
         self.completion.user_popup = self.appearance.user_popup;
         self.completion.prefix_only = self.appearance.prefix_only;
+        self.completion.smart = self.appearance.smart_emotes;
         let elements = self.appearance.elements.clone();
         let scrolling = self.appearance.scrolling;
         let flags = chat_flags(&self.appearance);
@@ -290,6 +297,9 @@ impl ChatWindow {
             "Show username autocompletion popup menu" => (keys::USER_POPUP, appearance.user_popup),
             "Only search for emote autocompletion at the start of emote names" => {
                 (keys::PREFIX_ONLY, appearance.prefix_only)
+            }
+            "Use experimental smarter emote completion." => {
+                (keys::SMART_EMOTES, appearance.smart_emotes)
             }
             "Vanity" => (keys::VANITY_BADGES, appearance.vanity_badges),
             "Double click to open links and other elements in chat" => {
@@ -441,6 +451,75 @@ impl ChatWindow {
                 };
                 let value = appearance.preview_size.clone();
                 self.dropdown(label, hint, value, choices, choose, cx)
+            }
+            "Tab style" => {
+                let choices = ["Normal", "Compact"]
+                    .map(|style| (style.to_owned(), style))
+                    .to_vec();
+                let value = if appearance.compact_tabs {
+                    "Compact"
+                } else {
+                    "Normal"
+                };
+                let choose = |this: &mut Self, style: &'static str, cx: &mut Context<Self>| {
+                    this.set_display_option(keys::TAB_STYLE, style.into(), cx);
+                };
+                self.dropdown(label, hint, value.to_owned(), choices, choose, cx)
+            }
+            "Message overflow" => {
+                let names = ["Highlight", "Prevent", "Allow"];
+                let choices: Vec<(String, u64)> = (0_u64..)
+                    .zip(names)
+                    .map(|(number, name)| (name.to_owned(), number))
+                    .collect();
+                let value = choices
+                    .iter()
+                    .find(|(_, number)| *number == appearance.message_overflow)
+                    .map_or_else(|| "Highlight".to_owned(), |(name, _)| name.clone());
+                let choose = |this: &mut Self, number: u64, cx: &mut Context<Self>| {
+                    this.set_display_option(keys::MESSAGE_OVERFLOW, number.into(), cx);
+                };
+                self.dropdown(label, hint, value, choices, choose, cx)
+            }
+            "Username font weight" => {
+                let choices = [("50", 50_u64), ("Default", 63), ("75", 75), ("100", 100)]
+                    .map(|(name, weight)| (name.to_owned(), weight))
+                    .to_vec();
+                let value = choices
+                    .iter()
+                    .find(|(_, weight)| *weight == appearance.fonts.bold_scale as u64)
+                    .map_or_else(
+                        || appearance.fonts.bold_scale.to_string(),
+                        |(name, _)| name.clone(),
+                    );
+                let choose = |this: &mut Self, weight: u64, cx: &mut Context<Self>| {
+                    this.set_display_option(keys::BOLD_SCALE, weight.into(), cx);
+                };
+                self.dropdown(label, hint, value, choices, choose, cx)
+            }
+            "Split message scrollback limit (requires restart)"
+            | "Usercard scrollback limit (requires restart)" => {
+                let card = label == "Usercard scrollback limit (requires restart)";
+                // Fixed choices where the C++ has a number box.
+                let choices: Vec<(String, u64)> =
+                    [100, 500, 1000, 2000, 5000, 10_000, 50_000, 100_000]
+                        .map(|limit: u64| (limit.to_string(), limit))
+                        .to_vec();
+                let value = if card {
+                    appearance.card_limit
+                } else {
+                    appearance.split_limit
+                };
+                let choose: fn(&mut Self, u64, &mut Context<Self>) = if card {
+                    |this, limit, cx| {
+                        this.set_display_option(keys::CARD_LIMIT, limit.into(), cx);
+                    }
+                } else {
+                    |this, limit, cx| {
+                        this.set_display_option(keys::SPLIT_LIMIT, limit.into(), cx);
+                    }
+                };
+                self.dropdown(label, hint, value.to_string(), choices, choose, cx)
             }
             "Pause on mouse hover" => {
                 let choices = [0.0_f32, 0.5, 1.0, 2.0, 5.0, -1.0]

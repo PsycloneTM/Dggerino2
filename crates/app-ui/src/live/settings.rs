@@ -1186,6 +1186,11 @@ impl ChatWindow {
                         ),
                 )
             }
+            Row::Field(label, value, hint)
+                if label.ends_with("scrollback limit (requires restart)") =>
+            {
+                self.general_pick(label, value, hint, cx)
+            }
             Row::Field(label, value, hint) => self
                 .row()
                 .child(self.label(label, hint))

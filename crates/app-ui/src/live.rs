@@ -130,7 +130,16 @@ use crate::{
 };
 
 /// Messages kept in the channel and in the view.
-const SCROLLBACK: usize = 1000;
+/// How many messages the splits and the user card keep, as saved when the program started.
+static SCROLLBACK_LIMITS: std::sync::OnceLock<(usize, usize)> = std::sync::OnceLock::new();
+
+fn scrollback() -> usize {
+    SCROLLBACK_LIMITS.get().map_or(1000, |limits| limits.0)
+}
+
+fn card_scrollback() -> usize {
+    SCROLLBACK_LIMITS.get().map_or(1000, |limits| limits.1)
+}
 
 type ChatMessage = Arc<Message<ImagePtr, ImageSet>>;
 
@@ -543,7 +552,7 @@ async fn serve(
     let username = (!account.is_anonymous()).then(|| account.username().to_owned());
     let highlights = Mutex::new((rules.revision(), rules.highlighter(username.as_deref())));
     let server = DggChatServer::new(
-        SCROLLBACK,
+        scrollback(),
         Arc::new(Messages),
         Arc::new(account),
         network.clone(),
@@ -824,6 +833,7 @@ fn input_style(appearance: &Appearance) -> input::InputStyle {
         placeholder: themed("messages.textColors.chatPlaceholder"),
         scale: appearance.scale,
         size: 14.0 * appearance.scale,
+        limit: None,
     }
 }
 
@@ -837,6 +847,7 @@ fn settings_input_style() -> input::InputStyle {
         // the settings window doesn't zoom
         size: 14.0,
         scale: 1.0,
+        limit: None,
     }
 }
 
@@ -850,6 +861,8 @@ fn chat_input_style(appearance: &Appearance) -> input::InputStyle {
         appearance.scale,
     );
     input::InputStyle {
+        // only "Highlight" does anything here; "Prevent" is for Twitch chats in C++
+        limit: (appearance.message_overflow == 0).then_some(MESSAGE_LIMIT),
         size,
         ..input_style(appearance)
     }
@@ -2321,7 +2334,7 @@ fn chat_view(
 ) -> (Entity<BannerView>, Subscription) {
     let view = cx.new(|cx| {
         let mut view = BannerView::new(
-            SCROLLBACK,
+            scrollback(),
             appearance.theme.clone(),
             Box::new(ImageSetSource),
         );
@@ -2501,6 +2514,9 @@ pub(crate) fn open_chat(saved: Option<Saved>, replaced: Option<AnyWindowHandle>,
             .and_then(|value| value.as_bool())
             .unwrap_or(default)
     };
+    // read once, as the settings page says a change needs a restart
+    let limit = |saved: u64| usize::try_from(saved.clamp(100, 100_000)).unwrap_or(1000);
+    let _ = SCROLLBACK_LIMITS.set((limit(appearance.split_limit), limit(appearance.card_limit)));
     let completion = CompletionOptions {
         prefix_only: flag("/behaviour/autocompletion/prefixOnlyCompletion", true),
         smart: flag("/experiments/useSmartEmoteCompletion", false),
@@ -2618,7 +2634,10 @@ pub(crate) fn open_chat(saved: Option<Saved>, replaced: Option<AnyWindowHandle>,
                 // results must not be held back by a pointer over them
                 search_view.update(cx, |view, _| view.set_pause(0.0, None));
                 let (card_view, card_events) = chat_view(&appearance, window, cx);
-                card_view.update(cx, |view, _| view.set_pause(0.0, None));
+                card_view.update(cx, |view, cx| {
+                    view.set_pause(0.0, None);
+                    view.set_limit(card_scrollback(), cx);
+                });
                 let note_input = input::new("", "Notes", "Notes", style, cx);
                 note_input.update(cx, |input, _| input.set_multiline());
                 let search_input =
