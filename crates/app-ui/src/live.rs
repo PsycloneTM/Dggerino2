@@ -793,6 +793,8 @@ struct ChatWindow {
     window_active: bool,
     /// Where a dismissed pin is remembered.
     settings_file: Option<PathBuf>,
+    /// Where images are cached, shown in the settings.
+    cache_directory: Option<PathBuf>,
     /// Kept for the chat thread of the next account.
     rules: Arc<Rules>,
     /// Plays highlight sounds; `None` if its thread could not be started.
@@ -2216,7 +2218,7 @@ pub(crate) fn open_chat(saved: Option<Saved>, replaced: Option<AnyWindowHandle>,
         .ok();
     // Before the chat connects, so that no image is asked for without a loader.
     let dirty = Arc::new(AtomicBool::new(false));
-    let clock = emotes::start(dirty.clone(), cache_directory);
+    let clock = emotes::start(dirty.clone(), cache_directory.clone());
     let (bounds, display_id, out_of_bounds) = geometry::opening(placement, cx);
     // Opens the chat window with the given bounds, and then closes `replaced`. Split off
     // because gpui cannot move a window after it has opened: when the saved place is on no
@@ -2386,6 +2388,7 @@ pub(crate) fn open_chat(saved: Option<Saved>, replaced: Option<AnyWindowHandle>,
                 ChatWindow {
                     appearance,
                     settings_file,
+                    cache_directory,
                     tabs,
                     renaming: None,
                     closed_splits: ClosedSplits::default(),
