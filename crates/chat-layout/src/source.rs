@@ -21,6 +21,8 @@ pub struct ElementSettings {
     pub color_usernames: bool,
     /// Bold mentioned names.
     pub bold_usernames: bool,
+    /// Let adjacent emotes touch.
+    pub remove_emote_spaces: bool,
 }
 
 impl Default for ElementSettings {
@@ -33,6 +35,7 @@ impl Default for ElementSettings {
             lowercase_domains: true,
             color_usernames: true,
             bold_usernames: true,
+            remove_emote_spaces: false,
         }
     }
 }

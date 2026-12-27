@@ -886,7 +886,7 @@ impl<Img: Clone + PaintImage + 'static, Set: ImageLinks + 'static> ChannelView<I
             fixed_emote_height: self.emote_height,
             config: LayoutConfig {
                 max_collapsed_lines: 0,
-                remove_spaces_between_emotes: false,
+                remove_spaces_between_emotes: self.settings.remove_emote_spaces,
             },
             settings: &self.settings,
             hide: self.hide,
