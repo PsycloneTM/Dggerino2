@@ -71,3 +71,4 @@
 | `src/widgets/Notebook.cpp` `toggleTopMostAction_` | Changes the main window and every popup chat window, from whichever one it was chosen in | one setting for all windows | none |
 | `src/widgets/dialogs/SelectChannelFiltersDialog.cpp` | The window is not modal | it is a popup like the others | none |
 | `src/widgets/helper/ChannelView.cpp` `shouldIncludeMessage` | "Do not filter my own messages" goes by the destiny.gg name, where C++ compares the Twitch account's | only destiny.gg chat is shown | none |
+| `src/controllers/commands/builtin/Misc.cpp` `popup` | Only `destiny.gg` can be named; another name gives a notice. With no name, the split of the window in use is copied, where C++ takes the main window's | there is no Twitch chat | `chat-rules` `builtins` tests |
