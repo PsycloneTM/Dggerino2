@@ -151,6 +151,7 @@ impl ChatWindow {
             "reconnect" => self.request_reconnect(cx),
             "openViewerList" => self.open_list(PanelKind::Viewers, cx),
             "showSearch" => self.open_popup(PopupKind::Search, cx),
+            "pickFilters" => self.open_filters(cx),
             "runCommand" => return self.run_command(first, cx),
             _ => return false,
         }

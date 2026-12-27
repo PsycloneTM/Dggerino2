@@ -2,12 +2,13 @@
 //! The few things the window itself remembers in `settings.json`.
 
 use std::path::Path;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{PoisonError, RwLock, RwLockReadGuard};
 
 use app_core::{SettingsStore, accounts};
 use chat_rules::{
     commands::{Command, UserCommands},
+    filters::{FilterRecord, SavedFilter},
     highlights::{BlacklistedSender, Highlights, SavedHighlight},
     ignores::{IgnorePhrase, is_blocked},
     keymap::Keymap,
@@ -28,6 +29,8 @@ const HIGHLIGHTS: &str = "/highlighting/highlights2";
 pub(crate) const BLACKLIST: &str = "/highlighting/blacklist";
 const IGNORES: &str = "/ignore/phrases";
 const MUTED: &str = "/pings/muted";
+pub(crate) const FILTERS: &str = "/filtering/filters";
+pub(crate) const EXCLUDE_OWN: &str = "/filtering/excludeUserMessages";
 const ALWAYS_PLAY_SOUND: &str = "/highlighting/alwaysPlaySound";
 const STREAMER_MODE: &str = "/streamerMode/enabled";
 const MUTE_MENTIONS: &str = "/streamerMode/muteMentions";
@@ -57,6 +60,10 @@ pub(crate) struct Rules {
     pub highlights: RwLock<Vec<SavedHighlight>>,
     pub blacklist: RwLock<Vec<BlacklistedSender>>,
     pub ignores: RwLock<Vec<IgnorePhrase>>,
+    /// The saved filters, which splits pick from.
+    filters: RwLock<Vec<FilterRecord>>,
+    /// Filters never hide the user's own messages.
+    exclude_own: AtomicBool,
     /// Counts the changes to the highlights and the blacklist.
     revision: AtomicU64,
     /// The channels that make no sound and don't flash.
@@ -80,6 +87,12 @@ macro_rules! entries {
     };
 }
 
+/// The filters in a saved list, parsed.
+fn filter_records(list: &[Value]) -> Vec<FilterRecord> {
+    let saved: Vec<SavedFilter> = entries!(list);
+    saved.into_iter().map(FilterRecord::from).collect()
+}
+
 fn replace<T>(lock: &RwLock<T>, value: T) {
     *lock.write().unwrap_or_else(PoisonError::into_inner) = value;
 }
@@ -87,6 +100,18 @@ fn replace<T>(lock: &RwLock<T>, value: T) {
 impl Rules {
     pub(crate) fn hotkeys(&self) -> RwLockReadGuard<'_, Keymap> {
         self.hotkeys.read().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    pub(crate) fn filters(&self) -> RwLockReadGuard<'_, Vec<FilterRecord>> {
+        self.filters.read().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    pub(crate) fn excludes_own(&self) -> bool {
+        self.exclude_own.load(Ordering::Acquire)
+    }
+
+    pub(crate) fn set_excludes_own(&self, on: bool) {
+        self.exclude_own.store(on, Ordering::Release);
     }
 
     pub(crate) fn revision(&self) -> u64 {
@@ -116,6 +141,7 @@ impl Rules {
             HIGHLIGHTS => replace(&self.highlights, entries!(list)),
             BLACKLIST => replace(&self.blacklist, entries!(list)),
             IGNORES => replace(&self.ignores, entries!(list)),
+            FILTERS => replace(&self.filters, filter_records(list)),
             _ => return,
         }
         self.revision.fetch_add(1, Ordering::AcqRel);
@@ -178,6 +204,8 @@ pub(crate) fn rules(saved: &Saved) -> Rules {
         highlights: RwLock::new(entries!(list(HIGHLIGHTS))),
         blacklist: RwLock::new(entries!(list(BLACKLIST))),
         ignores: RwLock::new(entries!(list(IGNORES))),
+        filters: RwLock::new(filter_records(&list(FILTERS))),
+        exclude_own: AtomicBool::new(flag(EXCLUDE_OWN)),
         revision: AtomicU64::new(0),
         muted: MutedChannels::new(
             list(MUTED)

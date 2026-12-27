@@ -35,6 +35,7 @@ mod chrome;
 mod complete;
 mod confirm;
 mod embeds;
+mod filters;
 mod general_rows;
 mod geometry;
 mod history_search;
@@ -959,6 +960,10 @@ struct ChatWindow {
     search_view: Entity<BannerView>,
     search_input: Entity<input::TextInput>,
     search_query: String,
+    /// The view of the split the search was opened from.
+    search_source: Option<Entity<BannerView>>,
+    /// What the filter window is choosing, while it is open.
+    filter_pick: Option<filters::FilterPick>,
     /// Name, image and whether it is for subscribers only.
     emotes: Vec<(String, chat_model::emote::EmotePtr<ImageSet>, bool)>,
     /// Names and image, loaded when first shown.
@@ -1180,7 +1185,7 @@ impl ChatWindow {
                         perf.recent.push_back(message.clone());
                     }
                 }
-                self.mark_tabs(message.flags.get(), cx);
+                self.mark_tabs(&message, cx);
                 self.push_message(message, cx);
             }
             Update::Replace {
@@ -1289,7 +1294,8 @@ impl ChatWindow {
                     input.update(cx, |input, cx| input.set_placeholder(hint, cx));
                 }
                 self.user_name = name;
-                cx.notify();
+                // whose messages the filters let through depends on it
+                self.refresh_filters(cx);
             }
             Update::LoggedIn(data) => self.logged_in(&data, window, cx),
             Update::Quit => cx.quit(),
@@ -1572,9 +1578,17 @@ impl ChatWindow {
     }
 
     /// The bar with the stream's state and the buttons.
-    fn header(&self, selected: bool, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+    fn header(
+        &self,
+        selected: bool,
+        filtered: bool,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement + use<> {
         let tint = self.icon_tint();
-        let title = header_title(&self.stream, self.appearance.header);
+        let mut title = header_title(&self.stream, self.appearance.header);
+        if filtered {
+            title.push_str(" - filtered");
+        }
         let pin = self.pin.as_ref().map(|_| {
             let tint = if self.pin_closed {
                 tint
@@ -2706,6 +2720,8 @@ pub(crate) fn open_chat(saved: Option<Saved>, replaced: Option<AnyWindowHandle>,
                     search_view,
                     search_input,
                     search_query: String::new(),
+                    search_source: None,
+                    filter_pick: None,
                     emotes: Vec::new(),
                     emojis: None,
                     users: Vec::new(),

@@ -327,7 +327,7 @@ impl ChatWindow {
             .min_w_0()
             .min_h_0()
             // Without the keyboard no split looks focused, as in C++.
-            .child(self.header(selected && self.window_active, cx))
+            .child(self.header(selected && self.window_active, pane.filters.is_active(), cx))
             .children(self.status_bar(cx))
             .children(banners.then(|| self.pin_banner(cx)).flatten())
             .children(banners.then(|| self.poll_banner(cx)).flatten())

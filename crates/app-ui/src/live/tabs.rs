@@ -25,7 +25,8 @@ use gpui::{
 };
 
 use super::{
-    ChatWindow,
+    ChatMessage, ChatWindow,
+    filters::SplitFilters,
     geometry::Placement,
     input_style,
     splits::{DragLabel, has_chat},
@@ -426,8 +427,9 @@ impl ChatWindow {
         cx.notify();
     }
 
-    /// Marks the other tabs with chat for a new message with `flags`.
-    pub(super) fn mark_tabs(&mut self, flags: MessageFlags, cx: &mut Context<Self>) {
+    /// Marks the other tabs with chat for a new message.
+    pub(super) fn mark_tabs(&mut self, message: &ChatMessage, cx: &mut Context<Self>) {
+        let flags = message.flags.get();
         // not for the history shown on connecting
         if flags
             .intersects(MessageFlags::RECENT_MESSAGE | MessageFlags::DO_NOT_TRIGGER_NOTIFICATION)
@@ -440,11 +442,11 @@ impl ChatWindow {
             TabMark::NewMessage
         };
         for id in self.window_ids() {
-            self.in_window(id, |this| this.mark_tabs_here(mark, cx));
+            self.in_window(id, |this| this.mark_tabs_here(mark, message, cx));
         }
     }
 
-    fn mark_tabs_here(&mut self, mark: TabMark, cx: &mut Context<Self>) {
+    fn mark_tabs_here(&mut self, mark: TabMark, message: &ChatMessage, cx: &mut Context<Self>) {
         let selected = self.tabs.selected();
         for tab in self.tabs.tabs() {
             if selected == Some(tab.id)
@@ -453,7 +455,17 @@ impl ChatWindow {
             {
                 continue;
             }
-            if self.marks.get(&tab.id).is_none_or(|&old| old < mark) {
+            if self.marks.get(&tab.id).is_some_and(|&old| old >= mark) {
+                continue;
+            }
+            // a message that every split of the tab filters out doesn't mark it
+            let (_, splits) = indexed(tab.content.root.clone());
+            let shown = splits.iter().any(|split| {
+                split.kind == "dgg"
+                    && SplitFilters::new(&self.rules, &self.user_name, &split.filters)
+                        .shows(message)
+            });
+            if shown {
                 self.marks.insert(tab.id, mark);
                 cx.notify();
             }

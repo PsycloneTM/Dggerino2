@@ -650,6 +650,14 @@ impl<Img: Clone + PaintImage + 'static, Set: ImageLinks + 'static> ChannelView<I
         cx.notify();
     }
 
+    /// The messages held, oldest first, with those waiting for a pause to end.
+    pub fn messages(&self) -> impl Iterator<Item = &Arc<Message<Img, Set>>> {
+        self.layouts
+            .iter()
+            .map(MessageLayout::message)
+            .chain(&self.held)
+    }
+
     /// Appends a message. A view scrolled up stays on the same messages.
     pub fn push(&mut self, message: Arc<Message<Img, Set>>, cx: &mut Context<Self>) {
         if self.pauses.any() {
