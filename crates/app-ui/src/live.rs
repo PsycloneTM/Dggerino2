@@ -34,6 +34,7 @@ mod alerts;
 mod chrome;
 mod complete;
 mod confirm;
+mod embeds;
 mod general_rows;
 mod geometry;
 mod history_search;
@@ -55,6 +56,7 @@ mod tabs;
 mod user_card;
 
 use complete::{NameList, Names};
+use embeds::EmbedMenu;
 use history_search::HistorySearch;
 use lists::EmoteTab;
 use popup::PopupKind;
@@ -907,8 +909,11 @@ struct ChatWindow {
     input: Entity<input::TextInput>,
     typed: UnboundedSender<Command>,
     stream: DggStreamInfo,
-    /// The site's current list of embeds, shared with the DGG embeds popup.
-    embeds: Vec<DggLiveEmbed>,
+    /// The site's list of embeds for the DGG embeds window. `None` until it has sent one.
+    embeds: Option<Vec<DggLiveEmbed>>,
+    embeds_search: Entity<input::TextInput>,
+    embeds_query: String,
+    embed_menu: Option<EmbedMenu>,
     /// The chat's window, where account changes have to happen.
     main: AnyWindowHandle,
     emote_view: Entity<BannerView>,
@@ -1037,6 +1042,7 @@ impl ChatWindow {
         for input in [
             &self.emote_search,
             &self.user_search,
+            &self.embeds_search,
             &self.search_input,
             &self.note_input,
         ] {
@@ -1191,7 +1197,7 @@ impl ChatWindow {
                 cx.notify();
             }
             Update::Embeds(embeds) => {
-                self.embeds = embeds;
+                self.embeds = Some(embeds);
                 cx.notify();
             }
             Update::Emotes(emotes, locked) => {
@@ -2538,9 +2544,10 @@ pub(crate) fn open_chat(saved: Option<Saved>, replaced: Option<AnyWindowHandle>,
                 .detach();
                 let (emote_view, emote_events) = lists::list_view(&appearance, window, cx);
                 let (user_view, user_events) = lists::list_view(&appearance, window, cx);
-                let [emote_search, user_search, settings_search] = [
+                let [emote_search, user_search, embeds_search, settings_search] = [
                     "Search all emotes...",
                     "Search User...",
+                    "Search embeds",
                     if cfg!(target_os = "macos") {
                         "Find in settings... (⌘F)"
                     } else {
@@ -2562,6 +2569,16 @@ pub(crate) fn open_chat(saved: Option<Saved>, replaced: Option<AnyWindowHandle>,
                     if text != this.user_query {
                         this.user_query = text;
                         this.fill_users(cx);
+                    }
+                })
+                .detach();
+                cx.observe(&embeds_search, |this: &mut ChatWindow, input, cx| {
+                    let text = input.read(cx).content.to_string();
+                    if text != this.embeds_query {
+                        this.embeds_query = text;
+                        // the rows under an open menu have moved
+                        this.embed_menu = None;
+                        cx.notify();
                     }
                 })
                 .detach();
@@ -2627,7 +2644,10 @@ pub(crate) fn open_chat(saved: Option<Saved>, replaced: Option<AnyWindowHandle>,
                     input,
                     typed,
                     stream: DggStreamInfo::default(),
-                    embeds: Vec::new(),
+                    embeds: None,
+                    embeds_search,
+                    embeds_query: String::new(),
+                    embed_menu: None,
                     main: window.window_handle(),
                     emote_view,
                     user_view,

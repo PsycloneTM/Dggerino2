@@ -145,7 +145,7 @@ impl ChatWindow {
 
     /// Starts Streamlink as `/external/streamlink` says, read now so that edits to the file
     /// count. A failure is told in the chat.
-    fn open_streamlink(&mut self, url: &Url, cx: &mut Context<Self>) {
+    pub(super) fn open_streamlink(&mut self, url: &Url, cx: &mut Context<Self>) {
         let store = self
             .settings_file
             .as_ref()
