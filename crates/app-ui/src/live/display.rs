@@ -8,6 +8,7 @@ use serde_json::Value;
 
 use super::{BannerView, ChatWindow};
 use crate::appearance::{self as keys, Appearance};
+use crate::channel_view::{Clicks, Search};
 use chat_layout::message_layout::HideSettings;
 use chat_model::element_flags::MessageElementFlags as Flags;
 
@@ -42,16 +43,43 @@ const TIMESTAMP_FORMATS: [&str; 12] = [
 
 /// The elements a chat shows.
 pub(super) fn chat_flags(appearance: &Appearance) -> Flags {
-    let mut flags = Flags::USERNAME
-        | Flags::TEXT
-        | Flags::EMOTE_IMAGE
-        | Flags::BADGE_VANITY
-        | Flags::EMOJI_TEXT
-        | Flags::ALWAYS_SHOW;
+    let mut flags = Flags::USERNAME | Flags::TEXT | Flags::EMOJI_TEXT | Flags::ALWAYS_SHOW;
+    flags |= if appearance.emote_images {
+        Flags::EMOTE_IMAGE
+    } else {
+        Flags::EMOTE_TEXT
+    };
+    if appearance.vanity_badges {
+        flags |= Flags::BADGE_VANITY;
+    }
     if appearance.timestamps && !(appearance.hide_live_timestamps && appearance.live) {
         flags |= Flags::TIMESTAMP;
     }
     flags
+}
+
+/// The engines the General page offers: name and address.
+const SEARCH_PRESETS: [(&str, &str); 3] = [
+    ("DuckDuckGo", "https://duckduckgo.com/?q="),
+    ("Bing", "https://www.bing.com/search?q="),
+    ("Google", "https://www.google.com/search?q="),
+];
+
+/// What clicks and the right-click menu do in a chat.
+pub(super) fn chat_clicks(appearance: &Appearance) -> Clicks {
+    let searches = appearance.search_enabled && !appearance.search_url.is_empty();
+    Clicks {
+        double_click_links: appearance.double_click_links,
+        search: searches.then(|| Search {
+            label: match appearance.search_name.as_str() {
+                "DuckDuckGo" => "Search with DuckDuckGo",
+                "Bing" => "Search with Bing",
+                "Google" => "Search with Google",
+                _ => "Search",
+            },
+            url: appearance.search_url.clone(),
+        }),
+    }
 }
 
 /// The keys that pause chat while held. Qt's Control is Command on macOS.
@@ -164,6 +192,7 @@ impl ChatWindow {
         let scrolling = self.appearance.scrolling;
         let flags = chat_flags(&self.appearance);
         let look = self.appearance.look;
+        let clicks = chat_clicks(&self.appearance);
         let pause = (
             self.appearance.pause_on_hover,
             pause_modifiers(&self.appearance),
@@ -180,6 +209,7 @@ impl ChatWindow {
                 view.set_scrolling(scrolling);
                 view.set_flags(flags);
                 view.set_look(look, cx);
+                view.set_clicks(clicks.clone());
                 view.relayout(cx);
             });
         }
@@ -235,6 +265,16 @@ impl ChatWindow {
             "Only search for emote autocompletion at the start of emote names" => {
                 (keys::PREFIX_ONLY, appearance.prefix_only)
             }
+            "Vanity" => (keys::VANITY_BADGES, appearance.vanity_badges),
+            "Double click to open links and other elements in chat" => {
+                (keys::DOUBLE_CLICK_LINKS, appearance.double_click_links)
+            }
+            "Automatically close user popup when it loses focus" => {
+                (keys::AUTO_CLOSE_CARD, appearance.auto_close_card)
+            }
+            "Enable search in right-click context menu" => {
+                (keys::SEARCH_ENABLED, appearance.search_enabled)
+            }
             "Animate" => (keys::ANIMATE, appearance.animate),
             "Animate only when Chatterino is focused" => {
                 (keys::ANIMATE_FOCUSED, appearance.animate_focused_only)
@@ -288,6 +328,26 @@ impl ChatWindow {
                     this.set_display_option(keys::LINE_PATTERN, pattern.into(), cx);
                 };
                 self.dropdown(label, hint, value.to_owned(), choices, choose, cx)
+            }
+            "Search engine preset" => {
+                let choices = SEARCH_PRESETS
+                    .iter()
+                    .enumerate()
+                    .map(|(at, (name, _))| ((*name).to_owned(), at))
+                    .collect();
+                // Unlike the C++, which goes back to "Select...", this shows the engine in use.
+                let value = if appearance.search_name.is_empty() {
+                    "Select...".to_owned()
+                } else {
+                    appearance.search_name.clone()
+                };
+                let choose = |this: &mut Self, at: usize, cx: &mut Context<Self>| {
+                    if let Some(&(name, url)) = SEARCH_PRESETS.get(at) {
+                        this.set_display_option(keys::SEARCH_URL, url.into(), cx);
+                        this.set_display_option(keys::SEARCH_NAME, name.into(), cx);
+                    }
+                };
+                self.dropdown(label, hint, value, choices, choose, cx)
             }
             "Pause on mouse hover" => {
                 let choices = [0.0_f32, 0.5, 1.0, 2.0, 5.0, -1.0]

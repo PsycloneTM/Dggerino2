@@ -1287,6 +1287,15 @@ impl ChatWindow {
                     cx.listener(move |this, _: &ClickEvent, _, cx| this.set_tab_rename(!on, cx)),
                 )
             }
+            // "Enable" is also the label of the link previews box, which is off by default.
+            "Enable" if default => {
+                let on = self.appearance.emote_images;
+                self.checkbox("emote-images", label, on)
+                    .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                        let key = crate::appearance::EMOTE_IMAGES;
+                        this.set_display_option(key, (!on).into(), cx);
+                    }))
+            }
             _ => {
                 if let Some(&(_, key)) = HEADER_FLAGS.iter().find(|(name, _)| *name == label) {
                     let mut header = self.appearance.header;

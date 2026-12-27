@@ -2330,6 +2330,7 @@ fn chat_view(
         view.set_scrolling(appearance.scrolling);
         view.set_flags(display::chat_flags(appearance));
         view.set_look(appearance.look, cx);
+        view.set_clicks(display::chat_clicks(appearance));
         let hide = HideSettings {
             moderated: appearance.hide_deleted,
             ..HideSettings::default()
