@@ -441,7 +441,7 @@ impl ChatWindow {
         cx.notify();
     }
 
-    /// Changes which tab is open. That is saved with the next change, or at quit.
+    /// Changes which tab is open. Saved at once, as in C++.
     pub(super) fn switch_tab(
         &mut self,
         cx: &mut Context<Self>,
@@ -449,6 +449,7 @@ impl ChatWindow {
     ) {
         self.renaming = None;
         switch(&mut self.tabs);
+        self.save_layout();
         cx.notify();
     }
 

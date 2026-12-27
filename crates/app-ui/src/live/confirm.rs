@@ -10,6 +10,7 @@ use gpui::{
 use tokio::sync::oneshot;
 
 use super::ChatWindow;
+use crate::{channel_view::color, fonts::DEFAULT_FAMILY, theme::Theme};
 
 /// The window's inner size at scale 1.
 const WIDTH: f32 = 380.0;
@@ -196,4 +197,65 @@ impl ChatWindow {
         .detach();
         answered
     }
+}
+
+/// The question asked before the chat window opens, when its saved place is on no connected
+/// display. Unlike [`ChatWindow::ask`] it has no owner window to centre on: like the C++
+/// message box (`WindowManager.cpp`), which asks it before `window.show()`, it appears
+/// centred by the system, in the built-in dark look of the other start-up dialogs. The
+/// caller must have set `QuitMode::Explicit`, so that closing it without an answer does not
+/// quit an application that has no window left.
+pub(super) fn ask_startup(
+    title: &str,
+    question: &str,
+    buttons: [&str; 2],
+    cx: &mut App,
+) -> oneshot::Receiver<usize> {
+    let (answer, answered) = oneshot::channel();
+    let theme = Theme::built_in("Dark");
+    let scale = 1.0;
+    let bounds = Bounds::centered(None, size(px(WIDTH * scale), px(HEIGHT * scale)), cx);
+    let options = WindowOptions {
+        titlebar: Some(TitlebarOptions {
+            title: Some(title.to_owned().into()),
+            ..Default::default()
+        }),
+        window_bounds: Some(WindowBounds::Windowed(bounds)),
+        is_resizable: false,
+        is_minimizable: false,
+        app_id: Some("com.chatterino.chatterino".to_owned()),
+        ..Default::default()
+    };
+    let question = SharedString::from(question.to_owned());
+    let buttons = buttons.map(|label| SharedString::from(label.to_owned()));
+    let font = DEFAULT_FAMILY.into();
+    let background = color(theme.color("splits.background"));
+    let button_background = color(theme.color("splits.header.background"));
+    let border = color(theme.color("splits.messageSeperator"));
+    let text = color(theme.color("messages.textColors.regular"));
+    let opened = cx.open_window(options, move |window, cx| {
+        let focus = cx.focus_handle();
+        window.focus(&focus, cx);
+        cx.new(|_| Confirm {
+            question,
+            buttons,
+            at: 0,
+            answer: Some(answer),
+            focus,
+            scale,
+            font,
+            background,
+            button_background,
+            border,
+            text,
+        })
+    });
+    cx.spawn(async move |_| {
+        // the answer then never comes, which callers take as a refusal
+        if let Err(error) = opened.await {
+            tracing::error!(%error, "could not open a question");
+        }
+    })
+    .detach();
+    answered
 }

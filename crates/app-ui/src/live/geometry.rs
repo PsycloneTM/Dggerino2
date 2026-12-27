@@ -43,12 +43,17 @@ pub(super) fn saved(saved: Option<&Saved>) -> Option<Placement> {
     })
 }
 
-/// The bounds and display to open the main window with. A saved place that is on no display
-/// keeps its size and is centered.
-pub(super) fn opening(saved: Option<Placement>, cx: &App) -> (WindowBounds, Option<DisplayId>) {
+/// The bounds and display to open the main window with, plus the saved placement if it was
+/// out of bounds (on no connected display). A saved place that is on no display keeps its size
+/// and is centered, and the caller can ask the user whether to keep it or reset to the saved
+/// position (`WindowManager.cpp` shows the same question).
+pub(super) fn opening(
+    saved: Option<Placement>,
+    cx: &App,
+) -> (WindowBounds, Option<DisplayId>, Option<Placement>) {
     let Some(Placement { state, geometry }) = saved else {
         let bounds = Bounds::centered(None, size(px(500.0), px(700.0)), cx);
-        return (WindowBounds::Windowed(bounds), None);
+        return (WindowBounds::Windowed(bounds), None, None);
     };
     #[allow(clippy::cast_precision_loss)]
     let pixels = |value: i64| px(value as f32);
@@ -75,7 +80,9 @@ pub(super) fn opening(saved: Option<Placement>, cx: &App) -> (WindowBounds, Opti
                 .find(|display| display.bounds().intersects(&bounds))
         })
         .map(|display| display.id());
-    if display.is_none() {
+    // As in C++, i3 is left to place the window itself.
+    let out_of_bounds = display.is_none() && std::env::var_os("I3SOCK").is_none();
+    if out_of_bounds {
         bounds = Bounds::centered(None, bounds.size, cx);
     }
     let bounds = match state {
@@ -83,7 +90,25 @@ pub(super) fn opening(saved: Option<Placement>, cx: &App) -> (WindowBounds, Opti
         // GPUI can't open a window minimized
         WindowState::Normal | WindowState::Minimized => WindowBounds::Windowed(bounds),
     };
-    (bounds, display)
+    let saved_if_out_of_bounds = out_of_bounds.then_some(Placement { state, geometry });
+    (bounds, display, saved_if_out_of_bounds)
+}
+
+/// The saved place as the bounds to open the window with, for the answer that keeps it.
+/// `WindowManager.cpp` applies the saved geometry unless the out-of-bounds question is
+/// answered with Yes.
+pub(super) fn kept_bounds(saved: Placement) -> WindowBounds {
+    #[allow(clippy::cast_precision_loss)]
+    let pixels = |value: i64| px(value as f32);
+    let bounds = Bounds {
+        origin: point(pixels(saved.geometry.x), pixels(saved.geometry.y)),
+        size: size(pixels(saved.geometry.width), pixels(saved.geometry.height)),
+    };
+    match saved.state {
+        WindowState::Maximized => WindowBounds::Maximized(bounds),
+        // GPUI can't open a window minimized
+        WindowState::Normal | WindowState::Minimized => WindowBounds::Windowed(bounds),
+    }
 }
 
 /// Where `window` is. A maximized or full screen one gives the bounds it goes back to.
