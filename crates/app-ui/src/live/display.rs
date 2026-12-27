@@ -301,6 +301,10 @@ impl ChatWindow {
             "Use experimental smarter emote completion." => {
                 (keys::SMART_EMOTES, appearance.smart_emotes)
             }
+            "Remove spaces between emotes" => (
+                keys::REMOVE_EMOTE_SPACES,
+                appearance.elements.remove_emote_spaces,
+            ),
             "Vanity" => (keys::VANITY_BADGES, appearance.vanity_badges),
             "Double click to open links and other elements in chat" => {
                 (keys::DOUBLE_CLICK_LINKS, appearance.double_click_links)

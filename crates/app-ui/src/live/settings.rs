@@ -195,6 +195,8 @@ const PAGES: [(&str, &str, Page, bool); 13] = [
 #[derive(Clone)]
 pub(super) struct Snapshot {
     theme: String,
+    system_names: [String; 2],
+    system_pair: (Theme, Theme),
     scale: f32,
     on_top: bool,
     autostart: bool,
@@ -227,6 +229,8 @@ impl ChatWindow {
     pub(super) fn snapshot(&self) -> Snapshot {
         Snapshot {
             theme: self.theme_name.clone(),
+            system_names: [false, true].map(|dark| self.appearance.system_theme(dark).to_owned()),
+            system_pair: self.appearance.system_pair(),
             scale: self.appearance.scale,
             on_top: self.appearance.always_on_top,
             autostart: self.start_with_windows,
@@ -243,6 +247,13 @@ impl ChatWindow {
         let Some(mut before) = self.before.take() else {
             return;
         };
+        let (light, dark) = before.system_pair;
+        for (is_dark, theme) in [(false, light), (true, dark)] {
+            let name = &before.system_names[usize::from(is_dark)];
+            if name != self.appearance.system_theme(is_dark) {
+                self.set_system_theme(is_dark, name, theme, cx);
+            }
+        }
         if before.theme != self.theme_name {
             self.choose_theme(&before.theme, cx);
         }
@@ -284,6 +295,22 @@ impl ChatWindow {
         }
         self.apply_theme(cx);
         self.save("/appearance/theme/name", name.into());
+    }
+
+    /// Saves the theme `System` takes on a dark or a light system, and shows it if in use.
+    fn set_system_theme(&mut self, dark: bool, name: &str, theme: Theme, cx: &mut Context<Self>) {
+        self.appearance.set_system_theme(dark, name, theme);
+        if self.theme_name == "System" {
+            self.appearance.set_system(is_dark(cx.window_appearance()));
+            self.apply_theme(cx);
+        }
+        let path = if dark {
+            crate::appearance::DARK_SYSTEM_THEME
+        } else {
+            crate::appearance::LIGHT_SYSTEM_THEME
+        };
+        self.save(path, name.into());
+        cx.notify();
     }
 
     pub(super) fn set_zoom(&mut self, scale: f32, cx: &mut Context<Self>) {
@@ -1148,6 +1175,33 @@ impl ChatWindow {
                         .text_color(rgb(0x7f_7f_7f))
                         .child(placeholder),
                 ),
+            Row::Color(label @ "Line color", _) => {
+                let shown = self.appearance.look.line_color;
+                self.row().child(self.label(label, false)).child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap(self.scaled(8.0))
+                        .child(div().flex().w(self.scaled(110.0)).child(self.text_field(
+                            crate::appearance::LINE_COLOR,
+                            "#RRGGBB",
+                            true,
+                            cx,
+                        )))
+                        .child(
+                            div()
+                                .w(self.scaled(50.0))
+                                .h(self.scaled(23.0))
+                                .border_1()
+                                .border_color(rgb(0x76_76_76))
+                                .when_some(shown, |swatch, color| {
+                                    swatch.bg(rgba(u32::from_be_bytes([
+                                        color.r, color.g, color.b, color.a,
+                                    ])))
+                                }),
+                        ),
+                )
+            }
             Row::Color(label, color) => self.row().child(self.label(label, false)).child(
                 div()
                     .w(self.scaled(50.0))
@@ -1216,6 +1270,32 @@ impl ChatWindow {
                 let value = self.theme_name.clone();
                 self.dropdown(label, hint, value, choices, choose, cx)
             }
+            "Dark system theme" | "Light system theme" => {
+                let dark = label == "Dark system theme";
+                let value = self.appearance.system_theme(dark).to_owned();
+                // As in C++, only of use while the theme follows the system.
+                if self.theme_name != "System" {
+                    return self
+                        .row()
+                        .child(self.label(label, hint))
+                        .child(self.combo_box(value, true));
+                }
+                let choices = THEMES
+                    .into_iter()
+                    .filter(|&name| name != "System")
+                    .map(|name| (name.to_owned(), name))
+                    .collect();
+                let choose: fn(&mut Self, &'static str, &mut Context<Self>) = if dark {
+                    |this, name, cx| {
+                        this.set_system_theme(true, name, Theme::built_in(name), cx);
+                    }
+                } else {
+                    |this, name, cx| {
+                        this.set_system_theme(false, name, Theme::built_in(name), cx);
+                    }
+                };
+                self.dropdown(label, hint, value, choices, choose, cx)
+            }
             "Tab layout" => {
                 let choices = [
                     ("Top", TabPosition::Top),
@@ -1248,12 +1328,9 @@ impl ChatWindow {
                 if let Some(pick) = self.display_pick(label, hint, cx) {
                     return pick;
                 }
-                // Greyed in C++ too while the theme doesn't follow the system.
-                let greyed = matches!(label, "Dark system theme" | "Light system theme")
-                    && self.theme_name != "System";
                 self.row()
                     .child(self.label(label, hint))
-                    .child(self.combo_box(default.to_owned(), greyed))
+                    .child(self.combo_box(default.to_owned(), false))
             }
         }
     }

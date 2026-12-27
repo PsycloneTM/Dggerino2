@@ -17,6 +17,7 @@ use serde_json::{Map, Value, json};
 use super::ChatWindow;
 use super::pages::{self, CHANNELS};
 use super::settings::Page;
+use crate::appearance::LINE_COLOR;
 use crate::saved::{self, EXCLUDE_OWN, FILTERS, save_value};
 
 const NICKNAMES: &str = saved::NICKNAMES;
@@ -255,6 +256,9 @@ fn hotkey_object(rows: &[Value]) -> Value {
     Value::Object(object)
 }
 
+/// What C++ starts `/appearance/messages/lastMessageColor` at.
+const DEFAULT_LINE_COLOR: &str = "#7f2026";
+
 impl ChatWindow {
     pub(super) fn commands(&self) -> RwLockReadGuard<'_, UserCommands> {
         let commands = self.rules.commands.read();
@@ -297,6 +301,8 @@ impl ChatWindow {
         for (path, default) in pages::defaults() {
             tables.insert(path, value(path).unwrap_or(default));
         }
+        let color = value(LINE_COLOR).unwrap_or_else(|| DEFAULT_LINE_COLOR.into());
+        tables.insert(LINE_COLOR, color);
         // a list of names, edited as rows
         let channels = list(CHANNELS)
             .into_iter()
@@ -334,6 +340,11 @@ impl ChatWindow {
                 let names: Vec<Value> =
                     rows.iter().map(|row| text_of(row, "name").into()).collect();
                 self.save(path, names.into());
+            }
+            LINE_COLOR => {
+                self.appearance.set_option(path, &value);
+                self.save(path, value);
+                self.apply_display(cx);
             }
             EXCLUDE_OWN => {
                 self.rules.set_excludes_own(value == Value::Bool(true));

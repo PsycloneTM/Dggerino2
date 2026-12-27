@@ -232,6 +232,8 @@ pub(crate) struct Appearance {
     system_themes: Option<(Theme, Theme)>,
     /// The themes `System` stands for.
     system_pair: (Theme, Theme),
+    /// The names of that pair, light first, as saved.
+    system_names: [String; 2],
 }
 
 impl Appearance {
@@ -285,6 +287,7 @@ impl Appearance {
                 tabs: TabSettings::default(),
                 system_themes: None,
                 system_pair: (Theme::built_in("Light"), Theme::built_in("Dark")),
+                system_names: ["Light".to_owned(), "Dark".to_owned()],
             };
         };
         let settings = &saved.settings;
@@ -346,6 +349,10 @@ impl Appearance {
                 ),
             },
             system_themes: follows.then(|| (theme(false), theme(true))),
+            system_names: [
+                text(settings, LIGHT_SYSTEM_THEME, "Light"),
+                text(settings, DARK_SYSTEM_THEME, "Dark"),
+            ],
             system_pair: (
                 Theme::load(
                     &text(settings, "/appearance/theme/lightSystem", "Light"),
@@ -405,6 +412,7 @@ impl Appearance {
             (USER_POPUP, self.user_popup.into()),
             (PREFIX_ONLY, self.prefix_only.into()),
             (EMOTE_IMAGES, self.emote_images.into()),
+            (REMOVE_EMOTE_SPACES, elements.remove_emote_spaces.into()),
             (VANITY_BADGES, self.vanity_badges.into()),
             (DOUBLE_CLICK_LINKS, self.double_click_links.into()),
             (AUTO_CLOSE_CARD, self.auto_close_card.into()),
@@ -462,6 +470,12 @@ impl Appearance {
             SEPARATORS => flag(&mut self.look.separators),
             FADE_HISTORY => flag(&mut self.look.fade_history),
             LAST_LINE => flag(&mut self.look.last_line),
+            // not a `#RRGGBB` or `#AARRGGBB` colour: no line, as with C++'s invalid `QColor`
+            LINE_COLOR => {
+                if let Some(name) = value.as_str() {
+                    self.look.line_color = hex_color(name);
+                }
+            }
             LINE_PATTERN => {
                 if let Some(pattern) = value.as_u64() {
                     self.look.dotted_line = pattern == DOTTED;
@@ -473,6 +487,7 @@ impl Appearance {
             USER_POPUP => flag(&mut self.user_popup),
             PREFIX_ONLY => flag(&mut self.prefix_only),
             EMOTE_IMAGES => flag(&mut self.emote_images),
+            REMOVE_EMOTE_SPACES => flag(&mut self.elements.remove_emote_spaces),
             VANITY_BADGES => flag(&mut self.vanity_badges),
             DOUBLE_CLICK_LINKS => flag(&mut self.double_click_links),
             AUTO_CLOSE_CARD => flag(&mut self.auto_close_card),
@@ -550,6 +565,26 @@ impl Appearance {
         self.system_themes = None;
     }
 
+    /// The name of the theme `System` takes on a dark or a light system.
+    pub fn system_theme(&self, dark: bool) -> &str {
+        &self.system_names[usize::from(dark)]
+    }
+
+    /// Chooses that theme. What is on screen changes at the next [`Self::set_system`].
+    pub fn set_system_theme(&mut self, dark: bool, name: &str, theme: Theme) {
+        name.clone_into(&mut self.system_names[usize::from(dark)]);
+        if dark {
+            self.system_pair.1 = theme;
+        } else {
+            self.system_pair.0 = theme;
+        }
+    }
+
+    /// The light and the dark theme of `System`.
+    pub fn system_pair(&self) -> (Theme, Theme) {
+        self.system_pair.clone()
+    }
+
     /// Makes the theme follow the system from now on.
     pub fn set_system(&mut self, dark: bool) {
         self.system_themes = Some(self.system_pair.clone());
@@ -593,7 +628,7 @@ pub(crate) const EMPTY_INPUT: &str = "/appearance/showEmptyInputBox";
 pub(crate) const MESSAGE_LENGTH: &str = "/appearance/messages/showMessageLength";
 pub(crate) const LAST_LINE: &str = "/appearance/messages/showLastMessageIndicator";
 pub(crate) const LINE_PATTERN: &str = "/appearance/messages/lastMessagePattern";
-const LINE_COLOR: &str = "/appearance/messages/lastMessageColor";
+pub(crate) const LINE_COLOR: &str = "/appearance/messages/lastMessageColor";
 /// `Qt::SolidPattern` and `Qt::VerPattern`, as the C++ saves the line style.
 pub(crate) const SOLID: u64 = 1;
 pub(crate) const DOTTED: u64 = 10;
@@ -605,6 +640,9 @@ pub(crate) const COLON_POPUP: &str = "/behaviour/autocompletion/emoteCompletionW
 pub(crate) const USER_POPUP: &str = "/behaviour/autocompletion/showUsernameCompletionMenu";
 pub(crate) const PREFIX_ONLY: &str = "/behaviour/autocompletion/prefixOnlyCompletion";
 pub(crate) const EMOTE_IMAGES: &str = "/emotes/enableEmoteImages";
+pub(crate) const LIGHT_SYSTEM_THEME: &str = "/appearance/theme/lightSystem";
+pub(crate) const DARK_SYSTEM_THEME: &str = "/appearance/theme/darkSystem";
+pub(crate) const REMOVE_EMOTE_SPACES: &str = "/emotes/removeSpacesBetweenEmotes";
 pub(crate) const VANITY_BADGES: &str = "/appearance/badges/vanity";
 pub(crate) const DOUBLE_CLICK_LINKS: &str = "/links/doubleClickToOpen";
 pub(crate) const AUTO_CLOSE_CARD: &str = "/behaviour/autoCloseUserPopup";
@@ -627,7 +665,7 @@ pub(crate) const DEFAULT_SCROLLBACK: u64 = 1000;
 /// `Qt::ShiftModifier`.
 const SHIFT_MODIFIER: u64 = 0x0200_0000;
 /// How many settings [`Appearance::options`] lists.
-pub(crate) const OPTIONS: usize = 52;
+pub(crate) const OPTIONS: usize = 53;
 
 fn whole(settings: &SettingsStore, path: &str, default: u64) -> u64 {
     settings
@@ -697,6 +735,7 @@ fn elements(settings: &SettingsStore) -> ElementSettings {
             "/appearance/messages/timestampFormat",
             &default.timestamp_format,
         ),
+        remove_emote_spaces: flag(settings, REMOVE_EMOTE_SPACES, default.remove_emote_spaces),
         lowercase_domains: flag(settings, "/links/linkLowercase", default.lowercase_domains),
         color_usernames: flag(
             settings,
@@ -841,6 +880,33 @@ mod tests {
             appearance.set_option(path, value);
         }
         assert_eq!(appearance.options(), before);
+    }
+
+    #[test]
+    fn line_color_and_emote_spaces_are_taken() {
+        let mut appearance = Appearance::load(None, false);
+        assert!(!appearance.elements.remove_emote_spaces);
+        appearance.set_option(REMOVE_EMOTE_SPACES, &json!(true));
+        assert!(appearance.elements.remove_emote_spaces);
+        appearance.set_option(LINE_COLOR, &json!("#80102030"));
+        assert_eq!(
+            appearance.look.line_color,
+            Some(Rgba::new(0x10, 0x20, 0x30, 0x80))
+        );
+        appearance.set_option(LINE_COLOR, &json!("no colour"));
+        assert_eq!(appearance.look.line_color, None);
+    }
+
+    #[test]
+    fn system_follows_the_chosen_themes() {
+        let mut appearance = Appearance::load(None, false);
+        appearance.set_system_theme(true, "Black", Theme::built_in("Black"));
+        appearance.set_system_theme(false, "White", Theme::built_in("White"));
+        assert_eq!(appearance.system_theme(true), "Black");
+        appearance.set_system(true);
+        assert!(!appearance.theme.is_light());
+        assert!(appearance.follow_system(false));
+        assert!(appearance.theme.is_light());
     }
 
     #[test]
