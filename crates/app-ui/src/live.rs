@@ -51,6 +51,7 @@ mod switcher;
 mod tab_look;
 mod tables;
 mod tabs;
+mod user_card;
 
 use complete::{NameList, Names};
 use history_search::HistorySearch;
@@ -91,7 +92,7 @@ use chat_rules::{
 };
 use dgg::{
     AccountManager, DggAccount, DggAccountData, DggChatHost, DggChatServer, DggPin, DggPoll,
-    DggStreamInfo, DggUser, VERIFY_TIMEOUT,
+    DggProfile, DggStreamInfo, DggUser, VERIFY_TIMEOUT,
     builder::chat::{ChatHost, Highlight, HighlightAlert, HighlightArgs},
     channel::DggChannelEvent,
     socket::DggWebSocketConfig,
@@ -116,7 +117,7 @@ use crate::{
     emotes::{self, Factory},
     fonts::PX_PER_POINT,
     icons::Icons,
-    images::ImageSetSource,
+    images::{ImageSetSource, RenderCache},
     input, owned,
     poll_banner::{self, PollState, all_votes, votes_text},
     restore::{self, Start},
@@ -203,6 +204,21 @@ impl Perf {
 
 /// What the chat thread tells the window.
 enum Update {
+    /// What chat knows of the user the card was asked for.
+    UserCard {
+        nick: String,
+        user: Option<DggUser>,
+        flairs: Vec<String>,
+        /// The address of their picture.
+        photo: Option<String>,
+    },
+    /// What the site answered about that user.
+    UserProfile {
+        nick: String,
+        profile: Result<Box<DggProfile>, Option<u16>>,
+        flairs: Vec<String>,
+        photo: Option<String>,
+    },
     Add(ChatMessage),
     Replace {
         previous: ChatMessage,
@@ -308,6 +324,8 @@ fn banner_text(view: &Entity<BannerView>, cx: &App) -> impl IntoElement + use<> 
 
 /// What the window asks of the chat thread.
 enum Command {
+    /// What chat knows of this user, for the user card.
+    UserCard(String),
     /// A line from the input box, or a vote.
     Say(String),
     Reconnect,
@@ -626,6 +644,45 @@ async fn serve(
                         };
                         let _ = updates.send(Update::Names(kind, names));
                     }
+                    Some(Command::UserCard(nick)) => {
+                        let user = server.channel().find_user(&nick);
+                        let flairs = user
+                            .as_ref()
+                            .map(|user| server.flair_labels(user))
+                            .unwrap_or_default();
+                        let photo = user
+                            .as_ref()
+                            .and_then(|user| server.photo_url(&user.photo))
+                            .map(String::from);
+                        let _ = updates.send(Update::UserCard {
+                            photo,
+                            nick: nick.clone(),
+                            user,
+                            flairs,
+                        });
+                        // apart, so that nothing typed or received waits for the site
+                        let server = server.clone();
+                        let updates = updates.clone();
+                        tokio::spawn(async move {
+                            let profile = server.fetch_user_info(&nick).await;
+                            let flairs = profile
+                                .as_ref()
+                                .map(|profile| server.flair_labels(&profile.user))
+                                .unwrap_or_default();
+                            let photo = profile
+                                .as_ref()
+                                .ok()
+                                .and_then(|profile| server.photo_url(&profile.user.photo))
+                                .map(String::from);
+                            let profile = profile.map(Box::new);
+                            let _ = updates.send(Update::UserProfile {
+                                photo,
+                                nick,
+                                profile,
+                                flairs,
+                            });
+                        });
+                    }
                     Some(Command::Complete { text, cursor }) => {
                         let _ = updates.send(Update::Completion {
                             text,
@@ -850,7 +907,9 @@ struct ChatWindow {
     main: AnyWindowHandle,
     emote_view: Entity<BannerView>,
     user_view: Entity<BannerView>,
-    _list_events: [Subscription; 3],
+    _list_events: [Subscription; 4],
+    /// The latest messages of the user card's user.
+    card_view: Entity<BannerView>,
     /// What the search popup found.
     search_view: Entity<BannerView>,
     search_input: Entity<input::TextInput>,
@@ -860,6 +919,14 @@ struct ChatWindow {
     /// Names and image, loaded when first shown.
     emojis: Option<Vec<(String, String, chat_model::emote::EmotePtr<ImageSet>)>>,
     users: Vec<DggUser>,
+    /// Who the user card shows.
+    user_card: Option<user_card::UserCard>,
+    /// The box the user card's notes are written in.
+    note_input: Entity<input::TextInput>,
+    /// The user card stays open when another window gets the keyboard.
+    card_pinned: bool,
+    /// GPUI's copy of the user card's picture.
+    card_images: std::cell::RefCell<RenderCache>,
     emote_tab: EmoteTab,
     emote_search: Entity<input::TextInput>,
     emote_query: String,
@@ -940,7 +1007,12 @@ impl ChatWindow {
             let theme = self.appearance.theme.clone();
             view.update(cx, |view, cx| view.set_theme(theme, cx));
         }
-        for view in [&self.emote_view, &self.user_view, &self.search_view] {
+        for view in [
+            &self.emote_view,
+            &self.user_view,
+            &self.search_view,
+            &self.card_view,
+        ] {
             let theme = self.appearance.theme.clone();
             view.update(cx, |view, cx| view.set_theme(theme, cx));
         }
@@ -950,7 +1022,12 @@ impl ChatWindow {
 
     fn style_inputs(&self, cx: &mut Context<Self>) {
         let style = input_style(&self.appearance);
-        for input in [&self.emote_search, &self.user_search, &self.search_input] {
+        for input in [
+            &self.emote_search,
+            &self.user_search,
+            &self.search_input,
+            &self.note_input,
+        ] {
             input.update(cx, |input, cx| input.set_style(style, cx));
         }
         let dark = settings_input_style();
@@ -974,6 +1051,7 @@ impl ChatWindow {
             &self.emote_view,
             &self.user_view,
             &self.search_view,
+            &self.card_view,
         ];
         let polls = self.poll_views.iter().map(|view| (view, scale * factor));
         let views = chats.iter().chain(views).map(|view| (view, scale));
@@ -995,6 +1073,7 @@ impl ChatWindow {
         self.backlog.clear();
         self.search_view
             .update(cx, |view, cx| view.clear_messages(cx));
+        self.clear_card_messages(cx);
         // Dropping the old sender ends the old chat thread.
         let emoji_set = self.appearance.emoji_set.clone();
         let rules = self.rules.clone();
@@ -1117,6 +1196,24 @@ impl ChatWindow {
                 nicks,
             } => self.start_completion(&text, cursor, &emotes, &nicks, window, cx),
             Update::Names(kind, names) => self.names_arrived(kind, names, cx),
+            Update::UserCard {
+                nick,
+                user,
+                flairs,
+                photo,
+            } => {
+                self.user_card_arrived(&nick, user, flairs, cx);
+                self.user_avatar_arrived(&nick, photo, cx);
+            }
+            Update::UserProfile {
+                nick,
+                profile,
+                flairs,
+                photo,
+            } => {
+                self.user_profile_arrived(&nick, profile, flairs, cx);
+                self.user_avatar_arrived(&nick, photo, cx);
+            }
             Update::Users(users) => {
                 self.users = users;
                 self.fill_users(cx);
@@ -1143,7 +1240,16 @@ impl ChatWindow {
             view.update(cx, |view, cx| view.expire_pauses(now, cx));
         }
         let dirty = self.dirty.swap(false, Ordering::Relaxed);
-        for view in [&self.emote_view, &self.user_view, &self.search_view] {
+        // The card's picture is not in a view that would be laid out again.
+        if dirty && self.has_card_avatar() {
+            cx.notify();
+        }
+        for view in [
+            &self.emote_view,
+            &self.user_view,
+            &self.search_view,
+            &self.card_view,
+        ] {
             view.update(cx, |view, cx| {
                 if dirty {
                     view.relayout(cx);
@@ -1235,6 +1341,7 @@ impl ChatWindow {
                     .update(cx, |input, cx| input.insert(text, window, cx));
             }
             ViewEvent::Reconnect => self.request_reconnect(cx),
+            ViewEvent::UserCard(nick) => self.open_user_card(nick, cx),
         }
     }
 
@@ -2016,6 +2123,7 @@ impl ChatWindow {
             Builtin::OpenUrl(url) => cx.open_url(&url),
             Builtin::Copy(text) => cx.write_to_clipboard(ClipboardItem::new_string(text)),
             Builtin::ClearMessages => self.view.update(cx, |view, cx| view.clear_messages(cx)),
+            Builtin::UserCard(nick) => self.open_user_card(&nick, cx),
             Builtin::Nothing => {}
         }
     }
@@ -2355,6 +2463,10 @@ pub(crate) fn open_chat(saved: Option<Saved>, replaced: Option<AnyWindowHandle>,
                 let (search_view, search_events) = chat_view(&appearance, window, cx);
                 // results must not be held back by a pointer over them
                 search_view.update(cx, |view, _| view.set_pause(0.0, None));
+                let (card_view, card_events) = chat_view(&appearance, window, cx);
+                card_view.update(cx, |view, _| view.set_pause(0.0, None));
+                let note_input = input::new("", "Notes", "Notes", style, cx);
+                note_input.update(cx, |input, _| input.set_multiline());
                 let search_input =
                     input::new("", "Search messages...", "Search messages...", style, cx);
                 cx.observe(&search_input, |this: &mut ChatWindow, input, cx| {
@@ -2481,13 +2593,18 @@ pub(crate) fn open_chat(saved: Option<Saved>, replaced: Option<AnyWindowHandle>,
                     main: window.window_handle(),
                     emote_view,
                     user_view,
-                    _list_events: [emote_events, user_events, search_events],
+                    _list_events: [emote_events, user_events, search_events, card_events],
+                    card_view,
                     search_view,
                     search_input,
                     search_query: String::new(),
                     emotes: Vec::new(),
                     emojis: None,
                     users: Vec::new(),
+                    user_card: None,
+                    card_images: Default::default(),
+                    note_input,
+                    card_pinned: false,
                     emote_tab: EmoteTab::Channel,
                     emote_search,
                     emote_query: String::new(),

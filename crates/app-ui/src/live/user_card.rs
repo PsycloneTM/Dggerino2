@@ -1,0 +1,672 @@
+// SPDX-License-Identifier: MIT
+//! The user card: a user's picture, what chat and the site know of them, links to their profile
+//! and logs, whispering, ignoring their highlights, notes on them and their latest messages. Part
+//! of `UserInfoPopup` for destiny.gg.
+
+use chat_images::{Image, ImagePtr};
+use chat_model::flags::MessageFlags;
+use chat_util::aliases::Url;
+use dgg::site::{bigscreen_url, logs_url, profile_url};
+use dgg::{DggProfile, DggUser};
+use gpui::prelude::*;
+use gpui::{AnyElement, Context, Div, FontWeight, Stateful, Window, div, img, relative};
+use serde_json::{Value, json};
+
+use super::{ChatMessage, ChatWindow, Command, PopupKind};
+use crate::saved::{self, BLACKLIST};
+
+const LOGIN_WANTED: &str =
+    "destiny.gg did not give out profile details (it wants a login it did not accept).";
+
+pub(super) struct UserCard {
+    /// As asked for, then as the user spells it.
+    nick: String,
+    /// `None` until the chat thread has answered, and for a user not seen in chat.
+    user: Option<DggUser>,
+    flairs: Vec<String>,
+    /// What the site said; the error is the HTTP status. `None` until it answers.
+    profile: Option<Result<Box<DggProfile>, Option<u16>>>,
+    /// Whether the message list holds anything.
+    has_messages: bool,
+    /// The picture's address and image.
+    avatar: Option<(String, ImagePtr)>,
+    /// Their highlights are ignored.
+    ignored: Ignored,
+    /// The notes on them; `None` until their id is known.
+    notes: Option<Notes>,
+    /// The notes box is open.
+    editing: bool,
+    /// Closes when another window gets the keyboard, unless pinned.
+    auto_close: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Ignored {
+    No,
+    /// By an entry with their name.
+    ByName,
+    /// By a pattern, which the card leaves alone.
+    ByPattern,
+}
+
+struct Notes {
+    /// Where `user-data.json` keeps them.
+    path: String,
+    text: String,
+    /// Streamer mode hides them.
+    hidden: bool,
+}
+
+/// The picture's width and height before the zoom, as in C++.
+const AVATAR_SIZE: u16 = 100;
+
+/// The file of the notes, beside the settings, as the C++ names it.
+const USER_DATA: &str = "user-data.json";
+
+impl ChatWindow {
+    /// Shows the card of `nick`. There is one card window, which moves on to the next name.
+    pub(super) fn open_user_card(&mut self, nick: &str, cx: &mut Context<Self>) {
+        let auto_close = self
+            .settings_value("/behaviour/autoCloseUserPopup")
+            .and_then(|value| value.as_bool())
+            .unwrap_or(true);
+        let ignored = self.ignored(nick);
+        self.user_card = Some(UserCard {
+            nick: nick.to_owned(),
+            user: None,
+            flairs: Vec::new(),
+            profile: None,
+            has_messages: false,
+            avatar: None,
+            ignored,
+            notes: None,
+            editing: false,
+            auto_close,
+        });
+        self.fill_card_messages(cx);
+        // Fails only if the chat thread is gone.
+        let _ = self.typed.send(Command::UserCard(nick.to_owned()));
+        self.open_popup(PopupKind::UserCard, cx);
+        cx.notify();
+    }
+
+    pub(super) fn user_card_arrived(
+        &mut self,
+        nick: &str,
+        user: Option<DggUser>,
+        flairs: Vec<String>,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(card) = self.card_of(nick) else {
+            return;
+        };
+        if let Some(user) = &user
+            && !user.nick.is_empty()
+        {
+            card.nick.clone_from(&user.nick);
+        }
+        card.user = user;
+        card.flairs = flairs;
+        self.load_card_notes();
+        cx.notify();
+    }
+
+    pub(super) fn user_profile_arrived(
+        &mut self,
+        nick: &str,
+        profile: Result<Box<DggProfile>, Option<u16>>,
+        flairs: Vec<String>,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(card) = self.card_of(nick) else {
+            return;
+        };
+        if let Ok(profile) = &profile
+            && !profile.user.nick.is_empty()
+        {
+            card.nick.clone_from(&profile.user.nick);
+        }
+        // A user not seen in chat has flairs from the site only.
+        if !flairs.is_empty() {
+            card.flairs = flairs;
+        }
+        card.profile = Some(profile);
+        self.load_card_notes();
+        cx.notify();
+    }
+
+    pub(super) fn user_avatar_arrived(
+        &mut self,
+        nick: &str,
+        photo: Option<String>,
+        cx: &mut Context<Self>,
+    ) {
+        let (Some(card), Some(photo)) = (self.card_of(nick), photo) else {
+            return;
+        };
+        if card.avatar.as_ref().is_some_and(|(held, _)| *held == photo) {
+            return;
+        }
+        let image = Image::from_autoscaled_url(&Url::from(photo.as_str()), AVATAR_SIZE);
+        card.avatar = Some((photo, image));
+        cx.notify();
+    }
+
+    pub(super) fn has_card_avatar(&self) -> bool {
+        self.user_card
+            .as_ref()
+            .is_some_and(|card| card.avatar.is_some())
+    }
+
+    /// The picture, or its empty frame until there is one. A click opens the profile.
+    fn avatar_box(&self, card: &UserCard, cx: &mut Context<Self>) -> Stateful<Div> {
+        let size = self.scaled(f32::from(AVATAR_SIZE));
+        let profile = profile_url(&card.nick);
+        let picture = card
+            .avatar
+            .as_ref()
+            .and_then(|(_, image)| image.bitmap_or_load())
+            .and_then(|bitmap| self.card_images.borrow_mut().get(bitmap));
+        div()
+            .id("usercard-avatar")
+            .flex_none()
+            .size(size)
+            .border_1()
+            .border_color(self.color("splits.messageSeperator"))
+            .cursor_pointer()
+            .when_some(picture, |frame, picture| {
+                frame.child(img(picture).size_full())
+            })
+            .on_click(cx.listener(move |_, _, _, cx| cx.open_url(profile.as_str())))
+    }
+
+    /// Whether there is someone to whisper: a login, and not one's own card.
+    fn can_whisper(&self, nick: &str) -> bool {
+        let account = self.accounts.current();
+        !account.is_anonymous() && !account.username().eq_ignore_ascii_case(nick)
+    }
+
+    /// Starts a whisper to `nick` in the chat's input box.
+    fn whisper(&mut self, nick: String, cx: &mut Context<Self>) {
+        self.in_main(cx, move |this, window, cx| {
+            window.activate_window();
+            let focus = this.input.read(cx).focus_handle.clone();
+            window.focus(&focus, cx);
+            let text = whisper_text(&this.input.read(cx).content, &nick);
+            this.input
+                .update(cx, |input, cx| input.set_text(&text, window, cx));
+        });
+    }
+
+    pub(super) fn card_closes_on_blur(&self) -> bool {
+        !self.card_pinned
+            && self
+                .user_card
+                .as_ref()
+                .is_some_and(|card| card.auto_close && !card.editing)
+    }
+
+    fn settings_value(&self, path: &str) -> Option<Value> {
+        saved::read_value(self.settings_file.as_ref()?, path)
+    }
+
+    fn blacklist_rows(&self) -> Vec<Value> {
+        match self.settings_value(BLACKLIST) {
+            Some(Value::Array(rows)) => rows,
+            _ => Vec::new(),
+        }
+    }
+
+    fn ignored(&self, nick: &str) -> Ignored {
+        if self
+            .blacklist_rows()
+            .iter()
+            .any(|row| is_name_entry(row, nick))
+        {
+            return Ignored::ByName;
+        }
+        let blacklist = self.rules.blacklist.read();
+        let matched = blacklist
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .iter()
+            .any(|entry| entry.is_match(nick));
+        if matched {
+            Ignored::ByPattern
+        } else {
+            Ignored::No
+        }
+    }
+
+    /// Puts the card's user on the list of those who never highlight, or takes them off it.
+    fn toggle_ignored(&mut self, cx: &mut Context<Self>) {
+        let Some(nick) = self.user_card.as_ref().map(|card| card.nick.clone()) else {
+            return;
+        };
+        let mut rows = self.blacklist_rows();
+        let before = rows.len();
+        rows.retain(|row| !is_name_entry(row, &nick));
+        if rows.len() == before {
+            rows.push(json!({"pattern": nick, "regex": false}));
+        }
+        self.rules.set_list(BLACKLIST, &rows);
+        // The settings window holds a copy of the list while it has been open.
+        if let Some(table) = self.tables.get_mut(BLACKLIST) {
+            *table = Value::Array(rows.clone());
+        }
+        self.save(BLACKLIST, Value::Array(rows));
+        let ignored = self.ignored(&nick);
+        if let Some(card) = &mut self.user_card {
+            card.ignored = ignored;
+        }
+        cx.notify();
+    }
+
+    /// Reads the notes once the user's id is known. They are kept by id, as in C++.
+    fn load_card_notes(&mut self) {
+        let Some(card) = &self.user_card else {
+            return;
+        };
+        if card.notes.is_some() {
+            return;
+        }
+        let profile = card
+            .profile
+            .as_ref()
+            .and_then(|answer| answer.as_ref().ok());
+        let id = profile
+            .map(|profile| profile.user.id)
+            .filter(|&id| id > 0)
+            .or_else(|| card.user.as_ref().map(|user| user.id))
+            .filter(|&id| id > 0);
+        let (Some(id), Some(settings)) = (id, &self.settings_file) else {
+            return;
+        };
+        let path = format!("/users/dgg:{id}/notes");
+        let text = saved::read_value(&settings.with_file_name(USER_DATA), &path)
+            .and_then(|value| value.as_str().map(str::to_owned))
+            .unwrap_or_default();
+        let hidden = self.rules.is_streaming()
+            && self
+                .settings_value("/streamerMode/hideUserNotes")
+                .and_then(|value| value.as_bool())
+                .unwrap_or(true);
+        if let Some(card) = &mut self.user_card {
+            card.notes = Some(Notes { path, text, hidden });
+        }
+    }
+
+    fn edit_notes(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(card) = &mut self.user_card else {
+            return;
+        };
+        let Some(notes) = &card.notes else {
+            return;
+        };
+        card.editing = true;
+        let text = notes.text.clone();
+        let focus = self.note_input.read(cx).focus_handle.clone();
+        window.focus(&focus, cx);
+        self.note_input
+            .update(cx, |input, cx| input.set_text(&text, window, cx));
+        cx.notify();
+    }
+
+    fn close_notes(&mut self, keep: bool, cx: &mut Context<Self>) {
+        let typed = self.note_input.read(cx).content.trim().to_owned();
+        let Some(card) = &mut self.user_card else {
+            return;
+        };
+        card.editing = false;
+        if keep
+            && let Some(notes) = &mut card.notes
+            && let Some(settings) = &self.settings_file
+        {
+            saved::save_value(
+                &settings.with_file_name(USER_DATA),
+                &notes.path,
+                Value::from(typed.as_str()),
+            );
+            notes.text = typed;
+        }
+        cx.notify();
+    }
+
+    /// The notes, or the box they are written in.
+    fn notes_section(&self, card: &UserCard, cx: &mut Context<Self>) -> Option<Div> {
+        let notes = card.notes.as_ref()?;
+        let section = div().flex().flex_col().gap(self.scaled(6.0));
+        if notes.hidden {
+            return Some(section.child("Notes hidden in streamer mode."));
+        }
+        let buttons = div().flex().gap(self.scaled(8.0));
+        if card.editing {
+            let input = div()
+                .border_1()
+                .border_color(self.color("splits.messageSeperator"))
+                .p(self.scaled(4.0))
+                .child(self.note_input.clone());
+            let buttons = buttons
+                .child(
+                    self.button("usercard-notes-save", "Save")
+                        .on_click(cx.listener(|this, _, _, cx| this.close_notes(true, cx))),
+                )
+                .child(
+                    self.button("usercard-notes-cancel", "Cancel")
+                        .on_click(cx.listener(|this, _, _, cx| this.close_notes(false, cx))),
+                );
+            return Some(section.child(input).child(buttons));
+        }
+        let label = if notes.text.is_empty() {
+            "Add notes"
+        } else {
+            "Edit notes"
+        };
+        let edit = self
+            .button("usercard-notes-edit", label)
+            .on_click(cx.listener(|this, _, window, cx| this.edit_notes(window, cx)));
+        Some(
+            section
+                .when(!notes.text.is_empty(), |section| {
+                    section.child(notes.text.clone())
+                })
+                .child(buttons.child(edit)),
+        )
+    }
+
+    /// Ignoring their highlights, and pinning a card that would close itself.
+    fn switches(&self, card: &UserCard, cx: &mut Context<Self>) -> Div {
+        let ignore = match card.ignored {
+            Ignored::No => "Ignore highlights",
+            Ignored::ByName => "✓ Ignore highlights",
+            Ignored::ByPattern => "Highlights ignored by a pattern",
+        };
+        let pin = if self.card_pinned { "Unpin" } else { "Pin" };
+        div()
+            .flex()
+            .flex_wrap()
+            .gap(self.scaled(8.0))
+            .when(self.settings_file.is_some(), |row| {
+                row.child(self.button("usercard-ignore", ignore).on_click(cx.listener(
+                    |this, _, _, cx| {
+                        let by_pattern = this
+                            .user_card
+                            .as_ref()
+                            .is_some_and(|card| card.ignored == Ignored::ByPattern);
+                        if !by_pattern {
+                            this.toggle_ignored(cx);
+                        }
+                    },
+                )))
+            })
+            .when(card.auto_close, |row| {
+                row.child(self.button("usercard-pin", pin).on_click(cx.listener(
+                    |this, _, _, cx| {
+                        this.card_pinned = !this.card_pinned;
+                        cx.notify();
+                    },
+                )))
+            })
+    }
+
+    /// Puts the user's messages among the recent ones in the card.
+    fn fill_card_messages(&mut self, cx: &mut Context<Self>) {
+        let Some(card) = &mut self.user_card else {
+            return;
+        };
+        let found: Vec<_> = self
+            .backlog
+            .iter()
+            .filter(|message| is_about(message, &card.nick))
+            .cloned()
+            .collect();
+        card.has_messages = !found.is_empty();
+        self.card_view.update(cx, |view, cx| {
+            view.clear_messages(cx);
+            for message in found {
+                view.push(message, cx);
+            }
+        });
+    }
+
+    /// Adds a new message to the card if it is about its user.
+    pub(super) fn push_card_message(&mut self, message: &ChatMessage, cx: &mut Context<Self>) {
+        let Some(card) = &mut self.user_card else {
+            return;
+        };
+        if !is_about(message, &card.nick) {
+            return;
+        }
+        if !card.has_messages {
+            card.has_messages = true;
+            cx.notify();
+        }
+        self.card_view
+            .update(cx, |view, cx| view.push(message.clone(), cx));
+    }
+
+    /// The chat was emptied for another account.
+    pub(super) fn clear_card_messages(&mut self, cx: &mut Context<Self>) {
+        if let Some(card) = &mut self.user_card {
+            card.has_messages = false;
+        }
+        self.card_view
+            .update(cx, |view, cx| view.clear_messages(cx));
+    }
+
+    /// The card, if it still shows `nick`: it may have moved on to someone else.
+    fn card_of(&mut self, nick: &str) -> Option<&mut UserCard> {
+        self.user_card
+            .as_mut()
+            .filter(|card| card.nick.eq_ignore_ascii_case(nick))
+    }
+
+    pub(super) fn user_card_body(&self, cx: &mut Context<Self>) -> AnyElement {
+        let body = div().size_full().flex().flex_col();
+        let Some(card) = &self.user_card else {
+            return body.into_any_element();
+        };
+        let profile = profile_url(&card.nick);
+        let logs = logs_url(&card.nick);
+        // A long bio scrolls, so that the messages keep their room.
+        let about = div()
+            .id("usercard")
+            .max_h(relative(0.6))
+            .overflow_y_scroll()
+            .flex()
+            .flex_col()
+            .gap(self.scaled(8.0))
+            .p(self.scaled(12.0))
+            .child(
+                div()
+                    .flex()
+                    .gap(self.scaled(12.0))
+                    .child(self.avatar_box(card, cx))
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .flex()
+                            .flex_col()
+                            .gap(self.scaled(8.0))
+                            .child(
+                                div()
+                                    .text_size(self.scaled(20.0))
+                                    .line_height(self.scaled(26.0))
+                                    .font_weight(FontWeight::BOLD)
+                                    .child(card.nick.clone()),
+                            )
+                            .when(!card.flairs.is_empty(), |column| {
+                                column.child(self.flair_boxes(&card.flairs))
+                            }),
+                    ),
+            )
+            .children(self.user_card_details(card, cx))
+            .child(
+                div()
+                    .flex()
+                    .gap(self.scaled(8.0))
+                    .child(
+                        self.button("usercard-profile", "Profile").on_click(
+                            cx.listener(move |_, _, _, cx| cx.open_url(profile.as_str())),
+                        ),
+                    )
+                    .child(
+                        self.button("usercard-logs", "Logs")
+                            .on_click(cx.listener(move |_, _, _, cx| cx.open_url(logs.as_str()))),
+                    )
+                    .when(self.can_whisper(&card.nick), |buttons| {
+                        let nick = card.nick.clone();
+                        buttons.child(self.button("usercard-whisper", "Whisper").on_click(
+                            cx.listener(move |this, _, _, cx| this.whisper(nick.clone(), cx)),
+                        ))
+                    }),
+            )
+            .child(self.switches(card, cx))
+            .children(self.notes_section(card, cx));
+        let messages = div()
+            .flex_1()
+            .min_h_0()
+            .overflow_hidden()
+            .border_t_1()
+            .border_color(self.color("splits.messageSeperator"));
+        let messages = if card.has_messages {
+            messages.child(self.card_view.clone())
+        } else {
+            messages.p(self.scaled(12.0)).child("No recent messages")
+        };
+        body.child(about).child(messages).into_any_element()
+    }
+
+    /// The lines under the name, in the order of the C++ card.
+    fn user_card_details(&self, card: &UserCard, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        let line = |text: String| div().child(text).into_any_element();
+        let mut lines = Vec::new();
+        let (profile, status) = match &card.profile {
+            Some(Ok(profile)) => (Some(profile), None),
+            Some(Err(status)) => (None, Some(*status)),
+            None => (None, None),
+        };
+        // What the site says, else what chat already knows.
+        let Some(user) = profile.map(|profile| &profile.user).or(card.user.as_ref()) else {
+            lines.push(line(match status {
+                None => "Loading...".to_owned(),
+                Some(Some(401 | 403)) => LOGIN_WANTED.to_owned(),
+                Some(_) => "Profile details unavailable.".to_owned(),
+            }));
+            return lines;
+        };
+
+        if !user.watching_platform.is_empty() {
+            let (platform, id) = (&user.watching_platform, &user.watching_id);
+            let stream = bigscreen_url(platform, id);
+            lines.push(
+                div()
+                    .id("usercard-watching")
+                    .cursor_pointer()
+                    .text_color(self.color("messages.textColors.link"))
+                    .child(format!("Watching: {id} on {platform}"))
+                    .on_click(cx.listener(move |_, _, _, cx| cx.open_url(stream.as_str())))
+                    .into_any_element(),
+            );
+        }
+        if user.id > 0 {
+            lines.push(line(format!("ID {}", user.id)));
+        }
+        if let Some(created) = user.created.and_then(local_date) {
+            lines.push(line(format!("Created: {created}")));
+        }
+        // The site has `subscriber` among the features but no tier.
+        if user.sub_tier > 0 {
+            lines.push(line(format!("Subscriber, tier {}", user.sub_tier)));
+        } else if user.features.iter().any(|feature| feature == "subscriber") {
+            lines.push(line("Subscriber".to_owned()));
+        }
+
+        let Some(profile) = profile else {
+            match status {
+                None => lines.push(line("Loading profile...".to_owned())),
+                Some(Some(401 | 403)) => lines.push(line(LOGIN_WANTED.to_owned())),
+                Some(_) => lines.push(line("Profile details unavailable.".to_owned())),
+            }
+            return lines;
+        };
+        let about: Vec<String> = [("Age", &profile.age), ("Gender", &profile.gender)]
+            .into_iter()
+            .filter(|(_, value)| !value.is_empty())
+            .map(|(label, value)| format!("{label}: {value}"))
+            .collect();
+        if !about.is_empty() {
+            lines.push(line(about.join("  ·  ")));
+        }
+        if !profile.bio.is_empty() {
+            lines.push(line(format!("Bio: {}", profile.bio)));
+        }
+        lines
+    }
+
+    fn flair_boxes(&self, flairs: &[String]) -> Div {
+        let border = self.color("splits.messageSeperator");
+        div()
+            .flex()
+            .flex_wrap()
+            .gap(self.scaled(6.0))
+            .children(flairs.iter().map(|flair| {
+                div()
+                    .px(self.scaled(6.0))
+                    .border_1()
+                    .border_color(border)
+                    .child(flair.clone())
+            }))
+    }
+}
+
+/// The day of a time in Unix seconds, where the user is.
+fn local_date(seconds: i64) -> Option<String> {
+    let time = jiff::Timestamp::from_second(seconds).ok()?;
+    Some(
+        time.to_zoned(jiff::tz::TimeZone::system())
+            .date()
+            .to_string(),
+    )
+}
+
+/// Whether the card of `nick` lists the message (`checkMessageUserName`): what they said, what was
+/// done to them and their subscriptions, but no whispers.
+fn is_about(message: &ChatMessage, nick: &str) -> bool {
+    let flags = message.flags.get();
+    if flags.intersects(MessageFlags::WHISPER) {
+        return false;
+    }
+    let subscription = flags.intersects(MessageFlags::SUBSCRIPTION)
+        && message.login_name.is_empty()
+        && message
+            .message_text
+            .split(' ')
+            .next()
+            .is_some_and(|word| word.eq_ignore_ascii_case(nick));
+    subscription
+        || message.login_name.eq_ignore_ascii_case(nick)
+        || message.timeout_user.eq_ignore_ascii_case(nick)
+}
+
+/// `text` turned into a whisper to `nick` (`SplitInput::setWhisperTarget`): what was typed is
+/// kept, and an earlier whisper command and its name are replaced.
+fn whisper_text(text: &str, nick: &str) -> String {
+    let (command, rest) = text.split_once(' ').unwrap_or((text, ""));
+    let message = if matches!(command, "/w" | ".w") {
+        let rest = rest.trim_start_matches(' ');
+        rest.split_once(' ').map_or("", |(_, message)| message)
+    } else {
+        text
+    };
+    format!("/w {nick} {message}")
+}
+
+/// Whether the blacklist entry is for this very name, not a pattern.
+fn is_name_entry(row: &Value, nick: &str) -> bool {
+    row.get("regex").and_then(Value::as_bool) != Some(true)
+        && row
+            .get("pattern")
+            .and_then(Value::as_str)
+            .is_some_and(|pattern| pattern.eq_ignore_ascii_case(nick))
+}

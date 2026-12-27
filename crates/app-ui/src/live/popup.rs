@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-//! The emote list, the viewer list and the settings, each in a window of its own.
+//! The emote list, the viewer list, the user card and the settings, each in a window of its own.
 //!
 //! What they show belongs to the [`ChatWindow`]; a [`Popup`] only draws it, so theme, zoom and
 //! new rows reach it without being copied. Escape closes a popup.
@@ -20,6 +20,7 @@ pub(super) enum PopupKind {
     List(PanelKind),
     Settings,
     Search,
+    UserCard,
 }
 
 impl PopupKind {
@@ -29,6 +30,7 @@ impl PopupKind {
             Self::List(PanelKind::Viewers) => "Chatter List - destiny.gg",
             Self::Settings => "Dggerino Settings",
             Self::Search => "Search destiny.gg",
+            Self::UserCard => "destiny.gg Usercard",
         }
     }
 
@@ -38,6 +40,7 @@ impl PopupKind {
             Self::List(PanelKind::Viewers) => (300.0, 700.0),
             Self::Settings => (915.0, 600.0),
             Self::Search => (500.0, 600.0),
+            Self::UserCard => (400.0, 700.0),
         }
     }
 }
@@ -65,14 +68,19 @@ impl Popup {
             .cloned()
             .collect();
         let (view, search) = match self.kind {
-            PopupKind::List(PanelKind::Emotes) => {
-                (Some(chat.emote_view.clone()), chat.emote_search.clone())
-            }
+            PopupKind::List(PanelKind::Emotes) => (
+                Some(chat.emote_view.clone()),
+                Some(chat.emote_search.clone()),
+            ),
             PopupKind::List(PanelKind::Viewers) => {
-                (Some(chat.user_view.clone()), chat.user_search.clone())
+                (Some(chat.user_view.clone()), Some(chat.user_search.clone()))
             }
-            PopupKind::Settings => (None, chat.settings_search.clone()),
-            PopupKind::Search => (Some(chat.search_view.clone()), chat.search_input.clone()),
+            PopupKind::Settings => (None, Some(chat.settings_search.clone())),
+            PopupKind::Search => (
+                Some(chat.search_view.clone()),
+                Some(chat.search_input.clone()),
+            ),
+            PopupKind::UserCard => (Some(chat.card_view.clone()), None),
         };
         for hotkey in hotkeys {
             let first = hotkey.arguments.first().map(String::as_str);
@@ -82,6 +90,9 @@ impl Popup {
                     view.update(cx, |view, cx| view.scroll_page(first == Some("up"), cx));
                 }
                 ("search", _) => {
+                    let Some(search) = &search else {
+                        continue;
+                    };
                     let typing = search.read(cx).focus_handle.clone();
                     window.focus(&typing, cx);
                 }
@@ -101,6 +112,10 @@ impl Render for Popup {
                 if kind == PopupKind::Settings {
                     let typing = &chat.zoom_input.read(cx).focus_handle;
                     chat.zoom_focused = typing.is_focused(window);
+                }
+                if kind == PopupKind::UserCard {
+                    // frees the pictures of cards that were left
+                    chat.card_images.borrow_mut().sweep(window);
                 }
                 chat.popup_body(kind, cx)
             })
@@ -136,6 +151,7 @@ impl ChatWindow {
                     .child(settings)
             }
             PopupKind::Search => body.child(self.search_body()),
+            PopupKind::UserCard => body.child(self.user_card_body(cx)),
         }
     }
 
@@ -155,20 +171,25 @@ impl ChatWindow {
         }
         self.popups.push((kind, None));
         let search = match kind {
-            PopupKind::List(PanelKind::Emotes) => self.emote_search.clone(),
-            PopupKind::List(PanelKind::Viewers) => self.user_search.clone(),
+            PopupKind::List(PanelKind::Emotes) => Some(self.emote_search.clone()),
+            PopupKind::List(PanelKind::Viewers) => Some(self.user_search.clone()),
             PopupKind::Settings => {
                 self.load_tables();
                 self.start_with_windows = crate::autostart::is_on();
                 self.before = Some(self.snapshot());
                 self.dropdown = None;
                 self.cell = None;
-                self.settings_search.clone()
+                Some(self.settings_search.clone())
             }
             PopupKind::Search => {
                 self.search_query.clear();
                 self.fill_search(cx);
-                self.search_input.clone()
+                Some(self.search_input.clone())
+            }
+            PopupKind::UserCard => {
+                // a new window is not pinned
+                self.card_pinned = false;
+                None
             }
         };
         // filled once there is a window; noted first, so that filling it changes nothing
@@ -207,14 +228,36 @@ impl ChatWindow {
             }
             let focus = cx.focus_handle();
             // A new window starts with an empty search.
-            search.update(cx, |input, cx| input.reset(window, cx));
+            if let Some(search) = &search {
+                search.update(cx, |input, cx| input.reset(window, cx));
+            }
             if let Some((zoom, text)) = zoom {
                 zoom.update(cx, |input, cx| input.set_text(&text, window, cx));
             }
-            let typing = search.read(cx).focus_handle.clone();
+            // Without a search box the window itself takes the keys, so that Escape works.
+            let typing = search.as_ref().map_or_else(
+                || focus.clone(),
+                |search| search.read(cx).focus_handle.clone(),
+            );
             window.focus(&typing, cx);
             cx.new(|cx| {
                 cx.observe(&chat, |_, _, cx| cx.notify()).detach();
+                if kind == PopupKind::UserCard {
+                    let mut was_active = window.is_window_active();
+                    cx.observe_window_activation(window, move |popup: &mut Popup, window, cx| {
+                        if window.is_window_active() {
+                            was_active = true;
+                        } else if was_active
+                            && popup
+                                .chat
+                                .upgrade()
+                                .is_some_and(|chat| chat.read(cx).card_closes_on_blur())
+                        {
+                            window.remove_window();
+                        }
+                    })
+                    .detach();
+                }
                 Popup {
                     chat: chat.downgrade(),
                     kind,

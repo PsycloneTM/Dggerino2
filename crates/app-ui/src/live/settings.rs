@@ -347,7 +347,7 @@ impl ChatWindow {
 
     /// Runs `action` with the chat's window. An account change makes a new connection, which
     /// must not belong to the settings window.
-    fn in_main(
+    pub(super) fn in_main(
         &self,
         cx: &mut Context<Self>,
         action: impl FnOnce(&mut Self, &mut Window, &mut Context<Self>) + 'static,

@@ -51,6 +51,7 @@ impl ChatWindow {
             self.backlog.pop_front();
         }
         self.backlog.push_back(message.clone());
+        self.push_card_message(&message, cx);
         for view in self.chat_views() {
             view.update(cx, |view, cx| view.push(message.clone(), cx));
         }
@@ -62,6 +63,9 @@ impl ChatWindow {
         replacement: ChatMessage,
         cx: &mut Context<Self>,
     ) {
+        self.card_view.update(cx, |view, cx| {
+            view.replace(previous, replacement.clone(), cx);
+        });
         for view in self.chat_views() {
             view.update(cx, |view, cx| {
                 view.replace(previous, replacement.clone(), cx);
