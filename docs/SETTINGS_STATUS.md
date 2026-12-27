@@ -107,168 +107,196 @@ Counts are for Windows.
 
 ## Other pages: incomplete
 
-- Commands: "In message menu" is saved but unused.
-- Ignores: replacements are saved but not applied.
-- Moderation: chat logs aren't written, and moderation buttons aren't shown in chat.
-- Live Notifications: values are saved, but no live alerts are sent.
-- External tools: the custom player URI scheme and the image uploader are saved but unused.
-- Plugins: not part of this version.
+### M3 — required for the DGG beta (NOT DONE)
+
+- [ ] Commands: wire "In message menu" so custom commands marked for the message menu appear in the DGG message context menu (WP-305).
+
+### Deferred beyond M3 — not part of the DGG beta (NOT DONE)
+
+- [ ] Ignores: replacements are saved but not applied. The C++ DGG path does not apply ignored-message replacements; defer to the Twitch chat implementation (WP-404).
+- [ ] Moderation: moderation buttons are not shown in chat. The relevant moderation UI is part of Twitch UI (WP-410); chat logging is not M3 because the C++ DGG channel does not write chat logs (WP-306 scope note).
+- [ ] Live Notifications: values are saved, but no live alerts are sent. This depends on provider live events and belongs to WP-411.
+- [ ] External tools: custom player URI scheme and stream-link launching are saved but unused (WP-506).
+- [ ] External tools: image uploader settings are saved but unused (WP-504).
+- [ ] Plugins: not part of this version; WP-303 explicitly excludes the Plugins page (OUT).
 
 ## General page: not complete (114)
 
-### Interface
+The Windows General page has 114 controls whose effects are not wired. The triage below uses the
+current M3 target (a usable DGG beta), the ownership in Appendix B of `RUST_PORT_PLAN.md`, and
+whether the C++ behaviour has a DGG counterpart. Every checkbox below is still **NOT DONE**; this
+is a scope decision, not a claim that the setting is implemented.
 
-- Extend wrapped tabs
-- Font
-- Show message reply context
-- Show message reply button
+### M3 — required for the DGG beta (40 controls, NOT DONE)
 
-### Chat
+These are common application settings or settings whose source owner is in M3 and whose behaviour
+can affect the DGG client. They remain outstanding in WP-303 or the named M3 package.
 
-- Show countdown on slow mode or when timed out
-- Allow sending duplicate messages
-- Pulse text input when one of your messages is successfully sent
+#### Interface (WP-301 / WP-303)
 
-### Messages
+- [ ] Extend wrapped tabs
+- [ ] Font (family, size and weight)
 
-- Correct ASCII art wrapping
-- Show header timestamps
-- Show announcement header
-- Show subscription header
-- Show watch streak header
-- Show Twitch GIFs
-- Twitch GIF size
-- Limit message height
-- Limit length of deleted messages
+#### Chat input (WP-302 / WP-303)
 
-### Emotes
+- [ ] Pulse text input when one of your messages is successfully sent
 
-- Enable zero-width emotes
-- Gigantified emote size
-- Show unlisted 7TV emotes
-- Emoji style
-- Show BetterTTV global emotes
-- Show BetterTTV channel emotes
-- Enable BetterTTV live emote updates (requires restart)
-- Send activity to BetterTTV
-- Show FrankerFaceZ global emotes
-- Show FrankerFaceZ channel emotes
-- Show 7TV global emotes
-- Show 7TV channel emotes
-- Show 7TV personal emotes (labelled like the channel option)
-- Enable 7TV live emote updates (requires restart)
-- Send activity to 7TV
+#### Messages (WP-201 / WP-301 / WP-303)
 
-### Streamer Mode
+- [ ] Show header timestamps
+- [ ] Show announcement header
+- [ ] Show subscription header
+- [ ] Show watch streak header
 
-- Hide link thumbnails
-- Hide viewer count and stream length while hovering over split header
-- Hide messages from restricted users
-- Hide blocked terms
-- Suppress Live Notifications
-- Suppress Inline Whispers
+#### Emotes (WP-103 / WP-105 / WP-303)
 
-### Link Previews
+- [ ] Gigantified emote size
+- [ ] Emoji style
 
-- Enable link previews
-- Also show thumbnails if available
-- Show thumbnails of streams
+#### Streamer mode and split header (WP-203 / WP-301 / WP-303 / WP-306)
 
-### Beta
+- [ ] Hide link thumbnails
+- [ ] Hide viewer count and stream length while hovering over split header
+- [ ] Hide messages from restricted users
+- [ ] Suppress Live Notifications
 
-- Receive beta updates
+#### AppData and sound (WP-108 / WP-306)
 
-### Browser Integration
+- [ ] Choose cache path, Reset, Clear Cache
+- [ ] Sound backend (requires restart)
+- [ ] Keep sound backend alive (requires restart)
 
-- Register browser integration
-- Attach to any browser (may cause issues)
-- Extra extension IDs
+#### Advanced — similarity filtering (WP-103 / WP-201 / WP-304)
 
-### AppData & Cache
+- [ ] Enable similarity checks
+- [ ] Only if by the same user
+- [ ] Hide my own messages
+- [ ] Receive notification sounds from hidden messages
+- [ ] Similarity threshold
+- [ ] Maximum delay between messages
+- [ ] Amount of previous messages to check
 
-- Choose cache path, Reset, Clear Cache
+#### Advanced — badge visibility (WP-301 / WP-303)
 
-### Sound
+- [ ] Authority
+- [ ] Predictions
+- [ ] Channel
+- [ ] Subscriber
+- [ ] Chatterino
+- [ ] FrankerFaceZ
+- [ ] 7TV
+- [ ] BetterTTV
 
-- Sound backend (requires restart)
-- Keep sound backend alive (requires restart)
+#### Advanced — search, links and DGG UI (WP-203 / WP-301 / WP-302 / WP-305 / WP-307)
 
-### Advanced
+- [ ] Search engine URL
+- [ ] Search engine name
+- [ ] Search in incognito/private mode
+- [ ] Open links in incognito/private mode
+- [ ] Show moderation messages
+- [ ] Show blocked term automod messages
+- [ ] Automatically close user popup when it loses focus
+- [ ] Always include broadcaster in user completions
+- [ ] Messages in /mentions highlights tab
 
-- Enable similarity checks
-- Only if by the same user
-- Hide my own messages
-- Receive notification sounds from hidden messages
-- Similarity threshold
-- Maximum delay between messages
-- Amount of previous messages to check
-- Authority
-- Predictions
-- Channel
-- Subscriber
-- Chatterino
-- FrankerFaceZ
-- 7TV
-- BetterTTV
-- Use custom FrankerFaceZ moderator badges
-- Use custom FrankerFaceZ VIP badges
-- Animate 7TV badges
-- Zoom factor
-- Background opacity (0-255)
-- Enable Shadow
-- Shadow opacity (0-255)
-- Shadow color
-- Shadow radius
-- Shadow offset x
-- Shadow offset y
-- Search engine URL
-- Search engine name
-- Search in incognito/private mode
-- Open links in incognito/private mode
-- Open streams and players in incognito/private mode
-- Restart on crash (requires restart)
-- Show 7TV Animated Profile Picture
-- Load AVIF images
-- Show moderation messages
-- Show deletions of single messages
-- Colorize users without color set (gray names)
-- Mention users with a comma
-- Show joined users (< 1000 chatters)
-- Show parted users (< 1000 chatters)
-- Automatically close user popup when it loses focus (value is saved, nothing reads it)
-- Automatically close reply thread popup when it loses focus
-- Always show pinned channel message
-- Display 7TV Paints
-- Display 7TV Paint Shadows
-- Use larger 7TV Paint Shadows
-- Show user's pronouns in user card
-- Show stream title in live message
-- Try to find usernames without @ prefix
-- Always include broadcaster in user completions
-- Username style
-- Unshorten links
-- Only search for username autocompletion with an @
-- Show Twitch whispers inline
-- Automatically subscribe to participated reply threads
-- Load message history on connect
-- Max number of history messages to load on connect
-- Show blocked term automod messages
-- Stack timeouts
-- Combine multiple bit tips into one
-- Messages in /mentions highlights tab
-- Strip leading mention in replies
-- Chat send protocol
-- Shared chat session status refresh interval
-- Show shared chat badge for all messages
-- Twitch read connection mode (requires restart)
-- Kick connection preference (requires restart)
+### Deferred beyond M3 — not part of the DGG beta (70 controls, NOT DONE)
 
-## Likely no visible effect in DGG chat
+These settings depend on providers or UI that are explicitly scheduled after M3. They remain in the
+settings inventory, but must not block the DGG beta. The owning work package is shown in each
+subsection so the item has a future home rather than disappearing from the plan.
 
-In the C++ these never apply to destiny.gg messages, so porting them would change nothing in DGG:
+#### Reply threads and reply context (WP-410)
 
-- Stack timeouts: DGG mutes and bans don't go through timeout stacking.
-- Limit message height: DGG messages aren't marked as collapsible.
-- Mention users with a comma: turned off for DGG.
-- Only search for username autocompletion with an @: destiny.gg names have no @, so both the C++
-  and the port skip this there.
+- [ ] Show message reply context
+- [ ] Show message reply button
+- [ ] Automatically close reply thread popup when it loses focus
+- [ ] Always show pinned channel message (WP-410)
+- [ ] Strip leading mention in replies (WP-401 / WP-306; Twitch reply implementation)
+
+#### Twitch chat/input/message behaviour (WP-401 / WP-404 / WP-405)
+
+- [ ] Show countdown on slow mode or when timed out (WP-404)
+- [ ] Allow sending duplicate messages (WP-404)
+- [ ] Correct ASCII art wrapping (WP-404)
+- [ ] Show Twitch GIFs (WP-404)
+- [ ] Twitch GIF size (WP-404)
+- [ ] Limit length of deleted messages (WP-401 / WP-404 / WP-405 / WP-501)
+- [ ] Enable zero-width emotes (WP-404)
+- [ ] Hide blocked terms (WP-405)
+- [ ] Suppress Inline Whispers (WP-401 / WP-409)
+- [ ] Show deletions of single messages (WP-401 / WP-405 / WP-501)
+- [ ] Colorize users without color set (gray names) (WP-404)
+- [ ] Show joined users (< 1000 chatters) (WP-401)
+- [ ] Show parted users (< 1000 chatters) (WP-401)
+- [ ] Show stream title in live message (WP-404)
+- [ ] Try to find usernames without @ prefix (WP-404)
+- [ ] Username style (WP-404 / WP-405 / WP-501 / WP-410)
+- [ ] Show Twitch whispers inline (WP-401 / WP-409)
+- [ ] Automatically subscribe to participated reply threads (WP-401 / WP-501)
+- [ ] Load message history on connect (WP-404 / WP-501)
+- [ ] Max number of history messages to load on connect (WP-404)
+- [ ] Combine multiple bit tips into one (WP-404)
+- [ ] Chat send protocol (provider transport; verify with WP-404)
+- [ ] Shared chat session status refresh interval (WP-404)
+- [ ] Show shared chat badge for all messages (WP-404)
+- [ ] Twitch read connection mode (requires restart) (WP-401)
+- [ ] Open streams and players in incognito/private mode (WP-410 / WP-506)
+
+#### Third-party providers and provider-specific media (WP-407 / WP-408 / WP-410)
+
+- [ ] Show unlisted 7TV emotes (WP-407)
+- [ ] Show BetterTTV global emotes (WP-407 / WP-410)
+- [ ] Show BetterTTV channel emotes (WP-401 / WP-407 / WP-410)
+- [ ] Enable BetterTTV live emote updates (requires restart) (WP-407)
+- [ ] Send activity to BetterTTV (WP-407)
+- [ ] Show FrankerFaceZ global emotes (WP-407 / WP-410)
+- [ ] Show FrankerFaceZ channel emotes (WP-401 / WP-407 / WP-410)
+- [ ] Show 7TV global emotes (WP-407 / WP-410)
+- [ ] Show 7TV channel emotes (WP-401 / WP-407 / WP-410)
+- [ ] Show 7TV personal emotes (WP-407)
+- [ ] Enable 7TV live emote updates (requires restart) (WP-407)
+- [ ] Send activity to 7TV (WP-407)
+- [ ] Use custom FrankerFaceZ moderator badges (WP-407)
+- [ ] Use custom FrankerFaceZ VIP badges (WP-407)
+- [ ] Animate 7TV badges (WP-407)
+- [ ] Show 7TV Animated Profile Picture (WP-407 / WP-410)
+- [ ] Load AVIF images (WP-407; provider-setting integration)
+- [ ] Display 7TV Paints (WP-407; renderer already owns generic paint layout)
+- [ ] Display 7TV Paint Shadows (WP-407)
+- [ ] Use larger 7TV Paint Shadows (WP-407)
+- [ ] Show user's pronouns in user card (WP-408 / WP-410)
+- [ ] Unshorten links (WP-408)
+- [ ] Enable link previews (WP-408)
+- [ ] Also show thumbnails if available (WP-408)
+- [ ] Show thumbnails of streams (WP-408)
+
+#### Overlay, browser, updater and external tools (WP-503 / WP-504 / WP-505 / WP-506)
+
+- [ ] Zoom factor (overlay) (WP-503)
+- [ ] Background opacity (0-255) (overlay) (WP-503)
+- [ ] Enable Shadow (overlay) (WP-503)
+- [ ] Shadow opacity (0-255) (overlay) (WP-503)
+- [ ] Shadow color (overlay) (WP-503)
+- [ ] Shadow radius (overlay) (WP-503)
+- [ ] Shadow offset x (overlay) (WP-503)
+- [ ] Shadow offset y (overlay) (WP-503)
+- [ ] Restart on crash (requires restart) (WP-505)
+- [ ] Receive beta updates (WP-505)
+- [ ] Register browser integration (WP-503)
+- [ ] Attach to any browser (may cause issues) (WP-503)
+- [ ] Extra extension IDs (WP-503)
+
+#### Kick (WP-501)
+
+- [ ] Kick connection preference (requires restart)
+
+### No DGG effect — do not block M3
+
+These controls exist in the source inventory, but the corresponding C++ behaviour does not affect
+DGG messages in the current product. Keep their settings keys for compatibility; do not add inert
+DGG UI or invent a DGG-specific effect.
+
+- Limit message height — DGG messages are not marked as collapsible.
+- Mention users with a comma — disabled for DGG.
+- Only search for username autocompletion with an @ — DGG usernames do not use an @ prefix.
+- Stack timeouts — DGG mutes and bans do not use timeout stacking.
