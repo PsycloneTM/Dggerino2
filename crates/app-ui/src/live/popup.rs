@@ -5,6 +5,7 @@
 //! new rows reach it without being copied. Escape closes a popup.
 
 use chat_rules::hotkeys::HotkeyCategory;
+use dgg::{DggLiveEmbed, links::platform_name, site::bigscreen_url};
 use gpui::prelude::*;
 use gpui::{
     App, Bounds, Context, Div, FocusHandle, KeyDownEvent, TitlebarOptions, WeakEntity, Window,
@@ -21,6 +22,7 @@ pub(super) enum PopupKind {
     Settings,
     Search,
     UserCard,
+    Embeds,
 }
 
 impl PopupKind {
@@ -31,6 +33,7 @@ impl PopupKind {
             Self::Settings => "Dggerino Settings",
             Self::Search => "Search destiny.gg",
             Self::UserCard => "destiny.gg Usercard",
+            Self::Embeds => "DGG Embeds",
         }
     }
 
@@ -41,6 +44,7 @@ impl PopupKind {
             Self::Settings => (915.0, 600.0),
             Self::Search => (500.0, 600.0),
             Self::UserCard => (420.0, 530.0),
+            Self::Embeds => (560.0, 640.0),
         }
     }
 }
@@ -49,6 +53,29 @@ pub(super) struct Popup {
     chat: WeakEntity<ChatWindow>,
     kind: PopupKind,
     focus: FocusHandle,
+}
+
+/// A compact, readable description of one item in the DGG embeds window.
+fn embed_row_label(embed: &DggLiveEmbed) -> String {
+    let name = if embed.display_name.trim().is_empty() {
+        embed.id.as_str()
+    } else {
+        embed.display_name.as_str()
+    };
+    let title = if embed.title.trim().is_empty() {
+        String::new()
+    } else {
+        format!(" — {}", embed.title.trim())
+    };
+    let live = if embed.live { " · LIVE" } else { "" };
+    let viewers = embed
+        .viewers
+        .map_or_else(String::new, |count| format!(" · {count} platform viewers"));
+    format!(
+        "{name}{title} · {} · {} watching on DGG{live}{viewers}",
+        platform_name(&embed.platform),
+        embed.count,
+    )
 }
 
 impl Popup {
@@ -89,6 +116,7 @@ impl Popup {
                 Some(chat.search_input.clone()),
             ),
             PopupKind::UserCard => (Some(chat.card_view.clone()), None),
+            PopupKind::Embeds => (None, None),
         };
         for hotkey in hotkeys {
             let first = hotkey.arguments.first().map(String::as_str);
@@ -140,6 +168,57 @@ impl Render for Popup {
 }
 
 impl ChatWindow {
+    /// The live embeds reported by destiny.gg. Selecting an item opens the site's bigscreen
+    /// player, which is the website's canonical destination for an embed.
+    fn embeds_body(&self, cx: &mut Context<Self>) -> Div {
+        let rows = self
+            .embeds
+            .iter()
+            .enumerate()
+            .map(|(index, embed)| {
+                let url = bigscreen_url(&embed.platform, &embed.id);
+                self.account_row(
+                    format!("dgg-embed-{index}").into(),
+                    embed_row_label(embed),
+                    false,
+                )
+                .on_click(cx.listener(move |_, _: &gpui::ClickEvent, _, cx| {
+                    cx.open_url(url.as_str());
+                }))
+            })
+            .collect::<Vec<_>>();
+        let count = self.embeds.len();
+        let content = if rows.is_empty() {
+            div()
+                .p(self.scaled(12.0))
+                .text_color(self.color("messages.textColors.system"))
+                .child("No active embeds.")
+        } else {
+            div().flex().flex_col().gap(self.scaled(3.0)).children(rows)
+        };
+        div()
+            .size_full()
+            .flex()
+            .flex_col()
+            .child(
+                div()
+                    .flex_none()
+                    .px(self.scaled(10.0))
+                    .py(self.scaled(8.0))
+                    .border_b_1()
+                    .border_color(self.color("splits.messageSeperator"))
+                    .child(format!("Active embeds ({count})")),
+            )
+            .child(
+                div()
+                    .id("dgg-embeds-list")
+                    .flex_1()
+                    .min_h_0()
+                    .overflow_y_scroll()
+                    .child(content),
+            )
+    }
+
     /// What a popup shows, in the theme's colours and fonts.
     fn popup_body(&self, kind: PopupKind, cx: &mut Context<Self>) -> Div {
         let body = div()
@@ -163,6 +242,7 @@ impl ChatWindow {
             }
             PopupKind::Search => body.child(self.search_body()),
             PopupKind::UserCard => body.child(self.user_card_body(cx)),
+            PopupKind::Embeds => body.child(self.embeds_body(cx)),
         }
     }
 
@@ -202,6 +282,7 @@ impl ChatWindow {
                 self.card_pinned = false;
                 None
             }
+            PopupKind::Embeds => None,
         };
         // filled once there is a window; noted first, so that filling it changes nothing
         let zoom = (kind == PopupKind::Settings).then(|| {
@@ -323,5 +404,45 @@ impl ChatWindow {
             // One still opening stays: it shows the next list asked for.
             !list || handle.is_none()
         });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::embed_row_label;
+    use dgg::DggLiveEmbed;
+
+    #[test]
+    fn embed_row_label_shows_name_title_platform_and_viewers() {
+        let embed = DggLiveEmbed {
+            platform: "kick".to_owned(),
+            id: "channel-id".to_owned(),
+            count: 42,
+            display_name: "Streamer".to_owned(),
+            title: "A live title".to_owned(),
+            live: true,
+            viewers: Some(1200),
+            ..DggLiveEmbed::default()
+        };
+        let label = embed_row_label(&embed);
+        assert!(label.contains("Streamer"));
+        assert!(label.contains("A live title"));
+        assert!(label.contains("Kick"));
+        assert!(label.contains("42 watching on DGG"));
+        assert!(label.contains("LIVE"));
+        assert!(label.contains("1200 platform viewers"));
+    }
+
+    #[test]
+    fn embed_row_label_falls_back_to_id_when_display_name_is_missing() {
+        let embed = DggLiveEmbed {
+            platform: "youtube".to_owned(),
+            id: "video-id".to_owned(),
+            ..DggLiveEmbed::default()
+        };
+        let label = embed_row_label(&embed);
+        assert!(label.contains("video-id"));
+        assert!(label.contains("YouTube"));
+        assert!(!label.contains("platform viewers"));
     }
 }

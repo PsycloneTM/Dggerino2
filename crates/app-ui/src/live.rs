@@ -91,8 +91,8 @@ use chat_rules::{
     nicknames::nickname_for,
 };
 use dgg::{
-    AccountManager, DggAccount, DggAccountData, DggChatHost, DggChatServer, DggPin, DggPoll,
-    DggProfile, DggStreamInfo, DggUser, VERIFY_TIMEOUT,
+    AccountManager, DggAccount, DggAccountData, DggChatHost, DggChatServer, DggLiveEmbed, DggPin,
+    DggPoll, DggProfile, DggStreamInfo, DggUser, VERIFY_TIMEOUT,
     builder::chat::{ChatHost, Highlight, HighlightAlert, HighlightArgs},
     channel::DggChannelEvent,
     socket::DggWebSocketConfig,
@@ -241,6 +241,8 @@ enum Update {
     /// The names a list opened with `:` or `@` picks from.
     Names(NameKind, Names),
     Stream(DggStreamInfo),
+    /// The active embeds reported by the site's anonymous live socket.
+    Embeds(Vec<DggLiveEmbed>),
     /// The name the chat is connected as.
     Account(String),
     LoggedIn(DggAccountData),
@@ -582,6 +584,12 @@ async fn serve(
     // The poll whose texts the window has.
     let mut texts_of = String::new();
     let (socket, live_socket) = server.start();
+    // The live socket retains the last list across reconnects. Send it as soon as the chat
+    // window starts, then poll for changes alongside the connection state below.
+    let mut embeds = live_socket.embeds();
+    if let Some(current) = embeds.as_ref() {
+        let _ = updates.send(Update::Embeds(current.clone()));
+    }
     let mut check = tokio::time::interval(CONNECTION_CHECK);
     let mut connection = Connection::Connecting;
     let mut load = stress::Load::from_env();
@@ -735,6 +743,13 @@ async fn serve(
                 }
             }
             _ = check.tick() => {
+                let latest_embeds = live_socket.embeds();
+                if latest_embeds != embeds {
+                    embeds.clone_from(&latest_embeds);
+                    if let Some(current) = latest_embeds {
+                        let _ = updates.send(Update::Embeds(current));
+                    }
+                }
                 let now = if socket.is_open() {
                     Connection::Connected
                 } else if socket.has_given_up() {
@@ -891,6 +906,8 @@ struct ChatWindow {
     input: Entity<input::TextInput>,
     typed: UnboundedSender<Command>,
     stream: DggStreamInfo,
+    /// The site's current list of embeds, shared with the DGG embeds popup.
+    embeds: Vec<DggLiveEmbed>,
     /// The chat's window, where account changes have to happen.
     main: AnyWindowHandle,
     emote_view: Entity<BannerView>,
@@ -1164,6 +1181,10 @@ impl ChatWindow {
             }
             Update::Stream(stream) => {
                 self.stream = stream;
+                cx.notify();
+            }
+            Update::Embeds(embeds) => {
+                self.embeds = embeds;
                 cx.notify();
             }
             Update::Emotes(emotes, locked) => {
@@ -2572,6 +2593,7 @@ pub(crate) fn open_chat(saved: Option<Saved>, replaced: Option<AnyWindowHandle>,
                     input,
                     typed,
                     stream: DggStreamInfo::default(),
+                    embeds: Vec::new(),
                     main: window.window_handle(),
                     emote_view,
                     user_view,
