@@ -246,7 +246,7 @@ fn header_flag<'a>(header: &'a mut HeaderParts, key: &str) -> &'a mut bool {
 }
 
 /// Shows `text` while the pointer rests on `element`.
-fn explained(element: Stateful<Div>, text: &'static str) -> Stateful<Div> {
+pub(super) fn explained(element: Stateful<Div>, text: &'static str) -> Stateful<Div> {
     element.tooltip(move |_, cx| cx.new(|_| general_tips::Explanation(text.into())).into())
 }
 
@@ -512,7 +512,7 @@ impl ChatWindow {
     }
 
     /// The info icon beside a label that C++ explains in a tooltip.
-    fn hint(&self, side: f32) -> impl IntoElement + use<> {
+    pub(super) fn hint(&self, side: f32) -> impl IntoElement + use<> {
         sharp_svg("settings/hint.svg", self.scaled(side))
     }
 
@@ -1140,6 +1140,7 @@ impl ChatWindow {
                         .absolute()
                         // over the box, its top on the box's top, as the C++ opens it
                         .top_0()
+                        .left_0()
                         .right_0()
                         .min_w(self.scaled(150.0))
                         .whitespace_nowrap()
@@ -1776,6 +1777,8 @@ impl ChatWindow {
                 .min_w_0()
                 .flex()
                 .pl(self.scaled(18.0))
+                // C++ keeps the scrollbar of External tools further in
+                .when(!general, |panel| panel.pr(self.scaled(17.0)))
                 .py(self.scaled(19.0))
                 .child(content)
                 .child(self.scrollbar(&self.settings_scroll, &self.settings_drag, 20.0))
