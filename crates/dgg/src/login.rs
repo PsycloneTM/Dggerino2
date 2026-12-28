@@ -27,7 +27,11 @@ pub async fn verify_login_key(
 ) -> Result<DggAccountData, String> {
     let key = key.trim();
     if !is_plausible_login_key(key) {
-        return Err("That doesn't look like a login key.".to_owned());
+        return Err(
+            "That doesn't look like a login key. Copy the whole key from the developer page, \
+             without spaces."
+                .to_owned(),
+        );
     }
     let (socket, mut events) = DggWebSocket::start(chat.auth_token(key));
     let answer = tokio::time::timeout(timeout, async {
@@ -45,14 +49,20 @@ pub async fn verify_login_key(
     })
     .await;
     socket.stop();
-    answer.unwrap_or_else(|_| Err("destiny.gg chat did not answer in time.".to_owned()))
+    answer.unwrap_or_else(|_| {
+        Err("destiny.gg did not answer. Check your connection and try again.".to_owned())
+    })
 }
 
 /// The account of a logged-in user's `ME`, which is their user object. A guest's has no user.
 fn account_from_me(me: &Value, key: &str) -> Result<DggAccountData, String> {
     let nick = me.get("nick").and_then(Value::as_str).unwrap_or_default();
     if nick.is_empty() {
-        return Err("destiny.gg did not accept that key.".to_owned());
+        return Err(
+            "destiny.gg did not accept that key. Make sure it is a login key that is still listed \
+             on the developer page."
+                .to_owned(),
+        );
     }
     let user_id = me
         .get("id")

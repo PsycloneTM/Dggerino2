@@ -255,6 +255,17 @@ fn parse_hex_color(text: &str) -> Option<[u8; 3]> {
     }
 }
 
+/// Who may use an emote, in the order the emote menu lists them.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum EmoteAccess {
+    /// Everybody.
+    Everyone,
+    /// Subscribers of this tier and up.
+    Tier(i32),
+    /// Patreon members.
+    Patreon,
+}
+
 /// An emote of the emote menu, with who may use it.
 #[derive(Debug, Clone, PartialEq)]
 pub struct MenuEmote {
@@ -264,6 +275,20 @@ pub struct MenuEmote {
     pub minimum_sub_tier: i32,
     /// Only Patreon members may use it.
     pub patreon_only: bool,
+}
+
+impl MenuEmote {
+    /// Who may use it.
+    #[must_use]
+    pub fn access(&self) -> EmoteAccess {
+        if self.patreon_only {
+            EmoteAccess::Patreon
+        } else if self.minimum_sub_tier > 0 {
+            EmoteAccess::Tier(self.minimum_sub_tier)
+        } else {
+            EmoteAccess::Everyone
+        }
+    }
 }
 
 struct EmoteEntry {

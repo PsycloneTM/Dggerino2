@@ -24,6 +24,7 @@ use gpui::{
     Window, canvas, div, px,
 };
 
+use super::menus::MenuKind;
 use super::{
     ChatMessage, ChatWindow,
     filters::SplitFilters,
@@ -79,7 +80,7 @@ impl CloseTabs {
     }
 
     /// The tabs to close, last first as C++ removes them. None if `at` has gone.
-    fn targets(self, tabs: &[TabId], at: TabId) -> Vec<TabId> {
+    pub(super) fn targets(self, tabs: &[TabId], at: TabId) -> Vec<TabId> {
         let Some(index) = tabs.iter().position(|&id| id == at) else {
             return Vec::new();
         };
@@ -752,7 +753,7 @@ impl ChatWindow {
             || self.is_live(tab)
     }
 
-    fn shown_tabs(&self) -> Vec<TabId> {
+    pub(super) fn shown_tabs(&self) -> Vec<TabId> {
         let tabs = self.tabs.tabs().iter();
         let shown = tabs.filter(|tab| self.is_shown(tab.id, &tab.content));
         shown.map(|tab| tab.id).collect()
@@ -1111,7 +1112,7 @@ impl ChatWindow {
                         if event.is_middle_click() {
                             this.confirm_close_tab(id, window, cx);
                         } else if event.is_right_click() {
-                            this.open_tab_menu(id, event.position(), window, cx);
+                            this.open_menu(MenuKind::Tab(id), event.position(), window, cx);
                         }
                         // not also a click on the strip
                         cx.stop_propagation();
@@ -1165,7 +1166,7 @@ impl ChatWindow {
             })
             .on_aux_click(cx.listener(|this, event: &ClickEvent, window, cx| {
                 if event.is_right_click() {
-                    this.open_strip_menu(event.position(), window, cx);
+                    this.open_menu(MenuKind::Strip, event.position(), window, cx);
                 }
             }))
             .children(tabs)

@@ -28,7 +28,7 @@ pub mod time;
 pub mod user;
 
 pub use account::{AccountManager, AddResponse, DggAccount, DggAccountData};
-pub use assets::{DggAssets, NickStyle};
+pub use assets::{DggAssets, EmoteAccess, NickStyle};
 pub use channel::{DggChannel, DggChannelBackend, DggChannelEvent};
 pub use chat_server::{
     DggChatHost, DggChatServer, DggChatServerEvent, DggEndpoints, DggRenderFactory, OutgoingAction,

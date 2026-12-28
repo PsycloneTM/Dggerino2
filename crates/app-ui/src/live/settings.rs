@@ -5,7 +5,6 @@
 use std::rc::Rc;
 use std::sync::PoisonError;
 
-use dgg::site::{profile_url, site_url};
 use gpui::prelude::*;
 use gpui::{
     Background, Bounds, BoxShadow, ClickEvent, Context, DispatchPhase, Div, FontWeight,
@@ -22,6 +21,7 @@ use super::{
     general_rows::{GENERAL, Row, whole_section},
     is_dark,
     pages::{CACHE_PATH, SOUND_BACKEND},
+    popup::PopupKind,
 };
 use crate::{
     appearance::{HeaderParts, TabPosition, TabSettings},
@@ -550,7 +550,7 @@ impl ChatWindow {
     }
 
     /// The arrow of a dropdown.
-    fn arrow(&self, greyed: bool) -> impl IntoElement + use<> {
+    pub(super) fn arrow(&self, greyed: bool) -> impl IntoElement + use<> {
         let pixel = self.scaled(1.0);
         let color = if greyed { 0x71_71_71 } else { 0xc2_c2_c2 };
         canvas(
@@ -906,6 +906,28 @@ impl ChatWindow {
             .py(self.scaled(4.0))
     }
 
+    /// Draws nothing, but renders again when what `handle` scrolls has started or stopped
+    /// needing the bar, which is only known once it has been laid out.
+    pub(super) fn bar_watch(
+        &self,
+        handle: &ScrollHandle,
+        shown: bool,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement + use<> {
+        let handle = handle.clone();
+        let this = cx.entity_id();
+        canvas(
+            |_, _, _| (),
+            move |_, (), window, _| {
+                if (handle.max_offset().y > px(0.0)) != shown {
+                    window.on_next_frame(move |_, cx| cx.notify(this));
+                }
+            },
+        )
+        .absolute()
+        .size_0()
+    }
+
     /// A scrollbar as Fusion draws it. It reads the scroll position while painting, after
     /// what it scrolls has been laid out.
     pub(super) fn scrollbar(
@@ -1074,6 +1096,20 @@ impl ChatWindow {
         choose: fn(&mut Self, T, &mut Context<Self>),
         cx: &mut Context<Self>,
     ) -> Div {
+        self.row()
+            .child(self.label(name, hint))
+            .child(self.dropdown_box(name, value, choices, choose, cx))
+    }
+
+    /// A box with a list of choices, without a label. `name` tells it from the others.
+    pub(super) fn dropdown_box<T: Copy + 'static>(
+        &self,
+        name: &'static str,
+        value: String,
+        choices: Vec<(String, T)>,
+        choose: fn(&mut Self, T, &mut Context<Self>),
+        cx: &mut Context<Self>,
+    ) -> Div {
         let selected = choices.iter().position(|(label, _)| *label == value);
         let button = self
             .combo_box(value, false)
@@ -1090,6 +1126,9 @@ impl ChatWindow {
             (self.dropdown == Some(name)).then(|| {
                 deferred(
                     div()
+                        .id((name, usize::MAX))
+                        .max_h(self.scaled(CHOICE_HEIGHT * 10.0))
+                        .overflow_y_scroll()
                         .absolute()
                         // over the box, its top on the box's top, as the C++ opens it
                         .top_0()
@@ -1132,9 +1171,7 @@ impl ChatWindow {
                 )
                 .with_priority(1)
             });
-        self.row()
-            .child(self.label(name, hint))
-            .child(div().relative().child(button).children(list))
+        div().relative().child(button).children(list)
     }
 
     /// The sections of the General page, one element each, so that the list at the right can
@@ -1576,77 +1613,60 @@ impl ChatWindow {
     }
 
     fn accounts_page(&self, cx: &mut Context<Self>) -> Div {
-        let current = self.accounts.current().username().to_owned();
-        let accent = self.color("accent");
-        let guest = std::iter::once((String::new(), "- anonymous -".to_owned()));
-        let accounts = self.accounts.accounts().iter().map(|account| {
-            (
-                account.username().to_owned(),
-                account.display_name().to_owned(),
-            )
-        });
-        let rows: Vec<_> = guest
-            .chain(accounts)
-            .enumerate()
-            .map(|(index, (name, label))| {
-                div()
-                    .id(("account", index))
-                    .px(self.scaled(6.0))
-                    .cursor_pointer()
-                    .when(name == current, |row| row.bg(accent))
-                    .child(label)
-                    .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
-                        let name = name.clone();
-                        this.in_main(cx, move |this, window, cx| {
-                            this.switch_account(&name, window, cx);
-                        });
-                    }))
-            })
-            .collect();
-        let anonymous = current.is_empty();
-        let name = current.clone();
-        let mut buttons = div()
+        let accounts = self.accounts.accounts();
+        let selected = self.table_row.and_then(|row| accounts.get(row));
+        let name = selected.map(|account| account.username().to_owned());
+        let buttons = div()
             .flex()
-            .flex_wrap()
             .gap(self.scaled(8.0))
             .py(self.scaled(8.0))
             .child(
                 self.settings_button("add", "Add", true)
-                    .on_click(cx.listener(Self::add_account)),
+                    .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
+                        this.open_popup(PopupKind::Login, cx);
+                    })),
             )
             .child(
-                self.settings_button("remove", "Remove", !anonymous)
+                self.settings_button("remove", "Remove", true)
                     .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
-                        if name.is_empty() {
+                        let Some(name) = name.clone() else {
                             return;
-                        }
-                        let name = name.clone();
+                        };
+                        this.table_row = None;
                         this.in_main(cx, move |this, window, cx| {
-                            this.accounts.remove(&name);
-                            this.switch_account("", window, cx);
+                            this.remove_account(&name, window, cx);
                         });
                     })),
-            )
-            .child(
-                self.settings_button("key", "Get a login key…", true)
-                    .on_click(cx.listener(|_, _: &ClickEvent, _, cx| {
-                        cx.open_url(site_url("/profile/developer").as_str());
-                    })),
             );
-        if !anonymous {
-            buttons = buttons.child(
-                self.settings_button("profile", "My profile", true)
-                    .on_click(cx.listener(move |_, _: &ClickEvent, _, cx| {
-                        cx.open_url(profile_url(&current).as_str());
-                    })),
-            );
-        }
-        div().child(buttons).child(
+        let accent = self.color("accent");
+        let rows = accounts.iter().enumerate().map(|(index, account)| {
             div()
-                .min_h(self.scaled(420.0))
-                .bg(rgb(0x33_33_33))
-                .children(rows),
-        )
+                .id(("account", index))
+                .px(self.scaled(6.0))
+                .cursor_pointer()
+                .when(self.table_row == Some(index), |row| row.bg(accent))
+                .child(account.display_name().to_owned())
+                .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                    this.table_row = Some(index);
+                    cx.notify();
+                }))
+        });
+        let list = div()
+            .min_h(self.scaled(448.0))
+            .bg(rgb(0x33_33_33))
+            // the name of the site above its accounts, as in `AccountModel`
+            .when(!accounts.is_empty(), |list| {
+                list.child(
+                    div()
+                        .px(self.scaled(6.0))
+                        .text_size(self.scaled(21.0))
+                        .line_height(self.scaled(30.0))
+                        .font_weight(FontWeight::LIGHT)
+                        .child("Dgg"),
+                )
+            })
+            .children(rows);
+        div().child(buttons).child(list)
     }
 
     pub(super) fn settings_body(&self, cx: &mut Context<Self>) -> Div {
@@ -1693,6 +1713,7 @@ impl ChatWindow {
                         this.table_row = None;
                         this.settings_tab = 0;
                         this.settings_scroll.set_offset(point(px(0.0), px(0.0)));
+                        this.table_scroll.set_offset(point(px(0.0), px(0.0)));
                         this.settings_search
                             .update(cx, |input, cx| input.reset(window, cx));
                         cx.notify();
@@ -1712,7 +1733,7 @@ impl ChatWindow {
             .flex_1()
             .min_w_0()
             .overflow_y_scroll()
-            .px(self.scaled(12.0));
+            .px(self.scaled(9.0));
         content = match shown {
             // a panel a shade lighter than the window, its text clear of the scrollbar
             Page::General => content
@@ -1730,8 +1751,8 @@ impl ChatWindow {
             | Page::Ignores
             | Page::Filters
             | Page::Hotkeys
-            | Page::Moderation => content.child(self.table_page(shown, cx)),
-            Page::LiveNotifications => content.child(self.notifications_page(cx)),
+            | Page::Moderation => content.h_full().child(self.table_page(shown, cx)),
+            Page::LiveNotifications => content.h_full().child(self.notifications_page(cx)),
             Page::ExternalTools => content.child(self.external_tools_page(cx)),
             Page::Plugins => content.child(self.plugins_page()),
             Page::About => content.child(self.about_page()),

@@ -7,15 +7,18 @@ use std::sync::{PoisonError, RwLockReadGuard};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use chat_rules::commands::UserCommands;
-use chat_rules::filters::{FilterRecord, SavedFilter};
+use chat_rules::filters::{Filter, FilterRecord, SavedFilter};
 use chat_rules::hotkeys::HotkeyCategory;
 use chat_rules::keymap::Keymap;
 use gpui::prelude::*;
-use gpui::{ClickEvent, Context, Div, KeyDownEvent, PathPromptOptions, Stateful, div, rgb, rgba};
+use gpui::{
+    ClickEvent, Context, Div, KeyDownEvent, PathPromptOptions, Stateful, div, linear_color_stop,
+    linear_gradient, point, px, rgb,
+};
 use serde_json::{Map, Value, json};
 
 use super::ChatWindow;
-use super::dialogs::ColorTarget;
+use super::lists::{FAVOURITE_EMOJIS, FAVOURITE_EMOTES};
 use super::pages::{self, CACHE_PATH, CHANNELS};
 use super::settings::Page;
 use crate::appearance::{FONT_FAMILY, LINE_COLOR, SEARCH_NAME, SEARCH_URL};
@@ -23,12 +26,18 @@ use chat_rules::highlights::SavedHighlight;
 
 use crate::saved::{self, ALWAYS_PLAY_SOUND, EXCLUDE_OWN, FILTERS, LONG_ALERTS, save_value};
 
+/// The text of what can't be used, `QPalette::Disabled`.
+const GREYED: u32 = 0x7f_7f_7f;
+const HEADER_HEIGHT: f32 = 22.0;
+const ROW_HEIGHT: f32 = 30.0;
+
 const NICKNAMES: &str = saved::NICKNAMES;
 const COMMANDS: &str = "/commands";
 pub(super) const HIGHLIGHTS: &str = "/highlighting/highlights2";
+pub(super) const FILTERS_PATH: &str = FILTERS;
 const BLACKLIST: &str = "/highlighting/blacklist";
 const IGNORES: &str = "/ignore/phrases";
-const HOTKEYS: &str = "/hotkeys";
+pub(super) const HOTKEYS: &str = "/hotkeys";
 const ACTIONS: &str = "/moderation/actions";
 const LOG_CHANNELS: &str = "/logging/channels";
 const LOG_ENABLED: &str = "/logging/enabled";
@@ -49,21 +58,32 @@ const LISTS: [&str; 9] = [
     LOG_CHANNELS,
 ];
 
-/// The built-in highlights, in the engine's order.
-const BUILT_IN: [&str; 10] = [
-    "whispers",
-    "yourusername",
-    "yourmessages",
-    "dggsubscription",
-    "dgggift",
-    "dggdonation",
-    "dggspotlight",
-    "dggbroadcast",
-    "dggxpost",
-    "dggvestaboard",
+const LOG_TWITCH_TIME: &str = "/logging/tryUseTwitchTimestamps";
+const TIMEOUTS: &str = "/timeouts/timeoutButtons";
+const BLOCKED_USERS: &str = "/ignore/enableTwitchBlockedUsers";
+const SHOW_BLOCKED: &str = "/ignore/showBlockedUsers";
+const SHOW_BLOCKED_CHOICES: [&str; 3] = ["Never", "If you are Moderator", "If you are Broadcaster"];
+
+const DEFAULT_TIMESTAMP: &str = "hh:mm:ss";
+const TIMESTAMP_FORMATS: [&str; 13] = [
+    "Disable",
+    "h:mm",
+    "hh:mm",
+    "h:mm a",
+    "hh:mm a",
+    "h:mm:ss",
+    "hh:mm:ss",
+    "h:mm:ss a",
+    "hh:mm:ss a",
+    "h:mm:ss.zzz",
+    "h:mm:ss.zzz a",
+    "hh:mm:ss.zzz",
+    "hh:mm:ss.zzz a",
 ];
 
-const TIMESTAMP_FORMATS: [&str; 4] = ["hh:mm:ss", "hh:mm", "h:mm:ss a", "h:mm a"];
+const REGEX_INFO: &str = "https://chatterino.com/help/regex";
+const FILTER_INFO: &str = "https://wiki.chatterino.com/Filters";
+const COMMAND_INFO: &str = "https://chatterino.com/help/commands";
 
 /// A text cell being edited.
 pub(super) struct Cell {
@@ -81,10 +101,6 @@ enum Kind {
     /// Text that can't be changed.
     Fixed,
     Check,
-    /// The sound of a highlight: on is the default ping.
-    Sound,
-    /// What a highlight looks for.
-    HighlightName,
     /// Whether a filter parses.
     Valid,
 }
@@ -108,7 +124,7 @@ const fn column(title: &'static str, key: &'static str, kind: Kind, width: f32) 
 }
 
 fn columns(path: &str) -> Vec<Column> {
-    use Kind::{Check, Fixed, HighlightName, Sound, Text, Valid};
+    use Kind::{Check, Fixed, Text, Valid};
     match path {
         CHANNELS => vec![column("Twitch channels", "name", Text, 0.0)],
         NICKNAMES => vec![
@@ -118,19 +134,14 @@ fn columns(path: &str) -> Vec<Column> {
             column("Case-sensitive", "isCaseSensitive", Check, 100.0),
         ],
         COMMANDS => vec![
-            column("Trigger", "name", Text, 100.0),
+            column("Trigger", "name", Text, 99.0),
             column("Command", "func", Text, 0.0),
-            column("In message menu", "showInMsgContextMenu", Check, 120.0),
-        ],
-        HIGHLIGHTS => vec![
-            column("Enabled", "enabled", Check, 58.0),
-            column("Highlight", "", HighlightName, 0.0),
-            column("Regex", "regex", Check, 48.0),
-            column("Case", "caseSensitive", Check, 42.0),
-            column("Mentions", "showInMentions", Check, 68.0),
-            column("Flash", "alert", Check, 44.0),
-            column("Sound", "sound", Sound, 50.0),
-            column("Color (#AARRGGBB)", "backgroundColor", Text, 138.0),
+            column(
+                "Show In\nMessage Menu",
+                "showInMsgContextMenu",
+                Check,
+                101.0,
+            ),
         ],
         BLACKLIST => vec![
             column("Username", "pattern", Text, 0.0),
@@ -138,82 +149,44 @@ fn columns(path: &str) -> Vec<Column> {
         ],
         IGNORES => vec![
             column("Pattern", "pattern", Text, 0.0),
-            column("Regex", "regex", Check, 52.0),
-            column("Case-sensitive", "caseSensitive", Check, 100.0),
-            column("Block", "isBlock", Check, 48.0),
-            column("Replacement", "replaceWith", Text, 110.0),
+            column("Regex", "regex", Check, 45.0),
+            column("Case-sensitive", "caseSensitive", Check, 97.0),
+            column("Block", "isBlock", Check, 41.0),
+            column("Replacement", "replaceWith", Text, 91.0),
         ],
         FILTERS => vec![
-            column("Name", "name", Text, 150.0),
+            column("Name", "name", Text, 149.0),
             column("Filter", "filter", Text, 0.0),
-            column("Valid", "", Valid, 100.0),
+            column("Valid", "", Valid, 126.0),
         ],
         HOTKEYS => vec![
-            column("Hotkey name", "name", Fixed, 0.0),
-            column("Keybinding", "keySequence", Text, 0.0),
+            column("Hotkey name", "name", Fixed, 197.0),
+            column("Keybinding", "keySequence", Fixed, 0.0),
         ],
         ACTIONS => vec![
             column("Action", "pattern", Text, 0.0),
-            column("Icon URL", "icon", Text, 0.0),
+            column("Icon", "icon", Text, 0.0),
         ],
-        _ => vec![column("Channels", "channelName", Text, 0.0)],
+        _ => vec![column("Twitch channels", "channelName", Text, 0.0)],
     }
 }
 
-fn text_of<'a>(row: &'a Value, key: &str) -> &'a str {
+pub(super) fn text_of<'a>(row: &'a Value, key: &str) -> &'a str {
     row.get(key).and_then(Value::as_str).unwrap_or("")
 }
 
-/// The key the name cell of a highlight edits; `None` for a built-in one.
-fn highlight_key(row: &Value) -> Option<&'static str> {
-    if BUILT_IN.contains(&text_of(row, "id")) {
-        return None;
-    }
-    Some(match text_of(row, "type") {
-        "user" => "username",
-        "filter" => "filterText",
-        _ => "pattern",
-    })
-}
-
 /// What a box shows where nothing is saved, as the engine reads it.
-fn default_flag(path: &str, row: &Value, key: &str) -> bool {
-    let id = text_of(row, "id");
-    match (path, key) {
-        (HIGHLIGHTS, "enabled") => id != "yourmessages",
-        (HIGHLIGHTS, "showInMentions" | "alert") => {
-            id == "yourusername" || highlight_key(row).is_some()
-        }
-        (HIGHLIGHTS, "sound") => id == "yourusername",
-        (IGNORES, "caseSensitive") => true,
-        _ => false,
-    }
+fn default_flag(path: &str, key: &str) -> bool {
+    matches!((path, key), (IGNORES, "caseSensitive"))
 }
 
 fn flag_of(path: &str, row: &Value, key: &str) -> bool {
-    if key == "sound" {
-        return row
-            .get(key)
-            .and_then(Value::as_str)
-            .map_or_else(|| default_flag(path, row, key), |sound| !sound.is_empty());
-    }
     row.get(key)
         .and_then(Value::as_bool)
-        .unwrap_or_else(|| default_flag(path, row, key))
+        .unwrap_or_else(|| default_flag(path, key))
 }
 
-/// `#AARRGGBB` or `#RRGGBB` as GPUI's `0xRRGGBBAA`.
-fn swatch(text: &str) -> Option<u32> {
-    let hex = text.strip_prefix('#')?;
-    let number = u32::from_str_radix(hex, 16).ok()?;
-    match hex.len() {
-        6 => Some((number << 8) | 0xff),
-        8 => Some(number.rotate_left(8)),
-        _ => None,
-    }
-}
-
-fn new_id() -> String {
+pub(super) fn new_id() -> String {
     let nanos = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map_or(0, |time| time.as_nanos());
@@ -222,7 +195,7 @@ fn new_id() -> String {
 
 /// Every built-in highlight gets a row, listed or not.
 fn with_built_ins(mut rows: Vec<Value>) -> Vec<Value> {
-    for id in BUILT_IN {
+    for id in SavedHighlight::built_in_ids() {
         if !rows.iter().any(|row| text_of(row, "id") == id) {
             rows.push(json!({ "id": id }));
         }
@@ -293,10 +266,14 @@ impl ChatWindow {
             };
             tables.insert(path, Value::Array(rows));
         }
+        for path in [FAVOURITE_EMOTES, FAVOURITE_EMOJIS] {
+            tables.insert(path, Value::Array(list(path)));
+        }
         for path in [
             LOG_ENABLED,
             LOG_ONLY_LISTED,
             LOG_SEPARATE,
+            LOG_TWITCH_TIME,
             EXCLUDE_OWN,
             ALWAYS_PLAY_SOUND,
             LONG_ALERTS,
@@ -304,9 +281,12 @@ impl ChatWindow {
             let on = value(path) == Some(Value::Bool(true));
             tables.insert(path, on.into());
         }
+        tables.insert(BLOCKED_USERS, value(BLOCKED_USERS).unwrap_or(true.into()));
+        tables.insert(SHOW_BLOCKED, value(SHOW_BLOCKED).unwrap_or(0.into()));
+        tables.insert(TIMEOUTS, value(TIMEOUTS).unwrap_or(Value::Null));
         let log_path = value(LOG_PATH).unwrap_or_else(|| "".into());
         tables.insert(LOG_PATH, log_path);
-        let format = value(LOG_FORMAT).unwrap_or_else(|| TIMESTAMP_FORMATS[0].into());
+        let format = value(LOG_FORMAT).unwrap_or_else(|| DEFAULT_TIMESTAMP.into());
         tables.insert(LOG_FORMAT, format);
         for (path, default) in pages::defaults() {
             tables.insert(path, value(path).unwrap_or(default));
@@ -410,7 +390,7 @@ impl ChatWindow {
         });
     }
 
-    fn edit_rows(
+    pub(super) fn edit_rows(
         &mut self,
         path: &'static str,
         cx: &mut Context<Self>,
@@ -512,7 +492,9 @@ impl ChatWindow {
             .w(self.scaled(14.0))
             .h(self.scaled(14.0))
             .line_height(self.scaled(12.0))
-            .bg(rgb(0x55_55_55))
+            .border_1()
+            .border_color(rgb(0x26_26_26))
+            .bg(rgb(0x33_33_33))
             .child(if on { "✓" } else { "" })
     }
 
@@ -528,7 +510,7 @@ impl ChatWindow {
             .flex()
             .flex_none()
             .justify_center()
-            .min_w(self.scaled(76.0))
+            .min_w(self.scaled(78.0))
             .px(self.scaled(10.0))
             .py(self.scaled(2.0))
             .items_center()
@@ -557,77 +539,64 @@ impl ChatWindow {
         column: Column,
         cx: &mut Context<Self>,
     ) -> Stateful<Div> {
-        let cell = div()
+        let cell = self
+            .column_box(column)
             .id((column.title, index))
             .flex()
             .items_center()
-            .min_h(self.scaled(26.0))
-            .px(self.scaled(5.0))
+            .h_full()
+            .px(self.scaled(3.0))
             .border_r_1()
-            .border_color(rgb(0x11_11_11))
+            .border_color(rgb(0x12_12_12))
             .overflow_hidden();
-        let cell = if column.width > 0.0 {
-            cell.flex_none().w(self.scaled(column.width))
-        } else {
-            cell.flex_1().min_w_0()
-        };
-        let (key, editable) = match column.kind {
-            Kind::Check | Kind::Sound => {
-                let on = flag_of(path, row, column.key);
-                let key = column.key;
-                let sound = column.kind == Kind::Sound;
+        let key = column.key;
+        let editable = match column.kind {
+            Kind::Check => {
+                let on = flag_of(path, row, key);
                 return cell
-                    .justify_center()
                     .cursor_pointer()
                     .child(self.settings_check(on))
                     .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
                         this.table_row = Some(index);
-                        this.edit_rows(path, cx, |rows| {
-                            if let Some(Value::Object(row)) = rows.get_mut(index) {
-                                let value = if sound {
-                                    Value::from(if on { "" } else { "001-ping2" })
-                                } else {
-                                    Value::from(!on)
-                                };
-                                row.insert(key.to_owned(), value);
-                            }
-                        });
+                        this.set_cell(path, index, key, Value::from(!on), cx);
                     }));
             }
             Kind::Valid => {
+                let filter = text_of(row, "filter").to_owned();
                 let record = FilterRecord::from(SavedFilter {
                     name: String::new(),
-                    filter: text_of(row, "filter").to_owned(),
+                    filter: filter.clone(),
                     id: String::new(),
                 });
-                return cell.child(if record.is_valid() {
+                let valid = if record.is_valid() {
                     "Valid"
                 } else {
                     "Invalid"
-                });
+                };
+                return cell.cursor_pointer().child(valid).on_click(cx.listener(
+                    move |this, _: &ClickEvent, window, cx| {
+                        this.table_row = Some(index);
+                        let (title, text) = validity(&filter);
+                        this.tell(title, &text, window, cx);
+                        cx.notify();
+                    },
+                ));
             }
-            Kind::HighlightName => match highlight_key(row) {
-                Some(key) => (key, true),
-                None => ("id", false),
-            },
-            Kind::Text => (column.key, true),
-            Kind::Fixed => (column.key, false),
+            Kind::Text => true,
+            Kind::Fixed => false,
         };
         let text = text_of(row, key).to_owned();
         if !editable {
-            // a built-in highlight goes by its name, not by the ID shown here
-            let built_in = column.kind == Kind::HighlightName && BUILT_IN.contains(&text.as_str());
-            let label = built_in
-                .then(|| serde_json::from_value::<SavedHighlight>(row.clone()).ok())
-                .flatten()
-                .map_or_else(|| text.clone(), |saved| saved.display_name().to_owned());
-            return cell
-                .child(label)
-                .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+            return cell.child(text).on_click(cx.listener(
+                move |this, event: &ClickEvent, _, cx| {
                     this.table_row = Some(index);
                     this.cell = None;
+                    if path == HOTKEYS && event.click_count() == 2 {
+                        this.edit_hotkey(Some(index), cx);
+                    }
                     cx.notify();
-                }));
+                },
+            ));
         }
         if self
             .cell
@@ -643,24 +612,6 @@ impl ChatWindow {
                     }
                 },
             ));
-        }
-        // a colour is picked, as C++ does, rather than typed into the cell
-        if column.key == "backgroundColor" {
-            let color = swatch(&text);
-            return cell
-                .cursor_pointer()
-                .when_some(color, |cell, color| cell.bg(rgba(color)))
-                .child(text.clone())
-                .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
-                    this.table_row = Some(index);
-                    this.cell = None;
-                    let target = ColorTarget::Cell {
-                        path,
-                        row: index,
-                        key,
-                    };
-                    this.open_color_dialog(target, &text, cx);
-                }));
         }
         cell.cursor_text().child(text.clone()).on_click(cx.listener(
             move |this, _: &ClickEvent, window, cx| {
@@ -680,102 +631,137 @@ impl ChatWindow {
         ))
     }
 
-    /// The buttons over a table, which act on the selected row.
-    fn table_buttons(&self, path: &'static str, cx: &mut Context<Self>) -> Div {
-        let rows = self.rows(path);
-        let selected = self.table_row.filter(|&row| row < rows.len());
-        let built_in =
-            path == HIGHLIGHTS && selected.is_some_and(|row| highlight_key(&rows[row]).is_none());
-        let mut bar = div()
-            .flex()
-            .flex_wrap()
-            .gap(self.scaled(6.0))
-            .pb(self.scaled(6.0));
-        let adds: &[(&'static str, &'static str)] = match path {
-            HOTKEYS => &[],
-            HIGHLIGHTS => &[
-                ("Add phrase", "message"),
-                ("Add user", "user"),
-                ("Add filter", "filter"),
-            ],
-            _ => &[("Add", "")],
-        };
-        for &(label, kind) in adds {
-            bar = bar.child(
-                self.settings_button(label, label, true)
-                    .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
-                        let row = match path {
-                            CHANNELS => json!({"name": "channel"}),
-                            NICKNAMES => json!({"name": "Username", "replace": "Nickname",
-                            "isRegex": false, "isCaseSensitive": false}),
-                            COMMANDS => json!({"name": "/command",
-                            "func": "I made a new command HeyGuys",
-                            "showInMsgContextMenu": false}),
-                            HIGHLIGHTS => json!({"id": new_id(), "type": kind,
-                            "pattern": "my phrase", "username": "username",
-                            "filterText": "message.content contains \"text\""}),
-                            BLACKLIST => json!({"pattern": "blacklisted user", "regex": false}),
-                            IGNORES => json!({"pattern": "my pattern", "regex": false,
-                            "isBlock": true, "replaceWith": "", "caseSensitive": false}),
-                            FILTERS => json!({"name": "My filter",
-                            "filter": "message.content contains \"hello\"", "id": new_id()}),
-                            ACTIONS => json!({"pattern": "/timeout {user} 10m", "icon": ""}),
-                            _ => json!({"channelName": "destiny"}),
-                        };
-                        this.cell = None;
-                        this.table_row = Some(this.rows(path).len());
-                        this.edit_rows(path, cx, |rows| rows.push(row));
-                    })),
-            );
+    /// A box as wide as `column`.
+    fn column_box(&self, column: Column) -> Div {
+        if column.width > 0.0 {
+            div().flex_none().w(self.scaled(column.width))
+        } else {
+            div().flex_1().min_w_0()
         }
-        let removable = selected.is_some() && !built_in;
-        bar = bar.child(
-            self.settings_button("remove-row", "Remove", removable)
-                .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
-                    let Some(row) = selected.filter(|_| removable) else {
-                        return;
-                    };
+    }
+
+    fn add_row(&mut self, path: &'static str, cx: &mut Context<Self>) {
+        let row = match path {
+            HOTKEYS => return self.edit_hotkey(None, cx),
+            FILTERS => return self.create_filter(cx),
+            CHANNELS => json!({"name": "channel"}),
+            NICKNAMES => json!({"name": "Username", "replace": "Nickname",
+                "isRegex": false, "isCaseSensitive": false}),
+            COMMANDS => json!({"name": "/command", "func": "I made a new command HeyGuys",
+                "showInMsgContextMenu": false}),
+            BLACKLIST => json!({"pattern": "blacklisted user", "regex": false}),
+            IGNORES => json!({"pattern": "my pattern", "regex": false, "isBlock": false,
+                "replaceWith": "***", "caseSensitive": true}),
+            ACTIONS => json!({"pattern": "/timeout {user} 10m", "icon": ""}),
+            _ => json!({"channelName": "destiny"}),
+        };
+        self.cell = None;
+        self.table_row = Some(self.rows(path).len());
+        self.edit_rows(path, cx, |rows| rows.push(row));
+        self.table_scroll.scroll_to_bottom();
+    }
+
+    /// Moves the selected row. Hotkeys move within their category, as they are listed by it.
+    fn move_row(&mut self, path: &'static str, up: bool, cx: &mut Context<Self>) {
+        let rows = self.rows(path);
+        let Some(row) = self.table_row.filter(|&row| row < rows.len()) else {
+            return;
+        };
+        let near = |other: &usize| {
+            path != HOTKEYS || text_of(&rows[*other], "category") == text_of(&rows[row], "category")
+        };
+        let other = if up {
+            (0..row).rev().find(near)
+        } else {
+            (row + 1..rows.len()).find(near)
+        };
+        if let Some(other) = other {
+            self.cell = None;
+            self.table_row = Some(other);
+            self.edit_rows(path, cx, |rows| rows.swap(row, other));
+        }
+    }
+
+    /// The buttons over a table, which act on the selected row (`EditableModelView`).
+    fn table_buttons(&self, path: &'static str, cx: &mut Context<Self>) -> Div {
+        let bar = div()
+            .flex()
+            .flex_none()
+            .items_center()
+            .gap(self.scaled(8.0))
+            .px(self.scaled(1.0))
+            .pt(self.scaled(1.0))
+            .pb(self.scaled(9.0))
+            .child(
+                self.settings_button("add-row", "Add", true)
+                    .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                        this.add_row(path, cx);
+                    })),
+            )
+            .child(
+                self.settings_button("remove-row", "Remove", true)
+                    .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                        let count = this.rows(path).len();
+                        if let Some(row) = this.table_row.take().filter(|&row| row < count) {
+                            this.cell = None;
+                            this.edit_rows(path, cx, |rows| {
+                                rows.remove(row);
+                            });
+                        }
+                    })),
+            )
+            .children(
+                [("Move up", true), ("Move down", false)].map(|(label, up)| {
+                    self.settings_button(label, label, true)
+                        .px(self.scaled(4.0))
+                        .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                            this.move_row(path, up, cx);
+                        }))
+                }),
+            )
+            .child(div().flex_1());
+        match path {
+            HOTKEYS => bar.children(self.hotkey_search(cx)).child(
+                self.settings_button("reset-hotkeys", "Reset to defaults", true)
+                    .px(self.scaled(5.0))
+                    .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
+                        this.ask_reset_hotkeys(window, cx);
+                    })),
+            ),
+            FILTERS => bar
+                .child(
+                    self.settings_button("quick-add", "Quick Add", true)
+                        .px(self.scaled(5.0))
+                        .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
+                            this.add_filter("My filter", "message.content contains \"hello\"", cx);
+                        })),
+                )
+                .child(self.info_link("filter info", FILTER_INFO)),
+            IGNORES | BLACKLIST => bar.child(self.info_link("regex info", REGEX_INFO)),
+            _ => bar,
+        }
+    }
+
+    fn ask_reset_hotkeys(&mut self, window: &gpui::Window, cx: &mut Context<Self>) {
+        let answer = self.ask(
+            "Reset hotkeys",
+            "Are you sure you want to reset hotkeys to defaults?",
+            ["Yes", "Cancel"],
+            window,
+            cx,
+        );
+        cx.spawn(async move |this, cx| {
+            if matches!(answer.await, Ok(0)) {
+                // Fails only while shutting down.
+                let _ = this.update(cx, |this, cx| {
                     this.cell = None;
                     this.table_row = None;
-                    this.edit_rows(path, cx, |rows| {
-                        rows.remove(row);
-                    });
-                })),
-        );
-        if path == HOTKEYS {
-            return bar.child(
-                self.settings_button("reset-hotkeys", "Reset to defaults", true)
-                    .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
-                        this.cell = None;
-                        this.table_row = None;
-                        let rows = hotkey_rows(&Keymap::default());
-                        this.put(HOTKEYS, Value::Array(rows), cx);
-                    })),
-            );
-        }
-        for (id, label, up) in [
-            ("move-up", "Move up", true),
-            ("move-down", "Move down", false),
-        ] {
-            let other = selected.and_then(|row| {
-                if up {
-                    row.checked_sub(1)
-                } else {
-                    Some(row + 1).filter(|&next| next < rows.len())
-                }
-            });
-            bar = bar.child(self.settings_button(id, label, other.is_some()).on_click(
-                cx.listener(move |this, _: &ClickEvent, _, cx| {
-                    let (Some(row), Some(other)) = (selected, other) else {
-                        return;
-                    };
-                    this.cell = None;
-                    this.table_row = Some(other);
-                    this.edit_rows(path, cx, |rows| rows.swap(row, other));
-                }),
-            ));
-        }
-        bar
+                    let rows = hotkey_rows(&Keymap::default());
+                    this.put(HOTKEYS, Value::Array(rows), cx);
+                });
+            }
+        })
+        .detach();
     }
 
     fn table_line(
@@ -787,10 +773,13 @@ impl ChatWindow {
     ) -> Div {
         div()
             .flex()
+            .h(self.scaled(ROW_HEIGHT))
             .border_b_1()
-            .border_color(rgb(0x11_11_11))
+            .border_color(rgb(0x12_12_12))
+            // "Segoe UI", 10 points (`HotkeyModel`)
+            .when(path == HOTKEYS, |line| line.text_size(self.scaled(13.0)))
             .when(self.table_row == Some(index), |line| {
-                line.bg(rgb(0x2a_4d_6e))
+                line.bg(rgb(0x2a_82_da))
             })
             .children(
                 columns(path)
@@ -799,48 +788,92 @@ impl ChatWindow {
             )
     }
 
+    /// Whether the search box of the settings, or of the hotkeys, leaves the row in.
+    fn row_shown(&self, path: &str, row: &Value, query: &str) -> bool {
+        if path == HOTKEYS {
+            let keys = &self.hotkey_editor.search;
+            return text_of(row, "name").to_lowercase().contains(query)
+                && (keys.is_empty() || text_of(row, "keySequence").eq_ignore_ascii_case(keys));
+        }
+        query.is_empty()
+            || row.as_object().is_some_and(|row| {
+                row.values()
+                    .filter_map(Value::as_str)
+                    .any(|text| text.to_lowercase().contains(query))
+            })
+    }
+
+    /// A table with its buttons. It takes the height that is left, and scrolls in it.
     pub(super) fn table(&self, path: &'static str, cx: &mut Context<Self>) -> Div {
         let query = self.settings_query.to_lowercase();
+        let columns = columns(path);
+        let lines = columns
+            .iter()
+            .map(|column| column.title.lines().count())
+            .max();
+        let tall = if lines == Some(2) {
+            41.0
+        } else {
+            HEADER_HEIGHT
+        };
+        let last = columns.len() - 1;
         let header = div()
             .flex()
-            .bg(rgb(0x50_50_50))
-            .children(columns(path).into_iter().map(|column| {
-                let cell = div()
+            .flex_none()
+            .h(self.scaled(tall))
+            .bg(rgb(0x54_54_54))
+            .border_t_1()
+            .border_b_1()
+            .border_color(rgb(0x10_10_10))
+            .children(columns.into_iter().enumerate().map(|(index, column)| {
+                self.column_box(column)
                     .flex()
+                    .flex_col()
+                    .items_center()
                     .justify_center()
-                    .py(self.scaled(3.0))
                     .overflow_hidden()
-                    .child(column.title);
-                if column.width > 0.0 {
-                    cell.flex_none().w(self.scaled(column.width))
-                } else {
-                    cell.flex_1().min_w_0()
-                }
+                    .when(index != last, |cell| {
+                        cell.border_r_1().border_color(rgb(0x44_44_44))
+                    })
+                    .children(column.title.lines().map(|line| div().child(line)))
             }));
         let shown: Vec<(usize, Value)> = self
             .rows(path)
             .iter()
             .enumerate()
-            .filter(|(_, row)| {
-                query.is_empty()
-                    || row.as_object().is_some_and(|row| {
-                        row.values()
-                            .filter_map(Value::as_str)
-                            .any(|text| text.to_lowercase().contains(&query))
-                    })
-            })
+            .filter(|(_, row)| self.row_shown(path, row, &query))
             .map(|(index, row)| (index, row.clone()))
             .collect();
-        let mut body = div().min_h(self.scaled(330.0)).bg(rgb(0x33_33_33));
+        let mut body = div()
+            .id("table-body")
+            .flex_1()
+            .min_h_0()
+            .overflow_y_scroll()
+            .track_scroll(&self.table_scroll);
         if path == HOTKEYS {
             for category in HotkeyCategory::all() {
-                body = body.child(
-                    div()
-                        .px(self.scaled(5.0))
-                        .py(self.scaled(4.0))
-                        .text_size(self.scaled(20.0))
-                        .child(category.display_name()),
-                );
+                let title = div()
+                    .flex()
+                    .h(self.scaled(ROW_HEIGHT))
+                    .border_b_1()
+                    .border_color(rgb(0x12_12_12))
+                    .child(
+                        div()
+                            .flex_none()
+                            .flex()
+                            .items_center()
+                            .w(self.scaled(197.0))
+                            .h_full()
+                            .px(self.scaled(3.0))
+                            .border_r_1()
+                            .border_color(rgb(0x12_12_12))
+                            .whitespace_nowrap()
+                            .text_size(self.scaled(21.0))
+                            .line_height(self.scaled(28.0))
+                            .font_weight(gpui::FontWeight::LIGHT)
+                            .child(category.display_name()),
+                    );
+                body = body.child(title);
                 for (index, row) in &shown {
                     if text_of(row, "category") == category.name() {
                         body = body.child(self.table_line(path, *index, row, cx));
@@ -852,37 +885,89 @@ impl ChatWindow {
                 body = body.child(self.table_line(path, *index, row, cx));
             }
         }
-        div()
-            .child(self.table_buttons(path, cx))
-            .child(header)
-            .child(body)
-    }
-
-    pub(super) fn tab_bar(&self, names: &'static [&'static str], cx: &mut Context<Self>) -> Div {
+        // known from the last frame, so watched for a change
+        let scrolls = self.table_scroll.max_offset().y > px(0.0);
+        let bar = scrolls.then(|| self.scrollbar(&self.table_scroll, &self.table_drag, ROW_HEIGHT));
         div()
             .flex()
-            .gap(self.scaled(2.0))
-            .pb(self.scaled(8.0))
-            .children(names.iter().enumerate().map(|(index, &name)| {
+            .flex_col()
+            .flex_1()
+            .min_h_0()
+            .child(self.table_buttons(path, cx))
+            .child(self.bar_watch(&self.table_scroll, scrolls, cx))
+            .child(
                 div()
-                    .id(name)
-                    .px(self.scaled(10.0))
-                    .py(self.scaled(4.0))
-                    .cursor_pointer()
-                    .bg(if self.settings_tab == index {
-                        rgb(0x55_55_55)
-                    } else {
-                        rgb(0x33_33_33)
-                    })
-                    .child(name)
-                    .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
-                        this.settings_tab = index;
-                        this.table_row = None;
-                        this.cell = None;
-                        this.dropdown = None;
-                        cx.notify();
-                    }))
-            }))
+                    .flex()
+                    .flex_1()
+                    .min_h_0()
+                    .bg(rgb(0x33_33_33))
+                    .border_1()
+                    .border_color(rgb(0x11_11_11))
+                    .child(
+                        div()
+                            .flex()
+                            .flex_col()
+                            .flex_1()
+                            .min_w_0()
+                            .child(header)
+                            .child(body),
+                    )
+                    .children(bar),
+            )
+    }
+
+    /// Tabs over a pane with the content of the open one (`QTabWidget`).
+    pub(super) fn tab_pages(
+        &self,
+        names: &'static [&'static str],
+        content: Div,
+        cx: &mut Context<Self>,
+    ) -> Div {
+        let edge = rgb(0x66_66_66);
+        let tabs = names.iter().enumerate().map(|(index, &name)| {
+            let open = self.settings_tab == index;
+            div()
+                .id(name)
+                .flex()
+                .items_center()
+                .h(self.scaled(if open { 30.0 } else { 27.0 }))
+                .px(self.scaled(11.0))
+                .cursor_pointer()
+                .border_1()
+                .border_b_0()
+                .border_color(edge)
+                .bg(rgb(if open { 0x4d_4d_4d } else { 0x3a_3a_3a }))
+                .child(name)
+                .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                    this.settings_tab = index;
+                    this.table_scroll.set_offset(point(px(0.0), px(0.0)));
+                    this.table_row = None;
+                    this.cell = None;
+                    this.dropdown = None;
+                    cx.notify();
+                }))
+        });
+        div()
+            .flex()
+            .flex_col()
+            .flex_1()
+            .min_h_0()
+            .child(div().flex().flex_none().items_end().children(tabs))
+            .child(
+                content
+                    .flex()
+                    .flex_col()
+                    .flex_1()
+                    .min_h_0()
+                    .p(self.scaled(9.0))
+                    .border_1()
+                    .border_color(edge)
+                    .bg(linear_gradient(
+                        180.0,
+                        linear_color_stop(rgb(0x4d_4d_4d), 0.0),
+                        linear_color_stop(rgb(0x57_57_57), 1.0),
+                    )),
+            )
     }
 
     pub(super) fn log_check(
@@ -891,16 +976,32 @@ impl ChatWindow {
         label: &'static str,
         cx: &mut Context<Self>,
     ) -> Stateful<Div> {
+        self.check_line(path, label, true, cx)
+    }
+
+    /// A check box of the value at `path`; greyed and inert when not `enabled`.
+    fn check_line(
+        &self,
+        path: &'static str,
+        label: &'static str,
+        enabled: bool,
+        cx: &mut Context<Self>,
+    ) -> Stateful<Div> {
         let on = self.tables.get(path) == Some(&Value::Bool(true));
-        div()
+        let line = div()
             .id(label)
             .flex()
+            .flex_none()
             .items_center()
             .gap(self.scaled(6.0))
-            .py(self.scaled(3.0))
-            .cursor_pointer()
+            .pt(self.scaled(3.0))
+            .pb(self.scaled(4.0))
             .child(self.settings_check(on))
-            .child(label)
+            .child(label);
+        if !enabled {
+            return line.text_color(rgb(GREYED));
+        }
+        line.cursor_pointer()
             .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
                 this.put(path, Value::Bool(!on), cx);
             }))
@@ -932,34 +1033,55 @@ impl ChatWindow {
     }
 
     fn logs_tab(&self, cx: &mut Context<Self>) -> Div {
-        let directory = self
-            .tables
-            .get(LOG_PATH)
-            .and_then(Value::as_str)
-            .filter(|path| !path.is_empty())
-            .unwrap_or("the default folder")
-            .to_owned();
-        let custom = directory != "the default folder";
+        let custom = !self.text_value(LOG_PATH).is_empty();
+        let directory = if custom {
+            self.text_value(LOG_PATH)
+        } else {
+            // `messageLogDirectory`, beside the settings
+            self.settings_file
+                .as_ref()
+                .and_then(|file| Some(file.parent()?.parent()?.join("Logs")))
+                .map_or_else(String::new, |logs| {
+                    logs.display().to_string().replace('\\', "/")
+                })
+        };
+        let shortened: String = if directory.chars().count() > 50 {
+            directory.chars().take(47).chain("...".chars()).collect()
+        } else {
+            directory.clone()
+        };
         let format = self
             .tables
             .get(LOG_FORMAT)
             .and_then(Value::as_str)
-            .unwrap_or(TIMESTAMP_FORMATS[0])
+            .unwrap_or(DEFAULT_TIMESTAMP)
             .to_owned();
         let choices = TIMESTAMP_FORMATS
             .map(|format| (format.to_owned(), format))
             .to_vec();
+        let logging = self.tables.get(LOG_ENABLED) == Some(&Value::Bool(true));
         div()
             .child(self.log_check(LOG_ENABLED, "Enable logging", cx))
-            .child(format!(
-                "Logs are saved at {directory}. They are saved as plain text files per channel, \
-                 containing the messages with timestamps."
+            .child(
+                div().flex().child("Logs are saved at\u{a0}").child(
+                    div()
+                        .id("open-logs")
+                        .underline()
+                        .cursor_pointer()
+                        .child(shortened)
+                        .on_click(move |_, _, cx| cx.reveal_path(directory.as_ref())),
+                ),
+            )
+            .child(div().text_color(rgb(0xbb_bb_bb)).child(
+                "They are saved as plain text files per channel, containing the messages with \
+                 timestamps. This version doesn't write them yet.",
             ))
             .child(
                 div()
                     .flex()
-                    .gap(self.scaled(6.0))
-                    .py(self.scaled(4.0))
+                    .flex_none()
+                    .gap(self.scaled(8.0))
+                    .py(self.scaled(6.0))
                     .child(
                         self.settings_button("log-directory", "Select log directory", true)
                             .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
@@ -972,81 +1094,240 @@ impl ChatWindow {
                         }),
                     )),
             )
-            .child(self.dropdown(
-                "Log file timestamp format",
-                false,
-                format,
-                choices,
-                Self::set_log_format,
+            .child(
+                self.row().child("Log file timestamp format:").child(
+                    self.dropdown_box("log-format", format, choices, Self::set_log_format, cx)
+                        .w(self.scaled(348.0)),
+                ),
+            )
+            .child(self.check_line(LOG_TWITCH_TIME, "Use Twitch's timestamps", logging, cx))
+            .child(self.check_line(
+                LOG_ONLY_LISTED,
+                "Only log channels listed below",
+                logging,
                 cx,
             ))
-            .child(self.log_check(LOG_ONLY_LISTED, "Only log channels listed below", cx))
-            .child(self.log_check(LOG_SEPARATE, "Store live stream logs as separate files", cx))
+            .child(self.check_line(
+                LOG_SEPARATE,
+                "Store live stream logs as separate files",
+                logging,
+                cx,
+            ))
             .child(self.table(LOG_CHANNELS, cx))
+    }
+
+    /// The "Users" tab of the ignores. Twitch's list of blocked users is empty for a guest,
+    /// which everybody is until Twitch accounts are ported.
+    fn ignored_users_tab(&self, cx: &mut Context<Self>) -> Div {
+        let shown = self
+            .tables
+            .get(SHOW_BLOCKED)
+            .and_then(Value::as_u64)
+            .and_then(|place| SHOW_BLOCKED_CHOICES.get(usize::try_from(place).ok()?))
+            .copied()
+            .unwrap_or("Never");
+        let choices = SHOW_BLOCKED_CHOICES
+            .iter()
+            .zip(0_u8..)
+            .map(|(name, place)| ((*name).to_owned(), place))
+            .collect();
+        let list = self.dropdown_box(
+            "show-blocked",
+            shown.to_owned(),
+            choices,
+            |this, place: u8, cx| this.put(SHOW_BLOCKED, place.into(), cx),
+            cx,
+        );
+        div()
+            .gap(self.scaled(6.0))
+            .child(
+                div()
+                    .child("/block <user> in chat blocks a user.")
+                    .child("/unblock <user> in chat unblocks a user.")
+                    .child("You can also click on a user to open the usercard."),
+            )
+            .child(self.log_check(BLOCKED_USERS, "Enable Twitch blocked users", cx))
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(self.scaled(6.0))
+                    .child("Show messages from blocked users:")
+                    .child(list),
+            )
+            .child("List of blocked users:")
+            .child(
+                div()
+                    .flex_1()
+                    .min_h_0()
+                    .bg(rgb(0x33_33_33))
+                    .border_1()
+                    .border_color(rgb(0x11_11_11)),
+            )
+    }
+
+    /// The room of a page with a table, which ends above the buttons of the window.
+    pub(super) fn table_frame(&self) -> Div {
+        div()
+            .flex()
+            .flex_col()
+            .size_full()
+            .pt(self.scaled(11.0))
+            .pb(self.scaled(9.0))
     }
 
     /// The content of a table page.
     pub(super) fn table_page(&self, page: Page, cx: &mut Context<Self>) -> Div {
-        let root = div().pt(self.scaled(8.0));
-        let note = |text: &'static str| div().pb(self.scaled(6.0)).child(text);
+        let root = self.table_frame();
+        let note = |text: &'static str| div().flex_none().pb(self.scaled(6.0)).child(text);
         match page {
             Page::Nicknames => root
                 .child(note(
-                    "Nicknames do not work with features such as user highlights and filters. \
+                    "Nicknames do not work with features such as user highlights and filters.\n\
                      With those features you will still need to use the user's original name.",
                 ))
                 .child(self.table(NICKNAMES, cx)),
-            Page::Commands => root
-                .child(self.table(COMMANDS, cx))
-                .child("{1} => first word    {1+} => first word and after    {{ => {"),
+            Page::Commands => {
+                let mut triggers: Vec<_> = self
+                    .rows(COMMANDS)
+                    .iter()
+                    .map(|row| text_of(row, "name"))
+                    .collect();
+                triggers.sort_unstable();
+                let repeated = triggers.windows(2).any(|pair| pair[0] == pair[1]);
+                root.child(self.table(COMMANDS, cx))
+                    .child(
+                        div()
+                            .flex()
+                            .flex_none()
+                            .pt(self.scaled(6.0))
+                            .gap(self.scaled(16.0))
+                            .text_color(rgb(0xbb_bb_bb))
+                            .child("{1} => first word")
+                            .child("{1+} => first word and after")
+                            .child("{{ => {")
+                            .child(
+                                self.info_link("more info", COMMAND_INFO)
+                                    .text_color(rgb(0x2a_82_da)),
+                            ),
+                    )
+                    .when(repeated, |root| {
+                        root.child(div().flex_none().text_color(rgb(0xff_ff_00)).child(
+                            "Multiple commands with the same trigger found. Only one of the \
+                             commands will work.",
+                        ))
+                    })
+            }
             Page::Highlights => {
-                let root = root.child(self.tab_bar(&["Highlights", "Blacklisted Users"], cx));
-                let page = if self.settings_tab == 0 {
-                    root.child(note(
-                        "Highlights are evaluated from top to bottom. Filter highlights are \
-                         handy for advanced highlights.",
-                    ))
-                    .child(self.table(HIGHLIGHTS, cx))
+                let content = if self.settings_tab == 0 {
+                    self.highlight_list(cx)
                 } else {
-                    root.child(note("Messages from these users are never highlighted."))
+                    div()
+                        .child(note(
+                            "Disable notification sounds and highlights from certain users \
+                             (e.g. bots).",
+                        ))
                         .child(self.table(BLACKLIST, cx))
                 };
-                // `HighlightingPage.cpp` puts these below both tabs
-                page.child(self.log_check(
-                    ALWAYS_PLAY_SOUND,
-                    "Play highlight sound even when Chatterino is focused",
-                    cx,
-                ))
-                .child(self.log_check(
-                    LONG_ALERTS,
-                    "Flash taskbar only stops highlighting when Chatterino is focused",
-                    cx,
-                ))
+                // `HighlightingPage.cpp` puts the check boxes below both tabs
+                root.child(self.tab_pages(&["Highlights", "Blacklisted Users"], content, cx))
+                    .child(div().h(self.scaled(6.0)).flex_none())
+                    .child(self.log_check(
+                        ALWAYS_PLAY_SOUND,
+                        "Play highlight sound even when Chatterino is focused",
+                        cx,
+                    ))
+                    .child(self.log_check(
+                        LONG_ALERTS,
+                        "Flash taskbar only stops highlighting when Chatterino is focused",
+                        cx,
+                    ))
             }
-            Page::Ignores => root
-                .child(note(
-                    "Ignore messages based on certain patterns. Replacements are saved, but \
-                     only blocking is applied so far.",
-                ))
-                .child(self.table(IGNORES, cx)),
+            Page::Ignores => {
+                let content = if self.settings_tab == 0 {
+                    div()
+                        .child(note("Ignore messages based certain patterns."))
+                        .child(self.table(IGNORES, cx))
+                } else {
+                    self.ignored_users_tab(cx)
+                };
+                root.child(self.tab_pages(&["Messages", "Users"], content, cx))
+            }
             Page::Filters => root
                 .child(note(
-                    "Pick the filters of a split with \"Set filters\" in its menu.",
+                    "Selectively display messages in Splits using channel filters. Set filters \
+                     under a Split menu.",
                 ))
                 .child(self.table(FILTERS, cx))
+                .child(div().h(self.scaled(6.0)).flex_none())
                 .child(self.log_check(EXCLUDE_OWN, "Do not filter my own messages", cx)),
-            Page::Hotkeys => root.child(self.table(HOTKEYS, cx)),
+            // one more margin than the others have
+            Page::Hotkeys => root
+                .p(self.scaled(9.0))
+                .pt(self.scaled(20.0))
+                .pb(self.scaled(18.0))
+                .child(self.table(HOTKEYS, cx)),
             Page::Moderation => {
-                let root = root.child(self.tab_bar(&["Logs", "Moderation buttons"], cx));
-                if self.settings_tab == 0 {
-                    root.child(note("Chat logs aren't written by this version yet."))
-                        .child(self.logs_tab(cx))
-                } else {
-                    root.child(note("Moderation buttons aren't shown in chat yet."))
-                        .child(self.table(ACTIONS, cx))
-                }
+                let content = match self.settings_tab {
+                    0 => self.logs_tab(cx),
+                    1 => div()
+                        .child(note(
+                            "Moderation buttons can be bound to chat commands such as \"/ban \
+                             {user.name}\", \"/timeout {user.name} 1000\", \"/w someusername \
+                             !report {user.name} was bad in channel {channel.name}\" or any other \
+                             custom text commands.",
+                        ))
+                        .child(note(
+                            "For deleting messages use /delete {msg.id}. This version doesn't \
+                             show the buttons in chat yet.",
+                        ))
+                        .child(self.table(ACTIONS, cx)),
+                    _ => self.timeouts_tab(cx),
+                };
+                let tabs = &["Logs", "Moderation buttons", "User Timeout Buttons"];
+                root.child(self.tab_pages(tabs, content, cx))
             }
             _ => root,
         }
+    }
+}
+
+/// What the message box about a filter says (`FiltersPage::tableCellClicked`).
+fn validity(text: &str) -> (&'static str, String) {
+    match Filter::parse(text) {
+        Err(error) => (
+            "Invalid filter",
+            format!("Parsing errors occurred:\n{error}"),
+        ),
+        Ok(filter) => {
+            let record = FilterRecord::from(SavedFilter {
+                name: String::new(),
+                filter: text.to_owned(),
+                id: String::new(),
+            });
+            if record.is_valid() {
+                (
+                    "Valid filter",
+                    format!("Filter is valid\nParsed as:\n{}", filter.text()),
+                )
+            } else {
+                (
+                    "Invalid filter",
+                    "Unexpected filter return type\nIt has to be true or false.".to_owned(),
+                )
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_filter_must_parse_and_be_true_or_false() {
+        assert_eq!(validity("author.subbed").0, "Valid filter");
+        assert_eq!(validity("message.length").0, "Invalid filter");
+        assert_eq!(validity("message.length >").0, "Invalid filter");
     }
 }
