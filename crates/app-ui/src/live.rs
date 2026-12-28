@@ -2868,6 +2868,7 @@ pub fn run_chat(start: Start, safe_mode: bool) {
         }
         cx.activate(true);
     });
+    update::restart();
 }
 
 /// Opens the chat window, and then closes `replaced`: closing it first would leave no window,

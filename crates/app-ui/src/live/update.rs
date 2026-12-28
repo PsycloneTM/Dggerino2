@@ -19,6 +19,20 @@ use crate::updates::{self, Offer};
 pub(super) const BETAS: &str = "/misc/beta";
 const TITLE: &str = "Dggerino Update";
 
+/// The program to start once this one has saved everything and quit.
+static RESTART: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
+
+/// Starts the new version after an update, as this one was started.
+pub(super) fn restart() {
+    if let Some(program) = RESTART.get()
+        && let Err(error) = std::process::Command::new(program)
+            .args(std::env::args_os().skip(1))
+            .spawn()
+    {
+        tracing::error!(%error, "could not start the new version");
+    }
+}
+
 #[derive(Debug, Clone)]
 pub(super) enum UpdateState {
     Available(Offer),
@@ -64,14 +78,15 @@ impl ChatWindow {
         let settings = self.settings_file.clone();
         let directory = self.update_directory();
         let offer = away(async move || {
-            if let Some(directory) = directory {
-                updates::delete_old_files(&directory);
-            }
             let saved = || {
                 let store = SettingsStore::load(&settings?).ok()?;
                 store.value(BETAS)?.as_bool()
             };
-            updates::check(betas.or_else(saved).unwrap_or(false)).await
+            let offer = updates::check(betas.or_else(saved).unwrap_or(false)).await;
+            // last, as the program that was replaced may take a moment to end
+            let program = std::env::current_exe().ok();
+            updates::delete_old_files(directory.as_deref(), program.as_deref());
+            offer
         });
         cx.spawn(async move |this, cx| {
             if let Ok(offer) = offer.await {
@@ -110,7 +125,7 @@ impl ChatWindow {
     }
 
     fn ask_update(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let (question, yes, page, installer) = match self.update_state.clone() {
+        let (question, yes, page, way) = match self.update_state.clone() {
             None => return,
             Some(UpdateState::Downloading) => {
                 let text = "Downloading updates.\n\nDggerino will restart automatically when the \
@@ -123,8 +138,8 @@ impl ChatWindow {
                 (question, "Yes", page, None)
             }
             Some(UpdateState::Available(offer)) => {
-                let installer = offer.installer.filter(|_| updates::is_installed());
-                let (what, yes) = if installer.is_some() {
+                let way = offer.way(self.update_directory());
+                let (what, yes) = if way.is_some() {
                     ("download and install it?", "Install")
                 } else {
                     ("head to GitHub to download the new update?", "Yes")
@@ -133,7 +148,7 @@ impl ChatWindow {
                     "An update ({}) is available.\n\nDo you want to {what}",
                     offer.version
                 );
-                (question, yes, offer.page, installer)
+                (question, yes, offer.page, way)
             }
         };
         let answer = self.ask(TITLE, &question, [yes, "Dismiss"], window, cx);
@@ -142,11 +157,9 @@ impl ChatWindow {
                 return;
             };
             let _ = this.update(cx, |this: &mut Self, cx| {
-                match (chosen, installer, this.update_directory()) {
-                    (0, Some(installer), Some(directory)) => {
-                        this.install_update(installer, directory, page, cx);
-                    }
-                    (0, ..) => cx.open_url(&page),
+                match (chosen, way) {
+                    (0, Some(way)) => this.install_update(way, page, cx),
+                    (0, None) => cx.open_url(&page),
                     // the button goes until the next start
                     _ => this.update_state = None,
                 }
@@ -156,22 +169,21 @@ impl ChatWindow {
         .detach();
     }
 
-    fn install_update(
-        &mut self,
-        installer: updates::Installer,
-        directory: PathBuf,
-        page: String,
-        cx: &mut Context<Self>,
-    ) {
+    fn install_update(&mut self, way: updates::Way, page: String, cx: &mut Context<Self>) {
         self.update_state = Some(UpdateState::Downloading);
-        let done = away(async move || updates::install(&installer, &directory).await);
+        let done = away(async move || updates::install(&way).await);
         cx.spawn(async move |this, cx| {
             let Ok(result) = done.await else {
                 return;
             };
             let _ = this.update(cx, |this: &mut Self, cx| match result {
-                // the installer waits for the program's file
-                Ok(()) => cx.quit(),
+                Ok(next) => {
+                    if let Some(program) = next {
+                        // fails only if an update was installed already
+                        let _ = RESTART.set(program);
+                    }
+                    cx.quit();
+                }
                 Err(reason) => {
                     this.update_state = Some(UpdateState::Failed(reason, page));
                     cx.notify();

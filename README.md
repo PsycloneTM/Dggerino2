@@ -25,8 +25,8 @@ Every commit to `dgg` publishes a
 [nightly build](https://github.com/PsycloneTM/Dggerino2/releases/tag/nightly-build) for Windows,
 macOS and Linux (Ubuntu packages, AppImage and Flatpak). The builds are unsigned.
 
-When a newer build is out, a button appears in the title bar. On Windows, a copy that came from the
-installer updates itself; for any other, the button opens the download page.
+When a newer build is out, a button appears in the title bar. On Windows, the
+installed and the portable version update themselves; elsewhere the button opens the download page.
 
 The installed builds share their settings with Chatterino DGG, so close it and back up your settings
 before the first launch. The Windows portable zip keeps its own settings beside the program.

@@ -731,6 +731,7 @@ fn an_update_shows_a_button_that_asks(cx: &mut TestAppContext) {
             version: "0.0.2".to_owned(),
             page: "https://github.com/PsycloneTM/Dggerino2/releases".to_owned(),
             installer: None,
+            portable: None,
         }));
         cx.notify();
     });
