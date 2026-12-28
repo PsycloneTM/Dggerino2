@@ -12,14 +12,13 @@ use tokio::sync::oneshot;
 use super::ChatWindow;
 use crate::{channel_view::color, fonts::DEFAULT_FAMILY, theme::Theme};
 
-/// The window's size at scale 1, its title bar and borders included.
-const WIDTH: f32 = 396.0;
-const HEIGHT: f32 = 155.0;
+/// The window's inner size at scale 1.
+const WIDTH: f32 = 380.0;
+const HEIGHT: f32 = 116.0;
 
 struct Confirm {
     question: SharedString,
-    /// One or two.
-    buttons: Vec<SharedString>,
+    buttons: [SharedString; 2],
     /// The button Enter takes.
     at: usize,
     answer: Option<oneshot::Sender<usize>>,
@@ -48,7 +47,7 @@ impl Confirm {
             "enter" | "space" => self.close(Some(self.at), window),
             "escape" => self.close(None, window),
             "tab" | "left" | "right" => {
-                self.at = (self.at + 1) % self.buttons.len();
+                self.at = 1 - self.at;
                 cx.notify();
             }
             // a button's first letter
@@ -128,7 +127,8 @@ impl Render for Confirm {
                     .flex()
                     .justify_end()
                     .gap(px(8.0 * self.scale))
-                    .children((0..self.buttons.len()).map(|index| self.button(index, cx))),
+                    .child(self.button(0, cx))
+                    .child(self.button(1, cx)),
             )
     }
 }
@@ -144,31 +144,11 @@ impl ChatWindow {
         owner: &Window,
         cx: &mut App,
     ) -> oneshot::Receiver<usize> {
-        self.message_box(title, question, &buttons, owner, cx)
-    }
-
-    /// Says something over `owner`, with a button to close it.
-    pub(super) fn tell(&self, title: &str, text: &str, owner: &Window, cx: &mut App) {
-        // nothing depends on when it is closed
-        drop(self.message_box(title, text, &["OK"], owner, cx));
-    }
-
-    fn message_box(
-        &self,
-        title: &str,
-        question: &str,
-        buttons: &[&str],
-        owner: &Window,
-        cx: &mut App,
-    ) -> oneshot::Receiver<usize> {
         let (answer, answered) = oneshot::channel();
         let scale = self.appearance.scale;
-        // room for the lines beyond the two that fit
-        let more = u16::try_from(question.lines().count().saturating_sub(2)).unwrap_or(0);
-        let height = HEIGHT + 17.0 * f32::from(more.min(20));
         let bounds = Bounds::centered_at(
             owner.bounds().center(),
-            size(px(WIDTH * scale), px(height * scale)),
+            size(px(WIDTH * scale), px(HEIGHT * scale)),
         );
         let options = WindowOptions {
             titlebar: Some(TitlebarOptions {
@@ -185,10 +165,7 @@ impl ChatWindow {
             ..Default::default()
         };
         let question = SharedString::from(question.to_owned());
-        let buttons = buttons
-            .iter()
-            .map(|&label| SharedString::from(label.to_owned()))
-            .collect();
+        let buttons = buttons.map(|label| SharedString::from(label.to_owned()));
         let font = self.appearance.fonts.family.clone();
         let background = self.color("splits.background");
         let button_background = self.color("splits.header.background");
@@ -250,10 +227,7 @@ pub(super) fn ask_startup(
         ..Default::default()
     };
     let question = SharedString::from(question.to_owned());
-    let buttons = buttons
-        .iter()
-        .map(|&label| SharedString::from(label.to_owned()))
-        .collect();
+    let buttons = buttons.map(|label| SharedString::from(label.to_owned()));
     let font = DEFAULT_FAMILY.into();
     let background = color(theme.color("splits.background"));
     let button_background = color(theme.color("splits.header.background"));

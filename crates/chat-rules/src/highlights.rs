@@ -28,8 +28,6 @@ enum Trigger {
     OwnMessages,
     /// Lines of one kind of destiny.gg event.
     Event(MessageFlags),
-    /// Lines that only Twitch has: never matches here.
-    Twitch,
 }
 
 /// What a highlight does where nothing is saved.
@@ -64,22 +62,7 @@ const fn colored(color: Rgba) -> Defaults {
 }
 
 /// The built-in highlights by ID, in the order the settings list them by default.
-const BUILT_IN: [(&str, Trigger, Defaults); 19] = [
-    (
-        "firstmessage",
-        Trigger::Twitch,
-        colored(Rgba::new(72, 127, 63, 60)),
-    ),
-    (
-        "watchstreak",
-        Trigger::Twitch,
-        colored(Rgba::new(0, 130, 255, 70)),
-    ),
-    (
-        "subscriptions",
-        Trigger::Twitch,
-        colored(Rgba::new(196, 102, 255, 100)),
-    ),
+const BUILT_IN: [(&str, Trigger, Defaults); 10] = [
     (
         "whispers",
         Trigger::Whisper,
@@ -100,40 +83,6 @@ const BUILT_IN: [(&str, Trigger, Defaults); 19] = [
             enabled: false,
             ..colored(Rgba::new(0, 118, 221, 115))
         },
-    ),
-    (
-        "subscribedthread",
-        Trigger::Twitch,
-        Defaults {
-            sound: "001-ping2",
-            color: Rgba::new(143, 48, 24, 60),
-            ..USER_DEFINED
-        },
-    ),
-    (
-        "announcements",
-        Trigger::Twitch,
-        colored(Rgba::new(255, 102, 237, 100)),
-    ),
-    (
-        "channelpoints",
-        Trigger::Twitch,
-        colored(Rgba::new(28, 126, 141, 60)),
-    ),
-    (
-        "automodcaught",
-        Trigger::Twitch,
-        colored(Rgba::new(64, 64, 64, 127)),
-    ),
-    (
-        "lowtrustuser",
-        Trigger::Twitch,
-        colored(Rgba::new(64, 64, 64, 127)),
-    ),
-    (
-        "uncategorizednotification",
-        Trigger::Twitch,
-        colored(Rgba::new(196, 102, 255, 100)),
     ),
     (
         "dggsubscription",
@@ -205,239 +154,42 @@ pub struct SavedHighlight {
     pub background_color: Option<String>,
 }
 
-/// How the settings speak of a built-in highlight.
-struct Names {
-    id: &'static str,
-    /// `TYPE_NAME`
-    kind: &'static str,
-    /// `DEFAULT_NAME`
-    name: &'static str,
-    /// `DESCRIPTION`, empty for none.
-    description: &'static str,
-}
-
-/// The constants of the types under `types/`, in the order of [`BUILT_IN`].
-const NAMES: [Names; 19] = [
-    Names {
-        id: "firstmessage",
-        kind: "First message",
-        name: "First Messages",
-        description: "",
-    },
-    Names {
-        id: "watchstreak",
-        kind: "Watch Streak",
-        name: "Watch Streaks",
-        description: "",
-    },
-    Names {
-        id: "subscriptions",
-        kind: "Subscriptions",
-        name: "Subscriptions",
-        description: "",
-    },
-    Names {
-        id: "whispers",
-        kind: "Whisper",
-        name: "Whispers",
-        description: "The background color only applies to inline whispers if\nthe \"Show Twitch whispers inline\" setting is enabled.",
-    },
-    Names {
-        id: "yourusername",
-        kind: "Your username",
-        name: "Your Username",
-        description: "",
-    },
-    Names {
-        id: "yourmessages",
-        kind: "Your message",
-        name: "Your messages",
-        description: "",
-    },
-    Names {
-        id: "subscribedthread",
-        kind: "Subscribed thread",
-        name: "Subscribed Reply Threads",
-        description: "",
-    },
-    Names {
-        id: "announcements",
-        kind: "Announcements",
-        name: "Announcements",
-        description: "",
-    },
-    Names {
-        id: "channelpoints",
-        kind: "Channel point redemption",
-        name: "Channel Point Redemptions",
-        description: "",
-    },
-    Names {
-        id: "automodcaught",
-        kind: "AutoMod Caught Message",
-        name: "AutoMod Caught Messages",
-        description: "",
-    },
-    Names {
-        id: "lowtrustuser",
-        kind: "Low trust user",
-        name: "Low Trust User",
-        description: "",
-    },
-    Names {
-        id: "uncategorizednotification",
-        kind: "Uncategorized notification",
-        name: "Uncategorized Notification",
-        description: "Any notification that isn't categorized,\nor too rare to have its own category.\nExamples include subscription upgrades from Prime subs.",
-    },
-    Names {
-        id: "dggsubscription",
-        kind: "DGG subscriptions",
-        name: "DGG Subscriptions",
-        description: "A destiny.gg subscription (SUBSCRIPTION event).",
-    },
-    Names {
-        id: "dgggift",
-        kind: "DGG gifted subscriptions",
-        name: "DGG Gifted Subscriptions",
-        description: "A destiny.gg gifted subscription or mass gift\n(GIFTSUB and MASSGIFT events).",
-    },
-    Names {
-        id: "dggdonation",
-        kind: "DGG donations",
-        name: "DGG Donations",
-        description: "A destiny.gg donation (DONATION event).",
-    },
-    Names {
-        id: "dggspotlight",
-        kind: "DGG spotlights",
-        name: "DGG Spotlights",
-        description: "A destiny.gg spotlighted message (SPOTLIGHT event).",
-    },
-    Names {
-        id: "dggbroadcast",
-        kind: "DGG broadcasts",
-        name: "DGG Broadcasts",
-        description: "A destiny.gg broadcast from a moderator or a bot (BROADCAST event).",
-    },
-    Names {
-        id: "dggxpost",
-        kind: "DGG X posts",
-        name: "DGG X Posts",
-        description: "A destiny.gg X post (XPOST event).",
-    },
-    Names {
-        id: "dggvestaboard",
-        kind: "DGG Vestaboard",
-        name: "DGG Vestaboard",
-        description: "A destiny.gg Vestaboard event (VESTABOARD_LEAD, VESTABOARD_HOURLY or VESTABOARD_RESET).",
-    },
+/// The built-in highlights' `DEFAULT_NAME`s, under `types/`.
+const DEFAULT_NAMES: [(&str, &str); 10] = [
+    ("whispers", "Whispers"),
+    ("yourusername", "Your Username"),
+    ("yourmessages", "Your messages"),
+    ("dggsubscription", "DGG Subscriptions"),
+    ("dgggift", "DGG Gifted Subscriptions"),
+    ("dggdonation", "DGG Donations"),
+    ("dggspotlight", "DGG Spotlights"),
+    ("dggbroadcast", "DGG Broadcasts"),
+    ("dggxpost", "DGG X Posts"),
+    ("dggvestaboard", "DGG Vestaboard"),
 ];
 
 impl SavedHighlight {
-    /// The IDs of the built-in highlights, in the order the settings list them by default.
-    pub fn built_in_ids() -> impl Iterator<Item = &'static str> {
-        BUILT_IN.iter().map(|&(id, ..)| id)
-    }
-
-    fn defaults(&self) -> Defaults {
-        BUILT_IN
-            .iter()
-            .find(|(id, ..)| *id == self.id)
-            .map_or(USER_DEFINED, |&(.., defaults)| defaults)
-    }
-
-    fn names(&self) -> Option<&'static Names> {
-        NAMES.iter().find(|names| names.id == self.id)
-    }
-
-    /// Whether the user added it, and so may remove it (`isUserDefined`).
-    #[must_use]
-    pub fn is_user_defined(&self) -> bool {
-        self.names().is_none()
-    }
-
-    /// Whether it is on (`isEnabled`).
-    #[must_use]
-    pub fn is_enabled(&self) -> bool {
-        self.enabled.unwrap_or(self.defaults().enabled)
-    }
-
-    /// Whether matches are also listed in mentions (`shouldShowInMentions`).
-    #[must_use]
-    pub fn shows_in_mentions(&self) -> bool {
-        let default = self.defaults().show_in_mentions;
-        self.show_in_mentions.unwrap_or(default)
-    }
-
-    /// Whether matches flash the window (`shouldAlert`).
-    #[must_use]
-    pub fn alerts(&self) -> bool {
-        self.alert.unwrap_or(self.defaults().alert)
-    }
-
-    /// Its sound's ID or file URL; empty for none (`getSound`).
-    #[must_use]
-    pub fn sound_id(&self) -> &str {
-        self.sound.as_deref().unwrap_or(self.defaults().sound)
-    }
-
-    /// What to play for its sound, if any.
-    #[must_use]
-    pub fn sound_url(&self) -> Option<String> {
-        sound_url(self.sound_id())
-    }
-
-    /// Its colour, on or off; `None` if it was taken away (`getBackgroundColor`).
-    #[must_use]
-    pub fn color(&self) -> Option<Rgba> {
-        match &self.background_color {
-            Some(text) => parse_color(text),
-            None => Some(self.defaults().color),
-        }
-    }
-
     /// The colour it paints a line with while it is on, saved or its default
     /// (`ColorProvider::recentColors`).
     #[must_use]
     pub fn shown_color(&self) -> Option<Rgba> {
-        self.color().filter(|_| self.is_enabled())
-    }
-
-    /// What kind of highlight it is (`getHighlightTypeName`).
-    #[must_use]
-    pub fn type_name(&self) -> &'static str {
-        match (self.names(), self.kind.as_str()) {
-            (Some(names), _) => names.kind,
-            (None, "user") => "User",
-            (None, "badge") => "Badge",
-            (None, "filter") => "Filter",
-            (None, _) => "Message",
-        }
-    }
-
-    /// What a built-in one matches, if that needs saying.
-    #[must_use]
-    pub fn description(&self) -> Option<&'static str> {
-        let text = self.names()?.description;
-        (!text.is_empty()).then_some(text)
-    }
-
-    /// Why it can't match: a filter that doesn't parse (`getError`).
-    #[must_use]
-    pub fn error(&self) -> Option<String> {
-        if self.kind != "filter" || !self.is_user_defined() {
+        let built_in = BUILT_IN.iter().find(|(id, ..)| *id == self.id);
+        let defaults = built_in.map_or(USER_DEFINED, |&(.., defaults)| defaults);
+        if !self.enabled.unwrap_or(defaults.enabled) {
             return None;
         }
-        Filter::parse(&self.filter_text).err()
+        match &self.background_color {
+            Some(text) => parse_color(text),
+            None => Some(defaults.color),
+        }
     }
 
     /// The name it has unless the user gave it one (`getDefaultName`): a built-in highlight's
     /// own, or what one of the user's looks for.
     #[must_use]
     pub fn default_name(&self) -> &str {
-        if let Some(names) = self.names() {
-            return names.name;
+        if let Some((_, name)) = DEFAULT_NAMES.iter().find(|(id, _)| *id == self.id) {
+            return name;
         }
         match self.kind.as_str() {
             "user" => &self.username,
@@ -622,7 +374,8 @@ impl Highlights {
 /// never match.
 fn rule(username: Option<&str>, saved: &SavedHighlight) -> Option<(Matcher, HighlightMatch)> {
     let built_in = BUILT_IN.iter().find(|(id, ..)| *id == saved.id);
-    if !saved.is_enabled() {
+    let defaults = built_in.map_or(USER_DEFINED, |&(_, _, defaults)| defaults);
+    if !saved.enabled.unwrap_or(defaults.enabled) {
         return None;
     }
     let matcher = match built_in {
@@ -633,7 +386,6 @@ fn rule(username: Option<&str>, saved: &SavedHighlight) -> Option<(Matcher, High
         Some(&(_, Trigger::Whisper, _)) => Matcher::Whisper,
         Some(&(_, Trigger::OwnMessages, _)) => Matcher::OwnMessages,
         Some(&(_, Trigger::Event(flag), _)) => Matcher::Event(flag),
-        Some(&(_, Trigger::Twitch, _)) => return None,
         None if saved.kind == "message" && !saved.pattern.is_empty() => {
             let phrase = if saved.regex.unwrap_or(false) {
                 saved.pattern.clone()
@@ -650,11 +402,15 @@ fn rule(username: Option<&str>, saved: &SavedHighlight) -> Option<(Matcher, High
         None if saved.kind == "filter" => Matcher::Filter(Filter::parse(&saved.filter_text).ok()?),
         None => return None,
     };
+    let color = match &saved.background_color {
+        Some(text) => parse_color(text),
+        None => Some(defaults.color),
+    };
     let outcome = HighlightMatch {
-        color: saved.color(),
-        show_in_mentions: saved.shows_in_mentions(),
-        alert: saved.alerts(),
-        sound: saved.sound_url(),
+        color,
+        show_in_mentions: saved.show_in_mentions.unwrap_or(defaults.show_in_mentions),
+        alert: saved.alert.unwrap_or(defaults.alert),
+        sound: sound_url(saved.sound.as_deref().unwrap_or(defaults.sound)),
     };
     Some((matcher, outcome))
 }
@@ -910,33 +666,9 @@ mod tests {
 
     #[test]
     fn every_built_in_has_a_name() {
-        assert!(SavedHighlight::built_in_ids().eq(NAMES.iter().map(|names| names.id)));
-    }
-
-    #[test]
-    fn a_twitch_highlight_keeps_its_defaults_but_never_matches() {
-        let thread = SavedHighlight {
-            id: "subscribedthread".to_owned(),
-            ..SavedHighlight::default()
-        };
-        assert_eq!(thread.display_name(), "Subscribed Reply Threads");
-        assert_eq!(thread.color(), Some(Rgba::new(143, 48, 24, 60)));
-        assert_eq!(thread.sound_id(), "001-ping2");
-        assert!(!thread.is_user_defined());
-        assert!(rule(None, &thread).is_none());
-    }
-
-    #[test]
-    fn a_filter_that_does_not_parse_says_why() {
-        let mut filter = SavedHighlight {
-            id: "1".to_owned(),
-            kind: "filter".to_owned(),
-            filter_text: "message.content contains \"a\"".to_owned(),
-            ..SavedHighlight::default()
-        };
-        assert_eq!(filter.error(), None);
-        filter.filter_text = "message.content contains".to_owned();
-        assert!(filter.error().is_some());
+        for (id, ..) in BUILT_IN {
+            assert!(DEFAULT_NAMES.iter().any(|(named, _)| *named == id), "{id}");
+        }
     }
 
     #[test]

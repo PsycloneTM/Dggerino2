@@ -75,11 +75,3 @@
 | `src/widgets/helper/FontSettingWidget.cpp` | The family is typed into a box and size and weight are lists, where C++ opens a font dialog | GPUI has no font dialog | none yet |
 | `src/providers/emoji/Emojis.cpp` `loadEmojiSet` | A new emoji style shows after a restart (the emote menu uses it at once) | the chat thread builds its emoji images once, at the start | none |
 | `src/widgets/helper/ChannelView.cpp` `addCommandExecutionContextMenuItems` | "Execute command" replaces the menu with the commands instead of opening a submenu beside it; `{element.copytext}` gets its alternative text, not the word under the pointer | the chat's own menu has no submenus, and the view does not yet give an element's copy text | none yet |
-| `src/widgets/splits/SplitHeader.cpp` `createMainMenu` | "Change channel", "Popup overlay" and "Toggle moderation mode" are shown greyed | what they open isn't ported yet | none |
-| `src/widgets/settingspages/HighlightingWidget.cpp` | "Badge highlight" in the Add menu is greyed | it lists the badges of Twitch | none |
-| `src/widgets/dialogs/EditHotkeyDialog.cpp`, `src/widgets/settingspages/KeyboardSettingsPage.cpp` | The key boxes take one key combination, where `QKeySequenceEdit` takes up to four in a row | hotkeys here are single combinations | `live::editors` tests |
-| `src/widgets/helper/EditableModelView.cpp` | Rows are moved with the buttons only, not by dragging | not ported yet | none |
-| `src/widgets/settingspages/ModerationPage.cpp` | The line with the size of the logs is missing, and the text says that logs aren't written yet | logging isn't ported | none |
-| `src/widgets/settingspages/NotificationPage.cpp` | A note says that live alerts aren't sent yet | the settings are saved, the alerts aren't ported | none |
-| `src/widgets/dialogs/EmotePopup.cpp` | The place and size of the window aren't remembered; its tabs share one scroll position | not ported yet | none |
-| `src/widgets/ChatterListWidget.cpp` | The scroll bar is the one of the other lists, not the flat one of the style sheet | one scroll bar for all lists | none |

@@ -7,9 +7,8 @@
 use chat_rules::hotkeys::HotkeyCategory;
 use gpui::prelude::*;
 use gpui::{
-    App, Bounds, Context, Div, FocusHandle, KeyDownEvent, Pixels, SharedString, TitlebarOptions,
-    WeakEntity, Window, WindowBounds, WindowDecorations, WindowHandle, WindowOptions, div, img, px,
-    size,
+    App, Bounds, Context, Div, FocusHandle, KeyDownEvent, TitlebarOptions, WeakEntity, Window,
+    WindowBounds, WindowDecorations, WindowHandle, WindowOptions, div, img, px, size,
 };
 use tokio::sync::oneshot;
 
@@ -29,14 +28,6 @@ pub(super) enum PopupKind {
     FontPicker,
     /// The colour picker (see `dialogs`).
     ColorPicker,
-    /// "Add new account" (see `login`).
-    Login,
-    /// Edits a highlight (see `highlights`).
-    Highlight,
-    /// Adds or edits a hotkey (see `editors`).
-    Hotkey,
-    /// "Channel Filter Creator" (see `editors`).
-    FilterCreator,
     /// "How to... move split" (`Split::explainMoving`).
     Moving,
     /// "How to... add/split" (`Split::explainSplitting`).
@@ -46,25 +37,6 @@ pub(super) enum PopupKind {
 }
 
 impl PopupKind {
-    /// The windows this one can belong to besides the main one, the nearest first.
-    fn parents(self) -> &'static [Self] {
-        match self {
-            // the highlight window has a colour of its own to pick
-            Self::ColorPicker => &[Self::Highlight, Self::Settings],
-            Self::FontPicker
-            | Self::Login
-            | Self::Highlight
-            | Self::Hotkey
-            | Self::FilterCreator => &[Self::Settings],
-            _ => &[],
-        }
-    }
-
-    /// Whether this is a dialog of the settings window.
-    fn over_settings(self) -> bool {
-        !self.parents().is_empty()
-    }
-
     fn title(self) -> &'static str {
         match self {
             Self::List(PanelKind::Emotes) => "Emotes in #destiny.gg",
@@ -76,11 +48,6 @@ impl PopupKind {
             Self::Filters => "Select filters",
             Self::FontPicker => "Pick Font",
             Self::ColorPicker => "Dggerino - Color picker",
-            Self::Login => "Add new account",
-            // followed by its kind
-            Self::Highlight => "Dggerino - Editing highlight",
-            Self::Hotkey => "Edit Hotkey",
-            Self::FilterCreator => "Channel Filter Creator",
             Self::Moving => "Moving",
             Self::Splitting => "Splitting",
             Self::Window(_) => "Dggerino",
@@ -89,9 +56,8 @@ impl PopupKind {
 
     fn size(self) -> (f32, f32) {
         match self {
-            Self::List(PanelKind::Emotes) => (300.0, 500.0 - super::lists::TITLE_BAR),
-            // half of the split (see `user_list_bounds`)
-            Self::List(PanelKind::Viewers) => (400.0, 480.0),
+            Self::List(PanelKind::Emotes) => (360.0, 500.0),
+            Self::List(PanelKind::Viewers) => (300.0, 700.0),
             Self::Settings => (915.0, 600.0),
             Self::Search => (500.0, 600.0),
             Self::UserCard => (420.0, 530.0),
@@ -99,10 +65,6 @@ impl PopupKind {
             Self::Filters => (360.0, 340.0),
             Self::FontPicker => (450.0, 450.0),
             Self::ColorPicker => (533.0, 550.0),
-            Self::Login => (390.0, 370.0),
-            Self::Highlight => (515.0, 500.0),
-            Self::Hotkey => (400.0, 400.0),
-            Self::FilterCreator => (400.0, 195.0),
             Self::Moving | Self::Splitting => (470.0, 420.0),
             Self::Window(_) => (300.0, 500.0),
         }
@@ -125,7 +87,6 @@ impl Popup {
             && chat.update(cx, |chat, cx| match self.kind {
                 PopupKind::UserCard => chat.close_card_menu(cx),
                 PopupKind::Embeds => chat.close_embed_menu(cx),
-                PopupKind::Highlight => chat.close_highlight_menu(cx),
                 _ => false,
             })
         {
@@ -133,11 +94,6 @@ impl Popup {
             return;
         }
         let plain = !event.keystroke.modifiers.modified();
-        if self.kind == PopupKind::Login && plain && event.keystroke.key == "enter" {
-            chat.update(cx, ChatWindow::verify_login);
-            cx.stop_propagation();
-            return;
-        }
         if self.kind == PopupKind::Embeds
             && plain
             && chat.update(cx, |chat, cx| chat.embeds_key(&event.keystroke.key, cx))
@@ -162,8 +118,7 @@ impl Popup {
                 Some(chat.emote_search.clone()),
             ),
             PopupKind::List(PanelKind::Viewers) => {
-                // `DggViewerListWidget` leaves "scrollPage" out
-                (None, Some(chat.user_search.clone()))
+                (Some(chat.user_view.clone()), Some(chat.user_search.clone()))
             }
             PopupKind::Settings => (None, Some(chat.settings_search.clone())),
             PopupKind::Search => (
@@ -173,26 +128,15 @@ impl Popup {
             PopupKind::UserCard => (Some(chat.card_view.clone()), None),
             PopupKind::Embeds => (None, Some(chat.embeds_search.clone())),
             PopupKind::FontPicker => (None, Some(chat.dialogs.search_input())),
-            PopupKind::Login => (None, Some(chat.login.key_input())),
             PopupKind::ColorPicker
-            | PopupKind::Highlight
-            | PopupKind::Hotkey
-            | PopupKind::FilterCreator
             | PopupKind::Filters
             | PopupKind::Moving
             | PopupKind::Splitting => (None, None),
             // handled by the chat window's own keys
             PopupKind::Window(_) => return,
         };
-        let emotes = (self.kind == PopupKind::List(PanelKind::Emotes)).then(|| self.chat.clone());
         for hotkey in hotkeys {
             let first = hotkey.arguments.first().map(String::as_str);
-            if let (Some(chat), "openTab", Some(tab)) = (&emotes, hotkey.action.as_str(), first) {
-                // fails only once the application is going
-                let _ = chat.update(cx, |chat, cx| chat.emote_tab_hotkey(tab, cx));
-                cx.stop_propagation();
-                return;
-            }
             match (hotkey.action.as_str(), &view) {
                 ("delete", _) => window.remove_window(),
                 ("scrollPage", Some(view)) if matches!(first, Some("up" | "down")) => {
@@ -269,10 +213,9 @@ pub(super) fn window_popup(
             if window.is_window_active() {
                 let _ = popup.chat.update(cx, |chat, _| chat.enter(id));
             } else {
-                let _ = popup.chat.update(cx, |chat, cx| {
-                    chat.mark_last_read(id, cx);
-                    chat.in_window(id, |chat| chat.close_menus(cx));
-                });
+                let _ = popup
+                    .chat
+                    .update(cx, |chat, cx| chat.mark_last_read(id, cx));
             }
         })
         .detach();
@@ -303,7 +246,7 @@ impl ChatWindow {
             .line_height(px(18.0 * self.appearance.scale));
         match kind {
             PopupKind::List(PanelKind::Emotes) => body.child(self.emote_body(cx)),
-            PopupKind::List(PanelKind::Viewers) => body.child(self.user_body(cx)),
+            PopupKind::List(PanelKind::Viewers) => body.child(self.user_body()),
             PopupKind::Settings => {
                 self.unscaled.set(true);
                 let settings = self.settings_body(cx);
@@ -316,20 +259,12 @@ impl ChatWindow {
             PopupKind::UserCard => body.child(self.user_card_body(cx)),
             PopupKind::Embeds => body.child(self.embeds_body(cx)),
             PopupKind::Filters => body.child(self.filters_body(cx)),
-            PopupKind::FontPicker
-            | PopupKind::ColorPicker
-            | PopupKind::Login
-            | PopupKind::Highlight
-            | PopupKind::Hotkey
-            | PopupKind::FilterCreator => {
+            PopupKind::FontPicker | PopupKind::ColorPicker => {
                 self.unscaled.set(true);
-                let dialog = match kind {
-                    PopupKind::FontPicker => self.font_dialog_body(cx),
-                    PopupKind::Login => self.login_body(cx),
-                    PopupKind::Highlight => self.highlight_body(cx),
-                    PopupKind::Hotkey => self.hotkey_body(cx),
-                    PopupKind::FilterCreator => self.filter_creator_body(cx),
-                    _ => self.color_dialog_body(cx),
+                let dialog = if kind == PopupKind::FontPicker {
+                    self.font_dialog_body(cx)
+                } else {
+                    self.color_dialog_body(cx)
                 };
                 self.unscaled.set(false);
                 body.font_family(crate::fonts::DEFAULT_FAMILY)
@@ -364,16 +299,6 @@ impl ChatWindow {
 
     /// Opens the window of `kind`, or brings it to the front if it is open.
     pub(super) fn open_popup(&mut self, kind: PopupKind, cx: &mut Context<Self>) {
-        if kind.over_settings() {
-            // the settings window can't be asked anything while it handles the click
-            let this = cx.entity();
-            cx.defer(move |cx| this.update(cx, |this, cx| this.open_now(kind, cx)));
-        } else {
-            self.open_now(kind, cx);
-        }
-    }
-
-    fn open_now(&mut self, kind: PopupKind, cx: &mut Context<Self>) {
         if kind == PopupKind::Search {
             let pane = self.pane(self.selected_split());
             self.search_source = pane.map(|pane| pane.view.clone());
@@ -423,65 +348,33 @@ impl ChatWindow {
                 Some(self.embeds_search.clone())
             }
             PopupKind::FontPicker => Some(self.dialogs.search_input()),
-            PopupKind::Login => {
-                self.login.forget();
-                Some(self.login.key_input())
-            }
-            PopupKind::Highlight => Some(self.highlight_editor.name_input()),
-            PopupKind::Hotkey => Some(self.hotkey_editor.name_input()),
-            PopupKind::FilterCreator => Some(self.filter_creator.title_input()),
             PopupKind::ColorPicker
             | PopupKind::Filters
             | PopupKind::Moving
             | PopupKind::Splitting
             | PopupKind::Window(_) => None,
         };
-        // filled once there is a window; noted first, so that filling them changes nothing
-        let texts = match kind {
-            PopupKind::Settings => {
-                self.zoom_text = super::settings::zoom_label(self.appearance.scale);
-                let mut texts = self.timeout_texts();
-                texts.push((self.zoom_input.clone(), self.zoom_text.clone()));
-                texts
-            }
-            PopupKind::Highlight => self.highlight_texts(cx),
-            PopupKind::Hotkey => self.hotkey_texts(),
-            PopupKind::FilterCreator => self.filter_texts(),
-            _ => Vec::new(),
-        };
+        // filled once there is a window; noted first, so that filling it changes nothing
+        let zoom = (kind == PopupKind::Settings).then(|| {
+            self.zoom_text = super::settings::zoom_label(self.appearance.scale);
+            (self.zoom_input.clone(), self.zoom_text.clone())
+        });
         let (width, height) = kind.size();
-        let title: SharedString = match kind {
-            PopupKind::Highlight => self.highlight_editor.title(),
-            PopupKind::Hotkey => self.hotkey_title().into(),
-            _ => kind.title().into(),
-        };
+        let title = kind.title();
         // As in C++, a card that closes by itself has no title bar.
         let frameless = kind == PopupKind::UserCard && self.card_auto_closes();
-        let size = size(px(width), px(height));
-        let parent = self.dialog_parent(kind, cx);
-        let bounds = if kind == PopupKind::List(PanelKind::Viewers) {
-            self.user_list_bounds(cx)
-        } else {
-            let over_chat =
-                [PopupKind::Settings, PopupKind::List(PanelKind::Emotes)].contains(&kind);
-            let around = parent.map(|(bounds, _)| bounds);
-            around
-                .or(self
-                    .main_bounds
-                    .filter(|_| over_chat || kind.over_settings()))
-                .map_or_else(
-                    || Bounds::centered(None, size, cx),
-                    |around| Bounds::centered_at(around.center(), size),
-                )
-        };
         let options = WindowOptions {
             titlebar: Some(TitlebarOptions {
-                title: Some(title),
+                title: Some(title.into()),
                 appears_transparent: frameless,
                 ..Default::default()
             }),
             window_decorations: frameless.then_some(WindowDecorations::Client),
-            window_bounds: Some(WindowBounds::Windowed(bounds)),
+            window_bounds: Some(WindowBounds::Windowed(Bounds::centered(
+                None,
+                size(px(width), px(height)),
+                cx,
+            ))),
             app_id: Some("com.chatterino.chatterino".to_owned()),
             // On Windows the window is shown once the main window owns it, and like a dialog
             // of the C++ it can't be minimized by itself.
@@ -489,8 +382,7 @@ impl ChatWindow {
             is_minimizable: !cfg!(windows),
             ..Default::default()
         };
-        // stays above it, wherever the user clicks
-        let owner = parent.and_then(|(_, window)| window).or(self.native_window);
+        let owner = self.native_window;
         let chat = cx.entity();
         let on_top = self.appearance.always_on_top;
         let (handle_found, native) = oneshot::channel();
@@ -506,8 +398,8 @@ impl ChatWindow {
             if let Some(search) = &search {
                 search.update(cx, |input, cx| input.reset(window, cx));
             }
-            for (input, text) in &texts {
-                input.update(cx, |input, cx| input.set_text(text, window, cx));
+            if let Some((zoom, text)) = zoom {
+                zoom.update(cx, |input, cx| input.set_text(&text, window, cx));
             }
             // Without a search box the window itself takes the keys, so that Escape works.
             let typing = search.as_ref().map_or_else(
@@ -517,15 +409,6 @@ impl ChatWindow {
             window.focus(&typing, cx);
             cx.new(|cx| {
                 cx.observe(&chat, |_, _, cx| cx.notify()).detach();
-                cx.observe_window_activation(window, move |popup: &mut Popup, window, cx| {
-                    if !window.is_window_active() {
-                        // fails only once the application is going
-                        let _ = popup
-                            .chat
-                            .update(cx, |chat, cx| chat.close_popup_menus(kind, cx));
-                    }
-                })
-                .detach();
                 if kind == PopupKind::UserCard {
                     let mut was_active = window.is_window_active();
                     cx.observe_window_activation(window, move |popup: &mut Popup, window, cx| {
@@ -542,32 +425,12 @@ impl ChatWindow {
                     })
                     .detach();
                 }
-                if kind == PopupKind::Highlight {
-                    cx.on_release(|popup: &mut Popup, cx| {
-                        // fails only once the application is going
-                        let _ = popup
-                            .chat
-                            .update(cx, |chat, cx| chat.highlight_released(cx));
-                    })
-                    .detach();
-                }
                 if kind == PopupKind::FontPicker {
                     cx.on_release(|popup: &mut Popup, cx| {
                         // fails only once the application is going
                         let _ = popup
                             .chat
                             .update(cx, |chat, cx| chat.font_dialog_released(cx));
-                    })
-                    .detach();
-                }
-                if kind == PopupKind::Login {
-                    // neither the key nor a late answer outlives the window
-                    let key = search.clone();
-                    cx.on_release(move |popup: &mut Popup, cx| {
-                        if let Some(key) = &key {
-                            key.update(cx, |key, _| key.wipe());
-                        }
-                        let _ = popup.chat.update(cx, |chat, _| chat.login.forget());
                     })
                     .detach();
                 }
@@ -592,13 +455,7 @@ impl ChatWindow {
                     // the C++ settings dialog has a close button only
                     if matches!(
                         kind,
-                        PopupKind::Settings
-                            | PopupKind::FontPicker
-                            | PopupKind::ColorPicker
-                            | PopupKind::Login
-                            | PopupKind::Highlight
-                            | PopupKind::Hotkey
-                            | PopupKind::FilterCreator
+                        PopupKind::Settings | PopupKind::FontPicker | PopupKind::ColorPicker
                     ) {
                         owned::close_button_only(window);
                     }
@@ -617,46 +474,6 @@ impl ChatWindow {
             });
         })
         .detach();
-    }
-
-    /// Closes the menus in the window of `kind`, which lost the keyboard.
-    fn close_popup_menus(&mut self, kind: PopupKind, cx: &mut Context<Self>) {
-        let view = match kind {
-            PopupKind::List(PanelKind::Emotes) => &self.emote_view,
-            PopupKind::Search => &self.search_view,
-            PopupKind::UserCard => &self.card_view,
-            PopupKind::Embeds => {
-                self.close_embed_menu(cx);
-                return;
-            }
-            PopupKind::Highlight => {
-                self.close_highlight_menu(cx);
-                return;
-            }
-            _ => return,
-        };
-        view.update(cx, |view, cx| view.close_menu(cx));
-        if kind == PopupKind::UserCard {
-            self.close_card_menu(cx);
-        }
-    }
-
-    /// The open window a dialog belongs to, as the parent of a `QDialog`: it opens in the
-    /// middle of it and stays above it. `None` for what belongs to the main window.
-    fn dialog_parent(
-        &self,
-        kind: PopupKind,
-        cx: &mut Context<Self>,
-    ) -> Option<(Bounds<Pixels>, Option<isize>)> {
-        kind.parents().iter().find_map(|parent| {
-            let (_, handle) = self.popups.iter().find(|(open, _)| open == parent)?;
-            // fails if it was closed
-            (*handle)?
-                .update(cx, |_, window, _| {
-                    (window.bounds(), owned::native_handle(window))
-                })
-                .ok()
-        })
     }
 
     /// Whether the window of `kind` is there.
@@ -687,32 +504,5 @@ impl ChatWindow {
             // One still opening stays: it shows the next list asked for.
             !list || handle.is_none()
         });
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn dialogs_belong_to_the_window_they_were_opened_from() {
-        for kind in [
-            PopupKind::FontPicker,
-            PopupKind::ColorPicker,
-            PopupKind::Login,
-            PopupKind::Highlight,
-            PopupKind::Hotkey,
-            PopupKind::FilterCreator,
-        ] {
-            assert!(kind.over_settings(), "{kind:?}");
-            assert_eq!(
-                kind.parents().last(),
-                Some(&PopupKind::Settings),
-                "{kind:?}"
-            );
-        }
-        assert_eq!(PopupKind::ColorPicker.parents()[0], PopupKind::Highlight);
-        assert!(!PopupKind::Settings.over_settings());
-        assert!(!PopupKind::UserCard.over_settings());
     }
 }

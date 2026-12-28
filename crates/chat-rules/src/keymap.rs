@@ -78,44 +78,6 @@ pub fn matches(sequence: &str, press: Press<'_>, mac: bool) -> bool {
     press.key == wanted && press.shift == shift
 }
 
-/// The portable sequence of a key press, which [`matches`] reads back; `None` while only
-/// modifiers are down. The two Enter keys are one (`normalizeKeySequence`).
-#[must_use]
-pub fn sequence(press: Press<'_>, mac: bool) -> Option<String> {
-    let named = match press.key {
-        "" | "control" | "shift" | "alt" | "platform" | "function" | "capslock" => return None,
-        "enter" => "Return",
-        "escape" => "Esc",
-        "pageup" => "PgUp",
-        "pagedown" => "PgDown",
-        "delete" => "Del",
-        "insert" => "Ins",
-        key => key,
-    };
-    let mut key = String::with_capacity(named.len());
-    let mut letters = named.chars();
-    key.extend(letters.next().into_iter().flat_map(char::to_uppercase));
-    key.push_str(letters.as_str());
-    let (ctrl, meta) = if mac && press.key != "tab" {
-        (press.platform, press.control)
-    } else {
-        (press.control, press.platform)
-    };
-    let mut text = String::new();
-    for (on, name) in [
-        (ctrl, "Ctrl+"),
-        (press.alt, "Alt+"),
-        (press.shift, "Shift+"),
-        (meta, "Meta+"),
-    ] {
-        if on {
-            text.push_str(name);
-        }
-    }
-    text.push_str(&key);
-    Some(text)
-}
-
 /// The bound hotkeys.
 #[derive(Debug, Clone)]
 pub struct Keymap {
@@ -450,36 +412,6 @@ mod tests {
     use serde_json::json;
 
     use super::*;
-
-    #[test]
-    fn a_pressed_key_is_named_so_that_it_matches_again() {
-        for (key, shift, name) in [
-            ("a", false, "Ctrl+A"),
-            ("f5", false, "Ctrl+F5"),
-            ("enter", true, "Ctrl+Shift+Return"),
-            ("pageup", false, "Ctrl+PgUp"),
-            ("tab", true, "Ctrl+Shift+Tab"),
-            ("+", false, "Ctrl++"),
-        ] {
-            for mac in [false, true] {
-                let command = mac && key != "tab";
-                let press = Press {
-                    key,
-                    shift,
-                    control: !command,
-                    platform: command,
-                    alt: false,
-                };
-                assert_eq!(sequence(press, mac).as_deref(), Some(name));
-                assert!(matches(name, press, mac), "{name}");
-            }
-        }
-        let modifier = Press {
-            shift: true,
-            ..press("shift")
-        };
-        assert_eq!(sequence(modifier, false), None);
-    }
 
     fn press(key: &str) -> Press<'_> {
         Press {
