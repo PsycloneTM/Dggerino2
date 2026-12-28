@@ -84,8 +84,17 @@ impl Cycle {
         candidates: Vec<String>,
         index: usize,
     ) -> Option<Self> {
-        (index < candidates.len() && text.get(range.clone()).is_some()).then(|| Self {
-            candidates,
+        let selected = candidates.get(index)?.clone();
+        text.get(range.clone())?;
+        let mut unique = Vec::with_capacity(candidates.len());
+        for candidate in candidates {
+            if !unique.contains(&candidate) {
+                unique.push(candidate);
+            }
+        }
+        let index = unique.iter().position(|candidate| candidate == &selected)?;
+        Some(Self {
+            candidates: unique,
             index,
             range,
             text: text.to_owned(),
@@ -301,5 +310,18 @@ mod tests {
         cycle.step(true);
         assert_eq!(cycle.apply(), (3..8, "PepeLaugh ".to_owned()));
         assert!(!cycle.continues("hi PepeLaugh  there!", 13));
+    }
+
+    #[test]
+    fn chosen_duplicate_names_are_skipped_during_tab_cycle() {
+        let candidates = vec![
+            "zzdupone ".to_owned(),
+            "zzdupone ".to_owned(),
+            "zzduptwo ".to_owned(),
+        ];
+        let mut cycle = Cycle::chosen("zzdup", 0..5, candidates, 1).expect("valid selection");
+        assert_eq!(cycle.apply(), (0..5, "zzdupone ".to_owned()));
+        cycle.step(false);
+        assert_eq!(cycle.apply(), (0..9, "zzduptwo ".to_owned()));
     }
 }

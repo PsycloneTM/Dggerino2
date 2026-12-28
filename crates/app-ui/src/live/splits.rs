@@ -54,7 +54,32 @@ fn weight(node: &LayoutNode, vertical: bool) -> f64 {
     usable(if vertical { node.flex_v } else { node.flex_h })
 }
 
+fn toggle_moderation(root: &mut Option<LayoutNode>, index: usize) -> bool {
+    let (tree, mut splits) = tabs::indexed(root.take());
+    let Some(split) = splits.get_mut(index) else {
+        *root = tree.to_layout(|&at| splits[at].clone());
+        return false;
+    };
+    split.moderation_mode = !split.moderation_mode;
+    *root = tree.to_layout(|&at| splits[at].clone());
+    true
+}
+
 impl ChatWindow {
+    /// Toggles moderation mode on the selected split and saves the layout.
+    pub(super) fn toggle_moderation_mode(&mut self, cx: &mut Context<Self>) {
+        let Some(tab) = self.tabs.selected() else {
+            return;
+        };
+        let index = self.selected_split();
+        self.change_tabs(cx, |tabs| {
+            let Some(content) = tabs.content_mut(tab) else {
+                return;
+            };
+            toggle_moderation(&mut content.root, index);
+        });
+    }
+
     pub(super) fn selected_root(&self) -> Option<&LayoutNode> {
         let selected = self.tabs.selected();
         self.tabs
@@ -384,5 +409,53 @@ impl ChatWindow {
                     .child(tabs::split_name(split).to_owned()),
             )
             .child(div().p(self.scaled(8.0)).text_center().child(reason))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn split(moderation_mode: bool) -> LayoutNode {
+        LayoutNode {
+            flex_h: 1.0,
+            flex_v: 1.0,
+            node: Node::Split(SplitDescriptor {
+                kind: "dgg".to_owned(),
+                moderation_mode,
+                ..SplitDescriptor::default()
+            }),
+        }
+    }
+
+    fn modes(root: &Option<LayoutNode>) -> Vec<bool> {
+        tabs::indexed(root.clone())
+            .1
+            .iter()
+            .map(|split| split.moderation_mode)
+            .collect()
+    }
+
+    #[test]
+    fn moderation_toggle_changes_only_the_selected_split() {
+        let mut root = Some(LayoutNode {
+            flex_h: 1.0,
+            flex_v: 1.0,
+            node: Node::Container {
+                vertical: false,
+                items: vec![split(false), split(false)],
+            },
+        });
+        assert!(toggle_moderation(&mut root, 1));
+        assert_eq!(modes(&root), [false, true]);
+        assert!(toggle_moderation(&mut root, 1));
+        assert_eq!(modes(&root), [false, false]);
+    }
+
+    #[test]
+    fn moderation_toggle_ignores_a_missing_split() {
+        let mut root = Some(split(false));
+        assert!(!toggle_moderation(&mut root, 1));
+        assert_eq!(modes(&root), [false]);
     }
 }

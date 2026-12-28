@@ -19,18 +19,31 @@ use dgg::{
 use gpui::prelude::*;
 use gpui::{
     ClickEvent, ClipboardItem, Context, Div, FontWeight, Image, ImageFormat, MouseButton,
-    MouseDownEvent, Pixels, Point, ScrollHandle, SharedString, Stateful, Window, anchored, div,
-    img, px,
+    MouseDownEvent, Pixels, Point, ScrollHandle, SharedString, Stateful, Window, anchored, canvas,
+    div, img, px, rgb,
 };
 use url::Url;
 
-use super::{ChatWindow, Command, PopupKind};
+use chat_layout::measure::TextMeasurer;
+use chat_model::font_style::FontStyle;
 
-/// Column widths at scale 1; the title takes what is left.
-const STREAM_WIDTH: f32 = 150.0;
-const PLATFORM_WIDTH: f32 = 90.0;
-/// Wide enough for "Watchers" with the sort arrow.
-const NUMBER_WIDTH: f32 = 105.0;
+use super::{
+    ChatWindow, Command, PopupKind,
+    settings::{SCROLL_DOWN, SCROLL_UP, paint_glyph},
+    tables::{header_edge, header_shine, header_strip},
+};
+use crate::fonts::GpuiMeasurer;
+
+/// What Qt adds to the text of a heading, with room for the sort arrow, and of a cell. A
+/// column is as wide as its widest text needs (`ResizeToContents`); the title takes what is left.
+const HEADING_ROOM: f32 = 30.0;
+const CELL_ROOM: f32 = 6.0;
+const HEADER_HEIGHT: f32 = 20.0;
+const ROW_HEIGHT: f32 = 30.0;
+/// `QPalette::Base`, `AlternateBase` and the text of what isn't live, dark in every theme.
+const BASE: u32 = 0x33_33_33;
+const ALTERNATE: u32 = 0x44_44_44;
+const GREYED: u32 = 0x7f_7f_7f;
 const MENU_WIDTH: f32 = 220.0;
 /// The tooltip wraps at the width of the C++ one.
 const TIP_WIDTH: f32 = 320.0;
@@ -47,6 +60,14 @@ enum Column {
     Viewers,
     Title,
 }
+
+const COLUMNS: [(&str, Column); 5] = [
+    ("Stream", Column::Stream),
+    ("Platform", Column::Platform),
+    ("Watchers", Column::Watchers),
+    ("Viewers", Column::Viewers),
+    ("Title", Column::Title),
+];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 struct Sort {
@@ -299,9 +320,16 @@ fn status(
     }
 }
 
+/// The width of a column whose heading and widest cell are this wide.
+fn column_width(heading: f32, widest: f32, scale: f32) -> f32 {
+    (heading + HEADING_ROOM * scale)
+        .max(widest + CELL_ROOM * scale)
+        .ceil()
+}
+
 impl ChatWindow {
     /// What the DGG embeds window shows. A click on a row opens the site's bigscreen player.
-    pub(super) fn embeds_body(&self, cx: &mut Context<Self>) -> Div {
+    pub(super) fn embeds_body(&self, window: &Window, cx: &mut Context<Self>) -> Div {
         let all = self.embeds.as_deref().unwrap_or_default();
         let view = &self.embeds_view;
         let found = shown(all, &self.embeds_query, view.sort);
@@ -312,85 +340,130 @@ impl ChatWindow {
             all.len(),
             found.len(),
         )
-        .map(|text| {
-            div()
-                .flex_none()
-                .p(self.scaled(8.0))
-                .text_color(self.color("messages.textColors.system"))
-                .child(text)
-        });
+        .map(|text| div().flex_none().child(text));
+        let widths = self.embed_widths(&found, window);
         let rows: Vec<_> = found
             .into_iter()
             .enumerate()
-            .map(|(index, embed)| self.embed_row(index, embed, cx))
+            .map(|(index, embed)| self.embed_row(index, embed, widths, cx))
             .collect();
-        let headings = [
-            ("Stream", Column::Stream),
-            ("Platform", Column::Platform),
-            ("Watchers", Column::Watchers),
-            ("Viewers", Column::Viewers),
-            ("Title", Column::Title),
-        ]
-        .map(|(label, column)| {
-            let arrow = match self.embeds_view.sort {
-                sort if sort.column != column => "",
-                sort if sort.ascending => " ▲",
-                _ => " ▼",
-            };
+        let headings = COLUMNS.map(|(label, column)| {
+            let sort = self.embeds_view.sort;
+            let pixel = self.scaled(1.0);
+            let arrow = (sort.column == column).then(|| {
+                let glyph = if sort.ascending {
+                    SCROLL_UP
+                } else {
+                    SCROLL_DOWN
+                };
+                canvas(
+                    |_, _, _| (),
+                    move |bounds, (), window, _| {
+                        paint_glyph(window, bounds.origin, pixel, &glyph, 0xc0_c0_c0);
+                    },
+                )
+                .absolute()
+                .right(pixel * 5.0)
+                .top(pixel * 7.0)
+                .w(pixel * 8.0)
+                .h(pixel * 4.0)
+            });
             div()
                 .id(label)
-                .cursor_pointer()
-                .truncate()
-                .child(format!("{label}{arrow}"))
+                .relative()
+                .size_full()
+                .flex()
+                .items_center()
+                .justify_center()
+                .child(label)
+                .children(arrow)
                 .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
                     this.embeds_view.sort = this.embeds_view.sort.clicked(column);
                     this.embed_menu = None;
                     cx.notify();
                 }))
         });
+        let mut slots = widths.into_iter();
+        let header = header_strip(self.scaled(HEADER_HEIGHT))
+            .border_color(rgb(0x24_24_24))
+            .children(headings.map(|heading| match slots.next() {
+                Some(width) => header_edge(div().flex_none().w(width).h_full()).child(heading),
+                None => div().flex_1().min_w_0().h_full().child(heading),
+            }))
+            .child(header_shine());
         div()
             .relative()
             .size_full()
             .flex()
             .flex_col()
-            .child(self.search_box(&self.embeds_search))
-            .child(
-                self.embed_cells(headings)
-                    .flex_none()
-                    .font_weight(FontWeight::BOLD)
-                    .border_b_1()
-                    .border_color(self.color("splits.messageSeperator")),
-            )
+            .gap(self.scaled(6.0))
+            .p(self.scaled(9.0))
+            .bg(rgb(0x11_11_11))
+            .text_color(rgb(0xff_ff_ff))
+            .text_size(self.scaled(12.0))
+            .line_height(self.scaled(16.0))
+            .child(self.input_box(&self.embeds_search).flex_none())
             .children(status)
             .child(
                 div()
-                    .id("dgg-embeds-list")
-                    .flex_1()
-                    .min_h_0()
-                    .overflow_y_scroll()
-                    .track_scroll(&self.embeds_view.scroll)
                     .flex()
                     .flex_col()
-                    .children(rows),
+                    .flex_1()
+                    .min_h_0()
+                    .bg(rgb(BASE))
+                    .border_1()
+                    .border_color(rgb(0x27_27_27))
+                    .child(header)
+                    .child(
+                        div()
+                            .id("dgg-embeds-list")
+                            .flex_1()
+                            .min_h_0()
+                            .overflow_y_scroll()
+                            .track_scroll(&self.embeds_view.scroll)
+                            .flex()
+                            .flex_col()
+                            .children(rows),
+                    ),
             )
             .children(self.embed_menu_layer(cx))
+    }
+
+    /// The widths of all columns but the title, which takes what is left.
+    fn embed_widths(&self, embeds: &[&DggLiveEmbed], window: &Window) -> [Pixels; 4] {
+        let scale = self.appearance.scale;
+        let measurer =
+            GpuiMeasurer::new(window.text_system().clone(), self.appearance.fonts.clone());
+        let measure = |text: &str| measurer.advance(FontStyle::UiMedium, scale, text) as f32;
+        let cells: Vec<_> = embeds.iter().map(|embed| cells(embed)).collect();
+        std::array::from_fn(|index| {
+            let (heading, _) = COLUMNS[index];
+            let widest = cells
+                .iter()
+                .map(|row| measure(&row[index]))
+                .fold(0.0, f32::max);
+            px(column_width(measure(heading), widest, scale))
+        })
     }
 
     /// One line of the table.
     fn embed_cells<E: IntoElement>(
         &self,
         [stream, platform, watchers, viewers, title]: [E; 5],
+        widths: [Pixels; 4],
     ) -> Div {
-        let cell = |content: E| div().px(self.scaled(6.0)).truncate().child(content);
-        let fixed = |content: E, width: f32| cell(content).flex_none().w(self.scaled(width));
+        let cell = |content: E| div().px(self.scaled(3.0)).truncate().child(content);
+        let [first, second, third, fourth] = widths;
+        let fixed = |content: E, width: Pixels| cell(content).flex_none().w(width);
         div()
             .flex()
+            .items_center()
             .w_full()
-            .py(self.scaled(3.0))
-            .child(fixed(stream, STREAM_WIDTH))
-            .child(fixed(platform, PLATFORM_WIDTH))
-            .child(fixed(watchers, NUMBER_WIDTH))
-            .child(fixed(viewers, NUMBER_WIDTH))
+            .h(self.scaled(ROW_HEIGHT))
+            .child(fixed(stream, first))
+            .child(fixed(platform, second))
+            .child(fixed(watchers, third))
+            .child(fixed(viewers, fourth))
             .child(cell(title).flex_1().min_w_0())
     }
 
@@ -398,6 +471,7 @@ impl ChatWindow {
         &self,
         index: usize,
         embed: &DggLiveEmbed,
+        widths: [Pixels; 4],
         cx: &mut Context<Self>,
     ) -> Stateful<Div> {
         let platform = embed.platform.to_lowercase();
@@ -407,7 +481,7 @@ impl ChatWindow {
         let tip_title = SharedString::from(embed.title.clone());
         let background = self.color("splits.header.background");
         let foreground = self.color("messages.textColors.regular");
-        let hover = self.color("splits.messageSeperator");
+        let hover = rgb(0x4f_4f_4f);
         let accent = self.color("accent");
         let row_key = key(embed);
         let selected = self.embeds_view.selected.as_ref() == Some(&row_key);
@@ -416,13 +490,17 @@ impl ChatWindow {
             .and_then(|url| self.embeds_view.thumbnails.get(url))
             .and_then(|held| held.image.clone());
         // as the site greys out a stream that isn't live
-        let grey = self.color("messages.textColors.system");
-        self.embed_cells(cells(embed))
+        let grey = rgb(GREYED);
+        let stripe = rgb(if index % 2 == 0 { BASE } else { ALTERNATE });
+        self.embed_cells(cells(embed), widths)
             .id(("dgg-embed", index))
+            .debug_selector(|| format!("embed-{index}"))
             .flex_none()
             .cursor_pointer()
             .when(selected, |row| row.bg(accent))
-            .when(!selected, |row| row.hover(move |style| style.bg(hover)))
+            .when(!selected, |row| {
+                row.bg(stripe).hover(move |style| style.bg(hover))
+            })
             .when(!embed.live, |row| row.text_color(grey))
             .tooltip(move |_, cx| {
                 cx.new(|_| EmbedTip {
@@ -608,7 +686,7 @@ impl ChatWindow {
 mod tests {
     use dgg::DggLiveEmbed;
 
-    use super::{Column, Sort, moved, shown, status};
+    use super::{Column, Sort, column_width, moved, shown, status};
 
     #[test]
     fn most_watched_come_first_and_search_reads_every_column() {
@@ -628,6 +706,14 @@ mod tests {
         assert_eq!(ids(""), ["c", "A", "b"]);
         assert_eq!(ids(" KICK "), ["c", "A", "b"]);
         assert_eq!(ids("9"), ["c"]);
+    }
+
+    #[test]
+    fn a_column_fits_its_heading_and_its_widest_cell() {
+        // "Platform" over short names, and "LiveNOW from FOX" under "Stream", as captured
+        assert_eq!(column_width(45.2, 43.0, 1.0), 76.0);
+        assert_eq!(column_width(37.0, 102.5, 1.0), 109.0);
+        assert_eq!(column_width(90.4, 86.0, 2.0), 151.0);
     }
 
     #[test]

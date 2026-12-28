@@ -16,7 +16,7 @@ use dgg::{
 use gpui::prelude::*;
 use gpui::{
     AnyWindowHandle, App, Bounds, Context, DispatchPhase, Div, FocusHandle, KeyDownEvent,
-    MouseButton, MouseDownEvent, Pixels, Point, WeakEntity, Window, WindowBounds, WindowKind,
+    MouseButton, MouseDownEvent, Pixels, Point, Size, WeakEntity, Window, WindowBounds, WindowKind,
     WindowOptions, canvas, div, point, px, rgb, size,
 };
 use tokio::sync::oneshot;
@@ -44,6 +44,8 @@ const OWN_WINDOWS: bool = cfg!(windows);
 /// What a menu is about.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum MenuKind {
+    /// The accounts (see `account_menu`).
+    Account,
     /// The right-click menu of a tab.
     Tab(TabId),
     /// The menu of the empty part of the tab strip.
@@ -236,6 +238,16 @@ fn offset_of(entries: &[Entry], submenu: Submenu) -> Option<f32> {
     None
 }
 
+/// Where a menu goes that belongs to `button`: below it, or above when it would pass `lowest`.
+fn under(button: Bounds<Pixels>, menu: Size<Pixels>, lowest: Pixels) -> Point<Pixels> {
+    let top = if button.bottom() + menu.height > lowest {
+        button.top() - menu.height
+    } else {
+        button.bottom()
+    };
+    point(button.right() - menu.width, top)
+}
+
 /// Where a submenu goes along one axis: beside its parent, or on the other side of it if there
 /// is no room. `None` when it fits on neither side, as in a narrow window: the menus are drawn
 /// inside the window, where Qt's popups may leave it.
@@ -261,14 +273,16 @@ impl ChatWindow {
     ) {
         let room = window.viewport_size();
         let bar = self.bar_height();
-        let (width, high) = (menu_width(kind), height(&self.menu_entries(kind)));
+        let menu = self.menu_size(kind);
         // A window of its own is kept on the screen instead.
         let (left, top) = if self.own_windows() {
             (at.x, at.y - bar)
         } else {
             (
-                at.x.min(room.width - px(width)).max(px(0.0)),
-                (at.y - bar).min(room.height - bar - px(high)).max(px(0.0)),
+                at.x.min(room.width - menu.width).max(px(0.0)),
+                (at.y - bar)
+                    .min(room.height - bar - menu.height)
+                    .max(px(0.0)),
             )
         };
         self.menu = Some(Menu::List {
@@ -279,6 +293,53 @@ impl ChatWindow {
             owner: window.window_handle(),
         });
         cx.notify();
+    }
+
+    /// Opens a menu under `button`, with their right edges in line (`Button::showMenu`).
+    pub(super) fn open_menu_under(
+        &mut self,
+        kind: MenuKind,
+        button: Bounds<Pixels>,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) {
+        let own = self.own_windows();
+        // the lowest point the menu may reach, in the window's terms
+        let lowest = if own {
+            let bounds = window.bounds();
+            let inside = window.viewport_size();
+            let side = ((bounds.size.width - inside.width) / 2.0).max(px(0.0));
+            let screen = window
+                .display(cx)
+                .map_or(bounds, |display| display.visible_bounds());
+            screen.bottom() - (bounds.bottom() - side - inside.height)
+        } else {
+            window.viewport_size().height
+        };
+        let menu = self.menu_size(kind);
+        self.open_menu(kind, under(button, menu, lowest), window, cx);
+    }
+
+    fn menu_size(&self, kind: MenuKind) -> Size<Pixels> {
+        if kind == MenuKind::Account {
+            let side = self.scaled(super::account_menu::SIZE);
+            return size(side, side);
+        }
+        size(px(menu_width(kind)), px(height(&self.menu_entries(kind))))
+    }
+
+    fn main_panel(
+        &self,
+        kind: MenuKind,
+        at: (Pixels, Pixels),
+        open: Option<Submenu>,
+        cx: &mut Context<Self>,
+    ) -> Div {
+        if kind == MenuKind::Account {
+            return self.account_panel(at, cx);
+        }
+        let entries = self.menu_entries(kind);
+        self.panel("menu", entries, at, menu_width(kind), Some(open), cx)
     }
 
     fn own_windows(&self) -> bool {
@@ -343,7 +404,10 @@ impl ChatWindow {
             .display(cx)
             .map_or(bounds, |display| display.visible_bounds());
         let entries = self.menu_entries(kind);
-        let (width, high) = (px(menu_width(kind)), px(height(&entries)));
+        let Size {
+            width,
+            height: high,
+        } = self.menu_size(kind);
         let x = (origin.x + left)
             .min(screen.right() - width)
             .max(screen.left());
@@ -490,17 +554,8 @@ impl ChatWindow {
         let origin = (px(0.0), px(0.0));
         match part {
             Part::Main(wanted, at_left, at_top) => {
-                (wanted == kind && at_left == left && at_top == top).then(|| {
-                    let width = menu_width(kind);
-                    self.panel(
-                        "menu",
-                        self.menu_entries(kind),
-                        origin,
-                        width,
-                        Some(open),
-                        cx,
-                    )
-                })
+                (wanted == kind && at_left == left && at_top == top)
+                    .then(|| self.main_panel(kind, origin, open, cx))
             }
             Part::Sub(submenu) => (open == Some(submenu)).then(|| {
                 let inner = self.submenu_entries(kind, submenu);
@@ -547,6 +602,8 @@ impl ChatWindow {
                 entries.extend(self.strip_entries());
                 entries
             }
+            // drawn by `account_panel`
+            MenuKind::Account => Vec::new(),
             MenuKind::Strip => self.strip_entries(),
             MenuKind::Split => self.split_entries(),
         }
@@ -701,10 +758,12 @@ impl ChatWindow {
                 .into(),
             ],
             Submenu::More => vec![
-                // destiny.gg has no moderation buttons here yet
-                disabled("Toggle moderation mode")
-                    .keys(self.split_keys("setModerationMode"))
-                    .into(),
+                item("Toggle moderation mode", |this, _, cx| {
+                    this.toggle_moderation_mode(cx);
+                })
+                .enabled(self.selected_root().is_some())
+                .keys(self.split_keys("setModerationMode"))
+                .into(),
                 item("Show viewer list", |this, _, cx| {
                     this.open_list(PanelKind::Viewers, cx);
                 })
@@ -771,7 +830,7 @@ impl ChatWindow {
                 cx,
             ))
         });
-        let panel = (!own).then(|| self.panel("menu", entries, (left, top), width, Some(open), cx));
+        let panel = (!own).then(|| self.main_panel(kind, (left, top), open, cx));
         let bar = self.bar_height();
         let chat = cx.entity();
         // The layer doesn't cover the title bar, where a click closes the menu too.
@@ -932,6 +991,7 @@ impl ChatWindow {
 
 fn menu_width(kind: MenuKind) -> f32 {
     match kind {
+        MenuKind::Account => super::account_menu::SIZE,
         MenuKind::Tab(_) => TAB_WIDTH,
         MenuKind::Strip => STRIP_WIDTH,
         MenuKind::Split => SPLIT_WIDTH,
@@ -1072,6 +1132,16 @@ mod tests {
         let two = [stream("youtube", "abc"), stream("kick", "destiny")];
         assert!(entries(&two).iter().all(|(_, does)| *does == '>'));
         assert_eq!(StreamLink::Browser.targets(&two).len(), 2);
+    }
+
+    #[test]
+    fn a_buttons_menu_drops_below_it_or_opens_above() {
+        let button = Bounds::new(point(px(576.0), px(60.0)), size(px(28.0), px(29.0)));
+        let menu = size(px(253.0), px(322.0));
+        let below = point(px(351.0), px(89.0));
+        assert_eq!(under(button, menu, px(1000.0)), below);
+        assert_eq!(under(button, menu, px(411.0)), below);
+        assert_eq!(under(button, menu, px(410.0)), point(px(351.0), px(-262.0)));
     }
 
     #[test]

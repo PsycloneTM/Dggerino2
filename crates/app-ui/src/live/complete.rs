@@ -3,26 +3,41 @@
 //! `src/widgets/splits/InputCompletionPopup.*`, `InputCompletionItem.*` and the popup handling of
 //! `SplitInput.cpp`. Owner: WP-302.
 //!
-//! The names are asked for when the list opens and narrowed here as the word is typed. It shows
-//! a few rows at a time, each a passive view, so that emotes draw and animate as in the chat.
+//! The names are asked for when the list opens and narrowed here as the word is typed. It looks
+//! as the C++ popup does: a box of a fixed size above the middle of the input, with four rows.
 
-use std::{ops::Range, sync::Arc};
+use std::{cell::RefCell, ops::Range, rc::Rc};
 
 use app_core::completion::{Cycle, NameKind, listed_names, name_query};
 use chat_images::ImageSet;
-use chat_model::{color::MessageColor, element::MessageElement, emote::EmotePtr, message::Message};
+use chat_model::emote::EmotePtr;
 use gpui::prelude::*;
-use gpui::{ClickEvent, Context, Div, Entity, ScrollEvent, Stateful, Window, div, px};
-
-use super::{
-    BannerView, ChatWindow, Command, Flags, banner_text, banner_view, lists::text_element,
+use gpui::{
+    Bounds, ClickEvent, Context, Div, ScrollEvent, Stateful, Window, canvas, div, point, px, rgb,
+    size,
 };
+
+use super::{ChatWindow, Command};
+use crate::images::{PaintImage, RenderCache};
 
 /// The names of one kind, each with the image of an emote.
 pub(super) type Names = Vec<(String, Option<EmotePtr<ImageSet>>)>;
 
 /// Rows on screen at once.
-const SHOWN: usize = 6;
+const SHOWN: usize = 4;
+/// `GenericListItem::ICON_SIZE`, the height of a row.
+const ROW: f32 = 32.0;
+/// The room round an emote, and left of a name.
+const MARGIN: f32 = 4.0;
+/// The size of the popup, which the zoom leaves alone.
+const WIDTH: f32 = 300.0;
+const HEIGHT: f32 = 150.0;
+/// The margins of its layout.
+const PADDING: f32 = 11.0;
+const LIST_WIDTH: f32 = WIDTH - 2.0 * PADDING;
+/// The scroll bar and the gap left of it.
+const BAR: f32 = 10.0;
+const BAR_GAP: f32 = 4.0;
 
 pub(super) struct NameList {
     kind: NameKind,
@@ -38,13 +53,46 @@ pub(super) struct NameList {
     selected: usize,
     /// The first of `found` on screen.
     first: usize,
-    rows: Vec<Entity<BannerView>>,
+    /// Rows of wheel movement not yet scrolled.
+    wheel: f32,
+    images: Rc<RefCell<RenderCache>>,
 }
 
 impl NameList {
-    /// The views on screen, which need the animation clock.
-    pub(super) fn rows(&self) -> impl Iterator<Item = &Entity<BannerView>> {
-        self.rows.iter()
+    // SplitInput::insertCompletionText drops the @ on destiny.gg. A click can
+    // arrive before the observer has refreshed the popup for a changed draft.
+    fn choice(&self, text: &str, cursor: Option<usize>, index: usize) -> Option<Cycle> {
+        if cursor != Some(self.range.end) || text.get(self.range.clone())? != self.query {
+            return None;
+        }
+        let names = self.names.as_ref()?;
+        let candidates = self
+            .found
+            .iter()
+            .map(|&at| names.get(at).map(|(name, _)| format!("{name} ")))
+            .collect::<Option<Vec<_>>>()?;
+        Cycle::chosen(text, self.range.clone(), candidates, index)
+    }
+}
+
+#[derive(Debug, PartialEq)]
+enum PopupAction {
+    MoveUp,
+    MoveDown,
+    Choose(usize),
+    Dismiss,
+}
+
+impl NameList {
+    fn action(&self, key: &str) -> Option<PopupAction> {
+        self.found.get(self.selected)?;
+        match key {
+            "up" => Some(PopupAction::MoveUp),
+            "down" => Some(PopupAction::MoveDown),
+            "enter" | "tab" => Some(PopupAction::Choose(self.selected)),
+            "escape" => Some(PopupAction::Dismiss),
+            _ => None,
+        }
     }
 }
 
@@ -98,7 +146,8 @@ impl ChatWindow {
                     found: Vec::new(),
                     selected: 0,
                     first: 0,
-                    rows: Vec::new(),
+                    wheel: 0.0,
+                    images: Default::default(),
                 });
                 cx.notify();
             }
@@ -123,49 +172,6 @@ impl ChatWindow {
         list.found = listed_names(list.kind, &list.query, &words, self.completion);
         list.selected = 0;
         list.first = 0;
-        self.fill_name_rows(cx);
-    }
-
-    /// Makes the views of the rows on screen.
-    fn fill_name_rows(&mut self, cx: &mut Context<Self>) {
-        let Some(list) = &mut self.names else {
-            return;
-        };
-        let Some(names) = &list.names else {
-            return;
-        };
-        list.rows = list
-            .found
-            .iter()
-            .skip(list.first)
-            .take(SHOWN)
-            .filter_map(|&at| names.get(at))
-            .map(|(name, emote)| {
-                let mut message = Message::new();
-                let label = match emote {
-                    Some(emote) => {
-                        message.elements.push(MessageElement::emote(
-                            emote.clone(),
-                            Flags::EMOTE_IMAGE,
-                            MessageColor::Text,
-                        ));
-                        format!("{name} - Destiny.gg")
-                    }
-                    None => name.clone(),
-                };
-                message.message_text.clone_from(&label);
-                message
-                    .elements
-                    .push(text_element(&label, MessageColor::Text));
-                let view = cx.new(|_| banner_view(&self.appearance, 1.0));
-                view.update(cx, |view, cx| {
-                    // The row takes the click.
-                    view.set_passive();
-                    view.push(Arc::new(message), cx);
-                });
-                view
-            })
-            .collect();
         cx.notify();
     }
 
@@ -179,15 +185,24 @@ impl ChatWindow {
             return;
         }
         list.selected = (list.selected + if down { 1 } else { count - 1 }) % count;
-        let first = list
+        list.first = list
             .first
             .clamp(list.selected.saturating_sub(SHOWN - 1), list.selected);
-        if first == list.first {
-            cx.notify();
-        } else {
-            list.first = first;
-            self.fill_name_rows(cx);
-        }
+        cx.notify();
+    }
+
+    /// The wheel scrolls the list and leaves the selection where it is.
+    fn scroll_names(&mut self, event: &ScrollEvent, cx: &mut Context<Self>) {
+        let Some(list) = &mut self.names else {
+            return;
+        };
+        list.wheel -= f32::from(event.delta.pixel_delta(px(ROW)).y) / ROW;
+        let rows = list.wheel.trunc();
+        list.wheel -= rows;
+        let last = list.found.len().saturating_sub(SHOWN);
+        list.first = list.first.saturating_add_signed(rows as isize).min(last);
+        cx.stop_propagation();
+        cx.notify();
     }
 
     /// A key while the list shows names. False if it is for the input.
@@ -197,19 +212,15 @@ impl ChatWindow {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> bool {
-        let Some(list) = self.names.as_ref().filter(|list| !list.found.is_empty()) else {
-            return false;
-        };
-        let selected = list.selected;
-        match key {
-            "up" => self.move_name(false, cx),
-            "down" => self.move_name(true, cx),
-            "enter" | "tab" => self.choose_name(selected, window, cx),
-            "escape" => {
+        match self.names.as_ref().and_then(|list| list.action(key)) {
+            Some(PopupAction::MoveUp) => self.move_name(false, cx),
+            Some(PopupAction::MoveDown) => self.move_name(true, cx),
+            Some(PopupAction::Choose(index)) => self.choose_name(index, window, cx),
+            Some(PopupAction::Dismiss) => {
                 self.names = None;
                 cx.notify();
             }
-            _ => return false,
+            None => return false,
         }
         true
     }
@@ -220,70 +231,213 @@ impl ChatWindow {
         let Some(list) = self.names.take() else {
             return;
         };
-        let Some(names) = &list.names else {
-            return;
-        };
-        let candidates = list
-            .found
-            .iter()
-            .filter_map(|&at| names.get(at))
-            .map(|(name, _)| format!("{name} "))
-            .collect();
-        let text = self.input.read(cx).content.to_string();
-        self.cycle = Cycle::chosen(&text, list.range.clone(), candidates, index);
+        let input = self.input.read(cx);
+        self.cycle = list.choice(&input.content, input.cursor(), index);
         self.apply_completion(window, cx);
         cx.notify();
     }
 
-    fn name_row(
-        &self,
-        index: usize,
-        view: &Entity<BannerView>,
-        cx: &mut Context<Self>,
-    ) -> Stateful<Div> {
-        let selected = self
-            .names
-            .as_ref()
-            .is_some_and(|list| list.selected == index);
-        let accent = self.color("accent");
-        div()
+    /// `InputCompletionItem::paint`.
+    fn name_row(&self, list: &NameList, index: usize, cx: &mut Context<Self>) -> Stateful<Div> {
+        let names = list.names.as_deref().unwrap_or_default();
+        let (name, emote) = match list.found.get(index).and_then(|&at| names.get(at)) {
+            Some((name, emote)) => (name.as_str(), emote.as_ref()),
+            None => ("", None),
+        };
+        let mut selection = self.color("accent");
+        selection.a = 100.0 / 255.0;
+        let row = div()
             .id(("name", index))
-            .px(self.scaled(4.0))
-            .cursor_pointer()
-            .when(selected, |row| row.bg(accent))
-            .child(banner_text(view, cx))
+            .debug_selector(|| format!("name-{index}"))
+            .relative()
+            .flex()
+            .flex_none()
+            .items_center()
+            .h(px(ROW))
+            .whitespace_nowrap()
+            .when(index == list.selected, |row| row.bg(selection))
             .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
                 this.choose_name(index, window, cx);
-            }))
+            }));
+        let Some(emote) = emote else {
+            return row.pl(px(MARGIN)).child(name.to_owned());
+        };
+        let image = emote.images.get_image(2.0).clone();
+        let height = ROW - 2.0 * MARGIN;
+        let width = image
+            .bitmap_or_load()
+            .filter(|bitmap| bitmap.height() > 0)
+            .map_or(height, |bitmap| {
+                (height * bitmap.width() as f32 / bitmap.height() as f32).floor()
+            });
+        let images = list.images.clone();
+        let picture = canvas(
+            |_, _, _| (),
+            move |bounds, (), window, _| {
+                let bitmap = image.current_bitmap();
+                // until it is loaded, and while it moves
+                if bitmap.is_none() || image.animated() {
+                    window.request_animation_frame();
+                }
+                let Some(data) = bitmap.and_then(|bitmap| images.borrow_mut().get(bitmap)) else {
+                    return;
+                };
+                let area = Bounds::new(
+                    point(bounds.origin.x, bounds.origin.y),
+                    size(bounds.size.width, bounds.size.height),
+                );
+                if let Err(error) =
+                    window.paint_image(area, area, Default::default(), data, 0, false)
+                {
+                    tracing::warn!(%error, "could not paint an image");
+                }
+            },
+        )
+        .absolute()
+        .left(px(MARGIN))
+        .top(px(MARGIN))
+        .w(px(width))
+        .h(px(height));
+        // `topRight` of the picture is its last column
+        row.pl(px(MARGIN + width - 1.0 + MARGIN))
+            .child(picture)
+            .child(format!("{name} - Destiny.gg"))
     }
 
-    /// The list, over the bottom of the chat.
-    pub(super) fn names_layer(&self, cx: &mut Context<Self>) -> Option<Stateful<Div>> {
+    /// The popup, above the middle of the input box.
+    pub(super) fn names_layer(&self, cx: &mut Context<Self>) -> Option<Div> {
         let list = self.names.as_ref().filter(|list| !list.found.is_empty())?;
-        let rows: Vec<_> = list
-            .rows
-            .iter()
-            .enumerate()
-            .map(|(at, view)| self.name_row(list.first + at, view, cx))
+        let count = list.found.len();
+        let rows: Vec<_> = (list.first..count.min(list.first + SHOWN))
+            .map(|index| self.name_row(list, index, cx))
             .collect();
+        let inside = HEIGHT - 2.0 * PADDING;
+        let bar = (count > SHOWN).then(|| {
+            let mut handle = self.color("accent");
+            handle.a = 100.0 / 255.0;
+            let length = (inside * SHOWN as f32 / count as f32).max(8.0);
+            let top = (inside - length) * list.first as f32 / (count - SHOWN) as f32;
+            div()
+                .absolute()
+                // the border takes the first pixel of the margin
+                .right(px(PADDING - 1.0))
+                .top(px(PADDING - 1.0 + top))
+                .w(px(BAR))
+                .h(px(length))
+                .rounded(px(4.0))
+                .bg(handle)
+        });
+        let width = match bar {
+            Some(_) => LIST_WIDTH - BAR - BAR_GAP,
+            None => LIST_WIDTH,
+        };
+        let popup = div()
+            .id("names")
+            .debug_selector(|| "names".to_owned())
+            .relative()
+            .flex_none()
+            .w(px(WIDTH))
+            .h(px(HEIGHT))
+            .occlude()
+            .border_1()
+            .border_color(rgb(0x99_99_99))
+            .bg(self.color("window.background"))
+            .text_color(self.color("window.text"))
+            .font_family(crate::fonts::DEFAULT_FAMILY)
+            .text_size(self.scaled(12.0))
+            .line_height(self.scaled(16.0))
+            .on_scroll(cx.listener(|this, event, _, cx| this.scroll_names(event, cx)))
+            .child(
+                div()
+                    .absolute()
+                    .left(px(PADDING - 1.0))
+                    .top(px(PADDING - 1.0))
+                    .w(px(width))
+                    .h(px(inside))
+                    .overflow_hidden()
+                    .flex()
+                    .flex_col()
+                    .children(rows),
+            )
+            .children(bar);
         Some(
             div()
-                .id("names")
                 .absolute()
                 .bottom_0()
-                .left(px(8.0))
-                .right(px(8.0))
-                .occlude()
-                .border_1()
-                .border_color(self.color("splits.messageSeperator"))
-                .bg(self.color("splits.background"))
-                .on_scroll(cx.listener(|this, event: &ScrollEvent, _, cx| {
-                    let down = event.delta.pixel_delta(px(18.0)).y;
-                    if down != px(0.0) {
-                        this.move_name(down < px(0.0), cx);
-                    }
-                }))
-                .children(rows),
+                .left_0()
+                .right_0()
+                .flex()
+                .justify_center()
+                .child(popup),
         )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use app_core::completion::Options;
+
+    fn popup(text: &str, words: &[&str]) -> NameList {
+        let options = Options::default();
+        let (kind, range) = name_query(text, text.len(), options).unwrap();
+        let query = text[range.clone()].to_owned();
+        NameList {
+            kind,
+            range,
+            found: listed_names(kind, &query, words, options),
+            query,
+            names: Some(words.iter().map(|name| (name.to_string(), None)).collect()),
+            selected: 0,
+            first: 0,
+            wheel: 0.0,
+            images: Default::default(),
+        }
+    }
+
+    #[test]
+    fn popup_selection_cycles_in_place() {
+        for (text, words, index, expected) in [
+            ("@zz", ["zzfirst", "zzsecond"], 1, ["zzsecond ", "zzfirst "]),
+            (
+                "previous\n@zz",
+                ["zzfirst", "zzsecond"],
+                0,
+                ["previous\nzzfirst ", "previous\nzzsecond "],
+            ),
+            (":⚽", ["⚽", "⚽more"], 0, ["⚽ ", "⚽more "]),
+        ] {
+            let list = popup(text, &words);
+            let mut draft = text.to_owned();
+            let mut cycle = list.choice(text, Some(text.len()), index).unwrap();
+            for value in expected {
+                let (range, word) = cycle.apply();
+                draft.replace_range(range, &word);
+                assert_eq!(draft, value);
+                assert!(cycle.continues(&draft, draft.len()));
+                cycle.step(false);
+            }
+        }
+    }
+
+    #[test]
+    fn stale_selection_leaves_the_draft_alone() {
+        let list = popup("@zz", &["zzfirst"]);
+        assert!(list.choice("@xx", Some(3), 0).is_none());
+        assert!(list.choice("@zz", Some(1), 0).is_none());
+        assert!(list.choice("@zz", None, 0).is_none());
+    }
+
+    #[test]
+    fn empty_name_popup_leaves_input_keys_available() {
+        let users = ["pajlada"];
+        let empty = popup("@nothing", &users);
+        assert_eq!(empty.action("enter"), None);
+        assert_eq!(empty.action("f6"), None);
+        let matching = popup("@paj", &users);
+        for key in ["enter", "tab"] {
+            assert_eq!(matching.action(key), Some(PopupAction::Choose(0)));
+        }
+        assert_eq!(matching.action("escape"), Some(PopupAction::Dismiss));
     }
 }

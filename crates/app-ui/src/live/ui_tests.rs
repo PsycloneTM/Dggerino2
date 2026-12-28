@@ -1,0 +1,604 @@
+// SPDX-License-Identifier: MIT
+//! Scrolls, clicks and keys sent through GPUI to a whole chat window that is never online:
+//! the interaction cases of `tests/src/NotebookTab.cpp` and `tests/src/SplitInput.cpp`.
+
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+
+use app_core::{
+    SettingsStore,
+    window_layout::{LayoutNode, Node, SplitDescriptor},
+};
+use gpui::{
+    Bounds, Entity, Modifiers, Pixels, Point, ScrollDelta, ScrollEvent, TestAppContext,
+    VisualTestContext, point,
+};
+use serde_json::json;
+use tokio::sync::mpsc::UnboundedReceiver;
+
+use super::*;
+
+struct Chat<'a> {
+    window: Entity<ChatWindow>,
+    asked: UnboundedReceiver<Command>,
+    cx: &'a mut VisualTestContext,
+}
+
+/// Opens the window with two destiny.gg tabs, the first one open. Nothing is read or saved.
+fn open<'a>(cx: &'a mut TestAppContext, hotkeys: serde_json::Value) -> Chat<'a> {
+    let root = std::env::temp_dir().join("dggerino-ui-tests-never-written");
+    let settings = SettingsStore::empty(&root.join("Settings").join("settings.json"));
+    settings.set_value("/sound/backend", json!("Null")).unwrap();
+    settings.set_value("/hotkeys", hotkeys).unwrap();
+    let saved = Saved {
+        settings,
+        file: None,
+        themes: root.join("Themes"),
+    };
+    cx.update(|cx| {
+        input::bind(cx);
+        open_chat(Some(saved), None, cx);
+    });
+    cx.run_until_parked();
+    let handle = cx.windows()[0].downcast::<ChatWindow>().unwrap();
+    let window = handle.root(cx).unwrap();
+    let cx = VisualTestContext::from_window(handle.into(), cx).into_mut();
+    let (typed, asked) = unbounded_channel();
+    window.update(cx, |chat, cx| {
+        chat.typed = typed;
+        let tab = |title: &str, selected| app_core::window_layout::TabDescriptor {
+            custom_title: Some(title.to_owned()),
+            selected,
+            root: Some(LayoutNode {
+                flex_h: 1.0,
+                flex_v: 1.0,
+                node: Node::Split(SplitDescriptor {
+                    kind: "dgg".to_owned(),
+                    ..SplitDescriptor::default()
+                }),
+            }),
+            ..tabs::empty_tab()
+        };
+        chat.tabs = tabs::book(vec![tab("first", true), tab("second", false)]);
+        cx.notify();
+    });
+    cx.run_until_parked();
+    Chat { window, asked, cx }
+}
+
+impl Chat<'_> {
+    fn selected_tab(&mut self) -> usize {
+        self.window.read_with(self.cx, |chat, _| {
+            let selected = chat.tabs.selected();
+            let tabs = chat.tabs.tabs();
+            tabs.iter()
+                .position(|tab| Some(tab.id) == selected)
+                .unwrap()
+        })
+    }
+
+    fn bounds(&mut self, selector: &'static str) -> Bounds<Pixels> {
+        self.cx.debug_bounds(selector).expect(selector)
+    }
+
+    /// The strip's right end, past the last tab and the add button.
+    fn strip_background(&mut self) -> Point<Pixels> {
+        let strip = self.bounds("tab-strip");
+        let place = point(strip.right() - px(5.0), strip.center().y);
+        assert!(strip.contains(&place));
+        for tab in ["tab-0", "tab-1"] {
+            assert!(!self.bounds(tab).contains(&place));
+        }
+        place
+    }
+
+    fn scroll(&mut self, position: Point<Pixels>, delta: ScrollDelta) {
+        self.cx.simulate_event(ScrollEvent {
+            position,
+            delta,
+            ..Default::default()
+        });
+    }
+
+    fn text(&mut self) -> String {
+        self.window
+            .read_with(self.cx, |chat, cx| chat.input.read(cx).content.to_string())
+    }
+
+    /// Puts `text` in the box in one edit, as `insertText` does.
+    fn insert(&mut self, text: &str) {
+        let window = self.window.clone();
+        self.cx.update(|gpui_window, cx| {
+            let input = window.read(cx).input.clone();
+            input.update(cx, |input, cx| {
+                let end = input.content.len();
+                input.replace(end..end, text, gpui_window, cx);
+            });
+        });
+        self.cx.run_until_parked();
+    }
+
+    fn press(&mut self, keys: &str) {
+        self.cx.simulate_keystrokes(keys);
+    }
+
+    fn update(&mut self, update: Update) {
+        let window = self.window.clone();
+        self.cx.update(|gpui_window, cx| {
+            window.update(cx, |chat, cx| chat.apply(update, gpui_window, cx));
+        });
+        self.cx.run_until_parked();
+    }
+
+    /// Types `text`, and answers the popup's question with `names`.
+    fn popup(&mut self, text: &str, kind: NameKind, names: &[&str]) {
+        self.insert(text);
+        assert!(
+            self.requests()
+                .iter()
+                .any(|asked| matches!(asked, Command::Names(asked) if *asked == kind))
+        );
+        let names = names
+            .iter()
+            .map(|name| ((*name).to_owned(), None))
+            .collect();
+        self.update(Update::Names(kind, names));
+    }
+
+    fn requests(&mut self) -> Vec<Command> {
+        std::iter::from_fn(|| self.asked.try_recv().ok()).collect()
+    }
+
+    fn sent(&mut self) -> Vec<String> {
+        self.requests()
+            .into_iter()
+            .filter_map(|command| match command {
+                Command::Say(line) => Some(line),
+                _ => None,
+            })
+            .collect()
+    }
+}
+
+fn notch_down() -> ScrollDelta {
+    ScrollDelta::Lines(point(0.0, -1.0))
+}
+
+fn half_notch_down() -> ScrollDelta {
+    ScrollDelta::Pixels(point(px(0.0), px(-60.0)))
+}
+
+#[gpui::test]
+fn scroll_on_tab(cx: &mut TestAppContext) {
+    let mut chat = open(cx, json!({}));
+    assert_eq!(chat.selected_tab(), 0);
+    let tab = chat.bounds("tab-0").center();
+    chat.scroll(tab, notch_down());
+    assert_eq!(chat.selected_tab(), 1);
+}
+
+#[gpui::test]
+fn scroll_on_tab_strip_background(cx: &mut TestAppContext) {
+    let mut chat = open(cx, json!({}));
+    let background = chat.strip_background();
+    chat.scroll(background, notch_down());
+    assert_eq!(chat.selected_tab(), 1);
+}
+
+#[gpui::test]
+fn scroll_over_page_does_not_change_tab(cx: &mut TestAppContext) {
+    let mut chat = open(cx, json!({}));
+    let page = chat.bounds("page").center();
+    chat.scroll(page, notch_down());
+    assert_eq!(chat.selected_tab(), 0);
+}
+
+#[gpui::test]
+fn small_deltas_accumulate_across_tab_strip(cx: &mut TestAppContext) {
+    let mut chat = open(cx, json!({}));
+    let tab = chat.bounds("tab-0").center();
+    chat.scroll(tab, half_notch_down());
+    assert_eq!(chat.selected_tab(), 0);
+    let background = chat.strip_background();
+    chat.scroll(background, half_notch_down());
+    assert_eq!(chat.selected_tab(), 1);
+}
+
+#[gpui::test]
+fn set_whisper_target(cx: &mut TestAppContext) {
+    let mut chat = open(cx, json!({}));
+    let undo = if cfg!(target_os = "macos") {
+        "cmd-z"
+    } else {
+        "ctrl-z"
+    };
+    chat.insert("please stop whispering me");
+    let window = chat.window.clone();
+    chat.cx.update(|gpui_window, cx| {
+        let input = window.read(cx).input.clone();
+        let text = input::whisper_text(&input.read(cx).content, "forsen");
+        input.update(cx, |input, cx| input.set_text(&text, gpui_window, cx));
+    });
+    assert_eq!(chat.text(), "/w forsen please stop whispering me");
+    chat.press(undo);
+    assert_eq!(chat.text(), "please stop whispering me");
+    chat.press(undo);
+    assert_eq!(chat.text(), "");
+}
+
+/// The emote, username and Tab completion undo cases. destiny.gg names lose their `@`.
+#[gpui::test]
+fn completion_preserves_undo_history(cx: &mut TestAppContext) {
+    let mut chat = open(cx, json!({}));
+    let undo = if cfg!(target_os = "macos") {
+        "cmd-z"
+    } else {
+        "ctrl-z"
+    };
+    for (typed, kind, name, completed) in [
+        (
+            "don't ping him :paja",
+            NameKind::Emote,
+            "pajaGIGA",
+            "don't ping him pajaGIGA ",
+        ),
+        (
+            "boring game @fors",
+            NameKind::User,
+            "forsen",
+            "boring game forsen ",
+        ),
+    ] {
+        chat.popup(typed, kind, &[name]);
+        chat.press("enter");
+        assert_eq!(chat.text(), completed);
+        chat.press(undo);
+        assert_eq!(chat.text(), typed);
+        chat.press(undo);
+        assert_eq!(chat.text(), "");
+    }
+
+    chat.insert("UR DONE BA");
+    chat.press("tab");
+    let asked = chat
+        .requests()
+        .into_iter()
+        .find_map(|command| match command {
+            Command::Complete { text, cursor } => Some((text, cursor)),
+            _ => None,
+        });
+    let (text, cursor) = asked.expect("Tab asks for names");
+    chat.update(Update::Completion {
+        text,
+        cursor,
+        emotes: vec!["BAND".to_owned()],
+        nicks: Vec::new(),
+    });
+    assert_eq!(chat.text(), "UR DONE BAND ");
+    chat.press(undo);
+    assert_eq!(chat.text(), "UR DONE BA");
+    chat.press(undo);
+    assert_eq!(chat.text(), "");
+}
+
+#[gpui::test]
+fn empty_popup_does_not_block_send_shortcut(cx: &mut TestAppContext) {
+    let mut chat = open(cx, json!({}));
+    chat.popup("@nothing", NameKind::User, &["pajlada"]);
+    chat.press("enter");
+    assert_eq!(chat.sent(), ["@nothing"]);
+    assert_eq!(chat.text(), "");
+
+    chat.popup("@paj", NameKind::User, &["pajlada"]);
+    chat.press("enter");
+    assert!(chat.sent().is_empty());
+    assert_eq!(chat.text(), "pajlada ");
+}
+
+#[gpui::test]
+fn custom_send_shortcut_works_with_empty_popup(cx: &mut TestAppContext) {
+    let hotkeys = json!({"send message": {
+        "category": "splitInput", "keySequence": "F6", "action": "sendMessage", "arguments": []
+    }});
+    let mut chat = open(cx, hotkeys);
+    chat.insert("hello");
+    chat.press("f6");
+    assert_eq!(chat.sent(), ["hello"]);
+    assert_eq!(chat.text(), "");
+
+    chat.popup("@zznothingmatches", NameKind::User, &["pajlada"]);
+    chat.press("f6");
+    assert_eq!(chat.sent(), ["@zznothingmatches"]);
+    assert_eq!(chat.text(), "");
+}
+
+#[gpui::test]
+fn popup_selection_cycles_with_tab(cx: &mut TestAppContext) {
+    let mut chat = open(cx, json!({}));
+    for accept in ["tab", "enter"] {
+        chat.popup(
+            "@zzpopup",
+            NameKind::User,
+            &["zzpopupfirst", "zzpopupsecond"],
+        );
+        chat.press("down");
+        chat.press(accept);
+        assert_eq!(chat.text(), "zzpopupsecond ");
+        chat.press("tab");
+        assert_eq!(chat.text(), "zzpopupfirst ");
+        chat.press("tab");
+        assert_eq!(chat.text(), "zzpopupsecond ");
+        chat.press("shift-tab");
+        assert_eq!(chat.text(), "zzpopupfirst ");
+        chat.press("enter");
+        assert_eq!(chat.sent(), ["zzpopupfirst "]);
+    }
+}
+
+#[gpui::test]
+fn one_character_selection_cycles_after_click(cx: &mut TestAppContext) {
+    let mut chat = open(cx, json!({}));
+    chat.popup(":⚽", NameKind::Emote, &["⚽", "⚽more"]);
+    let row = chat.bounds("name-0").center();
+    chat.cx.simulate_click(row, Modifiers::default());
+    assert_eq!(chat.text(), "⚽ ");
+    chat.press("tab");
+    assert_eq!(chat.text(), "⚽more ");
+}
+
+#[gpui::test]
+fn completion_after_newline_keeps_previous_line(cx: &mut TestAppContext) {
+    let mut chat = open(cx, json!({}));
+    let names = ["zzpopupfirst", "zzpopupsecond"];
+    chat.popup("previous\n@zzpopup", NameKind::User, &names);
+    chat.press("tab");
+    assert_eq!(chat.text(), "previous\nzzpopupfirst ");
+    chat.press("tab");
+    assert_eq!(chat.text(), "previous\nzzpopupsecond ");
+}
+
+#[gpui::test]
+fn duplicate_emote_names_cycle_once(cx: &mut TestAppContext) {
+    let mut chat = open(cx, json!({}));
+    chat.popup(
+        ":zzdup",
+        NameKind::Emote,
+        &["zzdupone", "zzdupone", "zzduptwo"],
+    );
+    chat.press("down");
+    chat.press("tab");
+    assert_eq!(chat.text(), "zzdupone ");
+    chat.press("tab");
+    assert_eq!(chat.text(), "zzduptwo ");
+}
+
+/// `EscapeClosesCompletionWithoutCancellingReply`, without the reply.
+#[gpui::test]
+fn escape_closes_the_popup_and_keeps_the_text(cx: &mut TestAppContext) {
+    let mut chat = open(cx, json!({}));
+    chat.popup(":fors", NameKind::Emote, &["forsenE"]);
+    assert!(chat.cx.debug_bounds("name-0").is_some());
+    chat.press("escape");
+    assert!(chat.cx.debug_bounds("name-0").is_none());
+    assert_eq!(chat.text(), ":fors");
+}
+
+/// `Button::showMenu`: the menu drops from the dots, so a second click is not on its first item.
+#[gpui::test]
+fn the_split_menu_opens_under_its_button(cx: &mut TestAppContext) {
+    let mut chat = open(cx, json!({}));
+    let button = chat.bounds("header-menu");
+    chat.cx
+        .simulate_click(button.center(), Modifiers::default());
+    let (left, top) = chat.window.read_with(chat.cx, |chat, _| {
+        let Some(chrome::Menu::List { left, top, .. }) = chat.menu else {
+            panic!("the menu is open");
+        };
+        (left, top + chat.bar_height())
+    });
+    assert_eq!(top, button.bottom());
+    assert_eq!(left + px(253.0), button.right());
+}
+
+#[gpui::test]
+fn embed_rows_have_the_height_of_qts(cx: &mut TestAppContext) {
+    let chat = open(cx, json!({}));
+    let embed = |id: &str| dgg::DggLiveEmbed {
+        platform: "kick".to_owned(),
+        id: id.to_owned(),
+        live: true,
+        ..Default::default()
+    };
+    chat.window.update(chat.cx, |chat, cx| {
+        chat.embeds = Some(vec![embed("one"), embed("two")]);
+        chat.open_popup(PopupKind::Embeds, cx);
+    });
+    chat.cx.run_until_parked();
+    let popup = chat.cx.windows().pop().unwrap();
+    let popup = VisualTestContext::from_window(popup, chat.cx).into_mut();
+    popup.run_until_parked();
+    let first = popup.debug_bounds("embed-0").unwrap();
+    let second = popup.debug_bounds("embed-1").unwrap();
+    assert_eq!(first.size.height, px(30.0));
+    assert_eq!(second.top(), first.bottom());
+}
+
+/// The captured C++ card of a user without a subscription or a bio is 418 by 492.
+#[gpui::test]
+fn the_user_card_is_as_high_as_the_cpp_one(cx: &mut TestAppContext) {
+    let mut chat = open(cx, json!({}));
+    chat.window
+        .update(chat.cx, |chat, cx| chat.open_user_card("Fshi", cx));
+    chat.cx.run_until_parked();
+    let user = dgg::DggUser {
+        id: 216_937,
+        nick: "Fshi".to_owned(),
+        created: Some(1_748_433_600),
+        watching_platform: "kick".to_owned(),
+        watching_id: "dggjams".to_owned(),
+        ..Default::default()
+    };
+    chat.update(Update::UserProfile {
+        nick: "Fshi".to_owned(),
+        profile: Ok(Box::new(dgg::DggProfile {
+            user,
+            ..Default::default()
+        })),
+        photo: None,
+    });
+    let popup = chat.cx.windows().pop().unwrap();
+    let popup = VisualTestContext::from_window(popup, chat.cx).into_mut();
+    popup.run_until_parked();
+    // the test window's `viewport_size` doesn't follow `resize`
+    let size = popup.update(|window, _| window.bounds().size);
+    assert_eq!((size.width, size.height), (px(418.0), px(492.0)));
+}
+
+/// `ChannelView::updateScrollbar`: messages that fit have no scrollbar beside them.
+#[gpui::test]
+fn the_scrollbar_waits_for_more_messages_than_fit(cx: &mut TestAppContext) {
+    let mut chat = open(cx, json!({}));
+    let shown = |chat: &mut Chat| {
+        chat.window
+            .read_with(chat.cx, |chat, cx| chat.view.read(cx).shows_scrollbar())
+    };
+    chat.update(Update::Add(Arc::new(Messages.system_message("one"))));
+    assert!(!shown(&mut chat));
+    for _ in 0..200 {
+        chat.update(Update::Add(Arc::new(Messages.system_message("more"))));
+    }
+    assert!(shown(&mut chat));
+}
+
+/// `ChannelView::mouseMoveEvent`: the tooltip is there at once and goes with the pointer. That
+/// of a link is about its page, and isn't shown.
+#[gpui::test]
+fn hovering_shows_a_tooltip_at_once_but_not_for_links(cx: &mut TestAppContext) {
+    let mut chat = open(cx, json!({}));
+    let page = chat.bounds("page");
+    let hovered = |chat: &mut Chat, link: bool| {
+        let mut message = Messages.system_message("wwwwwwwwwwwwwwwwwwww");
+        message.elements[0].set_tooltip("about it");
+        if link {
+            message.elements[0].set_link(chat_model::link::Link::new(
+                chat_model::link::LinkType::Url,
+                "https://example.com",
+            ));
+        }
+        chat.window.update(chat.cx, |chat, cx| {
+            chat.view.update(cx, |view, cx| view.clear_messages(cx));
+        });
+        chat.update(Update::Add(Arc::new(message)));
+        let mut found = false;
+        let mut y = page.top();
+        while y < page.bottom() {
+            let at = point(page.left() + px(60.0), y);
+            chat.cx.simulate_mouse_move(at, None, Modifiers::default());
+            found |= chat
+                .window
+                .read_with(chat.cx, |chat, cx| chat.view.read(cx).has_tooltip());
+            y += px(6.0);
+        }
+        // leaving it hides the tooltip
+        chat.cx
+            .simulate_mouse_move(point(px(1.0), px(1.0)), None, Modifiers::default());
+        let left = chat
+            .window
+            .read_with(chat.cx, |chat, cx| chat.view.read(cx).has_tooltip());
+        assert!(!left);
+        found
+    };
+    assert!(hovered(&mut chat, false));
+    assert!(!hovered(&mut chat, true));
+}
+
+/// All tabs of `LoginDialog` open; Enter checks a key only on the tab that has one.
+#[gpui::test]
+fn every_login_tab_opens(cx: &mut TestAppContext) {
+    let chat = open(cx, json!({}));
+    chat.window
+        .update(chat.cx, |chat, cx| chat.open_popup(PopupKind::Login, cx));
+    chat.cx.run_until_parked();
+    let popup = chat.cx.windows().pop().unwrap();
+    let popup = VisualTestContext::from_window(popup, chat.cx).into_mut();
+    popup.run_until_parked();
+    let key = chat
+        .window
+        .read_with(popup, |chat, _| chat.login.key_input());
+    popup.update(|window, cx| {
+        key.update(cx, |key, cx| {
+            key.set_text("not a real key, it has spaces", window, cx)
+        });
+    });
+    let selectors = ["login-Basic", "login-Advanced", "login-Kick", "login-Dgg"];
+    for selector in selectors {
+        let tab = popup.debug_bounds(selector).unwrap();
+        popup.simulate_click(tab.center(), Modifiers::default());
+        // the open tab is higher than the others
+        for other in selectors {
+            let height = popup.debug_bounds(other).unwrap().size.height;
+            assert_eq!(height > px(27.0), other == selector, "{other}");
+        }
+        chat.window.update(popup, |chat, cx| chat.verify_login(cx));
+        let answered = chat
+            .window
+            .read_with(popup, |chat, _| chat.login.has_status());
+        assert_eq!(answered, selector == "login-Dgg");
+    }
+}
+
+/// `WindowManager::showAccountSelectPopup`: below the name, a little to its left, with pages
+/// for the sites once there is an account.
+#[gpui::test]
+fn the_account_menu_opens_below_the_name(cx: &mut TestAppContext) {
+    let mut chat = open(cx, json!({}));
+    // drawn in the window, where it can be looked at
+    chat.window
+        .update(chat.cx, |chat, _| chat.menu_native_ok = false);
+    let name = chat.bounds("user");
+    chat.cx.simulate_click(name.center(), Modifiers::default());
+    let line = chat.bounds("account  - anonymous - ");
+    let manage = chat.bounds("manage-accounts");
+    assert!(chat.cx.debug_bounds("accounts-Dgg").is_none());
+    // inside the border and the margin of the window
+    assert_eq!(line.left() - px(12.0), name.left() + px(4.0 - 30.0));
+    let bar = chat.window.read_with(chat.cx, |chat, _| chat.bar_height());
+    assert_eq!(manage.bottom() + px(12.0), bar + px(200.0));
+
+    chat.window.update(chat.cx, |chat, cx| {
+        let data = dgg::DggAccountData {
+            username: "Someone".to_owned(),
+            user_id: 1,
+            login_key: "k".into(),
+        };
+        chat.accounts.add_and_activate(&data);
+        cx.notify();
+    });
+    chat.cx.run_until_parked();
+    assert!(chat.cx.debug_bounds("account Someone").is_some());
+    let twitch = chat.bounds("accounts-Twitch");
+    chat.cx
+        .simulate_click(twitch.center(), Modifiers::default());
+    assert!(chat.cx.debug_bounds("account Someone").is_none());
+    assert!(chat.cx.debug_bounds("account  - anonymous - ").is_some());
+}
+
+/// `InputCompletionPopup`: 300 by 150 above the middle of the input, showing four names; the
+/// wheel scrolls without moving the selection.
+#[gpui::test]
+fn the_name_list_has_the_cpp_popups_size(cx: &mut TestAppContext) {
+    let mut chat = open(cx, json!({}));
+    let names = ["zza", "zzb", "zzc", "zzd", "zze", "zzf", "zzg", "zzh"];
+    chat.popup("@zz", NameKind::User, &names);
+    let list = chat.bounds("names");
+    let page = chat.bounds("page");
+    assert_eq!(list.size, gpui::size(px(300.0), px(150.0)));
+    assert!((list.center().x - page.center().x).abs() <= px(1.0));
+    let first = chat.bounds("name-0");
+    assert_eq!(first.size, gpui::size(px(264.0), px(32.0)));
+    assert!(chat.cx.debug_bounds("name-3").is_some());
+    assert!(chat.cx.debug_bounds("name-4").is_none());
+    chat.scroll(first.center(), notch_down());
+    assert!(chat.cx.debug_bounds("name-0").is_none());
+    chat.press("tab");
+    assert_eq!(chat.text(), "zza ");
+}

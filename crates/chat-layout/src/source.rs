@@ -67,6 +67,12 @@ pub trait ImageSource<Img, Set> {
     /// `getImageOrLoaded(scale)`, or `None` if that image is empty.
     fn pick(&self, set: &Set, scale: f32) -> Option<Img>;
 
+    /// `getImage(scale)`: that image even while another one is loaded and it is not, or `None`
+    /// if it is empty.
+    fn exact(&self, set: &Set, scale: f32) -> Option<Img> {
+        self.pick(set, scale)
+    }
+
     /// Logical size of an image (its expected size until loaded).
     fn size(&self, image: &Img) -> (f64, f64);
 

@@ -42,6 +42,7 @@ use crate::{
     rainbow,
     scrollbar::Scrollbar,
     theme::Theme,
+    tooltip::{self, Entry, Tip},
 };
 
 const SCROLLBAR_WIDTH: f32 = 16.0;
@@ -173,6 +174,9 @@ pub struct Clicks {
     pub search: Option<Search>,
 }
 
+/// `TOOLTIP_EMOTE_ENTRIES_LIMIT`.
+const TIP_LAYERS: usize = 7;
+
 /// Shift and nothing else.
 const SHIFT_ONLY: Modifiers = Modifiers {
     shift: true,
@@ -272,6 +276,8 @@ pub struct MessageCommand {
     pub message_id: String,
     /// `{msg.text}`.
     pub message_text: String,
+    /// Trimmed copy text under the pointer when the menu opened.
+    pub element_copy_text: String,
 }
 
 /// Gives the commands offered in the menu of a message, as they are when it opens.
@@ -365,6 +371,16 @@ fn tooltip_lines(tooltip: &str) -> Vec<String> {
         .filter(|line| !line.is_empty())
         .map(str::to_owned)
         .collect()
+}
+
+/// How many layers of an emote its tooltip lists, and whether "..." stands for the others.
+/// Anyone can stack any number of them.
+fn tip_layers(layers: usize) -> (usize, bool) {
+    if layers > TIP_LAYERS {
+        (TIP_LAYERS - 1, true)
+    } else {
+        (layers, false)
+    }
 }
 
 /// Paints `image` into `rect`, the room it takes in the layout. Its margins reach beyond that.
@@ -461,9 +477,11 @@ pub struct ChannelView<Img, Set> {
     pointer: Option<gpui::Point<Pixels>>,
     /// The pointer is on the scrollbar, or drags it, so the thumb is drawn wide.
     over_bar: bool,
+    /// Whether the messages need more room than there is; without that there is no scrollbar.
+    scrolls: bool,
     /// The pointer is on the button back to the newest message, which lights up.
     on_jump: bool,
-    /// The emote or badge the tooltip was last painted for: message and element.
+    /// The element the tooltip was last shown for: message and element.
     hovered: Option<(usize, usize)>,
     stats: PaintStats,
     focus: Option<FocusHandle>,
@@ -577,6 +595,7 @@ impl<Img: Clone + PaintImage + 'static, Set: ImageLinks + 'static> ChannelView<I
             animated_images: 0,
             pointer: None,
             over_bar: false,
+            scrolls: false,
             on_jump: false,
             hovered: None,
             stats: PaintStats::default(),
@@ -764,6 +783,9 @@ impl<Img: Clone + PaintImage + 'static, Set: ImageLinks + 'static> ChannelView<I
         } else {
             self.unpause(PauseReason::KeyboardModifier, cx);
         }
+        if self.hovered.is_some() && self.clicks.preview == Preview::WithShift {
+            cx.notify();
+        }
     }
 
     /// Ends timed pauses. The owner calls this regularly.
@@ -936,7 +958,7 @@ impl<Img: Clone + PaintImage + 'static, Set: ImageLinks + 'static> ChannelView<I
         let measurer = GpuiMeasurer::new(window.text_system().clone(), self.fonts.clone());
         let context = LayoutContext {
             flags: self.flags,
-            width: (f32::from(self.bounds.size.width) - self.scrollbar_width()).max(0.0) as i32,
+            width: (f32::from(self.bounds.size.width) - self.bar_room()).max(0.0) as i32,
             scale,
             image_scale: scale,
             generation: self.generation,
@@ -1061,7 +1083,27 @@ impl<Img: Clone + PaintImage + 'static, Set: ImageLinks + 'static> ChannelView<I
 
     fn over_scrollbar(&self, position: gpui::Point<Pixels>) -> bool {
         self.bounds.contains(&position)
+            && (self.scrolls || self.banner)
             && position.x >= self.bounds.right() - px(self.scrollbar_width())
+    }
+
+    #[cfg(test)]
+    pub(crate) fn has_tooltip(&self) -> bool {
+        self.hovered.is_some()
+    }
+
+    #[cfg(test)]
+    pub(crate) fn shows_scrollbar(&self) -> bool {
+        self.scrolls
+    }
+
+    /// The width that messages leave free (`ChannelView::getLayoutWidth`).
+    fn bar_room(&self) -> f32 {
+        if self.scrolls || self.banner {
+            self.scrollbar_width()
+        } else {
+            0.0
+        }
     }
 
     fn scrollbar_width(&self) -> f32 {
@@ -1089,22 +1131,21 @@ impl<Img: Clone + PaintImage + 'static, Set: ImageLinks + 'static> ChannelView<I
         )
     }
 
-    /// The emote or badge with a tooltip under `position`: message and element.
-    fn emote_at(&self, position: gpui::Point<Pixels>) -> Option<(usize, usize)> {
-        if !self.bounds.contains(&position) || self.over_jump(position) {
-            return None;
-        }
-        let p = self.local(position);
-        let &(index, top) = self.rows.iter().rev().find(|(_, top)| p.y >= *top)?;
+    /// The element with a tooltip under `position`: message and element. Those of links are
+    /// about the page behind them, unless an emote is the link.
+    fn tip_at(&self, position: gpui::Point<Pixels>) -> Option<(usize, usize)> {
+        let (index, element) = self.element_at(position)?;
         let layout = self.layouts.get(index)?;
         let container = layout.container()?;
-        let element = container.element_index_at(LayoutPoint {
-            x: p.x,
-            y: p.y - top,
-        })?;
         let hit = container.elements().get(element)?;
         let source = layout.message().elements.get(hit.source?)?;
-        (matches!(hit.paint, Paint::Image(_)) && !source.tooltip.is_empty())
+        let emote = matches!(
+            source.kind,
+            ElementKind::Emote { .. }
+                | ElementKind::LayeredEmote { .. }
+                | ElementKind::TwitchGif { .. }
+        );
+        (!container.is_collapsed() && !source.tooltip.is_empty() && (emote || !hit.link.is_valid()))
             .then_some((index, element))
     }
 
@@ -1145,110 +1186,100 @@ impl<Img: Clone + PaintImage + 'static, Set: ImageLinks + 'static> ChannelView<I
         items
     }
 
-    /// The hovered emote, enlarged, with its description.
-    fn paint_tooltip(&mut self, window: &mut Window, cx: &mut App) {
+    /// The tooltip of what is under the pointer.
+    fn paint_tooltip(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.hovered = self
             .pointer
-            .filter(|_| !self.selecting && !self.dragging_bar && self.menu.is_none())
-            .and_then(|position| self.emote_at(position));
-        let Some((index, element)) = self.hovered else {
+            .filter(|_| !self.dragging_bar && self.menu.is_none())
+            .and_then(|position| self.tip_at(position));
+        let tip = self.hovered.and_then(|at| self.tip(at, window));
+        let view = cx.entity_id();
+        let (Some(tip), Some(pointer)) = (tip, self.pointer) else {
+            tooltip::hide(view, cx);
             return;
         };
-        let Some(&(_, top)) = self.rows.iter().find(|(row, _)| *row == index) else {
-            return;
-        };
-        let Some(layout) = self.layouts.get(index) else {
-            return;
-        };
-        let Some(container) = layout.container() else {
-            return;
-        };
-        let Some(hit) = container.elements().get(element) else {
-            return;
-        };
-        let Paint::Image(image) = &hit.paint else {
-            return;
-        };
-        let Some(source) = hit.source.and_then(|i| layout.message().elements.get(i)) else {
-            return;
-        };
+        if tooltip::own_window(cx) {
+            tooltip::show(view, tip, window, cx);
+        } else {
+            let at = tooltip::corner_in(&tip, pointer, self.bounds, window);
+            tip.paint(at, &mut self.rendered, window, cx);
+        }
+    }
 
-        let (font, font_size) = self.fonts.resolve(FontStyle::ChatMedium, container.scale());
-        let text_color = color(Rgba::new(0xEE, 0xEE, 0xEE, 0xFF));
-        let lines: Vec<_> = tooltip_lines(&source.tooltip)
-            .into_iter()
-            .map(|line| {
-                let run = TextRun {
-                    len: line.len(),
-                    font: font.clone(),
-                    color: text_color.into(),
-                    background_color: None,
-                    underline: None,
-                    strikethrough: None,
-                };
-                window
-                    .text_system()
-                    .shape_line(line.into(), px(font_size), &[run], None)
-            })
-            .collect();
-
-        let padding = px(6.0);
-        let line_height = px(font_size * 1.4);
+    /// What `ChannelView::mouseMoveEvent` puts into the tooltip of an element.
+    fn tip(&mut self, (index, element): (usize, usize), window: &Window) -> Option<Tip> {
         let shown = match self.clicks.preview {
             Preview::Never => false,
             Preview::Always => true,
             Preview::WithShift => window.modifiers() == SHIFT_ONLY,
         };
-        // Twice the size in the chat for "Medium"; nothing without a preview.
-        let factor = if shown {
-            2.0 * self.clicks.preview_scale
-        } else {
-            0.0
+        let layout = self.layouts.get(index)?;
+        let container = layout.container()?;
+        let hit = container.elements().get(element)?;
+        let source = layout.message().elements.get(hit.source?)?;
+        let mut animated = false;
+        let mut picture = |set: &Set, scale: f32| {
+            let image = shown.then(|| self.images.exact(set, scale)).flatten()?;
+            // starts the load; until then there is only the text
+            let bitmap = image.current_bitmap()?;
+            animated |= image.animated();
+            let (width, height) = image.pixel_size();
+            let factor = f64::from(self.clicks.preview_scale);
+            let room = size(
+                (width * factor).floor() as f32,
+                (height * factor).floor() as f32,
+            );
+            Some((bitmap, room))
         };
-        let picture = size(
-            px(hit.rect.width as f32 * factor),
-            px(hit.rect.height as f32 * factor),
-        );
-        let inner = lines
-            .iter()
-            .fold(picture.width, |widest, line| widest.max(line.width()));
-        let text_height = line_height * lines.len() as f32;
-        let box_size = size(
-            inner + padding * 2.0,
-            picture.height + text_height + padding * 2.0,
-        );
-
-        // Above the emote if there is room, else below it, and inside the view sideways.
-        let emote_top = self.bounds.origin.y + px((top + hit.rect.y) as f32);
-        let above = emote_top - box_size.height;
-        let y = if above >= self.bounds.top() {
-            above
-        } else {
-            emote_top + px(hit.rect.height as f32)
-        };
-        let x = (self.bounds.origin.x + px(hit.rect.x as f32))
-            .min(self.bounds.right() - box_size.width)
-            .max(self.bounds.left());
-        let origin = point(x, y);
-        window.paint_quad(fill(
-            Bounds::new(origin, box_size),
-            color(Rgba::new(0x10, 0x10, 0x10, 0xF2)),
-        ));
-
-        self.animating |= image.animated();
-        let at = origin + point((box_size.width - picture.width) * 0.5, padding);
-        if shown {
-            paint_picture(image, Bounds::new(at, picture), &mut self.rendered, window);
-        }
-
-        let mut line_top = origin.y + padding + picture.height;
-        for line in lines {
-            let at = point(origin.x + (box_size.width - line.width()) * 0.5, line_top);
-            if let Err(error) = line.paint(at, line_height, TextAlign::Left, None, window, cx) {
-                tracing::warn!(%error, "could not paint text");
+        let lines = tooltip_lines(&source.tooltip);
+        let entries = match &source.kind {
+            ElementKind::Emote { emote, .. } | ElementKind::Badge { emote, .. } => vec![Entry {
+                picture: picture(&emote.images, 3.0),
+                lines,
+            }],
+            ElementKind::LayeredEmote { emotes, .. } => {
+                let (kept, cut) = tip_layers(emotes.len());
+                let mut entries: Vec<_> = emotes
+                    .iter()
+                    .take(kept)
+                    .enumerate()
+                    .map(|(layer, emote)| {
+                        // The first is large with its full description, the others are small
+                        // with their names.
+                        let emote = &emote.ptr;
+                        if layer == 0 {
+                            Entry {
+                                picture: picture(&emote.images, 3.0),
+                                lines: tooltip_lines(emote.tooltip.as_str()),
+                            }
+                        } else {
+                            Entry {
+                                picture: picture(&emote.images, 1.0),
+                                lines: vec![emote.name.as_str().to_owned()],
+                            }
+                        }
+                    })
+                    .collect();
+                if cut {
+                    entries.push(Entry {
+                        picture: None,
+                        lines: vec!["...".to_owned()],
+                    });
+                }
+                entries
             }
-            line_top += line_height;
-        }
+            _ => vec![Entry {
+                picture: None,
+                lines,
+            }],
+        };
+        self.animating |= animated;
+        let (font, font_size) = self.fonts.resolve(FontStyle::ChatMediumSmall, self.scale);
+        Some(Tip {
+            entries,
+            font,
+            font_size,
+        })
     }
 
     fn mouse_down(&mut self, event: &MouseDownEvent, window: &mut Window, cx: &mut Context<Self>) {
@@ -1445,7 +1476,8 @@ impl<Img: Clone + PaintImage + 'static, Set: ImageLinks + 'static> ChannelView<I
                 items.push((label.into(), Action::Copy(text)));
             }
         }
-        let commands = row.and_then(|(index, _)| self.command_entries(index, window));
+        let commands =
+            row.and_then(|(index, _)| self.command_entries(index, event.position, window));
         if let Some(commands) = commands {
             items.push(("Execute command".into(), Action::Submenu(commands)));
         }
@@ -1464,6 +1496,7 @@ impl<Img: Clone + PaintImage + 'static, Set: ImageLinks + 'static> ChannelView<I
     fn command_entries(
         &mut self,
         index: usize,
+        position: gpui::Point<Pixels>,
         window: &Window,
     ) -> Option<Vec<(SharedString, Action)>> {
         let commands = self.menu_commands.as_ref()?();
@@ -1471,6 +1504,16 @@ impl<Img: Clone + PaintImage + 'static, Set: ImageLinks + 'static> ChannelView<I
             return None;
         }
         let selected = (!self.selection.is_empty()).then(|| self.selected_text(window));
+        // src/widgets/helper/ChannelView.cpp captures the clicked element before
+        // the pointer moves into the submenu.
+        let mut copy = String::new();
+        if let Some((row, at)) = self.element_at(position)
+            && row == index
+            && let Some(container) = self.layouts.get(index)?.container()
+            && let Some(element) = container.elements().get(at)
+        {
+            element.add_copy_text(&mut copy, 0, element.selection_index_count());
+        }
         let message = self.layouts.get(index)?.message();
         let text = selected.unwrap_or_else(|| message.message_text.clone());
         Some(
@@ -1485,6 +1528,7 @@ impl<Img: Clone + PaintImage + 'static, Set: ImageLinks + 'static> ChannelView<I
                         user_name: message.login_name.clone(),
                         message_id: message.id.clone(),
                         message_text: message.message_text.clone(),
+                        element_copy_text: copy.trim().to_owned(),
                     };
                     (label, Action::Run(Box::new(run)))
                 })
@@ -1525,9 +1569,15 @@ impl<Img: Clone + PaintImage + 'static, Set: ImageLinks + 'static> ChannelView<I
             // For the entry under the pointer.
             cx.notify();
         }
-        let hovered = self.pointer.and_then(|position| self.emote_at(position));
+        let hovered = self.pointer.and_then(|position| self.tip_at(position));
         if hovered != self.hovered {
             cx.notify();
+        } else if hovered.is_some() {
+            if tooltip::own_window(cx) {
+                tooltip::follow(cx.entity_id(), cx);
+            } else {
+                cx.notify();
+            }
         }
         if self.selecting && event.dragging() {
             if let Some(item) = self.selection_item(event.position, window) {
@@ -1649,7 +1699,7 @@ impl<Img: Clone + PaintImage + 'static, Set: ImageLinks + 'static> ChannelView<I
         }
     }
 
-    fn paint(&mut self, bounds: Bounds<Pixels>, window: &mut Window, cx: &mut App) {
+    fn paint(&mut self, bounds: Bounds<Pixels>, window: &mut Window, cx: &mut Context<Self>) {
         let started = Instant::now();
         self.bounds = bounds;
         if self.scrollbar.is_animating() {
@@ -1660,7 +1710,13 @@ impl<Img: Clone + PaintImage + 'static, Set: ImageLinks + 'static> ChannelView<I
             self.scroll_frame = None;
         }
         let follow = self.scrollbar.is_at_bottom();
-        let page = self.page_size(window);
+        let mut page = self.page_size(window);
+        let scrolls = page < self.layouts.len() as f64;
+        if scrolls != self.scrolls {
+            // the messages get the bar's room, or give it up
+            self.scrolls = scrolls;
+            page = self.page_size(window);
+        }
         self.scrollbar.set_page_size(page);
         // Kept until there are rows: a list is filled after it opens.
         if !self.layouts.is_empty() && std::mem::take(&mut self.open_at_top) {
@@ -1709,7 +1765,9 @@ impl<Img: Clone + PaintImage + 'static, Set: ImageLinks + 'static> ChannelView<I
         } else {
             self.paint_jump_button(window, cx);
             // over the button, so that the thumb stays in sight and can be dragged there
-            self.paint_scrollbar(window);
+            if self.scrolls {
+                self.paint_scrollbar(window);
+            }
         }
         self.paint_paused(window, cx);
         self.paint_tooltip(window, cx);
@@ -2084,7 +2142,7 @@ impl<Img: Clone + PaintImage + 'static, Set: ImageLinks + 'static> Render
 
 #[cfg(test)]
 mod tests {
-    use super::{is_web_url, scrolled, tooltip_lines};
+    use super::{is_web_url, scrolled, tip_layers, tooltip_lines};
 
     #[test]
     fn only_web_addresses_open() {
@@ -2092,6 +2150,12 @@ mod tests {
         assert!(is_web_url("HTTP://example.com"));
         assert!(!is_web_url("file:///etc/passwd"));
         assert!(!is_web_url("javascript:alert(1)"));
+    }
+
+    #[test]
+    fn long_stacks_of_emotes_are_cut_in_the_tooltip() {
+        assert_eq!(tip_layers(7), (7, false));
+        assert_eq!(tip_layers(8), (6, true));
     }
 
     #[test]

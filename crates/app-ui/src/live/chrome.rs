@@ -8,8 +8,7 @@ use app_core::settings::SettingsStore;
 use dgg::{DggAccountData, DggLiveStream};
 use gpui::prelude::*;
 use gpui::{
-    ClickEvent, Context, Div, MouseButton, Pixels, SharedString, Stateful, Window,
-    WindowControlArea, div, px,
+    ClickEvent, Context, Div, Pixels, SharedString, Stateful, Window, WindowControlArea, div, px,
 };
 
 use platform::streamlink;
@@ -20,7 +19,6 @@ use super::{
     ChatWindow,
     menus::{MenuKind, Submenu},
     popup::PopupKind,
-    settings::Page,
     surfaces::MAIN,
 };
 use crate::saved::{save_accounts, save_value};
@@ -30,8 +28,7 @@ const BAR_HEIGHT: f32 = 30.0;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum Menu {
-    Account,
-    /// The menu of a tab, the strip or a split, placed below the title bar (see `menus`).
+    /// The menu of the account, a tab, the strip or a split, placed below the title bar (see `menus`).
     List {
         kind: MenuKind,
         left: Pixels,
@@ -132,27 +129,36 @@ impl ChatWindow {
         }
     }
 
-    fn toggle_menu(&mut self, menu: Menu, cx: &mut Context<Self>) {
-        self.menu = (self.menu != Some(menu)).then_some(menu);
-        cx.notify();
-    }
-
     /// The bar that stands in for the system's title bar.
     pub(super) fn title_bar(
         &self,
         window: &Window,
         cx: &mut Context<Self>,
     ) -> impl IntoElement + use<> {
+        let place = std::rc::Rc::new(std::cell::Cell::new(gpui::Bounds::<Pixels>::default()));
+        let label = place.clone();
+        // the label of the C++ has less room at its left
+        let more = self.scaled(4.0);
         let user = div()
             .id("user")
+            .debug_selector(|| "user".to_owned())
+            .relative()
             .occlude()
             .flex_none()
             .cursor_pointer()
             .pl(self.scaled(10.0))
             .pr(self.scaled(6.0))
             .child(self.user_name.clone())
-            .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
-                this.toggle_menu(Menu::Account, cx);
+            .child(
+                gpui::canvas(move |bounds, _, _| place.set(bounds), |_, (), _, _| ())
+                    .absolute()
+                    .inset_0(),
+            )
+            .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
+                let mut label = label.get();
+                label.origin.x += more;
+                label.size.height = this.bar_height() - label.origin.y;
+                this.open_account_menu(label, window, cx);
             }));
         let settings = self
             .sized_icon_button(
@@ -253,7 +259,7 @@ impl ChatWindow {
             ))
     }
 
-    /// A line of the account popup. The caller adds what a click does.
+    /// A line of the tab switcher. The caller adds what a click does.
     pub(super) fn account_row(
         &self,
         id: SharedString,
@@ -271,106 +277,20 @@ impl ChatWindow {
             .child(label)
     }
 
-    /// The open menu: the account popup below the title bar, or a tab's. A click anywhere else
-    /// in the window closes it.
+    /// The open menu. A click anywhere else in the window closes it.
     pub(super) fn menu_layer(&self, window: &Window, cx: &mut Context<Self>) -> Option<Div> {
-        if self.menu.is_none() {
+        let Some(Menu::List {
+            kind,
+            left,
+            top,
+            open,
+            ..
+        }) = self.menu
+        else {
             self.menu_asked.set(None);
-        }
-        match self.menu? {
-            Menu::List {
-                kind,
-                left,
-                top,
-                open,
-                ..
-            } => return Some(self.list_layer(kind, (left, top), open, window, cx)),
-            Menu::Account => {}
-        }
-        let current = self.accounts.current().username().to_owned();
-        let mut rows = vec![
-            self.account_row(
-                "guest".into(),
-                "- anonymous -".to_owned(),
-                current.is_empty(),
-            )
-            .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
-                this.switch_account("", window, cx);
-            })),
-        ];
-        for account in self.accounts.accounts() {
-            let name = account.username().to_owned();
-            rows.push(
-                self.account_row(
-                    format!("account-{name}").into(),
-                    account.display_name().to_owned(),
-                    name == current,
-                )
-                .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
-                    this.switch_account(&name, window, cx);
-                })),
-            );
-        }
-        let manage = self
-            .button("manage", "Manage Accounts")
-            .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
-                this.menu = None;
-                this.settings_page = Page::Accounts;
-                this.open_popup(PopupKind::Settings, cx);
-                cx.notify();
-            }));
-        let line = self.color("splits.messageSeperator");
-        Some(
-            div()
-                .absolute()
-                .top(self.scaled(BAR_HEIGHT))
-                .left_0()
-                .right_0()
-                .bottom_0()
-                .occlude()
-                .on_mouse_down(
-                    MouseButton::Left,
-                    cx.listener(|this, _, _, cx| {
-                        this.menu = None;
-                        cx.notify();
-                    }),
-                )
-                .child(
-                    div()
-                        .absolute()
-                        .top_0()
-                        .right(self.scaled(4.0))
-                        .w(self.scaled(200.0))
-                        .p(self.scaled(8.0))
-                        .flex()
-                        .flex_col()
-                        .gap(self.scaled(6.0))
-                        .bg(self.color("splits.header.background"))
-                        .border_1()
-                        .border_color(line)
-                        // A click inside keeps the popup open.
-                        .occlude()
-                        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                        .child(
-                            div().flex().justify_center().child(
-                                div()
-                                    .px(self.scaled(10.0))
-                                    .border_t_1()
-                                    .border_color(self.color("accent"))
-                                    .bg(line)
-                                    .child("Dgg"),
-                            ),
-                        )
-                        .child(
-                            div()
-                                .min_h(self.scaled(110.0))
-                                .border_t_1()
-                                .border_color(line)
-                                .children(rows),
-                        )
-                        .child(manage),
-                ),
-        )
+            return None;
+        };
+        Some(self.list_layer(kind, (left, top), open, window, cx))
     }
 
     /// The site accepted a key.
@@ -416,7 +336,6 @@ impl ChatWindow {
     }
 
     pub(super) fn save_and_restart(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.menu = None;
         if let Some(file) = &self.settings_file {
             save_accounts(file, &self.accounts);
         }

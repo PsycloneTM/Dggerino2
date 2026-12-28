@@ -18,6 +18,8 @@ actions!(
     text_input,
     [
         Backspace,
+        Undo,
+        Redo,
         Delete,
         Left,
         Right,
@@ -56,6 +58,8 @@ pub(crate) struct InputStyle {
 }
 
 pub(crate) struct TextInput {
+    chat_draft: bool,
+    history: DraftHistory,
     style: InputStyle,
     cursor_visible: bool,
     blink_state: Option<BlinkState>,
@@ -81,6 +85,66 @@ pub(crate) struct TextInput {
     multiline: bool,
     /// Whether the text is shown as dots, as `QLineEdit::Password` does.
     masked: bool,
+}
+
+/// `text` turned into a whisper to `nick` (`SplitInput::setWhisperTarget`): what was typed is
+/// kept, and an earlier whisper command and its name are replaced.
+pub(crate) fn whisper_text(text: &str, nick: &str) -> String {
+    let (command, rest) = text.split_once(' ').unwrap_or((text, ""));
+    let message = if matches!(command, "/w" | ".w") {
+        let rest = rest.trim_start_matches(' ');
+        rest.split_once(' ').map_or("", |(_, message)| message)
+    } else {
+        text
+    };
+    format!("/w {nick} {message}")
+}
+
+#[derive(Clone)]
+struct Draft {
+    text: SharedString,
+    selection: Range<usize>,
+    reversed: bool,
+}
+
+#[derive(Default)]
+struct DraftHistory {
+    undo: Vec<Draft>,
+    redo: Vec<Draft>,
+}
+
+impl Draft {
+    fn replace(&mut self, range: Range<usize>, text: &str, history: Option<&mut DraftHistory>) {
+        if let Some(history) = history {
+            history.record(self.clone());
+        }
+        let cursor = range.start + text.len();
+        self.text = (self.text[..range.start].to_owned() + text + &self.text[range.end..]).into();
+        self.selection = cursor..cursor;
+        self.reversed = false;
+    }
+}
+
+impl DraftHistory {
+    fn record(&mut self, draft: Draft) {
+        self.redo.clear();
+        if self.undo.len() == 100 {
+            self.undo.remove(0);
+        }
+        self.undo.push(draft);
+    }
+
+    fn take_undo(&mut self, current: Draft) -> Option<Draft> {
+        let previous = self.undo.pop()?;
+        self.redo.push(current);
+        Some(previous)
+    }
+
+    fn take_redo(&mut self, current: Draft) -> Option<Draft> {
+        let next = self.redo.pop()?;
+        self.undo.push(current);
+        Some(next)
+    }
 }
 
 /// What a masked box shows for each character.
@@ -131,6 +195,53 @@ fn line_of(line_starts: &[usize], offset: usize) -> usize {
 }
 
 impl TextInput {
+    /// Enables multiline editing with a separate undo history for this split.
+    pub(crate) fn set_chat_draft(&mut self) {
+        self.set_multiline();
+        self.chat_draft = true;
+    }
+
+    fn draft(&self) -> Draft {
+        Draft {
+            text: self.content.clone(),
+            selection: self.selected_range.clone(),
+            reversed: self.selection_reversed,
+        }
+    }
+
+    // SplitInput.cpp keeps completions and whisper prefixes as individual edits.
+    fn records_history(&self) -> bool {
+        self.chat_draft && !self.masked && self.marked_range.is_none()
+    }
+
+    fn before_edit(&mut self) {
+        if self.records_history() {
+            self.history.record(self.draft());
+        }
+    }
+
+    fn restore_draft(&mut self, redo: bool, window: &Window, cx: &mut Context<Self>) {
+        if !self.records_history() {
+            cx.propagate();
+            return;
+        }
+        let current = self.draft();
+        let previous = if redo {
+            self.history.take_redo(current)
+        } else {
+            self.history.take_undo(current)
+        };
+        if let Some(previous) = previous {
+            self.content = previous.text;
+            self.selected_range = previous.selection;
+            self.selection_reversed = previous.reversed;
+            self.last_lines = None;
+            self.last_line_starts = None;
+            window.notify_text_input_changed(&self.focus_handle);
+            cx.notify();
+        }
+    }
+
     fn left(&mut self, _: &Left, window: &mut Window, cx: &mut Context<Self>) {
         if self.selected_range.is_empty() {
             self.move_to(self.previous_boundary(self.cursor_offset()), window, cx);
@@ -444,8 +555,8 @@ impl TextInput {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.selected_range = range;
-        self.replace_text_in_range(None, text, window, cx);
+        let range = self.range_to_utf16(&range);
+        self.replace_text_in_range(Some(range), text, window, cx);
     }
 
     /// Replaces the whole text, leaving the cursor at its end.
@@ -457,6 +568,7 @@ impl TextInput {
 
     /// Empties the box once its window is gone.
     pub(crate) fn wipe(&mut self) {
+        self.history = DraftHistory::default();
         self.content = "".into();
         self.clear_cursor();
         self.last_lines = None;
@@ -464,6 +576,7 @@ impl TextInput {
     }
 
     pub(crate) fn reset(&mut self, window: &Window, cx: &mut Context<Self>) {
+        self.history = DraftHistory::default();
         self.content = "".into();
         self.selected_range = 0..0;
         self.selection_reversed = false;
@@ -552,11 +665,12 @@ impl EntityInputHandler for TextInput {
             .or(self.marked_range.clone())
             .unwrap_or(self.selected_range.clone());
 
-        self.content =
-            (self.content[0..range.start].to_owned() + new_text + &self.content[range.end..])
-                .into();
-        self.selected_range = range.start + new_text.len()..range.start + new_text.len();
-        self.selection_reversed = false;
+        let mut draft = self.draft();
+        let record = self.records_history();
+        draft.replace(range, new_text, record.then_some(&mut self.history));
+        self.content = draft.text;
+        self.selected_range = draft.selection;
+        self.selection_reversed = draft.reversed;
         self.marked_range.take();
         window.notify_text_input_changed(&self.focus_handle);
         cx.notify();
@@ -576,6 +690,7 @@ impl EntityInputHandler for TextInput {
             .or(self.marked_range.clone())
             .unwrap_or(self.selected_range.clone());
 
+        self.before_edit();
         self.content =
             (self.content[0..range.start].to_owned() + new_text + &self.content[range.end..])
                 .into();
@@ -1025,6 +1140,12 @@ impl Render for TextInput {
             .track_focus(&self.focus_handle(cx))
             .cursor(CursorStyle::IBeam)
             .on_action(cx.listener(Self::backspace))
+            .on_action(cx.listener(|this, _: &Undo, window, cx| {
+                this.restore_draft(false, window, cx);
+            }))
+            .on_action(cx.listener(|this, _: &Redo, window, cx| {
+                this.restore_draft(true, window, cx);
+            }))
             .on_action(cx.listener(Self::delete))
             .on_action(cx.listener(Self::left))
             .on_action(cx.listener(Self::right))
@@ -1061,6 +1182,17 @@ impl Focusable for TextInput {
 }
 
 pub(crate) fn bind(cx: &mut App) {
+    let mac = cfg!(target_os = "macos");
+    cx.bind_keys([
+        KeyBinding::new(if mac { "cmd-z" } else { "ctrl-z" }, Undo, Some("Input")),
+        KeyBinding::new(
+            if mac { "cmd-shift-z" } else { "ctrl-shift-z" },
+            Redo,
+            Some("Input"),
+        ),
+    ]);
+    #[cfg(windows)]
+    cx.bind_keys([KeyBinding::new("ctrl-y", Redo, Some("Input"))]);
     cx.bind_keys([
         KeyBinding::new("backspace", Backspace, Some("Input")),
         KeyBinding::new("delete", Delete, Some("Input")),
@@ -1132,6 +1264,8 @@ pub(crate) fn new(
         is_selecting: false,
         multiline: false,
         masked: false,
+        chat_draft: false,
+        history: DraftHistory::default(),
     })
 }
 
@@ -1147,5 +1281,64 @@ mod tests {
         }
         assert_eq!(masked_offset(text, text.len()), 4 * MASK.len());
         assert_eq!(unmasked_offset("", 0), 0);
+    }
+
+    // tests/src/SplitInput.cpp: whisper targets and completion undo.
+    fn check_edit(original: &str, start: usize, choice: &str, expected: &str) {
+        let mut history = DraftHistory::default();
+        let mut draft = Draft {
+            text: "".into(),
+            selection: 0..0,
+            reversed: false,
+        };
+        draft.replace(0..0, original, Some(&mut history));
+        let selection = if start == 0 {
+            6..11
+        } else {
+            original.len()..original.len()
+        };
+        draft.selection = selection.clone();
+        draft.reversed = start == 0;
+        draft.replace(start..original.len(), choice, Some(&mut history));
+        assert_eq!(&*draft.text, expected);
+        assert_eq!(draft.selection, expected.len()..expected.len());
+        assert!(!draft.reversed);
+        let previous = history.take_undo(draft).unwrap();
+        assert_eq!(&*previous.text, original);
+        assert_eq!(previous.selection, selection);
+        assert_eq!(previous.reversed, start == 0);
+        let empty = history.take_undo(previous).unwrap();
+        assert!(empty.text.is_empty());
+        let previous = history.take_redo(empty).unwrap();
+        assert_eq!(&*history.take_redo(previous).unwrap().text, expected);
+    }
+
+    #[test]
+    fn whisper_keeps_the_selected_text_and_earlier_undo_steps() {
+        for (original, expected) in [
+            (
+                "please stop whispering me",
+                "/w forsen please stop whispering me",
+            ),
+            (".w pajlada FeelsDankMan", "/w forsen FeelsDankMan"),
+            ("/w   old  hello", "/w forsen  hello"),
+        ] {
+            check_edit(original, 0, &whisper_text(original, "forsen"), expected);
+            assert_eq!(whisper_text(expected, "forsen"), expected);
+        }
+    }
+
+    #[test]
+    fn whisper_without_message_keeps_one_trailing_space() {
+        for text in ["", "/w", "/w ", "/w pajlada", ".w pajlada "] {
+            assert_eq!(whisper_text(text, "forsen"), "/w forsen ");
+        }
+    }
+
+    #[test]
+    fn completion_undo_restores_the_word_then_the_empty_draft() {
+        check_edit("UR DONE BA", 8, "BAND ", "UR DONE BAND ");
+        check_edit("hi :pe", 3, "PEPE ", "hi PEPE ");
+        check_edit("hi @pa", 3, "pajlada ", "hi pajlada ");
     }
 }

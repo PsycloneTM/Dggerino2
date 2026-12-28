@@ -28,6 +28,7 @@ use std::{
     time::{Duration, Instant},
 };
 
+mod account_menu;
 mod alerts;
 mod change_channel;
 mod chrome;
@@ -61,6 +62,8 @@ mod switcher;
 mod tab_look;
 mod tables;
 mod tabs;
+#[cfg(test)]
+mod ui_tests;
 mod user_card;
 
 pub(crate) use tabs::LAYOUT_FILE;
@@ -900,6 +903,15 @@ fn list_input_styles(appearance: &Appearance) -> [input::InputStyle; 2] {
     })
 }
 
+/// The search box of the embeds window, which Qt draws dark whatever the theme.
+fn embeds_input_style(appearance: &Appearance) -> input::InputStyle {
+    input::InputStyle {
+        size: 12.0 * appearance.scale,
+        scale: appearance.scale,
+        ..settings_input_style()
+    }
+}
+
 /// The boxes of the settings window, which is dark whatever the theme.
 fn settings_input_style() -> input::InputStyle {
     input::InputStyle {
@@ -978,6 +990,8 @@ struct ChatWindow {
     menu_asked: std::cell::Cell<Option<menus::Asked>>,
     /// Cleared if a window for a menu can't be opened, and the menu is drawn in the window.
     menu_native_ok: bool,
+    /// The open page of the account menu.
+    account_tab: account_menu::AccountTab,
     /// Set while the input history is being searched.
     searching: Option<HistorySearch>,
     view: Entity<ChannelView<ImagePtr, ImageSet>>,
@@ -996,6 +1010,8 @@ struct ChatWindow {
     adding: bool,
     /// The tabs that got messages since they were last open.
     marks: HashMap<TabId, tabs::TabMark>,
+    /// Partial precise wheel movement while this window's tab strip is active.
+    tab_wheel_delta: f32,
     /// Set from when a split is dragged until it is let go.
     moving_split: bool,
     /// The split divider being dragged.
@@ -1158,9 +1174,12 @@ impl ChatWindow {
 
     fn style_inputs(&self, cx: &mut Context<Self>) {
         let style = input_style(&self.appearance);
-        for input in [&self.embeds_search, &self.search_input, &self.note_input] {
+        for input in [&self.search_input, &self.note_input] {
             input.update(cx, |input, cx| input.set_style(style, cx));
         }
+        self.embeds_search.update(cx, |input, cx| {
+            input.set_style(embeds_input_style(&self.appearance), cx);
+        });
         // each window has its own history search box
         let parked = self.parked.iter().map(|surface| &surface.history_search);
         for input in std::iter::once(&self.history_search).chain(parked) {
@@ -1436,31 +1455,22 @@ impl ChatWindow {
             });
         }
         if dirty {
-            let rows = self.names.iter().flat_map(NameList::rows);
             for view in chats
                 .iter()
                 .chain(std::iter::once(&self.pin_view))
                 .chain(&self.poll_views)
-                .chain(rows)
             {
                 view.update(cx, |view, cx| view.relayout(cx));
             }
         } else {
-            let rows = self.names.iter().flat_map(NameList::rows);
-            let banners = std::iter::once(&self.pin_view)
-                .chain(&self.poll_views)
-                .chain(rows);
+            let banners = std::iter::once(&self.pin_view).chain(&self.poll_views);
             for view in chats.iter().chain(banners) {
                 if view.read(cx).is_animating() {
                     view.update(cx, |_, cx| cx.notify());
                 }
             }
         }
-        let rows = self.names.iter().flat_map(NameList::rows);
-        for view in std::iter::once(&self.pin_view)
-            .chain(&self.poll_views)
-            .chain(rows)
-        {
+        for view in std::iter::once(&self.pin_view).chain(&self.poll_views) {
             if view.update(cx, |view, _| view.take_resized()) {
                 cx.notify();
             }
@@ -1541,6 +1551,7 @@ impl ChatWindow {
                 user_name: Some(&run.user_name),
                 message_id: Some(&run.message_id),
                 message_text: Some(&run.message_text),
+                context: &[("element.copytext", &run.element_copy_text)],
                 input_text: Some(&input),
                 ..Default::default()
             };
@@ -1821,6 +1832,9 @@ impl ChatWindow {
                 20.0,
             )
             .p(self.scaled(1.0));
+        // where the three dots were drawn last, for the menu under them
+        let button = std::rc::Rc::new(std::cell::Cell::new(gpui::Bounds::default()));
+        let place = button.clone();
         let menu = div()
             .id("split-menu")
             .flex_none()
@@ -1898,8 +1912,15 @@ impl ChatWindow {
             // more to the right, which centres it on the dots
             .child(
                 self.header_button("header-menu", menu, (5.0, 7.0), 0.0)
-                    .on_click(cx.listener(|this, event: &ClickEvent, window, cx| {
-                        this.open_menu(MenuKind::Split, event.position(), window, cx);
+                    .debug_selector(|| "header-menu".to_owned())
+                    .relative()
+                    .child(
+                        gpui::canvas(move |bounds, _, _| place.set(bounds), |_, (), _, _| ())
+                            .absolute()
+                            .inset_0(),
+                    )
+                    .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
+                        this.open_menu_under(MenuKind::Split, button.get(), window, cx);
                     })),
             );
         let add = div()
@@ -2684,7 +2705,10 @@ fn session(
 ) -> (UnboundedSender<Command>, Task<()>) {
     let (typed, typed_lines) = unbounded_channel();
     let (updates, mut received) = unbounded_channel();
-    connect(typed_lines, updates, emoji_set, account, rules);
+    // the interaction tests never go online: they play the chat thread's part themselves
+    if !cfg!(test) {
+        connect(typed_lines, updates, emoji_set, account, rules);
+    }
     let task = cx.spawn_in(window, async move |this, cx| {
         while let Some(update) = received.recv().await {
             let applied = this.update_in(cx, |this: &mut ChatWindow, window, cx| {
@@ -2703,6 +2727,7 @@ impl ChatWindow {
     fn notebook(&self, handles: bool, window: &Window, cx: &mut Context<Self>) -> Div {
         let position = self.appearance.tabs.position;
         let page = div()
+            .debug_selector(|| "page".to_owned())
             .flex()
             .flex_col()
             .flex_1()
@@ -2743,6 +2768,7 @@ impl ChatWindow {
     ) -> Div {
         let id = self.current;
         self.window_active = owned::is_active(window);
+        crate::tooltip::window_drawn(window, cx);
         self.clear_marks();
         self.sync_panes(window, cx);
         self.mark_left_tab(cx);
@@ -2906,7 +2932,7 @@ pub(crate) fn open_chat(saved: Option<Saved>, replaced: Option<AnyWindowHandle>,
                 chat_input_style(&appearance),
                 cx,
             );
-            input.update(cx, |input, _| input.set_multiline());
+            input.update(cx, |input, _| input.set_chat_draft());
             let focus = input.read(cx).focus_handle.clone();
             window.focus(&focus, cx);
             cx.new(|cx| {
@@ -2996,6 +3022,9 @@ pub(crate) fn open_chat(saved: Option<Saved>, replaced: Option<AnyWindowHandle>,
                     },
                 ]
                 .map(|hint| input::new("", hint, hint, style, cx));
+                embeds_search.update(cx, |input, cx| {
+                    input.set_style(embeds_input_style(&appearance), cx);
+                });
                 let own = list_input_styles(&appearance);
                 for (input, style) in [&emote_search, &user_search].into_iter().zip(own) {
                     input.update(cx, |input, cx| input.set_style(style, cx));
@@ -3066,6 +3095,7 @@ pub(crate) fn open_chat(saved: Option<Saved>, replaced: Option<AnyWindowHandle>,
                     adding: false,
                     moving_split: false,
                     marks: HashMap::new(),
+                    tab_wheel_delta: 0.0,
                     placement: None,
                     placement_save: None,
                     selections: HashMap::new(),
@@ -3087,6 +3117,7 @@ pub(crate) fn open_chat(saved: Option<Saved>, replaced: Option<AnyWindowHandle>,
                     menu_windows: Vec::new(),
                     menu_asked: std::cell::Cell::new(None),
                     menu_native_ok: true,
+                    account_tab: account_menu::AccountTab::default(),
                     searching: None,
                     view,
                     panes: HashMap::new(),

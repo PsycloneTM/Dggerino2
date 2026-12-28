@@ -328,8 +328,9 @@ impl ChatWindow {
             .flex_none()
             .occlude()
             .cursor_pointer()
-            .p(self.scaled(2.0))
-            .child(sharp_svg(path, self.scaled(14.0)))
+            // `setScaleIndependentSize(18, 18)` with a margin of 3
+            .p(self.scaled(3.0))
+            .child(sharp_svg(path, self.scaled(12.0)))
             .tooltip(move |_, cx| {
                 cx.new(|_| Tip {
                     text: tip,
@@ -354,7 +355,8 @@ impl ChatWindow {
             "raw/buttons/copyLight.svg"
         };
         self.card_icon(id, path, tip)
-            .opacity(0.6)
+            // `DimButton::Dim::Lots`
+            .opacity(0.15)
             .hover(|style| style.opacity(1.0))
             .on_click(cx.listener(move |_, _, _, cx| {
                 cx.write_to_clipboard(ClipboardItem::new_string(text.clone()));
@@ -394,11 +396,12 @@ impl ChatWindow {
         div()
             .flex()
             .items_center()
-            .gap(self.scaled(2.0))
+            .h(self.scaled(18.0))
             .child(
                 div()
                     .min_w_0()
                     .truncate()
+                    .mr(self.scaled(8.0))
                     .font_weight(FontWeight::BOLD)
                     .child(card.nick.clone()),
             )
@@ -408,6 +411,7 @@ impl ChatWindow {
                 line.child(
                     div()
                         .flex_none()
+                        .mr(self.scaled(8.0))
                         .text_color(rgb(0xaa_aa_aa))
                         .child(format!("ID: {id}")),
                 )
@@ -433,7 +437,7 @@ impl ChatWindow {
             window.activate_window();
             let focus = this.input.read(cx).focus_handle.clone();
             window.focus(&focus, cx);
-            let text = whisper_text(&this.input.read(cx).content, &nick);
+            let text = crate::input::whisper_text(&this.input.read(cx).content, &nick);
             this.input
                 .update(cx, |input, cx| input.set_text(&text, window, cx));
         });
@@ -629,6 +633,7 @@ impl ChatWindow {
             .justify_center()
             .items_center()
             .gap(self.scaled(6.0))
+            .min_h(self.scaled(27.0))
             .when(self.settings_file.is_some(), |row| {
                 let ignored = card.ignored != Ignored::No;
                 row.child(
@@ -730,6 +735,9 @@ impl ChatWindow {
             return body.into_any_element();
         };
         let line_color = self.color("splits.messageSeperator");
+        // The C++ draws the edge inside the margin of 9.
+        let edge = if card.auto_close { px(1.0) } else { px(0.0) };
+        let margin = self.scaled(9.0) - edge;
         // `Line`: a thin grey line in the middle of 8 pixels.
         let height = self.scaled(8.0);
         let separator = move || {
@@ -768,7 +776,7 @@ impl ChatWindow {
             );
         // The window is as high as the head needs plus the messages, as C++ sizes it.
         let fitted = card.fitted.clone();
-        let below = self.scaled(6.0 + MESSAGES_HEIGHT + 9.0) + px(1.0);
+        let below = self.scaled(6.0 + MESSAGES_HEIGHT + 9.0);
         let measure = canvas(
             move |bounds, window, cx| {
                 let height = (bounds.bottom() + below).ceil();
@@ -791,8 +799,8 @@ impl ChatWindow {
             .flex()
             .flex_col()
             .gap(self.scaled(6.0))
-            .px(self.scaled(9.0))
-            .pt(self.scaled(9.0))
+            .px(margin)
+            .pt(margin)
             .text_size(self.scaled(12.0))
             .line_height(self.scaled(16.0))
             .child(head)
@@ -804,9 +812,9 @@ impl ChatWindow {
             .flex_1()
             .min_h_0()
             .overflow_hidden()
-            .mx(self.scaled(9.0))
+            .mx(margin)
             .mt(self.scaled(6.0))
-            .mb(self.scaled(9.0));
+            .mb(margin);
         let messages = if card.has_messages {
             messages.child(self.card_view.clone())
         } else {
@@ -825,6 +833,8 @@ impl ChatWindow {
     /// The lines under the name, in the order of the C++ card.
     fn user_card_details(&self, card: &UserCard, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let line = |text: String| div().child(text).into_any_element();
+        let row = self.scaled(16.0);
+        let blank = || div().flex_none().h(row).into_any_element();
         let mut lines = Vec::new();
         let (profile, status) = match &card.profile {
             Some(Ok(profile)) => (Some(profile), None),
@@ -855,7 +865,11 @@ impl ChatWindow {
                 div()
                     .flex()
                     .flex_wrap()
+                    .items_center()
                     .gap(self.scaled(4.0))
+                    // a `MarkdownLabel` has a margin of 4 around its text
+                    .min_h(self.scaled(24.0))
+                    .pl(self.scaled(4.0))
                     .child("Watching:")
                     .child(link)
                     .into_any_element(),
@@ -869,6 +883,9 @@ impl ChatWindow {
             lines.push(line(format!("Subscriber, tier {}", user.sub_tier)));
         } else if user.features.iter().any(|feature| feature == "subscriber") {
             lines.push(line("Subscriber".to_owned()));
+        } else {
+            // the C++ keeps the room of an empty label
+            lines.push(blank());
         }
 
         let Some(profile) = profile else {
@@ -884,9 +901,11 @@ impl ChatWindow {
             .filter(|(_, value)| !value.is_empty())
             .map(|(label, value)| format!("{label}: {value}"))
             .collect();
-        if !about.is_empty() {
-            lines.push(line(about.join("  ·  ")));
-        }
+        lines.push(if about.is_empty() {
+            blank()
+        } else {
+            line(about.join("  ·  "))
+        });
         if !profile.bio.is_empty() {
             lines.push(line(format!("Bio: {}", profile.bio)));
         }
@@ -921,19 +940,6 @@ fn is_about(message: &ChatMessage, nick: &str) -> bool {
     subscription
         || message.login_name.eq_ignore_ascii_case(nick)
         || message.timeout_user.eq_ignore_ascii_case(nick)
-}
-
-/// `text` turned into a whisper to `nick` (`SplitInput::setWhisperTarget`): what was typed is
-/// kept, and an earlier whisper command and its name are replaced.
-fn whisper_text(text: &str, nick: &str) -> String {
-    let (command, rest) = text.split_once(' ').unwrap_or((text, ""));
-    let message = if matches!(command, "/w" | ".w") {
-        let rest = rest.trim_start_matches(' ');
-        rest.split_once(' ').map_or("", |(_, message)| message)
-    } else {
-        text
-    };
-    format!("/w {nick} {message}")
 }
 
 /// Whether the blacklist entry is for this very name, not a pattern.

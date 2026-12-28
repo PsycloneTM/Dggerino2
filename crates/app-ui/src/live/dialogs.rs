@@ -544,12 +544,16 @@ impl ChatWindow {
     }
 
     pub(super) fn input_box(&self, input: &Entity<TextInput>) -> Div {
+        self.input_frame(input.clone())
+    }
+
+    pub(super) fn input_frame(&self, contents: impl IntoElement) -> Div {
         self.sunken(RING).child(
             div()
                 .flex_1()
                 .min_w_0()
                 .px(self.scaled(5.0))
-                .child(input.clone()),
+                .child(contents),
         )
     }
 

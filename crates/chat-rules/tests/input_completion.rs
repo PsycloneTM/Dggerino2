@@ -2,7 +2,8 @@
 //! `tests/src/InputCompletion.cpp`: the cases that need no emoji data.
 
 use chat_rules::completion::{
-    EmoteItem, UserItem, classic_tab_emotes, matching_users, smart_emotes, smart_tab_emotes,
+    EmoteItem, TabSettings, UserItem, classic_tab_emotes, matching_users, smart_emotes,
+    smart_tab_emotes, tab_completions,
 };
 
 /// The global emotes of the C++ fixture: BetterTTV, FrankerFaceZ, then 7TV.
@@ -58,6 +59,17 @@ fn whisper_user_completion() {
         display: name,
     });
     assert_eq!(matching_users(&users, "for"), [users[0]]);
+    let settings = TabSettings {
+        smart: false,
+        prefix_only: true,
+        dgg: false,
+        users_only_with_at: false,
+        mention_with_comma: false,
+    };
+    assert_eq!(
+        tab_completions("for", false, &[], &users, &[], settings),
+        ["forsen "]
+    );
 }
 
 #[test]

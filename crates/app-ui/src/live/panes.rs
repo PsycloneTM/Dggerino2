@@ -147,7 +147,7 @@ impl ChatWindow {
             chat_input_style(&self.appearance),
             cx,
         );
-        input.update(cx, |input, _| input.set_multiline());
+        input.update(cx, |input, _| input.set_chat_draft());
         let hint = placeholder(&self.user_name);
         input.update(cx, |input, cx| input.set_placeholder(hint, cx));
         let input_events = cx.observe(&input, |this: &mut Self, input, cx| {
