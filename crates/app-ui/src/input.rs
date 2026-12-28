@@ -58,6 +58,8 @@ pub(crate) struct InputStyle {
 pub(crate) struct TextInput {
     style: InputStyle,
     cursor_visible: bool,
+    /// Set by a click outside the box: the cursor stays away until the box is used again.
+    cursor_dismissed: bool,
     blink_state: Option<BlinkState>,
     /// Toggles the cursor. Dropping it stops the blinking.
     blink: Option<Task<()>>,
@@ -199,6 +201,7 @@ impl TextInput {
         cx: &mut Context<Self>,
     ) {
         self.is_selecting = true;
+        self.cursor_dismissed = false;
         window.request_virtual_keyboard();
 
         if event.modifiers.shift {
@@ -245,10 +248,7 @@ impl TextInput {
     }
 
     fn copy(&mut self, _: &Copy, _: &mut Window, cx: &mut Context<Self>) {
-        // Nothing selected here: the chat above may have a selection to copy.
-        if self.selected_range.is_empty() {
-            cx.propagate();
-        } else if !self.masked {
+        if !self.selected_range.is_empty() && !self.masked {
             cx.write_to_clipboard(ClipboardItem::new_string(
                 self.content[self.selected_range.clone()].to_string(),
             ));
@@ -895,9 +895,11 @@ impl Element for TextElement {
             line.paint(origin, line_height, gpui::TextAlign::Left, None, window, cx)
                 .unwrap();
         }
+        let input = self.input.read(cx);
         if focus_handle.is_focused(window)
             && crate::owned::is_active(window)
-            && self.input.read(cx).cursor_visible
+            && !input.cursor_dismissed
+            && input.cursor_visible
             && let Some(cursor) = prepaint.cursor.take()
         {
             window.paint_quad(cursor);
@@ -991,6 +993,14 @@ impl TextInput {
         if self.blink_state.as_ref() == Some(&state) {
             return;
         }
+        // Not for focus alone: a click beside the chat's box hands the focus straight back.
+        let edited = self
+            .blink_state
+            .as_ref()
+            .is_some_and(|(content, selected, _)| (content, selected) != (&state.0, &state.1));
+        if edited {
+            self.cursor_dismissed = false;
+        }
         self.blink_state = Some(state);
         self.cursor_visible = true;
         self.blink = blinking.then(|| {
@@ -1038,6 +1048,10 @@ impl Render for TextInput {
             .on_action(cx.listener(Self::cut))
             .on_action(cx.listener(Self::copy))
             .on_mouse_down(MouseButton::Left, cx.listener(Self::on_mouse_down))
+            .on_mouse_down_out(cx.listener(|this, _: &MouseDownEvent, _, cx| {
+                this.cursor_dismissed = true;
+                cx.notify();
+            }))
             .on_mouse_up(MouseButton::Left, cx.listener(Self::on_mouse_up))
             .on_mouse_up_out(MouseButton::Left, cx.listener(Self::on_mouse_up))
             .on_mouse_move(cx.listener(Self::on_mouse_move))
@@ -1116,6 +1130,7 @@ pub(crate) fn new(
     cx.new(|cx| TextInput {
         style,
         cursor_visible: true,
+        cursor_dismissed: false,
         blink_state: None,
         blink: None,
         focus_handle: cx.focus_handle().tab_stop(true),

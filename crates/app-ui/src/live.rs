@@ -1511,8 +1511,6 @@ impl ChatWindow {
 
     fn view_event(&mut self, event: &ViewEvent, window: &mut Window, cx: &mut Context<Self>) {
         match event {
-            // only a split's own chat takes it, where it subscribes
-            ViewEvent::Pressed => {}
             ViewEvent::Insert(text) => {
                 let focus = self.input.read(cx).focus_handle.clone();
                 window.focus(&focus, cx);
@@ -2650,10 +2648,6 @@ fn chat_view(
         window,
         |this: &mut ChatWindow, view, event, window, cx| {
             this.select_view(view, window, cx);
-            if *event == ViewEvent::Pressed && *view == this.view {
-                let typing = this.input.read(cx).focus_handle.clone();
-                window.focus(&typing, cx);
-            }
             this.view_event(event, window, cx);
         },
     );
@@ -2754,10 +2748,6 @@ impl ChatWindow {
         div()
             .track_focus(&self.focus)
             .on_key_down(cx.listener(Self::window_key_down))
-            .on_action(cx.listener(|this, _: &input::Copy, window, cx| {
-                this.view
-                    .update(cx, |view, cx| view.copy_selection(window, cx));
-            }))
             // what is typed or clicked here acts on this window's tabs
             .capture_key_down(cx.listener(move |this, _: &KeyDownEvent, _, _| this.enter(id)))
             .capture_any_mouse_down(
