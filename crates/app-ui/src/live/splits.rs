@@ -132,7 +132,9 @@ impl ChatWindow {
     /// whether the dividers can be dragged.
     pub(super) fn split_area(&self, handles: bool, cx: &mut Context<Self>) -> AnyElement {
         if self.tabs.tabs().is_empty() {
-            return div().flex_1().into_any_element();
+            // with no tab at all, the C++ notebook leaves the window's own background
+            let background = self.color("window.background");
+            return div().flex_1().bg(background).into_any_element();
         }
         match self.selected_root() {
             Some(root) => {

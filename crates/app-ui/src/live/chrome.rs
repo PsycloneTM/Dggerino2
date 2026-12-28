@@ -175,9 +175,9 @@ impl ChatWindow {
                 } else {
                     gpui::rgb(0xaa_aa_aa)
                 },
-                22.0,
+                // the C++ draws it into 30 less a padding of 3 on each side
+                24.0,
             )
-            .p(self.scaled(4.0))
             .occlude()
             .hover(move |style| style.bg(hover))
             .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {

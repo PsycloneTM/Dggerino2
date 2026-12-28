@@ -79,8 +79,7 @@ class Copy:
             sys.exit(f"{folder} is not a portable copy; refusing to touch a real profile")
         (folder / "Settings").mkdir(exist_ok=True)
         (folder / "Settings" / "window-layout.json").write_text(layout_file(tabs), "utf-8")
-        self.user, _, self.enum_proc = api
-        self.gdi = ctypes.WinDLL("gdi32")
+        self.user, _, self.enum_proc, self.gdi = api
         quiet = subprocess.STARTUPINFO()
         quiet.dwFlags, quiet.wShowWindow = subprocess.STARTF_USESHOWWINDOW, 4  # no activation
         self.process = subprocess.Popen([str(folder / program)], cwd=folder, startupinfo=quiet)
@@ -193,7 +192,7 @@ def prepare_api():
     ):
         function = getattr(gdi, name)
         function.argtypes, function.restype = arguments, result
-    return api
+    return (*api, gdi)
 
 
 def run_scene(api, folders, scene):

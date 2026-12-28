@@ -537,12 +537,29 @@ impl ChatWindow {
         } else {
             TabMark::NewMessage
         };
+        // the filters of the chats on screen, in any window
+        let mut on_screen = Vec::new();
         for id in self.window_ids() {
-            self.in_window(id, |this| this.mark_tabs_here(mark, message, cx));
+            self.in_window(id, |this| {
+                let (_, splits) = indexed(this.selected_root().cloned());
+                let chats = splits.into_iter().filter(|split| split.kind == "dgg");
+                on_screen.extend(chats.map(|split| split.filters));
+            });
+        }
+        for id in self.window_ids() {
+            self.in_window(id, |this| {
+                this.mark_tabs_here(mark, message, &on_screen, cx);
+            });
         }
     }
 
-    fn mark_tabs_here(&mut self, mark: TabMark, message: &ChatMessage, cx: &mut Context<Self>) {
+    fn mark_tabs_here(
+        &mut self,
+        mark: TabMark,
+        message: &ChatMessage,
+        on_screen: &[Vec<String>],
+        cx: &mut Context<Self>,
+    ) {
         let selected = self.tabs.selected();
         for tab in self.tabs.tabs() {
             if selected == Some(tab.id)
@@ -556,8 +573,10 @@ impl ChatWindow {
             }
             // a message that every split of the tab filters out doesn't mark it
             let (_, splits) = indexed(tab.content.root.clone());
+            // nor one that is on screen already (`NotebookTab::shouldMessageHighlight`)
             let shown = splits.iter().any(|split| {
                 split.kind == "dgg"
+                    && !on_screen.contains(&split.filters)
                     && SplitFilters::new(&self.rules, &self.user_name, &split.filters)
                         .shows(message)
             });
