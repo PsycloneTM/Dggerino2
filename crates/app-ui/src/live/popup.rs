@@ -271,7 +271,7 @@ pub(super) fn window_popup(
             } else {
                 let _ = popup.chat.update(cx, |chat, cx| {
                     chat.mark_last_read(id, cx);
-                    chat.in_window(id, |chat| chat.close_menus_later(cx));
+                    chat.in_window(id, |chat| chat.close_menus(cx));
                 });
             }
         })

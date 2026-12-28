@@ -75,7 +75,6 @@
 | `src/widgets/helper/FontSettingWidget.cpp` | The family is typed into a box and size and weight are lists, where C++ opens a font dialog | GPUI has no font dialog | none yet |
 | `src/providers/emoji/Emojis.cpp` `loadEmojiSet` | A new emoji style shows after a restart (the emote menu uses it at once) | the chat thread builds its emoji images once, at the start | none |
 | `src/widgets/helper/ChannelView.cpp` `addCommandExecutionContextMenuItems` | "Execute command" replaces the menu with the commands instead of opening a submenu beside it; `{element.copytext}` gets its alternative text, not the word under the pointer | the chat's own menu has no submenus, and the view does not yet give an element's copy text | none yet |
-| `QMenu` of `createMainMenu` and the tab menus | Outside Windows these menus are drawn inside the window, so a submenu can't reach beyond it | their own windows rely on a Windows window style to leave the keyboard where it is | none yet |
 | `src/widgets/splits/SplitHeader.cpp` `createMainMenu` | "Change channel", "Popup overlay" and "Toggle moderation mode" are shown greyed | what they open isn't ported yet | none |
 | `src/widgets/settingspages/HighlightingWidget.cpp` | "Badge highlight" in the Add menu is greyed | it lists the badges of Twitch | none |
 | `src/widgets/dialogs/EditHotkeyDialog.cpp`, `src/widgets/settingspages/KeyboardSettingsPage.cpp` | The key boxes take one key combination, where `QKeySequenceEdit` takes up to four in a row | hotkeys here are single combinations | `live::editors` tests |
