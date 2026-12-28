@@ -1,9 +1,7 @@
 // SPDX-License-Identifier: MIT
-//! Port of `tests/src/IrcMessageHandler.cpp` for the snapshots of chat messages. The
-//! other kinds of lines are not ported yet.
+//! Port of `tests/src/IrcMessageHandler.cpp`.
 #![allow(clippy::unwrap_used)]
 
-use std::cell::RefCell;
 use std::collections::HashMap;
 use std::sync::{Arc, LazyLock};
 
@@ -16,20 +14,25 @@ use chat_model::element::{BadgeVariant, ElementKind, LayeredEmote, TextData, Tim
 use chat_model::element_flags::MessageElementFlags;
 use chat_model::emote::{Emote, EmotePtr};
 use chat_model::enums::UsernameDisplayMode;
+use chat_model::flags::MessageFlags;
 use chat_model::link::Link;
 use chat_model::message::{ChannelPointReward, TwitchBadge};
+use chat_model::message_similarity::SimilarityConfig;
+use chat_model::message_sink::{MessageSinkTraits, TimeoutStackStyle};
+use chat_model::vector_message_sink::VectorMessageSink;
 use chat_rules::highlights::{Highlights, SavedHighlight};
 use chat_rules::ignores::{IgnorePhrase, ShowBlockedUsers};
 use chat_util::aliases::{EmoteName, Url};
 use serde_json::{Map, Value, json};
 use twitch_chat::cheermotes::{CheerEmotes, CheermoteSet};
+use twitch_chat::handler::{HandlerSettings, LineHandler};
 use twitch_chat::images::ImageUrl;
 use twitch_chat::message_builder::{
     MessageChannel, MessageSettings, ProviderBadge, Room, TwitchMessageHost, TwitchUser, WordPart,
-    make_chat_message,
 };
 use twitch_chat::replies::ReplyThreads;
 use twitch_chat::rewards::parse_redemption;
+use twitch_chat::system_messages::Moderation;
 use twitch_irc::IrcMessage;
 
 type Message = chat_model::message::Message<ImagePtr, ImageSet>;
@@ -68,6 +71,7 @@ struct Host {
     chatters: ChannelChatters,
     cheer_emotes: CheerEmotes<ImageSet>,
     rewards: Vec<Value>,
+    user_colors: HashMap<String, Rgba>,
     /// The other open channel, `twitchdev`.
     other: Option<Box<Host>>,
     emojis: &'static Emojis,
@@ -129,6 +133,15 @@ fn rewards() -> Vec<Value> {
             }},
         }),
     ]
+}
+
+fn user_colors(user_data: &Value) -> HashMap<String, Rgba> {
+    let mut colors = HashMap::from([("117691339".into(), Rgba::new(0xDA, 0xA5, 0x21, 255))]);
+    for (id, user) in user_data.as_object().into_iter().flatten() {
+        assert_eq!(user["color"], "#FF00FF");
+        colors.insert(id.clone(), Rgba::new(255, 0, 255, 255));
+    }
+    colors
 }
 
 /// The highlights of the snapshot's settings, which are those of the first settings version.
@@ -234,6 +247,7 @@ impl Host {
             chatters: ChannelChatters::new(),
             cheer_emotes: CheerEmotes::default(),
             rewards: Vec::new(),
+            user_colors: user_colors(&params["userData"]),
             other: None,
             emojis: &EMOJIS,
             global_badges: serde_json::from_str(global_badges).unwrap(),
@@ -256,14 +270,18 @@ impl Host {
     }
 }
 
+fn time_of_day(timestamp_ms: i64) -> TimeOfDay {
+    let seconds = timestamp_ms.div_euclid(1000).rem_euclid(24 * 60 * 60);
+    TimeOfDay {
+        hour: (seconds / 3600) as u8,
+        minute: (seconds / 60 % 60) as u8,
+        second: (seconds % 60) as u8,
+    }
+}
+
 impl TwitchMessageHost<ImagePtr, ImageSet> for Host {
     fn time_of_day(&self, timestamp_ms: i64) -> TimeOfDay {
-        let seconds = timestamp_ms.div_euclid(1000).rem_euclid(24 * 60 * 60);
-        TimeOfDay {
-            hour: (seconds / 3600) as u8,
-            minute: (seconds / 60 % 60) as u8,
-            second: (seconds % 60) as u8,
-        }
+        time_of_day(timestamp_ms)
     }
 
     fn nickname(&self, name: &str) -> Option<String> {
@@ -273,7 +291,7 @@ impl TwitchMessageHost<ImagePtr, ImageSet> for Host {
     }
 
     fn custom_user_color(&self, user_id: &str) -> Option<Rgba> {
-        (user_id == "117691339").then_some(Rgba::new(0xDA, 0xA5, 0x21, 255))
+        self.user_colors.get(user_id).copied()
     }
 
     fn twitch_badge(&self, badge: &TwitchBadge) -> Option<EmotePtr<ImageSet>> {
@@ -628,7 +646,8 @@ fn element_json(element: &Element) -> Value {
             let full = format!("{:02}:{:02}:{:02}", time.hour, time.minute, time.second);
             json.insert("time".into(), full.into());
             json.insert("format".into(), "".into());
-            let text = inner_text_json(&[&minutes], "System", "Timestamp", "TimestampMedium");
+            let flags = element_flags_json(element.flags);
+            let text = inner_text_json(&[&minutes], "System", &flags, "TimestampMedium");
             json.insert("element".into(), text);
             "TimestampElement"
         }
@@ -675,6 +694,9 @@ fn message_json(message: &Message) -> Value {
         "userID": message.user_id,
         "usernameColor": color.to_hex_argb(),
     });
+    if message.flags.contains(MessageFlags::ANNOUNCEMENT) {
+        json["announcementColor"] = format!("{:?}", message.announcement_color).into();
+    }
     if message.bits != 0 {
         json["bits"] = message.bits.into();
     }
@@ -713,6 +735,26 @@ fn message_json(message: &Message) -> Value {
         json["highlightColor"] = color.to_hex_argb().into();
     }
     json
+}
+
+fn handler_settings(settings: &Value) -> HandlerSettings {
+    HandlerSettings {
+        message: message_settings(settings),
+        subscribe_to_own_threads: true,
+        hide_deletion_actions: false,
+        deleted_message_length_limit: 50,
+        similarity: SimilarityConfig {
+            enabled: false,
+            hide_myself: false,
+            by_same_user: true,
+            max_messages_to_check: 3,
+            max_delay_secs: 5,
+            percentage: 0.9,
+            color_disabled: true,
+        },
+        hide_similar: false,
+        shown_similar_trigger_highlights: false,
+    }
 }
 
 fn message_settings(settings: &Value) -> MessageSettings {
@@ -764,7 +806,7 @@ fn difference(path: &str, expected: &Value, got: &Value) -> Option<String> {
 }
 
 #[test]
-fn chat_message_snapshots() {
+fn snapshots() {
     let dir = concat!(
         env!("CARGO_MANIFEST_DIR"),
         "/../../fixtures/snapshots/IrcMessageHandler"
@@ -775,12 +817,9 @@ fn chat_message_snapshots() {
         let name = path.file_stem().unwrap().to_str().unwrap();
         let snapshot: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
         let irc = IrcMessage::parse(snapshot["input"].as_str().unwrap()).unwrap();
-        if irc.command != "PRIVMSG" {
-            continue;
-        }
 
         let host = Host::new(&snapshot["params"], &snapshot["settings"]);
-        let settings = message_settings(&snapshot["settings"]);
+        let settings = handler_settings(&snapshot["settings"]);
         let channel = MessageChannel {
             name: "pajlada",
             room_id: "11148817",
@@ -792,36 +831,49 @@ fn chat_message_snapshots() {
             is_watching: false,
             chatters: &host.chatters,
         };
-        let messages: RefCell<Vec<Arc<Message>>> = RefCell::default();
+        let style = &snapshot["settings"]["moderation"]["timeoutStackStyle"];
+        let sink = VectorMessageSink::new(
+            MessageSinkTraits::empty(),
+            MessageFlags::empty(),
+            Arc::new(Moderation {
+                style: match style.as_i64() {
+                    Some(0) => TimeoutStackStyle::StackHard,
+                    Some(2) => TimeoutStackStyle::DontStack,
+                    _ => TimeoutStackStyle::DontStackBeyondUserMessage,
+                },
+                time_of_day,
+            }),
+        );
         let mut threads = ReplyThreads::default();
-        let mut add_line = |irc: &IrcMessage| {
-            let find = |id: &str| messages.borrow().iter().find(|m| m.id == id).cloned();
-            let reply = threads.context(irc, USER_NAME, true, find);
-            let built = make_chat_message(irc, &channel, &settings, &host, &reply, 0)?;
-            let message = Arc::new(built.message);
-            if let Some(thread) = &reply.thread {
-                thread.add_to_thread(&message);
-            }
-            messages.borrow_mut().push(message.clone());
-            Some(message)
+        let mut handler = LineHandler {
+            channel: &channel,
+            settings: &settings,
+            host: &host,
+            on_effect: &mut |_| {},
         };
         let previous = snapshot["params"]["prevMessages"].as_array();
         for line in previous.into_iter().flatten() {
-            add_line(&IrcMessage::parse(line.as_str().unwrap()).unwrap());
+            let line = IrcMessage::parse(line.as_str().unwrap()).unwrap();
+            handler.handle(&line, &sink, &mut threads, 0);
         }
-        let message = add_line(&irc);
+        let additional = snapshot["params"]["nAdditional"].as_u64().unwrap_or(0) as usize;
+        let first = sink.messages().len() - additional;
+        handler.handle(&irc, &sink, &mut threads, 0);
 
         let mut expected = snapshot["output"].clone();
         for message in expected.as_array_mut().unwrap() {
             // Compared as the time of day in the timestamp element.
             message.as_object_mut().unwrap().remove("timestamp");
         }
-        let got: Vec<_> = message.iter().map(|m| message_json(m)).collect();
+        let got: Vec<_> = sink.messages()[first..]
+            .iter()
+            .map(|m| message_json(m))
+            .collect();
         match difference("", &expected, &got.into()) {
             None => passed += 1,
             Some(difference) => failures.push(format!("{name}: {difference}")),
         }
     }
     assert!(failures.is_empty(), "{}", failures.join("\n"));
-    assert_eq!(passed, 79);
+    assert_eq!(passed, 120);
 }

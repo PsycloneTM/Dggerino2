@@ -6,17 +6,20 @@ Twitch channel, accounts, badges, emotes, users, colours, channel-point rewards,
 - **Owning WP:** WP-403, WP-404, WP-409, WP-411
 - **Tests to port:** `TwitchChannel`, `TwitchUserColor`, `UtilTwitch`, `Commands` (twitch parts)
 - **Planned dependencies (plan section 4.2):** twitch-irc, twitch-helix, twitch-eventsub
-- **Status:** chat messages (`PRIVMSG`) are built, with highlights, ignores, replies, cheermotes, channel point
-  rewards and shared chat, and match all 79 `PRIVMSG` snapshots of `IrcMessageHandler`. The application does not use
-  this crate yet.
+- **Status:** the lines of a channel become messages: chat, with highlights, ignores, replies, cheermotes, channel
+  point rewards and shared chat; events such as subscriptions; timeouts, deleted messages and notices. All 120
+  snapshots of `IrcMessageHandler` match. The application does not use this crate yet.
 
 | Module | Contents |
 |---|---|
+| `handler` | reads the lines of a channel, live or from its history, into a `MessageSink` |
 | `message_builder` | Twitch chat line to message; the application gives images, emotes and badges through `TwitchMessageHost` |
 | `ignores` | ignored phrases that replace text, keeping emotes in place |
 | `replies` | what a message replies to, and the reply threads of a channel |
 | `cheermotes` | words such as `Cheer100` that spend bits |
 | `rewards` | reads the channel point rewards that Twitch reports |
+| `user_notice` | subscriptions, raids, announcements and other events |
+| `system_messages` | timeouts, cleared chats, deleted messages and notices |
 | `images` | addresses of images, which the application makes image sets from |
 | `user_color` | the colour of users who chose none |
 

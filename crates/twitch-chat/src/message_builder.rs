@@ -1,8 +1,6 @@
 // SPDX-License-Identifier: MIT
 //! Builds the message of a Twitch chat line. Ported from `MessageBuilder::makeIrcMessage` and its
-//! helpers in `src/messages/MessageBuilder.cpp`.
-//!
-//! Not ported yet: announcements and subscriptions.
+//! helpers in `src/messages/MessageBuilder.cpp`. [`crate::handler`] calls it for a line.
 
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -16,7 +14,7 @@ use chat_model::enums::UsernameDisplayMode;
 use chat_model::flags::MessageFlags;
 use chat_model::font_style::FontStyle;
 use chat_model::link::{Link, LinkType};
-use chat_model::message::{ChannelPointReward, Message, TwitchBadge};
+use chat_model::message::{AnnouncementColor, ChannelPointReward, Message, TwitchBadge};
 use chat_model::message_builder::{LinkResolver, MessageBuilder};
 use chat_rules::filters::Subject;
 use chat_rules::highlights::{Highlights, Line};
@@ -35,7 +33,8 @@ use crate::ignores::process_ignore_phrases;
 use crate::images::ImageUrl;
 use crate::replies::ReplyContext;
 use crate::rewards::reward_id;
-use crate::user_color::{parse_color, random_color};
+use crate::system_messages::words;
+use crate::user_color::{parse_color, random_color, user_color};
 
 /// The username colour if the user has none.
 const NO_COLOR: Rgba = Rgba::new(153, 153, 153, 255);
@@ -248,7 +247,33 @@ pub fn make_chat_message<Img, Set: Clone>(
     reply: &ReplyContext<Img, Set>,
     now_ms: i64,
 ) -> Option<BuiltMessage<Img, Set>> {
-    let mut content = unescape_zero_width_joiner(irc.content());
+    let content = unescape_zero_width_joiner(irc.content());
+    make_message(irc, content, channel, settings, host, reply, now_ms)
+}
+
+/// Builds the message that a user sent with an event (`USERNOTICE`), or that says what happened.
+/// See [`crate::user_notice`].
+pub fn make_notice_message<Img, Set: Clone>(
+    irc: &IrcMessage,
+    channel: &MessageChannel<'_>,
+    settings: &MessageSettings,
+    host: &dyn TwitchMessageHost<Img, Set>,
+    reply: &ReplyContext<Img, Set>,
+    now_ms: i64,
+) -> Option<BuiltMessage<Img, Set>> {
+    let content = irc.param(1).to_owned();
+    make_message(irc, content, channel, settings, host, reply, now_ms)
+}
+
+fn make_message<Img, Set: Clone>(
+    irc: &IrcMessage,
+    mut content: String,
+    channel: &MessageChannel<'_>,
+    settings: &MessageSettings,
+    host: &dyn TwitchMessageHost<Img, Set>,
+    reply: &ReplyContext<Img, Set>,
+    now_ms: i64,
+) -> Option<BuiltMessage<Img, Set>> {
     let message_offset = strip_reply_mention(&irc.tags, settings, &mut content);
 
     let mut builder = MessageBuilder::new();
@@ -271,9 +296,8 @@ pub fn make_chat_message<Img, Set: Clone>(
         bits_left: 0,
         bits_stacked: false,
     };
-    if message.is_blocked_user(irc.tags.get_or_empty("user-id"))
-        || is_blocked(host.ignored_phrases(), &content)
-    {
+    let user_id = irc.tags.get_or_empty("user-id");
+    if is_ignored(user_id, &content, channel, settings, host) {
         return None;
     }
     Some(message.build(irc, content, now_ms))
@@ -308,7 +332,8 @@ impl<Img, Set: Clone> ChatMessage<'_, Img, Set> {
         let tags = self.tags;
         let user_id = tags.get_or_empty("user-id");
         let color = self.username_color();
-        let login = if irc.prefix.nick.is_empty() {
+        let is_notice = irc.command == "USERNOTICE";
+        let login = if irc.prefix.nick.is_empty() || is_notice {
             tags.get_or_empty("login")
         } else {
             &irc.prefix.nick
@@ -323,7 +348,10 @@ impl<Img, Set: Clone> ChatMessage<'_, Img, Set> {
             self.builder
                 .set_text_color(MessageColor::Custom(color.unwrap_or(NO_COLOR)));
         }
-        flags |= self.tag_flags();
+        flags |= type_flags(tags);
+        if tags.get("rm-deleted").is_some() {
+            flags |= MessageFlags::DISABLED;
+        }
 
         let timestamp_ms = message_time_ms(tags, now_ms);
         let message = self.builder.message_mut();
@@ -344,6 +372,7 @@ impl<Img, Set: Clone> ChatMessage<'_, Img, Set> {
             }
         }
         self.append_channel_name();
+        flags |= self.append_header(!content.is_empty());
         if !content.is_empty() {
             if tags.get_or_empty("first-msg") == "1" {
                 flags |= MessageFlags::FIRST_MESSAGE;
@@ -356,6 +385,11 @@ impl<Img, Set: Clone> ChatMessage<'_, Img, Set> {
             }
             flags |= self.append_reply_context();
             self.append_content(&mut content, irc.is_action(), color.unwrap_or(NO_COLOR));
+            if !flags.contains(MessageFlags::SUBSCRIPTION)
+                && tags.get_or_empty("msg-id") != "announcement"
+            {
+                self.append_reply_button();
+            }
             // Phrases may have changed the text.
             if self.settings.wrap_ascii_art && is_ascii_art(&content) {
                 flags |= MessageFlags::ASCII_ART;
@@ -363,70 +397,23 @@ impl<Img, Set: Clone> ChatMessage<'_, Img, Set> {
         }
 
         self.builder.message_mut().flags.insert(flags);
-        let mut alert = self.highlight(&content);
-        if tags.get("historical").is_some() {
-            alert = HighlightAlert::default();
-        }
+        let badges = self.author_badges();
+        let alert = highlight(
+            self.builder.message_mut(),
+            &badges,
+            &content,
+            tags,
+            self.channel,
+            self.host.highlights(),
+        );
         BuiltMessage {
             message: self.builder.release(),
             alert,
         }
     }
 
-    /// Runs the highlights over the finished message (`parseHighlights`).
-    fn highlight(&mut self, content: &str) -> HighlightAlert {
-        let badges = self.author_badges();
-        let message = self.builder.message();
-        let found = self.host.highlights().check(&Line {
-            sender: &message.login_name,
-            text: content,
-            flags: message.flags.get(),
-            is_self: message.login_name == self.channel.user_name,
-            received_whisper: false,
-            badges: &badges,
-            announcement_color: message.announcement_color,
-            subject: Subject {
-                channel_live: self.channel.is_live,
-                channel_watching: self.channel.is_watching,
-                ..Subject::of(message)
-            },
-        });
-        let Some(found) = found else {
-            return HighlightAlert::default();
-        };
-        let message = self.builder.message_mut();
-        message.flags.insert(MessageFlags::HIGHLIGHTED);
-        message.highlight_color = found.color;
-        if found.show_in_mentions {
-            message.flags.insert(MessageFlags::SHOW_IN_MENTIONS);
-        }
-        HighlightAlert {
-            sound: found.sound,
-            window_alert: found.alert,
-        }
-    }
-
     fn is_blocked_user(&self, user_id: &str) -> bool {
-        self.settings.hide_blocked_users
-            && !user_id.is_empty()
-            && self.host.is_blocked_user(user_id)
-            && !self
-                .settings
-                .show_blocked_users
-                .shows(self.channel.is_mod, self.channel.is_broadcaster)
-    }
-
-    /// The flags of the `msg-id` and `rm-deleted` tags.
-    fn tag_flags(&self) -> MessageFlags {
-        let mut flags = match self.tags.get_or_empty("msg-id") {
-            "" => MessageFlags::empty(),
-            "highlighted-message" => MessageFlags::REDEEMED_HIGHLIGHT,
-            _ => MessageFlags::UNCATEGORIZED_NOTIFICATION,
-        };
-        if self.tags.get("rm-deleted").is_some() {
-            flags |= MessageFlags::DISABLED;
-        }
-        flags
+        is_blocked_user(user_id, self.channel, self.settings, self.host)
     }
 
     fn username_color(&self) -> Option<Rgba> {
@@ -599,6 +586,101 @@ impl<Img, Set: Clone> ChatMessage<'_, Img, Set> {
         MessageFlags::empty()
     }
 
+    /// The line above a message that says what happened, or the whole message if the user wrote
+    /// nothing (`parseMessageTags`).
+    fn append_header(&mut self, has_content: bool) -> MessageFlags {
+        let (kind, _) = message_type(self.tags);
+        let (text, header) = match kind {
+            "sub" | "resub" => match subscription_text(self.tags, kind) {
+                Some(text) => (text, MessageElementFlags::SUBSCRIPTION_HEADER),
+                None => return MessageFlags::empty(),
+            },
+            "viewermilestone" => (
+                parse_tag_string(self.tags.get_or_empty("system-msg")),
+                MessageElementFlags::WATCH_STREAK_HEADER,
+            ),
+            "announcement" => {
+                self.append_announcement_header();
+                return MessageFlags::empty();
+            }
+            _ => return MessageFlags::empty(),
+        };
+
+        let (header, timestamp) = if has_content {
+            (header, header | MessageElementFlags::HEADER_TIMESTAMP)
+        } else {
+            (MessageElementFlags::empty(), MessageElementFlags::empty())
+        };
+        let time = self.host.time_of_day(self.builder.message().timestamp_ms);
+        self.append_exhaustive(MessageElement::timestamp(time, timestamp));
+
+        let login = self.builder.message().login_name.clone();
+        let display_name = match self.tags.get_or_empty("display-name") {
+            "" => &login,
+            name => name,
+        };
+        let color = user_color(
+            self.host
+                .custom_user_color(self.tags.get_or_empty("user-id")),
+            parse_color(self.tags.get_or_empty("color")),
+            self.room.chatters,
+            &login,
+        );
+        for word in words(&text) {
+            if word == display_name {
+                let mut mention = MessageElement::mention_with_optional_color(
+                    display_name,
+                    &login,
+                    MessageColor::System,
+                    color,
+                );
+                mention.flags |= header;
+                self.append_exhaustive(mention);
+            } else {
+                self.builder
+                    .append_or_emplace_text(
+                        word,
+                        MessageColor::System,
+                        MessageElementFlags::TEXT | header,
+                    )
+                    .exhaustive_flags = true;
+            }
+        }
+
+        if has_content {
+            self.append_exhaustive(MessageElement::linebreak(header));
+            return MessageFlags::empty();
+        }
+        let message = self.builder.message_mut();
+        message.message_text.clone_from(&text);
+        message.search_text = text;
+        MessageFlags::SYSTEM
+    }
+
+    fn append_announcement_header(&mut self) {
+        let header = MessageElementFlags::ANNOUNCEMENT_HEADER;
+        if let Some(color) = self.tags.get("msg-param-color") {
+            self.builder.message_mut().announcement_color = announcement_color(color);
+        }
+        let time = self.host.time_of_day(self.builder.message().timestamp_ms);
+        self.append_exhaustive(MessageElement::timestamp(
+            time,
+            header | MessageElementFlags::HEADER_TIMESTAMP,
+        ));
+        self.append_exhaustive(MessageElement::text(
+            "Announcement",
+            header | MessageElementFlags::TEXT,
+            MessageColor::System,
+            FontStyle::ChatMediumBold,
+        ));
+        self.append_exhaustive(MessageElement::linebreak(header));
+    }
+
+    /// Adds an element that is only shown if all its flags are wanted.
+    fn append_exhaustive(&mut self, element: MessageElement<Img, Set>) {
+        self.builder.append(element).exhaustive_flags = true;
+    }
+
     fn append_channel_name(&mut self) {
         let name = self.channel.name;
         self.builder
@@ -636,6 +718,12 @@ impl<Img, Set: Clone> ChatMessage<'_, Img, Set> {
             "{displayed} {} {}: {content} {}",
             message.localized_name, message.login_name, message.search_text
         );
+        let message = self.builder.message_mut();
+        message.message_text.clone_from(content);
+        message.search_text = search_text;
+    }
+
+    fn append_reply_button(&mut self) {
         let (button, link) = match &self.reply.thread {
             Some(thread) => (
                 self.host.reply_thread_button(),
@@ -643,13 +731,9 @@ impl<Img, Set: Clone> ChatMessage<'_, Img, Set> {
             ),
             None => (
                 self.host.reply_button(),
-                Link::new(LinkType::ReplyToMessage, message.id.clone()),
+                Link::new(LinkType::ReplyToMessage, self.builder.message().id.clone()),
             ),
         };
-        let message = self.builder.message_mut();
-        message.message_text.clone_from(content);
-        message.search_text = search_text;
-
         self.builder
             .append(MessageElement::circular_image(
                 button,
@@ -1020,6 +1104,130 @@ impl<Img, Set: Clone> ChatMessage<'_, Img, Set> {
     }
 }
 
+/// The kind of message, and whether it is a copy of one in another channel (`parseMessageType`).
+pub(crate) fn message_type(tags: &Tags) -> (&str, bool) {
+    match tags.get_or_empty("msg-id") {
+        "sharedchatnotice" => (tags.get_or_empty("source-msg-id"), true),
+        kind => (kind, false),
+    }
+}
+
+/// The flags of the kind of message.
+pub(crate) fn type_flags(tags: &Tags) -> MessageFlags {
+    let (kind, is_mirrored) = message_type(tags);
+    let flags = match kind {
+        "" => MessageFlags::empty(),
+        "highlighted-message" => MessageFlags::REDEEMED_HIGHLIGHT,
+        "sub" | "subgift" | "resub" | "submysterygift" => MessageFlags::SUBSCRIPTION,
+        "announcement" => MessageFlags::ANNOUNCEMENT,
+        "viewermilestone" | "modiversary" => MessageFlags::WATCH_STREAK,
+        _ => MessageFlags::UNCATEGORIZED_NOTIFICATION,
+    };
+    if is_mirrored {
+        flags | MessageFlags::SHARED_MESSAGE
+    } else {
+        flags
+    }
+}
+
+/// What a subscription says. Twitch's text doesn't tell about months paid in advance.
+fn subscription_text(tags: &Tags, kind: &str) -> Option<String> {
+    let text = tags.get("system-msg")?;
+    let number = |key| tags.get_or_empty(key).parse::<i32>().unwrap_or_default();
+    let months = number("msg-param-multimonth-duration");
+    if tags.get("msg-param-multimonth-tenure").is_none()
+        || number("msg-param-multimonth-tenure") != 0
+        || months <= 1
+    {
+        return Some(parse_tag_string(text));
+    }
+    let name = tags.get_or_empty("display-name");
+    let tier = number("msg-param-sub-plan") / 1000;
+    let text = format!("{name} subscribed at Tier {tier} for {months} months in advance");
+    let text = if kind == "resub" {
+        let total = number("msg-param-cumulative-months");
+        format!("{text}, reaching {total} months cumulatively so far!")
+    } else {
+        text + "!"
+    };
+    Some(parse_tag_string(&text))
+}
+
+fn announcement_color(name: &str) -> AnnouncementColor {
+    match name.to_ascii_lowercase().as_str() {
+        "blue" => AnnouncementColor::Blue,
+        "green" => AnnouncementColor::Green,
+        "orange" => AnnouncementColor::Orange,
+        "purple" => AnnouncementColor::Purple,
+        _ => AnnouncementColor::Primary,
+    }
+}
+
+fn is_blocked_user<Img, Set>(
+    user_id: &str,
+    channel: &MessageChannel<'_>,
+    settings: &MessageSettings,
+    host: &dyn TwitchMessageHost<Img, Set>,
+) -> bool {
+    settings.hide_blocked_users
+        && !user_id.is_empty()
+        && host.is_blocked_user(user_id)
+        && !settings
+            .show_blocked_users
+            .shows(channel.is_mod, channel.is_broadcaster)
+}
+
+/// Whether the user doesn't want to see a message (`isIgnoredMessage`).
+pub(crate) fn is_ignored<Img, Set>(
+    user_id: &str,
+    content: &str,
+    channel: &MessageChannel<'_>,
+    settings: &MessageSettings,
+    host: &dyn TwitchMessageHost<Img, Set>,
+) -> bool {
+    is_blocked_user(user_id, channel, settings, host) || is_blocked(host.ignored_phrases(), content)
+}
+
+/// Runs the highlights over a finished message (`parseHighlights`).
+pub(crate) fn highlight<Img, Set>(
+    message: &mut Message<Img, Set>,
+    badges: &[TwitchBadge],
+    text: &str,
+    tags: &Tags,
+    channel: &MessageChannel<'_>,
+    highlights: &Highlights,
+) -> HighlightAlert {
+    let found = highlights.check(&Line {
+        sender: &message.login_name,
+        text,
+        flags: message.flags.get(),
+        is_self: message.login_name == channel.user_name,
+        received_whisper: false,
+        badges,
+        announcement_color: message.announcement_color,
+        subject: Subject {
+            channel_live: channel.is_live,
+            channel_watching: channel.is_watching,
+            ..Subject::of(message)
+        },
+    });
+    let Some(found) = found else {
+        return HighlightAlert::default();
+    };
+    message.flags.insert(MessageFlags::HIGHLIGHTED);
+    message.highlight_color = found.color;
+    if found.show_in_mentions {
+        message.flags.insert(MessageFlags::SHOW_IN_MENTIONS);
+    }
+    if tags.get("historical").is_some() {
+        return HighlightAlert::default();
+    }
+    HighlightAlert {
+        sound: found.sound,
+        window_alert: found.alert,
+    }
+}
+
 /// Removes the `@name ` that Twitch puts before a reply (`stripLeadingReplyMention`). Returns how
 /// many characters it had.
 fn strip_reply_mention(tags: &Tags, settings: &MessageSettings, content: &mut String) -> usize {
@@ -1078,7 +1286,7 @@ fn same_badge(a: &TwitchBadge, b: &TwitchBadge) -> bool {
 
 /// When a message was sent (`calculateMessageTime`), in milliseconds since the Unix epoch. The
 /// `time` tag of other IRC servers is not read, since Twitch always sends `tmi-sent-ts`.
-fn message_time_ms(tags: &Tags, now_ms: i64) -> i64 {
+pub(crate) fn message_time_ms(tags: &Tags, now_ms: i64) -> i64 {
     let sent = tags
         .get("tmi-sent-ts")
         .map(|time| time.parse().unwrap_or_default());
