@@ -993,9 +993,16 @@ impl TextInput {
         if self.blink_state.as_ref() == Some(&state) {
             return;
         }
+        // Not for focus alone: a click beside the chat's box hands the focus straight back.
+        let edited = self
+            .blink_state
+            .as_ref()
+            .is_some_and(|(content, selected, _)| (content, selected) != (&state.0, &state.1));
+        if edited {
+            self.cursor_dismissed = false;
+        }
         self.blink_state = Some(state);
         self.cursor_visible = true;
-        self.cursor_dismissed = false;
         self.blink = blinking.then(|| {
             cx.spawn(async move |this, cx| {
                 loop {
