@@ -386,7 +386,9 @@ impl ChatWindow {
         div()
             .flex()
             .gap(self.scaled(8.0))
-            .py(self.scaled(7.0))
+            .px(self.scaled(1.0))
+            .pt(self.scaled(8.0))
+            .pb(self.scaled(9.0))
             .child(
                 // as wide as the others, whose borders count
                 div()
