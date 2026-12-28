@@ -31,7 +31,7 @@ by hand.
 | `util/Variant.hpp` (`Overloaded` visitor) | plain `match` |
 | `util/TypeName.hpp` (`type_name<T>()`) | `std::any::type_name::<T>()` |
 | `util/SharedPtrElementLess.hpp` | `Ord` on the element; `Arc<T>` orders by `T`, so `BTreeSet<Arc<T>>` works. Only used by the account managers (WP-108/WP-106/WP-403/WP-501) |
-| `util/WeakPtrHelpers.hpp` (`weakOwnerEquals`) | `Weak::ptr_eq`. Only used by plugin code (out of scope) |
+| `util/WeakPtrHelpers.hpp` (`weakOwnerEquals`) | `Weak::ptr_eq`. Only used by plugin code (WP-701) |
 | `util/FilesystemHelpers.hpp` (`stdPathToQString` etc.) | `Path::to_string_lossy` / `PathBuf::from`; see the note in `paths` |
 | `util/serialize/{Container,List}.hpp` | `serde` derives on `Vec<T>` / `HashMap<String, V>`. Leniency of pajlada's deserialiser is a WP-108 decision, see DEVIATIONS.md |
 | `common/FlagsEnum.hpp` | `bitflags` where needed (belongs to the crate that defines the flags) |
