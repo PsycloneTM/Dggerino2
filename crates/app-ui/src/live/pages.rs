@@ -110,8 +110,11 @@ impl ChatWindow {
             .on_click(move |_, _, cx| cx.open_url(url))
     }
 
+    /// A labelled text box. The labels of a group are `column` wide, so that its boxes line
+    /// up; without it the box follows the label.
     fn field_row(
         &self,
+        column: Option<f32>,
         label: &'static str,
         path: &'static str,
         hint: &'static str,
@@ -122,11 +125,12 @@ impl ChatWindow {
             .flex()
             .items_center()
             .gap(self.scaled(8.0))
-            .py(self.scaled(3.0))
+            .py(self.scaled(4.0))
             .child(
                 div()
                     .flex_none()
-                    .w(self.scaled(180.0))
+                    .whitespace_nowrap()
+                    .when_some(column, |label, column| label.w(self.scaled(column)))
                     .child(format!("{label}:")),
             )
             .child(self.text_field(path, hint, enabled, cx))
@@ -320,7 +324,15 @@ impl ChatWindow {
         let qualities = ["Choose", "Source", "High", "Medium", "Low", "AudioOnly"]
             .map(|name| (name.to_owned(), name))
             .to_vec();
-        let links = |first: Stateful<Div>| div().flex().gap(self.scaled(6.0)).child(first);
+        let links = |first: Stateful<Div>| {
+            div()
+                .flex()
+                .gap(self.scaled(6.0))
+                .py(self.scaled(3.0))
+                .child(first)
+        };
+        // the blank room a group leaves below it
+        let room = || div().h(self.scaled(27.0));
         div()
             .child(self.heading("Streamlink:"))
             .child(self.note(
@@ -348,42 +360,60 @@ impl ChatWindow {
                 "Chatterino expects the executable to be called \"{binary}\"."
             )))
             .child(self.field_row(
+                Some(149.0),
                 "Custom streamlink path",
                 "/external/streamlink/customPath",
                 "Path to folder where Streamlink executable can be found",
                 self.is_on("/external/streamlink/useCustomPath"),
                 cx,
             ))
-            .child(self.dropdown(
-                "Preferred quality",
-                false,
-                self.text_value(QUALITY),
-                qualities,
-                |this: &mut Self, quality: &'static str, cx: &mut Context<Self>| {
-                    this.put(QUALITY, quality.into(), cx);
-                },
-                cx,
-            ))
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(self.scaled(8.0))
+                    .py(self.scaled(4.0))
+                    .child(
+                        div()
+                            .flex_none()
+                            .w(self.scaled(149.0))
+                            .child("Preferred quality:"),
+                    )
+                    // as wide as the boxes above and below
+                    .child(div().flex_1().flex().flex_col().child(self.dropdown_box(
+                        "Preferred quality",
+                        self.text_value(QUALITY),
+                        qualities,
+                        |this: &mut Self, quality: &'static str, cx: &mut Context<Self>| {
+                            this.put(QUALITY, quality.into(), cx);
+                        },
+                        cx,
+                    ))),
+            )
             .child(self.field_row(
+                Some(149.0),
                 "Additional options",
                 "/external/streamlink/options",
                 "",
                 true,
                 cx,
             ))
+            .child(room())
             .child(self.heading("Custom stream player:"))
             .child(self.note(
                 "You can open Twitch streams directly in any video player that has built-in \
-                 Twitch support and its own URI Scheme. E.g.: IINA for macOS and PotPlayer (with \
-                 extension) for Windows. The split menu of this version doesn't offer it yet.",
+                 Twitch support and its own URI Scheme.\nE.g.: IINA for macOS and PotPlayer (with \
+                 extension) for Windows.\n\nThe split menu of this version doesn't offer it yet.",
             ))
             .child(self.field_row(
-                "URI Scheme",
+                None,
+                "Custom stream player URI Scheme",
                 "/external/urischeme",
                 "custom-player-scheme://",
                 true,
                 cx,
             ))
+            .child(room())
             .child(self.heading("Image Uploader:"))
             .child(self.note(
                 "You can set custom host for uploading images, like imgur.com or s-ul.eu. This \
@@ -403,11 +433,11 @@ impl ChatWindow {
                 "Ask for confirmation when uploading an image",
                 cx,
             ))
-            .child(self.field_row("Request URL", UPLOAD_URL, "", true, cx))
-            .child(self.field_row("Form field", UPLOAD_FIELD, "", true, cx))
-            .child(self.field_row("Extra Headers", UPLOAD_HEADERS, "", true, cx))
-            .child(self.field_row("Image link", UPLOAD_LINK, "", true, cx))
-            .child(self.field_row("Deletion link", UPLOAD_DELETE, "", true, cx))
+            .child(self.field_row(Some(100.0), "Request URL", UPLOAD_URL, "", true, cx))
+            .child(self.field_row(Some(100.0), "Form field", UPLOAD_FIELD, "", true, cx))
+            .child(self.field_row(Some(100.0), "Extra Headers", UPLOAD_HEADERS, "", true, cx))
+            .child(self.field_row(Some(100.0), "Image link", UPLOAD_LINK, "", true, cx))
+            .child(self.field_row(Some(100.0), "Deletion link", UPLOAD_DELETE, "", true, cx))
             .child(
                 div()
                     .flex()

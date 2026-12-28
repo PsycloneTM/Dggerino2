@@ -923,21 +923,33 @@ impl ChatWindow {
         content: Div,
         cx: &mut Context<Self>,
     ) -> Div {
-        let edge = rgb(0x66_66_66);
+        // Fusion draws an edge as a dark line with a light one inside it
+        let dark = rgb(0x10_10_10);
         let tabs = names.iter().enumerate().map(|(index, &name)| {
             let open = self.settings_tab == index;
             div()
                 .id(name)
                 .flex()
-                .items_center()
-                .h(self.scaled(if open { 30.0 } else { 27.0 }))
-                .px(self.scaled(11.0))
-                .cursor_pointer()
+                .h(self.scaled(if open { 31.0 } else { 27.0 }))
+                // the open one reaches over the pane's edge, and belongs to it
+                .when(open, |tab| tab.mb(-self.scaled(2.0)))
+                .rounded_t(self.scaled(3.0))
                 .border_1()
                 .border_b_0()
-                .border_color(edge)
-                .bg(rgb(if open { 0x4d_4d_4d } else { 0x3a_3a_3a }))
-                .child(name)
+                .border_color(dark)
+                .cursor_pointer()
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .px(self.scaled(10.0))
+                        .rounded_t(self.scaled(2.0))
+                        .border_1()
+                        .border_b_0()
+                        .border_color(rgb(if open { 0x6d_6d_6d } else { 0x65_65_65 }))
+                        .bg(rgb(if open { 0x59_59_59 } else { 0x50_50_50 }))
+                        .child(name),
+                )
                 .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
                     this.settings_tab = index;
                     this.table_scroll.set_offset(point(px(0.0), px(0.0)));
@@ -949,25 +961,38 @@ impl ChatWindow {
         });
         div()
             .flex()
-            .flex_col()
+            // the tabs are above, and drawn after the pane
+            .flex_col_reverse()
             .flex_1()
             .min_h_0()
-            .child(div().flex().flex_none().items_end().children(tabs))
+            .mx(-self.scaled(1.0))
+            .mt(-self.scaled(1.0))
             .child(
-                content
+                div()
                     .flex()
                     .flex_col()
                     .flex_1()
                     .min_h_0()
-                    .p(self.scaled(9.0))
                     .border_1()
-                    .border_color(edge)
-                    .bg(linear_gradient(
-                        180.0,
-                        linear_color_stop(rgb(0x4d_4d_4d), 0.0),
-                        linear_color_stop(rgb(0x57_57_57), 1.0),
-                    )),
+                    .border_color(dark)
+                    .child(
+                        content
+                            .flex()
+                            .flex_col()
+                            .flex_1()
+                            .min_h_0()
+                            .px(self.scaled(8.0))
+                            .py(self.scaled(9.0))
+                            .border_1()
+                            .border_color(rgb(0x6a_6a_6a))
+                            .bg(linear_gradient(
+                                180.0,
+                                linear_color_stop(rgb(0x59_59_59), 0.0),
+                                linear_color_stop(rgb(0x56_56_56), 1.0),
+                            )),
+                    ),
             )
+            .child(div().flex().flex_none().items_end().children(tabs))
     }
 
     pub(super) fn log_check(
