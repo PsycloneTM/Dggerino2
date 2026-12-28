@@ -6691,7 +6691,9 @@ dependencies = [
  "chat-images",
  "chat-model",
  "chat-net",
+ "chat-rules",
  "chat-util",
+ "pcre2",
  "serde_json",
  "twitch-irc",
 ]

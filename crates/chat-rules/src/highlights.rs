@@ -1,13 +1,16 @@
 // SPDX-License-Identifier: MIT
-//! Highlights, from the `/highlighting` settings: the built-in ones that can match a destiny.gg
-//! line, the user's phrases and highlighted senders, and the blacklist of senders who never
-//! highlight, and the user's filter highlights. Badge highlights and the other built-ins only
-//! match Twitch lines.
+//! Highlights, from the `/highlighting` settings: the built-in ones, the user's phrases,
+//! highlighted senders, badges and filters, and the blacklist of senders who never highlight.
 //!
 //! Ported from `src/controllers/highlights/`: `HighlightController`, the types under `types/`,
 //! `Outcome` and `HighlightBlacklistUser`.
 
-use chat_model::{color::Rgba, flags::MessageFlags};
+use chat_model::{
+    color::Rgba,
+    flags::MessageFlags,
+    message::{AnnouncementColor, TwitchBadge},
+};
+use chat_util::irc_helpers::slash_key_value;
 use pcre2::bytes::Regex;
 use serde::Deserialize;
 
@@ -26,10 +29,12 @@ enum Trigger {
     Whisper,
     /// The user's own lines.
     OwnMessages,
-    /// Lines of one kind of destiny.gg event.
-    Event(MessageFlags),
-    /// Lines that only Twitch has: never matches here.
-    Twitch,
+    /// Lines with any of these flags.
+    Flags(MessageFlags),
+    /// Another sender's reply in a thread the user subscribed to.
+    SubscribedThread,
+    /// Announcements, which can bring their own colour.
+    Announcement,
 }
 
 /// What a highlight does where nothing is saved.
@@ -67,17 +72,17 @@ const fn colored(color: Rgba) -> Defaults {
 const BUILT_IN: [(&str, Trigger, Defaults); 19] = [
     (
         "firstmessage",
-        Trigger::Twitch,
+        Trigger::Flags(MessageFlags::FIRST_MESSAGE),
         colored(Rgba::new(72, 127, 63, 60)),
     ),
     (
         "watchstreak",
-        Trigger::Twitch,
+        Trigger::Flags(MessageFlags::WATCH_STREAK),
         colored(Rgba::new(0, 130, 255, 70)),
     ),
     (
         "subscriptions",
-        Trigger::Twitch,
+        Trigger::Flags(MessageFlags::SUBSCRIPTION),
         colored(Rgba::new(196, 102, 255, 100)),
     ),
     (
@@ -103,7 +108,7 @@ const BUILT_IN: [(&str, Trigger, Defaults); 19] = [
     ),
     (
         "subscribedthread",
-        Trigger::Twitch,
+        Trigger::SubscribedThread,
         Defaults {
             sound: "001-ping2",
             color: Rgba::new(143, 48, 24, 60),
@@ -112,62 +117,67 @@ const BUILT_IN: [(&str, Trigger, Defaults); 19] = [
     ),
     (
         "announcements",
-        Trigger::Twitch,
+        Trigger::Announcement,
         colored(Rgba::new(255, 102, 237, 100)),
     ),
     (
         "channelpoints",
-        Trigger::Twitch,
+        Trigger::Flags(
+            MessageFlags::REDEEMED_HIGHLIGHT.union(MessageFlags::REDEEMED_CHANNEL_POINT_REWARD),
+        ),
         colored(Rgba::new(28, 126, 141, 60)),
     ),
     (
         "automodcaught",
-        Trigger::Twitch,
+        Trigger::Flags(
+            MessageFlags::AUTO_MOD_OFFENDING_MESSAGE
+                .union(MessageFlags::AUTO_MOD_OFFENDING_MESSAGE_HEADER),
+        ),
         colored(Rgba::new(64, 64, 64, 127)),
     ),
     (
         "lowtrustuser",
-        Trigger::Twitch,
+        Trigger::Flags(MessageFlags::LOW_TRUST_USERS),
         colored(Rgba::new(64, 64, 64, 127)),
     ),
     (
         "uncategorizednotification",
-        Trigger::Twitch,
+        Trigger::Flags(MessageFlags::UNCATEGORIZED_NOTIFICATION),
         colored(Rgba::new(196, 102, 255, 100)),
     ),
     (
         "dggsubscription",
-        Trigger::Event(MessageFlags::DGG_SUBSCRIPTION),
+        Trigger::Flags(MessageFlags::DGG_SUBSCRIPTION),
         colored(Rgba::new(196, 102, 255, 100)),
     ),
     (
         "dgggift",
-        Trigger::Event(MessageFlags::DGG_GIFT),
+        Trigger::Flags(MessageFlags::DGG_GIFT),
         colored(Rgba::new(255, 102, 178, 100)),
     ),
     (
         "dggdonation",
-        Trigger::Event(MessageFlags::DGG_DONATION),
+        Trigger::Flags(MessageFlags::DGG_DONATION),
         colored(Rgba::new(80, 200, 120, 100)),
     ),
     (
         "dggspotlight",
-        Trigger::Event(MessageFlags::DGG_SPOTLIGHT),
+        Trigger::Flags(MessageFlags::DGG_SPOTLIGHT),
         colored(Rgba::new(255, 190, 60, 100)),
     ),
     (
         "dggbroadcast",
-        Trigger::Event(MessageFlags::DGG_BROADCAST),
+        Trigger::Flags(MessageFlags::DGG_BROADCAST),
         colored(Rgba::new(70, 160, 255, 100)),
     ),
     (
         "dggxpost",
-        Trigger::Event(MessageFlags::DGG_X_POST),
+        Trigger::Flags(MessageFlags::DGG_X_POST),
         colored(Rgba::new(200, 200, 200, 70)),
     ),
     (
         "dggvestaboard",
-        Trigger::Event(MessageFlags::DGG_VESTABOARD),
+        Trigger::Flags(MessageFlags::DGG_VESTABOARD),
         colored(Rgba::new(0, 144, 255, 80)),
     ),
 ];
@@ -180,7 +190,7 @@ pub struct SavedHighlight {
     pub id: String,
     /// What the user called it; empty for the default name.
     pub name: String,
-    /// `message`, `user` or `filter` for the user's own highlights.
+    /// `message`, `user`, `badge` or `filter` for the user's own highlights.
     #[serde(rename = "type")]
     pub kind: String,
     /// The phrase of a `message` highlight.
@@ -193,6 +203,11 @@ pub struct SavedHighlight {
     pub filter_text: String,
     /// The sender of a `user` highlight.
     pub username: String,
+    /// The badges of a `badge` highlight, such as `vip` or
+    /// `predictions/blue-1,predictions/blue-2`.
+    pub badge_name: String,
+    /// Whether the `announcements` highlight gives coloured announcements its own colour.
+    pub override_colored_announcements: Option<bool>,
     /// Whether it runs.
     pub enabled: Option<bool>,
     /// Whether matches are also listed in mentions.
@@ -528,6 +543,10 @@ pub struct Line<'a> {
     pub is_self: bool,
     /// A whisper somebody sent to the user.
     pub received_whisper: bool,
+    /// The sender's Twitch badges, in shared chat those of both channels.
+    pub badges: &'a [TwitchBadge],
+    /// The colour of an announcement.
+    pub announcement_color: AnnouncementColor,
     /// What filter highlights can ask about.
     pub subject: Subject<'a>,
 }
@@ -539,9 +558,16 @@ enum Matcher {
     Text(Regex),
     /// Everything a sender says, by their name in lower case.
     Sender(String),
+    /// Any of these badges, with a version for `key/version`.
+    Badges(Vec<(String, Option<String>)>),
     Whisper,
     OwnMessages,
-    Event(MessageFlags),
+    Flags(MessageFlags),
+    SubscribedThread,
+    Announcement {
+        /// Whether to use the highlight's colour for coloured announcements too.
+        override_color: bool,
+    },
     Filter(Filter),
 }
 
@@ -554,8 +580,39 @@ impl Matcher {
             Self::Sender(name) => line.sender.to_lowercase() == *name,
             Self::Whisper => line.received_whisper,
             Self::OwnMessages => line.is_self,
-            Self::Event(flag) => line.flags.contains(*flag),
+            Self::Flags(flags) => line.flags.intersects(*flags),
+            Self::SubscribedThread => {
+                !line.is_self && line.flags.contains(MessageFlags::SUBSCRIBED_THREAD)
+            }
+            Self::Announcement { .. } => line.flags.contains(MessageFlags::ANNOUNCEMENT),
+            Self::Badges(wanted) => line.badges.iter().any(|badge| {
+                wanted.iter().any(|(key, version)| {
+                    key.eq_ignore_ascii_case(&badge.key)
+                        && version
+                            .as_ref()
+                            .is_none_or(|version| version.eq_ignore_ascii_case(&badge.value))
+                })
+            }),
             Self::Filter(filter) => filter.matches(&line.subject),
+        }
+    }
+
+    /// The colour that replaces the highlight's for `line`.
+    fn color(&self, line: &Line<'_>) -> Option<Rgba> {
+        if !matches!(
+            self,
+            Self::Announcement {
+                override_color: false
+            }
+        ) {
+            return None;
+        }
+        match line.announcement_color {
+            AnnouncementColor::Blue => Some(Rgba::new(102, 148, 255, 100)),
+            AnnouncementColor::Green => Some(Rgba::new(96, 255, 96, 100)),
+            AnnouncementColor::Orange => Some(Rgba::new(233, 210, 0, 100)),
+            AnnouncementColor::Purple => Some(Rgba::new(255, 102, 237, 100)),
+            AnnouncementColor::Primary => None,
         }
     }
 }
@@ -607,7 +664,10 @@ impl Highlights {
         self.rules
             .iter()
             .filter(|(matcher, _)| matcher.is_match(line))
-            .map(|(_, outcome)| outcome.clone())
+            .map(|(matcher, outcome)| HighlightMatch {
+                color: matcher.color(line).or(outcome.color),
+                ..outcome.clone()
+            })
             .reduce(|mut all, next| {
                 all.color = all.color.or(next.color);
                 all.sound = all.sound.or(next.sound);
@@ -618,8 +678,8 @@ impl Highlights {
     }
 }
 
-/// The matcher and outcome of one entry. `None` if it is off, of a type that isn't here, or can
-/// never match.
+/// The matcher and outcome of one entry. `None` if it is off, of an unknown type, or can never
+/// match.
 fn rule(username: Option<&str>, saved: &SavedHighlight) -> Option<(Matcher, HighlightMatch)> {
     let built_in = BUILT_IN.iter().find(|(id, ..)| *id == saved.id);
     if !saved.is_enabled() {
@@ -632,8 +692,11 @@ fn rule(username: Option<&str>, saved: &SavedHighlight) -> Option<(Matcher, High
         }
         Some(&(_, Trigger::Whisper, _)) => Matcher::Whisper,
         Some(&(_, Trigger::OwnMessages, _)) => Matcher::OwnMessages,
-        Some(&(_, Trigger::Event(flag), _)) => Matcher::Event(flag),
-        Some(&(_, Trigger::Twitch, _)) => return None,
+        Some(&(_, Trigger::Flags(flags), _)) => Matcher::Flags(flags),
+        Some(&(_, Trigger::SubscribedThread, _)) => Matcher::SubscribedThread,
+        Some(&(_, Trigger::Announcement, _)) => Matcher::Announcement {
+            override_color: saved.override_colored_announcements.unwrap_or(false),
+        },
         None if saved.kind == "message" && !saved.pattern.is_empty() => {
             let phrase = if saved.regex.unwrap_or(false) {
                 saved.pattern.clone()
@@ -646,6 +709,9 @@ fn rule(username: Option<&str>, saved: &SavedHighlight) -> Option<(Matcher, High
         None if saved.kind == "user" && !saved.username.is_empty() => {
             Matcher::Sender(saved.username.to_lowercase())
         }
+        None if saved.kind == "badge" && !saved.badge_name.is_empty() => {
+            Matcher::Badges(wanted_badges(&saved.badge_name))
+        }
         // one that doesn't parse never matches
         None if saved.kind == "filter" => Matcher::Filter(Filter::parse(&saved.filter_text).ok()?),
         None => return None,
@@ -657,6 +723,22 @@ fn rule(username: Option<&str>, saved: &SavedHighlight) -> Option<(Matcher, High
         sound: saved.sound_url(),
     };
     Some((matcher, outcome))
+}
+
+/// Reads a comma-separated list of badges. If one has a version, all are compared with theirs.
+fn wanted_badges(names: &str) -> Vec<(String, Option<String>)> {
+    let has_versions = names.contains('/');
+    names
+        .split(',')
+        .map(|name| {
+            if has_versions {
+                let (key, version) = slash_key_value(name);
+                (key.to_owned(), Some(version.to_owned()))
+            } else {
+                (name.to_owned(), None)
+            }
+        })
+        .collect()
 }
 
 /// A pattern for `text` as it is, not inside a longer word.
@@ -914,7 +996,7 @@ mod tests {
     }
 
     #[test]
-    fn a_twitch_highlight_keeps_its_defaults_but_never_matches() {
+    fn subscribed_threads_highlight_but_not_for_own_replies() {
         let thread = SavedHighlight {
             id: "subscribedthread".to_owned(),
             ..SavedHighlight::default()
@@ -923,7 +1005,59 @@ mod tests {
         assert_eq!(thread.color(), Some(Rgba::new(143, 48, 24, 60)));
         assert_eq!(thread.sound_id(), "001-ping2");
         assert!(!thread.is_user_defined());
-        assert!(rule(None, &thread).is_none());
+        let highlights = Highlights::new(None, &[thread], Vec::new());
+        let mut line = Line {
+            flags: MessageFlags::SUBSCRIBED_THREAD,
+            ..Line::default()
+        };
+        assert!(highlights.check(&line).is_some());
+        line.is_self = true;
+        assert_eq!(highlights.check(&line), None);
+    }
+
+    #[test]
+    fn announcements_bring_their_colour_unless_overridden() {
+        let color = |json: &str, announcement_color| {
+            let highlights = Highlights::new(None, &saved(json), Vec::new());
+            let line = Line {
+                flags: MessageFlags::ANNOUNCEMENT,
+                announcement_color,
+                ..Line::default()
+            };
+            highlights.check(&line).unwrap().color.unwrap()
+        };
+        let own = Rgba::new(255, 102, 237, 100);
+        let blue = Rgba::new(102, 148, 255, 100);
+        assert_eq!(color("[]", AnnouncementColor::Primary), own);
+        assert_eq!(color("[]", AnnouncementColor::Blue), blue);
+        let overridden = r#"[{"id":"announcements","overrideColoredAnnouncements":true}]"#;
+        assert_eq!(color(overridden, AnnouncementColor::Blue), own);
+    }
+
+    #[test]
+    fn badges_match_with_or_without_a_version() {
+        let matches = |wanted: &str, key: &str, value: &str| {
+            let entry = SavedHighlight {
+                id: "1".to_owned(),
+                kind: "badge".to_owned(),
+                badge_name: wanted.to_owned(),
+                ..SavedHighlight::default()
+            };
+            let badges = [TwitchBadge::new(key, value)];
+            let line = Line {
+                badges: &badges,
+                ..Line::default()
+            };
+            Highlights::new(None, &[entry], Vec::new())
+                .check(&line)
+                .is_some()
+        };
+        assert!(matches("vip", "VIP", "1"));
+        assert!(!matches("vip", "moderator", "1"));
+        let blue = "predictions/blue-1,predictions/blue-2";
+        assert!(matches(blue, "predictions", "blue-2"));
+        assert!(!matches(blue, "predictions", "pink-2"));
+        assert!(!matches("", "", ""));
     }
 
     #[test]

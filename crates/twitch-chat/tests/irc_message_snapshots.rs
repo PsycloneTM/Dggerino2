@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-//! Port of `tests/src/IrcMessageHandler.cpp` for the snapshots of plain chat messages. The
+//! Port of `tests/src/IrcMessageHandler.cpp` for the snapshots of chat messages. The
 //! others need parts that are not ported yet, see `NOT_PORTED`.
 #![allow(clippy::unwrap_used)]
 
@@ -17,6 +17,8 @@ use chat_model::emote::{Emote, EmotePtr};
 use chat_model::enums::UsernameDisplayMode;
 use chat_model::link::Link;
 use chat_model::message::TwitchBadge;
+use chat_rules::highlights::{Highlights, SavedHighlight};
+use chat_rules::ignores::{IgnorePhrase, ShowBlockedUsers};
 use chat_util::aliases::{EmoteName, Url};
 use serde_json::{Map, Value, json};
 use twitch_chat::message_builder::{
@@ -29,16 +31,6 @@ type Element = chat_model::element::MessageElement<ImagePtr, ImageSet>;
 
 /// `PRIVMSG` snapshots that need something else first.
 const NOT_PORTED: &[(&str, &[&str])] = &[
-    ("ignored users and phrases", &["blocked-user", "ignore-"]),
-    (
-        "highlights",
-        &[
-            "highlight",
-            "first-msg",
-            "redeemed-highlight",
-            "gigantified-",
-        ],
-    ),
     ("replies", &["reply-"]),
     ("cheermotes", &["cheer"]),
     ("channel point rewards", &["reward-"]),
@@ -76,6 +68,44 @@ struct Host {
     custom_mod_badge: bool,
     custom_vip_badge: bool,
     nicknames: Vec<(String, String)>,
+    highlights: Highlights,
+    ignored_phrases: Vec<IgnorePhrase>,
+    account_emote: EmotePtr<ImageSet>,
+}
+
+/// The name of the anonymous user.
+const USER_NAME: &str = "justinfan64537";
+
+/// The highlights of the snapshot's settings, which are those of the first settings version.
+fn highlights(settings: &Value) -> Highlights {
+    let phrases = settings["highlights"].as_array().into_iter().flatten();
+    let saved: Vec<SavedHighlight> = phrases
+        .map(|phrase| {
+            serde_json::from_value(json!({
+                "type": "message",
+                "pattern": phrase["pattern"],
+                "regex": phrase["regex"],
+                "caseSensitive": phrase["case"],
+                "showInMentions": phrase["showInMentions"],
+                "alert": phrase["alert"],
+                "backgroundColor": phrase["color"],
+            }))
+            .unwrap()
+        })
+        .collect();
+    let blacklist = settings["blacklist"].as_array().into_iter().flatten();
+    let blacklist = blacklist.map(|user| serde_json::from_value(user.clone()).unwrap());
+    Highlights::new(None, &saved, blacklist.collect())
+}
+
+/// An emote as the mocks of the C++ test make them.
+fn mock_emote(name: &str, id: &str) -> Emote<ImageSet> {
+    let image = single(&format!("https://chatterino.com/{name}.png"));
+    let mut emote = emote(name, image, &format!("{name} Tooltip"));
+    emote.home_page = url(format!("https://chatterino.com/{name}"));
+    emote.author = "Chatterino".into();
+    emote.id = id.into();
+    emote
 }
 
 impl Host {
@@ -93,14 +123,7 @@ impl Host {
             ("BTTVGlobal", "", None),
             ("7TVGlobal", "G1", None),
         ] {
-            let mut emote = emote(
-                name,
-                single(&format!("https://chatterino.com/{name}.png")),
-                &format!("{name} Tooltip"),
-            );
-            emote.home_page = url(format!("https://chatterino.com/{name}"));
-            emote.author = "Chatterino".into();
-            emote.id = id.into();
+            let mut emote = mock_emote(name, id);
             emote.zero_width = base.is_some();
             emote.base_name = base.map(EmoteName::from);
             emotes.insert(name.to_owned(), Arc::new(emote));
@@ -119,6 +142,12 @@ impl Host {
                     (text("name"), text("replace"))
                 })
                 .collect(),
+            highlights: highlights(&settings["highlighting"]),
+            ignored_phrases: match &settings["ignore"]["phrases"] {
+                Value::Null => Vec::new(),
+                phrases => serde_json::from_value(phrases.clone()).unwrap(),
+            },
+            account_emote: Arc::new(mock_emote("MyCoolTwitchEmote", "5678")),
         }
     }
 }
@@ -247,6 +276,9 @@ impl TwitchMessageHost<ImagePtr, ImageSet> for Host {
     }
 
     fn twitch_emote(&self, id: &str, name: &str) -> Option<EmotePtr<ImageSet>> {
+        if id == self.account_emote.id.as_str() {
+            return Some(self.account_emote.clone());
+        }
         let base = format!("https://static-cdn.jtvnw.net/emoticons/v2/{id}/default/dark/");
         let tooltip = format!("{name}<br>Twitch Emote");
         Some(Arc::new(emote(name, triple(&base, ".0"), &tooltip)))
@@ -268,6 +300,23 @@ impl TwitchMessageHost<ImagePtr, ImageSet> for Host {
 
     fn gif(&self, id: &str) -> ImageSet {
         single(&format!("https://media4.giphy.com/media/{id}/100.webp"))
+    }
+
+    fn highlights(&self) -> &Highlights {
+        &self.highlights
+    }
+
+    fn ignored_phrases(&self) -> &[IgnorePhrase] {
+        &self.ignored_phrases
+    }
+
+    fn is_blocked_user(&self, user_id: &str) -> bool {
+        user_id == "12345"
+    }
+
+    fn account_emote(&self, name: &str) -> Option<String> {
+        let emote = &self.account_emote;
+        (name == emote.name.as_str()).then(|| emote.id.as_str().to_owned())
     }
 
     fn reply_button(&self) -> ImagePtr {
@@ -449,7 +498,7 @@ fn element_json(element: &Element) -> Value {
 fn message_json(message: &Message) -> Value {
     let badges: Vec<_> = message.twitch_badges.iter().map(|b| &b.key).collect();
     let color = message.username_color.unwrap_or(Rgba::new(0, 0, 0, 255));
-    json!({
+    let mut json = json!({
         "channelName": message.channel_name,
         "count": message.count,
         "displayName": message.display_name,
@@ -467,7 +516,11 @@ fn message_json(message: &Message) -> Value {
         "twitchBadges": badges,
         "userID": message.user_id,
         "usernameColor": color.to_hex_argb(),
-    })
+    });
+    if let Some(color) = message.highlight_color {
+        json["highlightColor"] = color.to_hex_argb().into();
+    }
+    json
 }
 
 fn message_settings(settings: &Value) -> MessageSettings {
@@ -484,6 +537,8 @@ fn message_settings(settings: &Value) -> MessageSettings {
         find_all_usernames: messages["findAllUsernames"] == true,
         wrap_ascii_art: messages["wrapAsciiArt"] == true,
         show_twitch_gifs: messages["showTwitchGifs"] == true,
+        hide_blocked_users: true,
+        show_blocked_users: ShowBlockedUsers::Never,
     }
 }
 
@@ -541,21 +596,28 @@ fn chat_message_snapshots() {
         let channel = MessageChannel {
             name: "pajlada",
             is_broadcaster: false,
+            is_mod: false,
+            user_name: USER_NAME,
+            is_live: false,
+            is_watching: false,
             chatters: &chatters,
         };
         let host = Host::new(&snapshot["params"], &snapshot["settings"]);
         let settings = message_settings(&snapshot["settings"]);
         let message = make_chat_message(&irc, &channel, &settings, &host, 0);
 
-        let mut expected = snapshot["output"][0].clone();
-        // Compared as the time of day in the timestamp element.
-        expected.as_object_mut().unwrap().remove("timestamp");
-        match difference("", &expected, &message_json(&message)) {
+        let mut expected = snapshot["output"].clone();
+        for message in expected.as_array_mut().unwrap() {
+            // Compared as the time of day in the timestamp element.
+            message.as_object_mut().unwrap().remove("timestamp");
+        }
+        let got: Vec<_> = message.iter().map(|m| message_json(&m.message)).collect();
+        match difference("", &expected, &got.into()) {
             None => passed += 1,
             Some(difference) => failures.push(format!("{name}: {difference}")),
         }
     }
     assert!(failures.is_empty(), "{}", failures.join("\n"));
     // Every PRIVMSG snapshot is either checked or listed above.
-    assert_eq!((passed, passed + skipped), (40, 79));
+    assert_eq!((passed, passed + skipped), (52, 79));
 }

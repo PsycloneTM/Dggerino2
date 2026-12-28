@@ -535,11 +535,11 @@ Every C++ test **case** (`TEST/TEST_F/TEST_P`) is in scope for porting unless it
 | `tests/src/Helix.cpp` | 1 | twitch-helix | WP-402 | TODO |
 | `tests/src/Helpers.cpp` | 15 | chat-util | WP-101 | PORTED (written 2026-12-24, not run) |
 | `tests/src/HighlightCommon.cpp` | 3 | chat-rules | WP-304 | TODO |
-| `tests/src/HighlightController.cpp` | 3 | chat-rules | WP-304 | TODO |
+| `tests/src/HighlightController.cpp` | 3 | chat-rules | WP-304 | DONE |
 | `tests/src/HighlightOutcome.cpp` | 6 | chat-rules | WP-304 | TODO |
 | `tests/src/HighlightSounds.cpp` | 1 | chat-rules | WP-306 | PORTED (passes) |
 | `tests/src/Hotkeys.cpp` | 1 | chat-rules | WP-305 | PORTED (all 12 argument examples pass) |
-| `tests/src/IgnoreController.cpp` | 1 | chat-rules | WP-304 | TODO |
+| `tests/src/IgnoreController.cpp` | 1 | chat-rules | WP-304 | DONE |
 | `tests/src/Image.cpp` | 4 | chat-images | WP-105 | PORTED (written 2026-12-24, not run) |
 | `tests/src/ImageUploader.cpp` | 9 | platform | WP-504 | TODO |
 | `tests/src/IncognitoBrowser.cpp` | 1 | platform | WP-506 | TODO |

@@ -1,11 +1,11 @@
 // SPDX-License-Identifier: MIT
 //! `tests/src/HighlightController.cpp`: the C++ test's version 0 settings are upgraded, and the
-//! highlights made from them are asked about its lines. The cases that need Twitch badges are
-//! WP-404's.
+//! highlights made from them are asked about its lines.
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
 use app_core::settings::SettingsStore;
 use chat_model::color::Rgba;
+use chat_model::message::TwitchBadge;
 use chat_rules::highlights::{HighlightMatch, Highlights, Line};
 use serde_json::{Value, json};
 
@@ -157,7 +157,7 @@ fn line<'a>(sender: &'a str, text: &'a str) -> Line<'a> {
     }
 }
 
-/// An outcome with a `#AARRGGBB` colour of `alpha` 0x30 or 0x10.
+/// An outcome with a `#AARRGGBB` colour of `alpha` 0x10, 0x20 or 0x30.
 fn outcome(alpha: u8, blue: u8, alert: bool, mentions: bool) -> HighlightMatch {
     HighlightMatch {
         color: Some(Rgba::new(0, 0, blue, alpha)),
@@ -182,6 +182,27 @@ fn logged_in_and_configured() {
     assert_eq!(
         highlights.check(&line("gempir", "a")),
         Some(outcome(0x30, 3, true, true))
+    );
+    // badges; the colour is that of the sender's highlight, which comes first
+    let (founder, vip) = (
+        [TwitchBadge::new("founder", "0")],
+        [TwitchBadge::new("vip", "0")],
+    );
+    let with_badges = |sender, text, badges| Line {
+        badges,
+        ..line(sender, text)
+    };
+    assert_eq!(
+        highlights.check(&with_badges("pajlada22", "hello!", &founder)),
+        Some(outcome(0x20, 3, true, false))
+    );
+    assert_eq!(
+        highlights.check(&with_badges("pajlada", "hello!", &founder)),
+        Some(outcome(0x30, 1, true, false))
+    );
+    assert_eq!(
+        highlights.check(&with_badges("badge", "show in mentions only", &vip)),
+        Some(outcome(0x20, 4, false, true))
     );
     // a phrase, with its sound
     assert_eq!(

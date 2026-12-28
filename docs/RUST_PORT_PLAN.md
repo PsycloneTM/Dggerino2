@@ -413,7 +413,7 @@ Checked against the code. A tick means it is written and compiles, not that it w
 | WP-401 | `twitch-irc` | L | WP-102, WP-103 | IRC client (replacing libcommuni), Twitch tag parsing, read-connection pool, reconnect logic, `IrcMessageHandler` incl. USERNOTICE/CLEARCHAT/etc., UTF-16/code-point emote ranges. | `IrcMessageHandler` (120 snapshots), `TwitchIrc` | IN PROGRESS (line parser, badge, emote and GIF tags, the `TwitchIrc` tests, and the connection with login, pings and reconnect are done, 2026-12-28; the read-connection pool, which joins channels within the limits, is done too; both were tested against a local server, not Twitch. Left: reading the `twitchReadConnectionMode` setting, `IrcMessageHandler` and its snapshots; the snapshot inputs are only parsed so far) |
 | WP-402 | `twitch-helix` | L | WP-102 | Typed client for ~78 Helix methods, rate limiting, error mapping. `StatusMessagesRespectUsernameStyle` (from WP-306). | `Helix` | TODO |
 | WP-403 | Twitch accounts + login | M | WP-108, WP-402 | OAuth/token flow, account manager, `LoginDialog` backend. | — | TODO |
-| WP-404 | `twitch-chat` | XL | WP-401, WP-402, WP-105 | `TwitchChannel` (~2.8k lines of behaviour incl. roomstate, chatters, live status, reply threads), badges, emotes, users, colours, channel-point rewards, Twitch `MessageBuilder` (~3.1k lines shared with the generic builder). Logging Twitch channels (from WP-306). Expanding collapsed messages (from WP-303; only Twitch sets `Collapsed`). Keeping emotes in place through ignore replacements, and badge and subscribed-thread highlight tests (from WP-304). | `TwitchChannel, TwitchUserColor, UtilTwitch` | IN PROGRESS (plain chat messages are built in `twitch-chat`, 2026-12-28: name, badges, emotes, emoji, mentions, links and GIFs; they match 40 of the 79 `PRIVMSG` snapshots of `IrcMessageHandler`, the other 39 need ignores, highlights, replies, cheermotes, rewards or shared chat. Nothing in the application uses them yet) |
+| WP-404 | `twitch-chat` | XL | WP-401, WP-402, WP-105 | `TwitchChannel` (~2.8k lines of behaviour incl. roomstate, chatters, live status, reply threads), badges, emotes, users, colours, channel-point rewards, Twitch `MessageBuilder` (~3.1k lines shared with the generic builder). Logging Twitch channels (from WP-306). Expanding collapsed messages (from WP-303; only Twitch sets `Collapsed`). Keeping emotes in place through ignore replacements, and badge and subscribed-thread highlight tests (from WP-304). | `TwitchChannel, TwitchUserColor, UtilTwitch` | IN PROGRESS (plain chat messages are built in `twitch-chat`, 2026-12-28: name, badges, emotes, emoji, mentions, links and GIFs, with highlights, blocked users and ignored phrases; they match 52 of the 79 `PRIVMSG` snapshots of `IrcMessageHandler`, the other 27 need replies, cheermotes, rewards or shared chat. Nothing in the application uses them yet) |
 | WP-405 | `twitch-eventsub` | L | WP-102 | Replace the Python AST codegen with hand-written/derived serde structs for the 27 payload types; session, subscription management, message handlers/builders. | `EventSubMessages` (82 snapshots) | TODO |
 | WP-406 | PubSub (conditional) | M | WP-102, ADR-007 | Only if ADR-007 says keep. | `TwitchPubSubClient` | TODO |
 | WP-407 | `emote-providers` | XL | WP-102, WP-105 | 7TV (REST, EventAPI, paints, badges, personal emotes), BTTV (+live), FFZ (+badges), shared live-update plumbing. | `SeventvEventAPI, BttvLiveUpdates` | TODO |
@@ -1617,11 +1617,11 @@ Every C++ test **case** (`TEST/TEST_F/TEST_P`) is in scope for porting unless it
 | `tests/src/Helix.cpp` | 1 | twitch-helix | WP-402 | TODO |
 | `tests/src/Helpers.cpp` | 15 | chat-util | WP-101 | PORTED (written 2026-12-24, not run) |
 | `tests/src/HighlightCommon.cpp` | 3 | chat-rules | WP-304 | TODO |
-| `tests/src/HighlightController.cpp` | 3 | chat-rules | WP-304 | TODO |
+| `tests/src/HighlightController.cpp` | 3 | chat-rules | WP-304 | DONE |
 | `tests/src/HighlightOutcome.cpp` | 6 | chat-rules | WP-304 | TODO |
 | `tests/src/HighlightSounds.cpp` | 1 | chat-rules | WP-306 | PORTED (passes) |
 | `tests/src/Hotkeys.cpp` | 1 | chat-rules | WP-305 | PORTED (all 12 argument examples pass) |
-| `tests/src/IgnoreController.cpp` | 1 | chat-rules | WP-304 | TODO |
+| `tests/src/IgnoreController.cpp` | 1 | chat-rules | WP-304 | DONE |
 | `tests/src/Image.cpp` | 4 | chat-images | WP-105 | PORTED (written 2026-12-24, not run) |
 | `tests/src/ImageUploader.cpp` | 9 | platform | WP-504 | TODO |
 | `tests/src/IncognitoBrowser.cpp` | 1 | platform | WP-506 | TODO |

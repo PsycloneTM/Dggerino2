@@ -2,8 +2,8 @@
 //! Builds the message of a Twitch chat line. Ported from `MessageBuilder::makeIrcMessage` and its
 //! helpers in `src/messages/MessageBuilder.cpp`.
 //!
-//! Not ported yet: ignored users and phrases, highlights, replies, cheermotes, channel point
-//! rewards, shared chat, announcements and subscriptions.
+//! Not ported yet: replies, cheermotes, channel point rewards, shared chat, announcements and
+//! subscriptions.
 
 use std::collections::HashMap;
 
@@ -18,6 +18,9 @@ use chat_model::font_style::FontStyle;
 use chat_model::link::{Link, LinkType};
 use chat_model::message::{Message, TwitchBadge};
 use chat_model::message_builder::{LinkResolver, MessageBuilder};
+use chat_rules::filters::Subject;
+use chat_rules::highlights::{Highlights, Line};
+use chat_rules::ignores::{IgnorePhrase, ShowBlockedUsers, is_blocked};
 use chat_util::ascii_art::is_ascii_art;
 use chat_util::helpers::unescape_zero_width_joiner;
 use chat_util::irc_helpers::parse_tag_string;
@@ -26,6 +29,7 @@ use twitch_irc::{
     parse_badge_tag, parse_twitch_occurrences,
 };
 
+use crate::ignores::process_ignore_phrases;
 use crate::user_color::random_color;
 
 /// The username colour if the user has none.
@@ -89,6 +93,19 @@ pub trait TwitchMessageHost<Img, Set> {
     /// The images of a Giphy GIF.
     fn gif(&self, id: &str) -> Set;
 
+    /// The user's highlights.
+    fn highlights(&self) -> &Highlights;
+
+    /// The user's ignored phrases.
+    fn ignored_phrases(&self) -> &[IgnorePhrase];
+
+    /// Whether the user blocked somebody on Twitch.
+    fn is_blocked_user(&self, user_id: &str) -> bool;
+
+    /// The ID of an emote that the user can send, by its name (`accessEmotes`).
+    /// [`Self::twitch_emote`] is then asked for the emote.
+    fn account_emote(&self, name: &str) -> Option<String>;
+
     /// The image of the reply button.
     fn reply_button(&self) -> Img;
 
@@ -118,6 +135,10 @@ pub struct MessageSettings {
     pub wrap_ascii_art: bool,
     /// `showTwitchGifs`
     pub show_twitch_gifs: bool,
+    /// `enableTwitchBlockedUsers`
+    pub hide_blocked_users: bool,
+    /// `showBlockedUsersMessages`
+    pub show_blocked_users: ShowBlockedUsers,
 }
 
 /// The channel a message was sent in.
@@ -127,30 +148,70 @@ pub struct MessageChannel<'a> {
     pub name: &'a str,
     /// Whether the channel belongs to the logged-in user.
     pub is_broadcaster: bool,
+    /// Whether the logged-in user is a moderator there.
+    pub is_mod: bool,
+    /// The login name of the logged-in user.
+    pub user_name: &'a str,
+    /// Whether the channel is live, for filter highlights.
+    pub is_live: bool,
+    /// Whether it is the `/watching` channel, for filter highlights.
+    pub is_watching: bool,
     /// The users seen in the channel. Learns the sender's colour.
     pub chatters: &'a ChannelChatters,
 }
 
-/// Builds the message of a `PRIVMSG`. `now_ms` is its time if the server didn't send one.
+/// The sound and window alert that highlights ask for. Nothing is triggered by the builder.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct HighlightAlert {
+    /// The URL of the sound to play, if any.
+    pub sound: Option<String>,
+    /// Flash the window.
+    pub window_alert: bool,
+}
+
+/// A message and what its highlights ask for.
+#[derive(Debug)]
+pub struct BuiltMessage<Img, Set> {
+    /// The message.
+    pub message: Message<Img, Set>,
+    /// What its highlights ask for.
+    pub alert: HighlightAlert,
+}
+
+/// Builds the message of a `PRIVMSG`, or `None` if the user ignores it. `now_ms` is its time if
+/// the server didn't send one.
 pub fn make_chat_message<Img, Set>(
     irc: &IrcMessage,
     channel: &MessageChannel<'_>,
     settings: &MessageSettings,
     host: &dyn TwitchMessageHost<Img, Set>,
     now_ms: i64,
-) -> Message<Img, Set> {
+) -> Option<BuiltMessage<Img, Set>> {
+    let content = unescape_zero_width_joiner(irc.content());
+    let user_id = irc.tags.get_or_empty("user-id");
+    let is_blocked_user = settings.hide_blocked_users
+        && !user_id.is_empty()
+        && host.is_blocked_user(user_id)
+        && !settings
+            .show_blocked_users
+            .shows(channel.is_mod, channel.is_broadcaster);
+    if is_blocked_user || is_blocked(host.ignored_phrases(), &content) {
+        return None;
+    }
+
     let mut builder = MessageBuilder::new();
     if let Some(resolver) = host.link_resolver() {
         builder = builder.with_link_resolver(resolver);
     }
-    ChatMessage {
+    let built = ChatMessage {
         builder,
         tags: &irc.tags,
         channel,
         settings,
         host,
     }
-    .build(irc, now_ms)
+    .build(irc, content, now_ms);
+    Some(built)
 }
 
 struct ChatMessage<'a, Img, Set> {
@@ -162,9 +223,13 @@ struct ChatMessage<'a, Img, Set> {
 }
 
 impl<Img, Set> ChatMessage<'_, Img, Set> {
-    fn build(mut self, irc: &IrcMessage, now_ms: i64) -> Message<Img, Set> {
+    fn build(
+        mut self,
+        irc: &IrcMessage,
+        mut content: String,
+        now_ms: i64,
+    ) -> BuiltMessage<Img, Set> {
         let tags = self.tags;
-        let content = unescape_zero_width_joiner(irc.content());
         let user_id = tags.get_or_empty("user-id");
         let color = self.username_color();
         let login = if irc.prefix.nick.is_empty() {
@@ -202,14 +267,55 @@ impl<Img, Set> ChatMessage<'_, Img, Set> {
                 flags |= MessageFlags::CHEER_MESSAGE;
                 self.builder.message_mut().bits = bits.parse().unwrap_or_default();
             }
+            self.append_content(&mut content, irc.is_action(), color.unwrap_or(NO_COLOR));
+            // Phrases may have changed the text.
             if self.settings.wrap_ascii_art && is_ascii_art(&content) {
                 flags |= MessageFlags::ASCII_ART;
             }
-            self.append_content(&content, irc.is_action(), color.unwrap_or(NO_COLOR));
         }
 
         self.builder.message_mut().flags.insert(flags);
-        self.builder.release()
+        let mut alert = self.highlight(&content);
+        if tags.get("historical").is_some() {
+            alert = HighlightAlert::default();
+        }
+        BuiltMessage {
+            message: self.builder.release(),
+            alert,
+        }
+    }
+
+    /// Runs the highlights over the finished message (`parseHighlights`).
+    fn highlight(&mut self, content: &str) -> HighlightAlert {
+        let badges = parse_badge_tag(self.tags, "badges");
+        let message = self.builder.message();
+        let found = self.host.highlights().check(&Line {
+            sender: &message.login_name,
+            text: content,
+            flags: message.flags.get(),
+            is_self: message.login_name == self.channel.user_name,
+            received_whisper: false,
+            badges: &badges,
+            announcement_color: message.announcement_color,
+            subject: Subject {
+                channel_live: self.channel.is_live,
+                channel_watching: self.channel.is_watching,
+                ..Subject::of(message)
+            },
+        });
+        let Some(found) = found else {
+            return HighlightAlert::default();
+        };
+        let message = self.builder.message_mut();
+        message.flags.insert(MessageFlags::HIGHLIGHTED);
+        message.highlight_color = found.color;
+        if found.show_in_mentions {
+            message.flags.insert(MessageFlags::SHOW_IN_MENTIONS);
+        }
+        HighlightAlert {
+            sound: found.sound,
+            window_alert: found.alert,
+        }
     }
 
     /// The flags of the `msg-id`, `custom-reward-id` and `rm-deleted` tags.
@@ -256,7 +362,7 @@ impl<Img, Set> ChatMessage<'_, Img, Set> {
             .set_link(Link::new(LinkType::JumpToChannel, name));
     }
 
-    fn append_content(&mut self, content: &str, is_action: bool, color: Rgba) {
+    fn append_content(&mut self, content: &mut String, is_action: bool, color: Rgba) {
         let time = self.host.time_of_day(self.builder.message().timestamp_ms);
         self.builder.append(MessageElement::timestamp(
             time,
@@ -283,7 +389,7 @@ impl<Img, Set> ChatMessage<'_, Img, Set> {
         );
         let reply = Link::new(LinkType::ReplyToMessage, message.id.clone());
         let message = self.builder.message_mut();
-        content.clone_into(&mut message.message_text);
+        message.message_text.clone_from(content);
         message.search_text = search_text;
 
         self.builder
@@ -408,8 +514,14 @@ impl<Img, Set> ChatMessage<'_, Img, Set> {
         self.host.nickname(&name).unwrap_or(name)
     }
 
-    fn append_words(&mut self, content: &str) {
+    fn append_words(&mut self, content: &mut String) {
         let mut occurrences = parse_twitch_occurrences(self.tags, content, 0);
+        process_ignore_phrases(
+            self.host.ignored_phrases(),
+            content,
+            &mut occurrences,
+            &|name| self.host.account_emote(name),
+        );
         occurrences.sort_by_key(|occurrence| occurrence.start);
         occurrences.dedup_by_key(|occurrence| occurrence.start);
         let last_emote = occurrences

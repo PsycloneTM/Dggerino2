@@ -551,6 +551,8 @@ impl ChatHost<ImagePtr, ImageSet> for Host {
             flags: message.flags.get(),
             is_self: args.is_self,
             received_whisper: args.received_whisper,
+            badges: &message.twitch_badges,
+            announcement_color: message.announcement_color,
             subject: Subject::of(message),
         })?;
         Some(Highlight {
