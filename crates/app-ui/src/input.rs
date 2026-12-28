@@ -79,6 +79,25 @@ pub(crate) struct TextInput {
     is_selecting: bool,
     /// Whether the box keeps line breaks. Only the chat boxes do.
     multiline: bool,
+    /// Whether the text is shown as dots, as `QLineEdit::Password` does.
+    masked: bool,
+}
+
+/// What a masked box shows for each character.
+const MASK: &str = "●";
+
+/// Where byte `offset` of `content` is once every character is a [`MASK`].
+fn masked_offset(content: &str, offset: usize) -> usize {
+    let before = content.char_indices().take_while(|(at, _)| *at < offset);
+    before.count() * MASK.len()
+}
+
+/// The byte of `content` that byte `offset` of its masked form stands for.
+fn unmasked_offset(content: &str, offset: usize) -> usize {
+    content
+        .char_indices()
+        .nth(offset / MASK.len())
+        .map_or(content.len(), |(at, _)| at)
 }
 
 /// Colours the text of `runs` from byte `from` on red.
@@ -226,14 +245,14 @@ impl TextInput {
     }
 
     fn copy(&mut self, _: &Copy, _: &mut Window, cx: &mut Context<Self>) {
-        if !self.selected_range.is_empty() {
+        if !self.selected_range.is_empty() && !self.masked {
             cx.write_to_clipboard(ClipboardItem::new_string(
                 self.content[self.selected_range.clone()].to_string(),
             ));
         }
     }
     fn cut(&mut self, _: &Cut, window: &mut Window, cx: &mut Context<Self>) {
-        if !self.selected_range.is_empty() {
+        if !self.selected_range.is_empty() && !self.masked {
             cx.write_to_clipboard(ClipboardItem::new_string(
                 self.content[self.selected_range.clone()].to_string(),
             ));
@@ -279,6 +298,9 @@ impl TextInput {
             .min(lines.len() - 1);
         let line = &lines[line_index];
         let utf8_index = line.closest_index_for_x(position.x - bounds.left());
+        if self.masked {
+            return unmasked_offset(&self.content, utf8_index);
+        }
         line_starts[line_index] + utf8_index
     }
 
@@ -393,6 +415,11 @@ impl TextInput {
         self.multiline = true;
     }
 
+    /// Shows dots instead of the text, which then can't be copied out of the box.
+    pub(crate) fn set_masked(&mut self) {
+        self.masked = true;
+    }
+
     /// Starts a new line in place of the selection.
     pub(crate) fn newline(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.multiline {
@@ -423,6 +450,14 @@ impl TextInput {
         // or the text being composed would be replaced instead
         self.marked_range = None;
         self.replace(0..self.content.len(), text, window, cx);
+    }
+
+    /// Empties the box once its window is gone.
+    pub(crate) fn wipe(&mut self) {
+        self.content = "".into();
+        self.clear_cursor();
+        self.last_lines = None;
+        self.blink_state = None;
     }
 
     pub(crate) fn reset(&mut self, window: &Window, cx: &mut Context<Self>) {
@@ -616,6 +651,9 @@ impl EntityInputHandler for TextInput {
         let line = &lines[line_index];
         let line_start = line_starts[line_index];
         let utf8_index = line.closest_index_for_x(line_point.x);
+        if self.masked {
+            return Some(self.offset_to_utf16(unmasked_offset(&self.content, utf8_index)));
+        }
         Some(self.offset_to_utf16(line_start + utf8_index))
     }
 }
@@ -676,9 +714,17 @@ impl Element for TextElement {
         cx: &mut App,
     ) -> Self::PrepaintState {
         let input = self.input.read(cx);
-        let content = input.content.clone();
-        let selected_range = input.selected_range.clone();
-        let cursor = input.cursor_offset();
+        let mut content = input.content.clone();
+        let mut selected_range = input.selected_range.clone();
+        let mut cursor = input.cursor_offset();
+        let mut marked = input.marked_range.clone();
+        if input.masked {
+            let shown = |offset| masked_offset(&input.content, offset);
+            selected_range = shown(selected_range.start)..shown(selected_range.end);
+            cursor = shown(cursor);
+            marked = marked.map(|range| shown(range.start)..shown(range.end));
+            content = MASK.repeat(content.chars().count()).into();
+        }
         let style = window.text_style();
         let font_size = style.font_size.to_pixels(window.rem_size());
         let line_height = window.line_height();
@@ -706,7 +752,6 @@ impl Element for TextElement {
             .and_then(|limit| content.char_indices().nth(limit))
             .map(|(at, _)| at);
 
-        let marked = input.marked_range.clone();
         let segments: Vec<&str> = display_text.split('\n').collect();
         // Byte offset where each `\n`-separated line starts within `content`.
         let mut line_starts = Vec::with_capacity(segments.len());
@@ -864,15 +909,34 @@ impl Element for TextElement {
 }
 
 impl TextInput {
+    /// The text for screen readers, which is as hidden as the one on screen.
+    fn spoken(&self) -> SharedString {
+        if self.masked {
+            MASK.repeat(self.content.chars().count()).into()
+        } else {
+            self.content.clone()
+        }
+    }
+
     /// Describes the text, caret and selection to screen readers.
     fn accessible_text(&self) -> impl FnOnce(&mut A11ySubtreeBuilder) + 'static + use<> {
-        let content = self.content.clone();
+        let content = self.spoken();
+        let offset_in = |offset| {
+            if self.masked {
+                masked_offset(&self.content, offset)
+            } else {
+                offset
+            }
+        };
         let index = |offset: usize| {
             content
                 .get(..offset)
                 .map_or(0, |s| s.graphemes(true).count())
         };
-        let (mut anchor, mut focus) = (self.selected_range.start, self.selected_range.end);
+        let (mut anchor, mut focus) = (
+            offset_in(self.selected_range.start),
+            offset_in(self.selected_range.end),
+        );
         if self.selection_reversed {
             std::mem::swap(&mut anchor, &mut focus);
         }
@@ -950,7 +1014,7 @@ impl Render for TextInput {
             .role(Role::TextInput)
             .aria_label(self.label)
             .aria_placeholder(self.placeholder.clone())
-            .aria_value(self.content.clone())
+            .aria_value(self.spoken())
             .a11y_synthetic_children(self.accessible_text())
             .flex()
             .key_context("Input")
@@ -1063,5 +1127,21 @@ pub(crate) fn new(
         last_bounds: None,
         is_selecting: false,
         multiline: false,
+        masked: false,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn masked_offsets_lead_back_to_the_text() {
+        let text = "aé😀b";
+        for (at, _) in text.char_indices().chain([(text.len(), ' ')]) {
+            assert_eq!(unmasked_offset(text, masked_offset(text, at)), at);
+        }
+        assert_eq!(masked_offset(text, text.len()), 4 * MASK.len());
+        assert_eq!(unmasked_offset("", 0), 0);
+    }
 }

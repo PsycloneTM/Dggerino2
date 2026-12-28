@@ -154,14 +154,7 @@ impl ChatWindow {
     }
 
     pub(super) fn notifications_page(&self, cx: &mut Context<Self>) -> Div {
-        let root = div()
-            .pt(self.scaled(8.0))
-            .child(self.tab_bar(&["Options", "Selected Channels"], cx));
-        if self.settings_tab != 0 {
-            return root
-                .child("These are the channels for which you will be informed when they go live:")
-                .child(self.table(CHANNELS, cx));
-        }
+        const TABS: [&str; 2] = ["Options", "Selected Channels"];
         let reactions = [
             "Open stream in browser",
             "Open player in browser",
@@ -180,9 +173,6 @@ impl ChatWindow {
             .copied()
             .unwrap_or("Don't open");
         let options = div()
-            .min_h(self.scaled(360.0))
-            .p(self.scaled(8.0))
-            .bg(rgb(0x33_33_33))
             .child(
                 "You can be informed when certain channels go live. You must be logged in to \
                  receive live notifications.",
@@ -212,35 +202,53 @@ impl ChatWindow {
                     cx,
                 ))
             })
-            .child(div().pl(self.scaled(40.0)).child(self.dropdown(
-                "Action when clicking on a notification",
-                false,
-                current.to_owned(),
-                choices,
-                |this: &mut Self, number: u8, cx: &mut Context<Self>| {
-                    this.put(REACTION, number.into(), cx);
-                },
-                cx,
-            )))
+            .child(
+                self.row()
+                    .justify_start()
+                    .pl(self.scaled(40.0))
+                    .gap(self.scaled(14.0))
+                    .child("Action when clicking on a notification:")
+                    .child(self.dropdown_box(
+                        "notification-action",
+                        current.to_owned(),
+                        choices,
+                        |this: &mut Self, number: u8, cx: &mut Context<Self>| {
+                            this.put(REACTION, number.into(), cx);
+                        },
+                        cx,
+                    )),
+            )
             .child(self.note("These are saved, but this version doesn't send live alerts yet."));
+        let content = if self.settings_tab == 0 {
+            options
+        } else {
+            div()
+                .child("These are the channels for which you will be informed when they go live:")
+                .child(self.table(CHANNELS, cx))
+        };
         let sound = self.text_value(CUSTOM_SOUND);
-        root.child(options)
+        // `NotificationPage.cpp` puts it below both tabs
+        let sound_row = div()
+            .flex_none()
             .child(
                 div()
                     .flex()
                     .justify_between()
                     .items_center()
-                    .py(self.scaled(6.0))
+                    .pt(self.scaled(9.0))
                     .child(self.flag("/notifications/customPlaySound", "Custom sound", cx))
                     .child(
                         self.settings_button("select-sound", "Select custom sound file", true)
-                            .w(self.scaled(320.0))
+                            .w(self.scaled(356.0))
                             .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
                                 this.choose_sound(cx);
                             })),
                     ),
             )
-            .when(sound != DEFAULT_SOUND, |root| root.child(self.note(sound)))
+            .when(sound != DEFAULT_SOUND, |row| row.child(self.note(sound)));
+        self.table_frame()
+            .child(self.tab_pages(&TABS, content, cx))
+            .child(sound_row)
     }
 
     fn import_uploader(&mut self, cx: &mut Context<Self>) {

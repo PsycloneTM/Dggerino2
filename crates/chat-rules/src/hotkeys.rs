@@ -110,6 +110,18 @@ fn action_definitions() -> &'static ActionDefinitionsMap {
     &DEFINITIONS
 }
 
+/// The actions of a category by name, in the order of the names, as the C++ map keeps them.
+pub fn actions(category: HotkeyCategory) -> Vec<(&'static str, &'static ActionDefinition)> {
+    let mut actions: Vec<_> = action_definitions()
+        .get(&category)
+        .into_iter()
+        .flatten()
+        .map(|(name, definition)| (name.as_str(), definition))
+        .collect();
+    actions.sort_unstable_by_key(|(name, _)| *name);
+    actions
+}
+
 fn build_action_definitions() -> ActionDefinitionsMap {
     use HotkeyCategory::*;
 
@@ -945,6 +957,14 @@ mod tests {
         let value = serde_json::to_value(hotkey).unwrap();
         assert_eq!(value["keySequence"], "Ctrl+F5");
         assert!(value.get("key_sequence").is_none());
+    }
+
+    #[test]
+    fn actions_are_listed_by_name() {
+        let popup = actions(HotkeyCategory::PopupWindow);
+        assert_eq!(popup.first().map(|(name, _)| *name), Some("accept"));
+        assert!(popup.is_sorted_by_key(|(name, _)| *name));
+        assert!(popup.iter().any(|(name, _)| *name == "openTab"));
     }
 
     #[test]

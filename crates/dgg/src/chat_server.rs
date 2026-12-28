@@ -18,7 +18,7 @@ use tokio::sync::mpsc;
 use url::Url;
 
 use crate::account::DggAccount;
-use crate::assets::{DggAssets, fetch_assets};
+use crate::assets::{DggAssets, EmoteAccess, MenuEmote, fetch_assets};
 use crate::builder::chat::{ChatContext, ChatHost, HighlightAlert, make_chat_message};
 use crate::builder::combo::{DggComboLine, ImageFactory, make_combo_message};
 use crate::builder::death::make_death_message;
@@ -611,16 +611,11 @@ impl<Img: 'static + Send + Sync, Set: 'static + Send + Sync> DggChatServer<Img, 
             .collect()
     }
 
-    /// The names of the menu emotes that only subscribers or Patreon members may use.
+    /// Who may use each emote of [`Self::emote_menu`], in the same order.
     #[must_use]
-    pub fn locked_menu_emotes(&self) -> Vec<String> {
+    pub fn emote_access(&self) -> Vec<EmoteAccess> {
         let assets = self.assets.lock().unwrap_or_else(|e| e.into_inner());
-        assets
-            .menu_emotes()
-            .into_iter()
-            .filter(|menu| menu.minimum_sub_tier > 0 || menu.patreon_only)
-            .map(|menu| menu.emote.name.clone())
-            .collect()
+        assets.menu_emotes().iter().map(MenuEmote::access).collect()
     }
 
     /// The labels of the user's flairs, as their badges name them. Empty while the assets load.

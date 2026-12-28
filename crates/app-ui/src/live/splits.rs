@@ -333,6 +333,20 @@ impl ChatWindow {
                 pane.view.entity_id(),
                 cx,
             ))
+            .child({
+                // where the chatter list opens (`user_list_bounds`)
+                let bottom = self.header_bottom.clone();
+                gpui::canvas(
+                    move |bounds, _, _| {
+                        if active {
+                            bottom.set(bounds.top());
+                        }
+                    },
+                    |_, (), _, _| {},
+                )
+                .flex_none()
+                .h(px(0.0))
+            })
             .children(self.status_bar(cx))
             .children(banners.then(|| self.pin_banner(cx)).flatten())
             .children(banners.then(|| self.poll_banner(cx)).flatten())

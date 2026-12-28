@@ -138,6 +138,9 @@ impl ChatWindow {
     /// Notes where the window now is, and saves that once it stays there.
     pub(super) fn placement_changed(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.placement = Some(current(window));
+        if self.current == super::surfaces::MAIN {
+            self.main_bounds = Some(window.bounds());
+        }
         // replacing the task cancels the wait before
         self.placement_save = Some(cx.spawn(async move |this, cx| {
             cx.background_executor().timer(SAVE_DELAY).await;

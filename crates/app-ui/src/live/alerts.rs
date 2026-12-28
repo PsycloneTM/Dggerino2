@@ -13,7 +13,7 @@ use url::Url;
 use super::ChatWindow;
 
 /// The sound of a saved URL: a built-in one, or a file of the user's.
-fn sound_of(url: &str) -> Sound {
+pub(super) fn sound_of(url: &str) -> Sound {
     if url.starts_with("qrc:") {
         return Sound::Builtin(url.to_owned());
     }
