@@ -1,0 +1,296 @@
+// SPDX-License-Identifier: MIT
+//! The Twitch server against local IRC and HTTP servers.
+#![allow(clippy::unwrap_used)]
+
+#[path = "../../twitch-irc/tests/common/mod.rs"]
+mod common;
+
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+use chat_model::color::Rgba;
+use chat_model::element::TimeOfDay;
+use chat_model::flags::MessageFlags;
+use chat_model::message_sink::TimeoutStackStyle;
+use chat_net::{HttpResponse, HttpServer, NetworkClient, StreamConnector};
+use chat_rules::highlights::Highlights;
+use chat_rules::ignores::IgnorePhrase;
+use common::{Client, LONG, Server, timing};
+use serde_json::{Value, json};
+use twitch_chat::accounts::AccountManager;
+use twitch_chat::channel::TwitchChannel;
+use twitch_chat::host::{LiveChange, TwitchHost, TwitchSettings};
+use twitch_chat::images::ImageUrl;
+use twitch_chat::message_builder::{HighlightAlert, WordPart};
+use twitch_chat::server::{ServerOptions, TwitchServer};
+use twitch_chat::system_messages::Moderation;
+use twitch_helix::Helix;
+use twitch_irc::pool::ReadConnectionMode;
+
+#[derive(Default)]
+struct Host {
+    live: Mutex<Vec<LiveChange>>,
+}
+
+impl TwitchHost<(), ()> for Host {
+    fn time_of_day(&self, _timestamp_ms: i64) -> TimeOfDay {
+        TimeOfDay::default()
+    }
+
+    fn local_date(&self, timestamp_ms: i64) -> (i64, String) {
+        let day = timestamp_ms / 86_400_000;
+        (day, format!("day {day}"))
+    }
+
+    fn nickname(&self, _name: &str) -> Option<String> {
+        None
+    }
+
+    fn custom_user_color(&self, _user_id: &str) -> Option<Rgba> {
+        None
+    }
+
+    fn parse_emoji(&self, word: &str) -> Vec<WordPart<()>> {
+        vec![WordPart::Text(word.to_owned())]
+    }
+
+    fn replace_short_codes(&self, text: &str) -> String {
+        text.replace(":smile:", "🙂")
+    }
+
+    fn image_set(&self, _images: [ImageUrl; 3]) {}
+
+    fn shared_chat_icon(&self) {}
+
+    fn gif(&self, _id: &str) {}
+
+    fn reply_button(&self) {}
+
+    fn reply_thread_button(&self) {}
+
+    fn highlights(&self) -> Arc<Highlights> {
+        Arc::new(Highlights::new(None, &[], Vec::new()))
+    }
+
+    fn ignored_phrases(&self) -> Arc<[IgnorePhrase]> {
+        Arc::new([])
+    }
+
+    fn alert(&self, _channel: &str, _alert: &HighlightAlert) {}
+
+    fn live_changed(&self, change: &LiveChange) {
+        self.live.lock().unwrap().push(change.clone());
+    }
+}
+
+/// What Twitch and the history service answer.
+fn answer(target: &str) -> Value {
+    let path = target.split('?').next().unwrap_or_default();
+    match path {
+        "/history/chan" if target.contains("after=") => json!({ "messages": [
+            "@id=missed;rm-received-ts=86400000 :a!a@a PRIVMSG #chan :while away",
+        ]}),
+        "/history/chan" => json!({ "messages": [
+            "@id=old;rm-received-ts=86400000;user-id=1;badges=vip/1 :me!me@me PRIVMSG #chan :from history",
+        ]}),
+        "/validate" => json!({ "login": "me", "scopes": [] }),
+        "/streams" => json!({ "data": [{
+            "id": "s", "user_id": "11", "user_name": "Chan", "title": "hi", "type": "live",
+            "started_at": "2026-01-01T00:00:00Z",
+        }]}),
+        "/channels" => json!({ "data": [{
+            "broadcaster_id": "11", "broadcaster_name": "CHAN", "title": "new title",
+        }]}),
+        _ => json!({ "data": [] }),
+    }
+}
+
+type Chat = TwitchServer<(), ()>;
+
+struct Setup {
+    irc: Server,
+    _http: HttpServer,
+    host: Arc<Host>,
+    chat: Arc<Chat>,
+}
+
+async fn setup() -> Setup {
+    let irc = Server::new().await;
+    let http = HttpServer::bind(0).await.unwrap();
+    http.set_handler(|target| {
+        HttpResponse::new(200, "application/json", answer(target).to_string())
+    });
+    let base = format!("http://{}/", http.local_addr());
+    let network = NetworkClient::new_without_proxy().unwrap();
+    let helix = Helix::new(network.clone()).with_base_url(&base);
+    let host = Arc::new(Host::default());
+    let builder = Moderation {
+        style: TimeoutStackStyle::default(),
+        time_of_day: |_| TimeOfDay::default(),
+    };
+    let settings = TwitchSettings {
+        history_url: format!("{base}history/%1"),
+        show_joins: true,
+        ..TwitchSettings::default()
+    };
+    let accounts = AccountManager::load(&json!({
+        "current": "me",
+        "uid1": { "username": "me", "userID": "1", "clientID": "c", "oauthToken": "t" },
+    }));
+    let builder = Arc::new(builder);
+    let chat = TwitchServer::new(host.clone(), builder, network, helix, settings, accounts);
+    let connector = StreamConnector::direct();
+    let mut options = ServerOptions::new(connector, ReadConnectionMode::Authenticated, "1.0");
+    options.address = irc.address();
+    options.timing = timing();
+    chat.start(options);
+    Setup {
+        irc,
+        _http: http,
+        host,
+        chat,
+    }
+}
+
+/// Lets both connections log in. The first is the one that reads.
+async fn log_in(irc: &Server) -> (Client, Client) {
+    let mut clients = Vec::new();
+    for _ in 0..2 {
+        let mut client = irc.accept().await;
+        let reads = client.line().await.contains("membership");
+        while !client.line().await.starts_with("USER ") {}
+        client.send(":tmi.twitch.tv 001 me :Welcome, GLHF!").await;
+        clients.push((reads, client));
+    }
+    clients.sort_by_key(|(reads, _)| !reads);
+    let mut clients = clients.into_iter().map(|(_, client)| client);
+    (clients.next().unwrap(), clients.next().unwrap())
+}
+
+fn texts(channel: &TwitchChannel<(), ()>) -> Vec<String> {
+    let messages = channel.message_snapshot().into_iter();
+    messages.map(|line| line.message_text.clone()).collect()
+}
+
+/// Waits until `check` is true.
+async fn until(what: &str, check: impl Fn() -> bool) {
+    let deadline = tokio::time::Instant::now() + LONG;
+    while !check() {
+        assert!(tokio::time::Instant::now() < deadline, "no {what}");
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    }
+}
+
+async fn until_shown(channel: &TwitchChannel<(), ()>, text: &str) {
+    until(&format!("{text:?} in {:?}", texts(channel)), || {
+        texts(channel).iter().any(|line| line.contains(text))
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn joins_and_loads_a_channel() {
+    let setup = setup().await;
+    let channel = setup.chat.open_channel("#Chan");
+    assert!(Arc::ptr_eq(&channel, &setup.chat.open_channel("chan")));
+    let (mut read, _write) = log_in(&setup.irc).await;
+    assert_eq!(read.line().await, "JOIN #chan");
+    read.send(":me!me@me JOIN #chan").await;
+    read.send("@room-id=11;slow=30 :tmi.twitch.tv ROOMSTATE #chan")
+        .await;
+    until_shown(&channel, "from history").await;
+    until_shown(&channel, "missing the following permission(s)").await;
+    let lines = texts(&channel);
+    assert_eq!(lines[..2], ["day 1", "from history"]);
+    assert!(lines.contains(&"joined channel".to_owned()));
+    assert_eq!(channel.room_modes().slow_mode, 30);
+    // Old messages don't say what the user is now.
+    assert!(!channel.user_state().is_vip);
+
+    // The stream and the channel are checked soon after.
+    until("new title", || channel.stream_status().title == "new title").await;
+    until_shown(&channel, "is live!").await;
+    assert_eq!(channel.localized_name(), "CHAN");
+    let live = setup.host.live.lock().unwrap().clone();
+    assert_eq!(live.len(), 1);
+    assert!(live[0].is_initial && live[0].stream_id.as_deref() == Some("s"));
+
+    // Others who join share a line.
+    read.send(":b!b@b JOIN #chan").await;
+    read.send(":a!a@a JOIN #chan").await;
+    until_shown(&channel, "Users joined:a, b").await;
+
+    // Nobody uses the channel any more.
+    drop(channel);
+    loop {
+        if read.line().await == "PART #chan" {
+            break;
+        }
+    }
+    assert!(setup.chat.channel("chan").is_none());
+}
+
+#[tokio::test]
+async fn sends_messages_and_waits() {
+    let setup = setup().await;
+    let channel = setup.chat.open_channel("chan");
+    let (mut read, mut write) = log_in(&setup.irc).await;
+    read.send("@room-id=11;slow=30 :tmi.twitch.tv ROOMSTATE #chan")
+        .await;
+    until("room", || channel.room_id() == "11").await;
+
+    channel.send_message("  hi   :smile: ");
+    assert_eq!(write.line().await, "PRIVMSG #chan :hi 🙂");
+    channel.send_message("again");
+    until_shown(&channel, "You are sending messages too quickly.").await;
+
+    let own = "@badges=vip/1;user-id=1;color=#010203;id=1 :me!me@me PRIVMSG #chan :hello all";
+    read.send(own).await;
+    until_shown(&channel, "hello all").await;
+    assert!(channel.user_state().is_vip);
+    // VIPs don't wait.
+    assert_eq!(channel.send_wait(), "");
+    write
+        .send("@badges=;mod=0 :tmi.twitch.tv USERSTATE #chan")
+        .await;
+    until("role", || !channel.user_state().is_vip).await;
+    read.send(&own.replace("vip/1", "")).await;
+    until("wait", || !channel.send_wait().is_empty()).await;
+    assert_eq!(setup.chat.own_color(), Some(Rgba::new(1, 2, 3, 255)));
+
+    // Whispers are also shown in channels.
+    write
+        .send("@user-id=2;display-name=Other :other!o@o WHISPER me :psst")
+        .await;
+    until_shown(&channel, "psst").await;
+    let whispers = &setup.chat.special_channels().whispers;
+    let whisper = whispers.last_message().unwrap();
+    assert!(whisper.flags.contains(MessageFlags::WHISPER));
+    assert_eq!(setup.chat.last_whisperer(), "other");
+
+    write
+        .send(":tmi.twitch.tv NOTICE * :Login authentication failed")
+        .await;
+    until_shown(&channel, "Login").await;
+}
+
+#[tokio::test]
+async fn loads_what_it_missed_after_a_reconnect() {
+    let setup = setup().await;
+    let channel = setup.chat.open_channel("chan");
+    let (mut read, _write) = log_in(&setup.irc).await;
+    assert_eq!(read.line().await, "JOIN #chan");
+    read.send(":me!me@me JOIN #chan").await;
+    read.send("@room-id=11 :tmi.twitch.tv ROOMSTATE #chan")
+        .await;
+    until_shown(&channel, "from history").await;
+
+    drop(read);
+    until_shown(&channel, "disconnected").await;
+    let mut read = setup.irc.accept_login().await;
+    assert_eq!(read.line().await, "JOIN #chan");
+    until_shown(&channel, "reconnected").await;
+    assert!(!texts(&channel).contains(&"disconnected".to_owned()));
+    read.send(":me!me@me JOIN #chan").await;
+    until_shown(&channel, "while away").await;
+}

@@ -54,9 +54,30 @@ impl<Img, Set> ReplyThreads<Img, Set> {
             .insert(thread.root_id().to_owned(), Arc::downgrade(thread));
     }
 
+    /// Forgets a thread.
+    pub fn remove(&mut self, root_id: &str) {
+        self.threads.remove(root_id);
+    }
+
+    /// The thread that starts with `message`, which may be a new one.
+    pub fn get_or_create(
+        &mut self,
+        message: &Arc<Message<Img, Set>>,
+    ) -> Arc<MessageThread<Img, Set>> {
+        self.get(&message.id).unwrap_or_else(|| {
+            let thread = Arc::new(MessageThread::new(message.clone()));
+            self.add(&thread);
+            thread
+        })
+    }
+
     /// Forgets the threads whose replies are all gone.
     pub fn remove_expired(&mut self) {
-        self.threads.retain(|_, thread| thread.strong_count() > 0);
+        self.threads.retain(|_, thread| {
+            thread
+                .upgrade()
+                .is_some_and(|thread| thread.live_count() > 0)
+        });
     }
 
     /// What `irc` replies to. Starts a thread for the first reply to a message that

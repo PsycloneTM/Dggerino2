@@ -5,6 +5,7 @@
 //!
 //! Times are given twice, as Unix time and as the time of day that is shown.
 
+use chat_model::channel::ChannelMessages;
 use chat_model::color::MessageColor;
 use chat_model::element::{MessageElement, TimeOfDay};
 use chat_model::element_flags::MessageElementFlags;
@@ -15,6 +16,7 @@ use chat_model::message::Message;
 use chat_model::message_builder::MessageBuilder;
 use chat_model::message_sink::{ModerationMessages, TimeoutStackStyle};
 use chat_util::format_time::format_time;
+use chat_util::helpers::now_ms;
 use chat_util::link_parser;
 use twitch_irc::IrcMessage;
 
@@ -27,7 +29,7 @@ pub(crate) fn words(text: &str) -> impl Iterator<Item = &str> {
         .filter(|word| !word.is_empty())
 }
 
-fn start<Img, Set>(time: TimeOfDay, flags: MessageFlags) -> MessageBuilder<Img, Set> {
+pub(crate) fn start<Img, Set>(time: TimeOfDay, flags: MessageFlags) -> MessageBuilder<Img, Set> {
     let mut builder = MessageBuilder::new();
     builder.append(MessageElement::timestamp(
         time,
@@ -40,14 +42,17 @@ fn start<Img, Set>(time: TimeOfDay, flags: MessageFlags) -> MessageBuilder<Img, 
     builder
 }
 
-fn finish<Img, Set>(mut builder: MessageBuilder<Img, Set>, text: String) -> Message<Img, Set> {
+pub(crate) fn finish<Img, Set>(
+    mut builder: MessageBuilder<Img, Set>,
+    text: String,
+) -> Message<Img, Set> {
     let message = builder.message_mut();
     message.message_text.clone_from(&text);
     message.search_text = text;
     builder.release()
 }
 
-fn system_text<Img, Set>(text: &str) -> MessageElement<Img, Set> {
+pub(crate) fn system_text<Img, Set>(text: &str) -> MessageElement<Img, Set> {
     MessageElement::text(
         text,
         MessageElementFlags::TEXT,
@@ -57,7 +62,7 @@ fn system_text<Img, Set>(text: &str) -> MessageElement<Img, Set> {
 }
 
 /// Adds `text` as an element of its own, and to the message's text.
-fn add_text<'a, Img, Set>(
+pub(crate) fn add_text<'a, Img, Set>(
     builder: &'a mut MessageBuilder<Img, Set>,
     full_text: &mut String,
     text: &str,
@@ -86,7 +91,7 @@ pub fn system_message<Img, Set>(text: &str, time: TimeOfDay) -> Message<Img, Set
 }
 
 /// Text followed by something to click.
-fn text_with_action<Img, Set>(
+pub(crate) fn text_with_action<Img, Set>(
     text: &str,
     action: &str,
     link: Link,
@@ -370,6 +375,15 @@ where
             original.timestamp_ms,
             (self.time_of_day)(original.timestamp_ms),
         )
+    }
+}
+
+impl<F, Img, Set> ChannelMessages<Img, Set> for Moderation<F>
+where
+    F: Fn(i64) -> TimeOfDay + Send + Sync,
+{
+    fn system_message(&self, contents: &str) -> Message<Img, Set> {
+        system_message(contents, (self.time_of_day)(now_ms()))
     }
 }
 

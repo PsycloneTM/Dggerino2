@@ -546,7 +546,7 @@ Every C++ test **case** (`TEST/TEST_F/TEST_P`) is in scope for porting unless it
 | `tests/src/InputCompletion.cpp` | 16 | chat-rules | WP-302 | 15 strategy cases covered by chat-rules and app-ui tests. EmptyPopupDoesNotConsumeEnter is covered through GPUI key delivery in app-ui |
 | `tests/src/InputHighlighter.cpp` | 3 | app-ui | WP-302 | TODO |
 | `tests/src/IrcHelpers.cpp` | 1 | chat-util | WP-101 | PORTED (written 2026-12-24, not run) |
-| `tests/src/IrcMessageHandler.cpp` | 4 | twitch-irc | WP-401 | PORTED in twitch-chat (all 120 snapshots match; the case about the user's VIP state is left) |
+| `tests/src/IrcMessageHandler.cpp` | 4 | twitch-irc | WP-401 | DONE in twitch-chat (all 120 snapshots match) |
 | `tests/src/LimitedQueue.cpp` | 6 | chat-model | WP-103 | DONE |
 | `tests/src/LinkInfo.cpp` | 3 | emote-providers | WP-408 | TODO |
 | `tests/src/LinkParser.cpp` | 4 | chat-util | WP-101 | PORTED (written 2026-12-24, not run) |
@@ -572,13 +572,13 @@ Every C++ test **case** (`TEST/TEST_F/TEST_P`) is in scope for porting unless it
 | `tests/src/SplitInput.cpp` | 26 | app-ui | WP-302 | PARTIAL (unit tests cover whisper targets, selection and undo, completion undo, popup key routing, multiline and Unicode cycling, and duplicate choices; the popup, send and undo cases also pass through GPUI key delivery. The 11 reply cases moved to WP-410) |
 | `tests/src/SpriteSheet.cpp` | 14 | chat-images | WP-105 | PORTED (written 2026-12-24, not run) |
 | `tests/src/TabHistory.cpp` | 15 | chat-util | WP-301 | PORTED (all 15 pass in `tests/tab_history_parity.rs`) |
-| `tests/src/TwitchChannel.cpp` | 3 | twitch-chat | WP-404 | TODO |
+| `tests/src/TwitchChannel.cpp` | 3 | twitch-chat | WP-404 | DONE |
 | `tests/src/TwitchIrc.cpp` | 3 | twitch-irc | WP-401 | DONE |
 | `tests/src/TwitchPubSubClient.cpp` | 4 | twitch-pubsub | WP-406 | TODO |
 | `tests/src/TwitchUserColor.cpp` | 5 | twitch-chat | WP-404 | DONE |
 | `tests/src/Updates.cpp` | 3 | platform | WP-505 | TODO |
 | `tests/src/UtilSerializeList.cpp` | 3 | chat-util | WP-101 | DROPPED (no Rust type: std, serde or bitflags replace it) |
-| `tests/src/UtilTwitch.cpp` | 6 | twitch-chat | WP-404 | TODO |
+| `tests/src/UtilTwitch.cpp` | 6 | twitch-chat | WP-404 | DONE |
 | `tests/src/WebSocketPool.cpp` | 2 | chat-net | WP-102 | PORTED (with `src/websocket.rs` echo tests; written 2026-12-24, not run) |
 | `tests/src/XDGDesktopFile.cpp` | 1 | platform | WP-506 | TODO |
 | `tests/src/XDGDirectory.cpp` | 12 | platform | WP-506 | TODO |

@@ -6699,6 +6699,7 @@ dependencies = [
  "tracing",
  "twitch-helix",
  "twitch-irc",
+ "url",
 ]
 
 [[package]]

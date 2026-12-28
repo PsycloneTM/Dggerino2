@@ -150,6 +150,12 @@ pub trait TwitchMessageHost<Img, Set> {
     /// [`Self::twitch_emote`] is then asked for the emote.
     fn account_emote(&self, name: &str) -> Option<String>;
 
+    /// The colour of the user's own name, which whispers show. It isn't known until the user has
+    /// written something.
+    fn own_color(&self) -> Option<Rgba> {
+        None
+    }
+
     /// The image of the reply button.
     fn reply_button(&self) -> Img;
 
@@ -194,6 +200,27 @@ pub struct MessageSettings {
     pub hide_blocked_users: bool,
     /// `showBlockedUsersMessages`
     pub show_blocked_users: ShowBlockedUsers,
+}
+
+impl Default for MessageSettings {
+    fn default() -> Self {
+        Self {
+            username_display_mode: UsernameDisplayMode::default(),
+            colorize_nicknames: true,
+            ffz_moderator_badges: true,
+            ffz_vip_badges: true,
+            zero_width_emotes: true,
+            find_all_usernames: false,
+            wrap_ascii_art: false,
+            show_twitch_gifs: true,
+            strip_reply_mention: true,
+            hide_reply_context: false,
+            stack_bits: false,
+            shared_chat_always_show_badge: true,
+            hide_blocked_users: true,
+            show_blocked_users: ShowBlockedUsers::Never,
+        }
+    }
 }
 
 /// The channel a message was sent in.
@@ -265,6 +292,42 @@ pub fn make_notice_message<Img, Set: Clone>(
     make_message(irc, content, channel, settings, host, reply, now_ms)
 }
 
+/// Builds a whisper that the user got.
+pub fn make_whisper_message<Img, Set: Clone>(
+    irc: &IrcMessage,
+    channel: &MessageChannel<'_>,
+    settings: &MessageSettings,
+    host: &dyn TwitchMessageHost<Img, Set>,
+    now_ms: i64,
+) -> Option<BuiltMessage<Img, Set>> {
+    let content = unescape_zero_width_joiner(irc.param(1));
+    let reply = ReplyContext::default();
+    make_message(irc, content, channel, settings, host, &reply, now_ms)
+}
+
+/// Builds the line for a channel point reward that comes without a message.
+pub fn make_reward_message<Img, Set: Clone>(
+    reward: ChannelPointReward<Set>,
+    channel: &MessageChannel<'_>,
+    settings: &MessageSettings,
+    host: &dyn TwitchMessageHost<Img, Set>,
+    now_ms: i64,
+) -> BuiltMessage<Img, Set> {
+    let (tags, reply) = (Tags::default(), ReplyContext::default());
+    let mut message = ChatMessage::new(&tags, channel, settings, host, &reply);
+    message.builder.message_mut().timestamp_ms = now_ms;
+    message.builder.message_mut().channel_name = channel.name.to_owned();
+    if !message.is_blocked_user(&reward.user.id) {
+        message.append_reward(reward, now_ms);
+    }
+    let line = message.builder.message_mut();
+    let alert = highlight(line, &[], "", &tags, channel, host.highlights(), false);
+    BuiltMessage {
+        message: message.builder.release(),
+        alert,
+    }
+}
+
 fn make_message<Img, Set: Clone>(
     irc: &IrcMessage,
     mut content: String,
@@ -276,25 +339,10 @@ fn make_message<Img, Set: Clone>(
 ) -> Option<BuiltMessage<Img, Set>> {
     let message_offset = strip_reply_mention(&irc.tags, settings, &mut content);
 
-    let mut builder = MessageBuilder::new();
-    if let Some(resolver) = host.link_resolver() {
-        builder = builder.with_link_resolver(resolver);
-    }
     let message = ChatMessage {
-        builder,
-        tags: &irc.tags,
-        channel,
-        settings,
-        host,
-        room: Room {
-            name: channel.name,
-            host,
-            chatters: channel.chatters,
-        },
-        reply,
         message_offset,
-        bits_left: 0,
-        bits_stacked: false,
+        is_whisper: irc.command == "WHISPER",
+        ..ChatMessage::new(&irc.tags, channel, settings, host, reply)
     };
     let user_id = irc.tags.get_or_empty("user-id");
     if is_ignored(user_id, &content, channel, settings, host) {
@@ -320,9 +368,42 @@ struct ChatMessage<'a, Img, Set> {
     bits_left: i32,
     /// With `stack_bits`, whether the one cheermote was added.
     bits_stacked: bool,
+    /// Whether it is a whisper that the user got.
+    is_whisper: bool,
 }
 
-impl<Img, Set: Clone> ChatMessage<'_, Img, Set> {
+impl<'a, Img, Set: Clone> ChatMessage<'a, Img, Set> {
+    fn new(
+        tags: &'a Tags,
+        channel: &'a MessageChannel<'a>,
+        settings: &'a MessageSettings,
+        host: &'a dyn TwitchMessageHost<Img, Set>,
+        reply: &'a ReplyContext<Img, Set>,
+    ) -> Self {
+        let mut builder = MessageBuilder::new();
+        if let Some(resolver) = host.link_resolver() {
+            builder = builder.with_link_resolver(resolver);
+        }
+        let room = Room {
+            name: channel.name,
+            host,
+            chatters: channel.chatters,
+        };
+        Self {
+            builder,
+            tags,
+            channel,
+            settings,
+            host,
+            room,
+            reply,
+            message_offset: 0,
+            bits_left: 0,
+            bits_stacked: false,
+            is_whisper: false,
+        }
+    }
+
     fn build(
         mut self,
         irc: &IrcMessage,
@@ -385,7 +466,8 @@ impl<Img, Set: Clone> ChatMessage<'_, Img, Set> {
             }
             flags |= self.append_reply_context();
             self.append_content(&mut content, irc.is_action(), color.unwrap_or(NO_COLOR));
-            if !flags.contains(MessageFlags::SUBSCRIPTION)
+            if !self.is_whisper
+                && !flags.contains(MessageFlags::SUBSCRIPTION)
                 && tags.get_or_empty("msg-id") != "announcement"
             {
                 self.append_reply_button();
@@ -405,6 +487,7 @@ impl<Img, Set: Clone> ChatMessage<'_, Img, Set> {
             tags,
             self.channel,
             self.host.highlights(),
+            self.is_whisper,
         );
         BuiltMessage {
             message: self.builder.release(),
@@ -901,21 +984,33 @@ impl<Img, Set: Clone> ChatMessage<'_, Img, Set> {
                 message.localized_name = name;
             }
         }
-        let link = Link::new(LinkType::UserInfo, message.display_name.clone());
+        let link = if self.is_whisper {
+            LinkType::UserWhisper
+        } else {
+            LinkType::UserInfo
+        };
+        let link = Link::new(link, message.display_name.clone());
 
         let localized = &self.builder.message().localized_name;
         let mut text = self.stylize_username(&username, localized);
-        if !is_action {
+        if !is_action && !self.is_whisper {
             text.push(':');
         }
+        let name = |text: &str, color, style| {
+            MessageElement::text(text, MessageElementFlags::USERNAME, color, style)
+        };
+        let bold = FontStyle::ChatMediumBold;
         self.builder
-            .append(MessageElement::text(
-                &text,
-                MessageElementFlags::USERNAME,
-                MessageColor::Custom(color),
-                FontStyle::ChatMediumBold,
-            ))
+            .append(name(&text, MessageColor::Custom(color), bold))
             .set_link(link);
+        if self.is_whisper {
+            let arrow = name("->", MessageColor::System, FontStyle::ChatMedium);
+            self.builder.append(arrow);
+            let color = self.host.own_color();
+            let color = color.map_or(MessageColor::System, MessageColor::Custom);
+            let own_name = format!("{}:", self.channel.user_name);
+            self.builder.append(name(&own_name, color, bold));
+        }
     }
 
     /// The name as it is shown: with the localized name if the user wants that, or a nickname.
@@ -1196,13 +1291,14 @@ pub(crate) fn highlight<Img, Set>(
     tags: &Tags,
     channel: &MessageChannel<'_>,
     highlights: &Highlights,
+    is_whisper: bool,
 ) -> HighlightAlert {
     let found = highlights.check(&Line {
         sender: &message.login_name,
         text,
         flags: message.flags.get(),
         is_self: message.login_name == channel.user_name,
-        received_whisper: false,
+        received_whisper: is_whisper,
         badges,
         announcement_color: message.announcement_color,
         subject: Subject {

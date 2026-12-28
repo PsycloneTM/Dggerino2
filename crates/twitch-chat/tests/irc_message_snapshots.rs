@@ -17,11 +17,10 @@ use chat_model::enums::UsernameDisplayMode;
 use chat_model::flags::MessageFlags;
 use chat_model::link::Link;
 use chat_model::message::{ChannelPointReward, TwitchBadge};
-use chat_model::message_similarity::SimilarityConfig;
 use chat_model::message_sink::{MessageSinkTraits, TimeoutStackStyle};
 use chat_model::vector_message_sink::VectorMessageSink;
 use chat_rules::highlights::{Highlights, SavedHighlight};
-use chat_rules::ignores::{IgnorePhrase, ShowBlockedUsers};
+use chat_rules::ignores::IgnorePhrase;
 use chat_util::aliases::{EmoteName, Url};
 use serde_json::{Map, Value, json};
 use twitch_chat::cheermotes::CheerEmotes;
@@ -740,20 +739,7 @@ fn message_json(message: &Message) -> Value {
 fn handler_settings(settings: &Value) -> HandlerSettings {
     HandlerSettings {
         message: message_settings(settings),
-        subscribe_to_own_threads: true,
-        hide_deletion_actions: false,
-        deleted_message_length_limit: 50,
-        similarity: SimilarityConfig {
-            enabled: false,
-            hide_myself: false,
-            by_same_user: true,
-            max_messages_to_check: 3,
-            max_delay_secs: 5,
-            percentage: 0.9,
-            color_disabled: true,
-        },
-        hide_similar: false,
-        shown_similar_trigger_highlights: false,
+        ..HandlerSettings::default()
     }
 }
 
@@ -764,19 +750,11 @@ fn message_settings(settings: &Value) -> MessageSettings {
             .as_i64()
             .and_then(|mode| UsernameDisplayMode::from_i32(mode as i32))
             .unwrap_or_default(),
-        colorize_nicknames: true,
-        ffz_moderator_badges: true,
-        ffz_vip_badges: true,
-        zero_width_emotes: true,
         find_all_usernames: messages["findAllUsernames"] == true,
         wrap_ascii_art: messages["wrapAsciiArt"] == true,
         show_twitch_gifs: messages["showTwitchGifs"] == true,
-        strip_reply_mention: true,
-        hide_reply_context: false,
         stack_bits: settings["emotes"]["stackBits"] == true,
-        shared_chat_always_show_badge: true,
-        hide_blocked_users: true,
-        show_blocked_users: ShowBlockedUsers::Never,
+        ..MessageSettings::default()
     }
 }
 

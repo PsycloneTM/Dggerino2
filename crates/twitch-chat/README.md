@@ -6,13 +6,16 @@ Twitch channel, accounts, badges, emotes, users, colours, channel-point rewards,
 - **Owning WP:** WP-403, WP-404, WP-409, WP-411
 - **Tests to port:** `TwitchChannel`, `TwitchUserColor`, `UtilTwitch`, `Commands` (twitch parts)
 - **Planned dependencies (plan section 4.2):** twitch-irc, twitch-helix, twitch-eventsub
-- **Status:** the lines of a channel become messages: chat, with highlights, ignores, replies, cheermotes, channel
-  point rewards and shared chat; events such as subscriptions; timeouts, deleted messages and notices. All 120
-  snapshots of `IrcMessageHandler` match. Accounts are read and saved as in C++,
-  but the login window does not use them. The application does not use this crate yet.
+- **Status:** channels work without the application: joining, messages with highlights, ignores, replies, cheermotes,
+  rewards and shared chat, events, timeouts and notices, whispers, sending, message history, live status, pins, clips and
+  accounts. All 120 snapshots of `IrcMessageHandler` match. Tested against local servers, not Twitch. The application does
+  not use this crate yet.
 
 | Module | Contents |
 |---|---|
+| `server` | the connection to Twitch, the open channels, sending, and everything that is asked of Twitch |
+| `channel` | what is known about a channel, and its messages |
+| `host` | what the server needs from the application |
 | `accounts` | accounts, login info and permissions |
 | `blocks` | the users that the user blocked |
 | `emotes` | Twitch's emotes, and those that the user can send |
@@ -25,6 +28,9 @@ Twitch channel, accounts, badges, emotes, users, colours, channel-point rewards,
 | `cheermotes` | words such as `Cheer100` that spend bits |
 | `rewards` | reads the channel point rewards that Twitch reports |
 | `user_notice` | subscriptions, raids, announcements and other events |
+| `history` | messages from before the channel was joined |
+| `names` | names of users, channels and colours as people type them |
+| `channel_messages` | live status, joins, emote updates, pins and clips |
 | `system_messages` | timeouts, cleared chats, deleted messages and notices |
 | `images` | addresses of images, which the application makes image sets from |
 | `user_color` | the colour of users who chose none |

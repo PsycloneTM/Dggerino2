@@ -276,6 +276,7 @@ impl<Set> TwitchEmotes<Set> {
         let name = clean_up_emote_code(name);
         let mut emote = Emote::new(name, make_images(image_urls(id)));
         emote.tooltip = format!("{}<br>Twitch Emote", html_escape(name)).into();
+        emote.id = id.into();
         let emote = Arc::new(emote);
         cache.insert(id.to_owned(), Arc::downgrade(&emote));
         emote

@@ -274,6 +274,7 @@ impl<Img, Set> EventLine<'_, Img, Set> {
             self.tags,
             self.channel,
             self.host.highlights(),
+            false,
         );
         BuiltMessage {
             message: builder.release(),

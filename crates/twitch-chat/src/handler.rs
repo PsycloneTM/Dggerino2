@@ -41,6 +41,28 @@ pub struct HandlerSettings {
     pub shown_similar_trigger_highlights: bool,
 }
 
+impl Default for HandlerSettings {
+    fn default() -> Self {
+        Self {
+            message: MessageSettings::default(),
+            subscribe_to_own_threads: true,
+            hide_deletion_actions: false,
+            deleted_message_length_limit: 50,
+            similarity: SimilarityConfig {
+                enabled: false,
+                hide_myself: false,
+                by_same_user: true,
+                max_messages_to_check: 3,
+                max_delay_secs: 5,
+                percentage: 0.9,
+                color_disabled: true,
+            },
+            hide_similar: false,
+            shown_similar_trigger_highlights: false,
+        }
+    }
+}
+
 /// What the application does about a line, apart from showing it.
 #[derive(Debug)]
 pub enum Effect<Img, Set> {

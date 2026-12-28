@@ -345,3 +345,15 @@ pub fn split_once_bytes<'a>(haystack: &'a [u8], needle: &[u8]) -> (&'a [u8], &'a
         None => (haystack, &haystack[haystack.len()..]),
     }
 }
+
+/// The Unix time in seconds of an ISO 8601 date with a time zone.
+pub fn unix_seconds(text: &str) -> Option<i64> {
+    text.parse::<jiff::Timestamp>()
+        .ok()
+        .map(jiff::Timestamp::as_second)
+}
+
+/// The Unix time in milliseconds now.
+pub fn now_ms() -> i64 {
+    jiff::Timestamp::now().as_millisecond()
+}
