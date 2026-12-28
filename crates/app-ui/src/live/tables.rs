@@ -479,25 +479,22 @@ impl ChatWindow {
         cx: &mut Context<Self>,
     ) -> Stateful<Div> {
         let text = self.text_value(path);
-        let shown = if text.is_empty() {
-            hint.to_owned()
-        } else {
-            text.clone()
-        };
-        let field = div()
+        let empty = text.is_empty();
+        let shown = if empty { hint.to_owned() } else { text.clone() };
+        // a `QLineEdit`: the same box as the others, greyed only in its text
+        let field = self
+            .sunken(super::settings::RING)
             .id(path)
-            .flex()
             .flex_1()
             .min_w_0()
-            .items_center()
-            .min_h(self.scaled(24.0))
-            .px(self.scaled(6.0))
-            .bg(rgb(0x33_33_33))
-            .border_1()
-            .border_color(rgb(0x55_55_55))
+            .px(self.scaled(3.0))
             .overflow_hidden();
+        let greyed = empty || !enabled;
+        let shown = div()
+            .when(greyed, |text| text.text_color(rgb(0x7f_7f_7f)))
+            .child(shown);
         if !enabled {
-            return field.opacity(0.4).child(shown);
+            return field.child(shown);
         }
         if self.cell.as_ref().is_some_and(|cell| cell.path == path) {
             return field
