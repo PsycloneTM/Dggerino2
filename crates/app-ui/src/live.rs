@@ -47,6 +47,7 @@ mod resize;
 mod search;
 mod settings;
 mod splits;
+mod stream_tip;
 mod stress;
 mod surfaces;
 mod switcher;
@@ -946,6 +947,7 @@ struct ChatWindow {
     embed_menu: Option<EmbedMenu>,
     /// Sorting, selection, pictures and connection state of the embeds window.
     embeds_view: EmbedsView,
+    header_thumbnail: stream_tip::HeaderThumbnail,
     /// The chat's window, where account changes have to happen.
     main: AnyWindowHandle,
     emote_view: Entity<BannerView>,
@@ -1139,6 +1141,7 @@ impl ChatWindow {
         (self.typed, self._updates) = session(emoji_set, Some(account), rules, window, cx);
         self.connection = Connection::Connecting;
         self.embeds_view.reconnected();
+        self.header_thumbnail.reconnected();
         self.pin = None;
         self.poll = PollState::default();
         self.poll_views.clear();
@@ -1238,6 +1241,11 @@ impl ChatWindow {
                 let changed = self.appearance.live != stream.is_live;
                 self.appearance.live = stream.is_live;
                 self.stream = stream;
+                if self.stream.is_live && self.header_thumbnail.wants(&self.stream.thumbnail_url) {
+                    let url = self.stream.thumbnail_url.clone();
+                    // Fails only if the chat thread is gone.
+                    let _ = self.typed.send(Command::Thumbnail(url));
+                }
                 if changed && self.appearance.hide_live_timestamps {
                     self.apply_display(cx);
                 }
@@ -1253,6 +1261,7 @@ impl ChatWindow {
                 cx.notify();
             }
             Update::Thumbnail { url, data } => {
+                self.header_thumbnail.arrived(&url, data.as_deref());
                 self.embeds_view.thumbnail_arrived(&url, data);
                 cx.notify();
             }
@@ -1619,11 +1628,33 @@ impl ChatWindow {
         self.open_popup(PopupKind::List(kind), cx);
     }
 
+    /// Makes the tooltip of a split's title.
+    fn stream_tip(&self) -> impl Fn(&mut Window, &mut App) -> gpui::AnyView + use<> {
+        let stream = self.stream.clone();
+        let size = self.appearance.stream_thumbnails;
+        let picture = self.header_thumbnail.image();
+        let hide_counts = self.streaming && self.appearance.streamer.hide_viewers;
+        let background = self.color("splits.header.background");
+        let foreground = self.color("messages.textColors.regular");
+        move |_, cx| {
+            let tip = stream_tip::StreamTip {
+                stream: stream.clone(),
+                size,
+                picture: picture.clone(),
+                hide_counts,
+                background,
+                foreground,
+            };
+            cx.new(|_| tip).into()
+        }
+    }
+
     /// The bar with the stream's state and the buttons.
     fn header(
         &self,
         selected: bool,
         filtered: bool,
+        key: gpui::EntityId,
         cx: &mut Context<Self>,
     ) -> impl IntoElement + use<> {
         let tint = self.icon_tint();
@@ -1701,7 +1732,9 @@ impl ChatWindow {
                     .pr(self.scaled(7.0))
                     .truncate()
                     .text_center()
-                    .child(title),
+                    .child(title)
+                    .id(("split-title", key))
+                    .tooltip(self.stream_tip()),
             )
             .children(pin.map(|pin| div().mr(self.scaled(2.0)).child(pin)))
             .child(div().mr(self.scaled(4.0)).child(viewers))
@@ -2824,6 +2857,7 @@ pub(crate) fn open_chat(saved: Option<Saved>, replaced: Option<AnyWindowHandle>,
                     embeds_query: String::new(),
                     embed_menu: None,
                     embeds_view: EmbedsView::default(),
+                    header_thumbnail: stream_tip::HeaderThumbnail::default(),
                     main: window.window_handle(),
                     emote_view,
                     user_view,

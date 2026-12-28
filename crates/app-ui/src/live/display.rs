@@ -18,7 +18,8 @@ const QT_CONTROL: u64 = 0x0400_0000;
 const QT_ALT: u64 = 0x0800_0000;
 
 /// The dropdowns handled here that the General page lists as boxes one can type in.
-pub(super) const COMBOS: [&str; 5] = [
+pub(super) const COMBOS: [&str; 6] = [
+    "Show thumbnails of streams",
     "Username font weight",
     "Pause on mouse hover",
     "Mousewheel scroll speed",
@@ -306,6 +307,10 @@ impl ChatWindow {
                 (keys::HIDE_MOD_ACTIONS, appearance.streamer.hide_mod_actions)
             }
             "Hide user notes" => (keys::HIDE_NOTES, appearance.streamer.hide_notes),
+            "Hide viewer count and stream length while hovering over split header" => {
+                (keys::HIDE_VIEWERS, appearance.streamer.hide_viewers)
+            }
+            "Extend wrapped tabs" => (keys::GROW_TABS, appearance.grow_tabs),
             "Mute mention sounds" => (keys::MUTE_MENTIONS, appearance.streamer.mute_mentions),
             "Alternate background color" => (keys::ALTERNATE, appearance.look.alternate),
             "Separate with lines" => (keys::SEPARATORS, appearance.look.separators),
@@ -382,6 +387,21 @@ impl ChatWindow {
                     .clone();
                 let choose = |this: &mut Self, mode: u64, cx: &mut Context<Self>| {
                     this.set_display_option(keys::STREAMER_MODE, mode.into(), cx);
+                };
+                self.dropdown(label, hint, value, choices, choose, cx)
+            }
+            "Show thumbnails of streams" => {
+                let names = ["Off", "Small", "Medium", "Large"];
+                let choices: Vec<(String, u64)> = (0_u64..)
+                    .zip(names)
+                    .map(|(number, name)| (name.to_owned(), number))
+                    .collect();
+                let value = choices
+                    .iter()
+                    .find(|(_, number)| *number == appearance.stream_thumbnails)
+                    .map_or_else(|| "Medium".to_owned(), |(name, _)| name.clone());
+                let choose = |this: &mut Self, size: u64, cx: &mut Context<Self>| {
+                    this.set_display_option(keys::STREAM_THUMBNAILS, size.into(), cx);
                 };
                 self.dropdown(label, hint, value, choices, choose, cx)
             }
