@@ -250,14 +250,54 @@ pub(super) struct Explanation(pub SharedString);
 impl Render for Explanation {
     fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
         div()
-            .max_w(px(480.0))
-            .p(px(2.0))
+            .px(px(6.0))
+            .py(px(5.0))
             .border_1()
             .border_color(rgb(0x54_54_54))
             .bg(rgb(0x33_33_33))
             .text_color(rgb(0xff_ff_ff))
-            .text_size(px(12.0))
-            .line_height(px(16.0))
-            .child(self.0.clone())
+            .text_size(px(14.0))
+            .line_height(px(19.0))
+            .shadow_sm()
+            .child(SharedString::from(wrapped(&self.0)))
+    }
+}
+
+/// Breaks each line at the first space after 50 characters, as `SettingWidget::setTooltip` does.
+fn wrapped(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut length = 0;
+    let mut broken = false;
+    for c in text.chars() {
+        if c == '\n' {
+            length = 0;
+        } else if c.is_whitespace() && broken {
+            continue;
+        } else if c.is_whitespace() && length >= 50 {
+            out.push('\n');
+            length = 0;
+            broken = true;
+            continue;
+        } else {
+            length += 1;
+        }
+        broken = false;
+        out.push(c);
+    }
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn wraps_like_cpp() {
+        let text = of("Dark system theme").unwrap_or_default();
+        assert_eq!(
+            wrapped(text),
+            "This theme is selected if your system is in a dark\ntheme and you enabled the \
+             adaptive 'System' theme."
+        );
     }
 }
