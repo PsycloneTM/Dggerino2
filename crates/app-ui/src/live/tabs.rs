@@ -451,13 +451,18 @@ impl ChatWindow {
             .size_full()
             .flex()
             .flex_col()
-            .gap(px(5.0))
+            .gap(px(6.0))
             .p(px(11.0))
-            .pt(px(9.0))
             .bg(rgb(0x11_11_11))
             .text_color(rgb(0xff_ff_ff))
             .child("Name:")
-            .child(self.input_box(&self.rename.input))
+            // the ring of the box with the keyboard, and of the button Enter presses
+            .child(
+                div()
+                    .border_1()
+                    .border_color(rgb(0x2a_82_da))
+                    .child(self.input_box(&self.rename.input)),
+            )
             .child(div().flex_1())
             .child(
                 div()
@@ -465,7 +470,6 @@ impl ChatWindow {
                     .justify_end()
                     .gap(px(8.0))
                     .child(
-                        // ringed, as the button Enter presses
                         self.settings_button("rename-ok", "OK", true)
                             .border_1()
                             .border_color(rgb(0x2a_82_da))

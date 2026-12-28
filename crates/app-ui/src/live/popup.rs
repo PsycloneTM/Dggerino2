@@ -39,8 +39,6 @@ pub(super) enum PopupKind {
     FilterCreator,
     /// "Rename Tab" (see `tabs`).
     RenameTab,
-    /// "Change channel" (see `change_channel`).
-    ChangeChannel,
     /// "How to... move split" (`Split::explainMoving`).
     Moving,
     /// "How to... add/split" (`Split::explainSplitting`).
@@ -86,7 +84,6 @@ impl PopupKind {
             Self::Hotkey => "Edit Hotkey",
             Self::FilterCreator => "Channel Filter Creator",
             Self::RenameTab => "Rename Tab",
-            Self::ChangeChannel => "Change channel",
             Self::Moving => "Moving",
             Self::Splitting => "Splitting",
             Self::Window(_) => "Dggerino",
@@ -110,7 +107,6 @@ impl PopupKind {
             Self::Hotkey => (400.0, 400.0),
             Self::FilterCreator => (400.0, 195.0),
             Self::RenameTab => (240.0, 108.0),
-            Self::ChangeChannel => (300.0, 285.0),
             Self::Moving | Self::Splitting => (470.0, 420.0),
             Self::Window(_) => (300.0, 500.0),
         }
@@ -141,15 +137,11 @@ impl Popup {
             return;
         }
         let plain = !event.keystroke.modifiers.modified();
-        if matches!(self.kind, PopupKind::RenameTab | PopupKind::ChangeChannel) && plain {
+        if self.kind == PopupKind::RenameTab && plain {
             // as a `QDialog`, whatever the hotkeys are
             match event.keystroke.key.as_str() {
                 "enter" => {
-                    if self.kind == PopupKind::RenameTab {
-                        chat.update(cx, ChatWindow::confirm_rename);
-                    } else {
-                        chat.update(cx, ChatWindow::confirm_channel);
-                    }
+                    chat.update(cx, ChatWindow::confirm_rename);
                     window.remove_window();
                 }
                 "escape" => window.remove_window(),
@@ -208,8 +200,7 @@ impl Popup {
             | PopupKind::Filters
             | PopupKind::Moving
             | PopupKind::Splitting
-            | PopupKind::RenameTab
-            | PopupKind::ChangeChannel => (None, None),
+            | PopupKind::RenameTab => (None, None),
             // handled by the chat window's own keys
             PopupKind::Window(_) => return,
         };
@@ -351,8 +342,7 @@ impl ChatWindow {
             | PopupKind::Highlight
             | PopupKind::Hotkey
             | PopupKind::FilterCreator
-            | PopupKind::RenameTab
-            | PopupKind::ChangeChannel => {
+            | PopupKind::RenameTab => {
                 self.unscaled.set(true);
                 let dialog = match kind {
                     PopupKind::FontPicker => self.font_dialog_body(cx),
@@ -361,7 +351,6 @@ impl ChatWindow {
                     PopupKind::Hotkey => self.hotkey_body(cx),
                     PopupKind::FilterCreator => self.filter_creator_body(cx),
                     PopupKind::RenameTab => self.rename_body(cx),
-                    PopupKind::ChangeChannel => self.change_channel_body(cx),
                     _ => self.color_dialog_body(cx),
                 };
                 self.unscaled.set(false);
@@ -468,7 +457,6 @@ impl ChatWindow {
             | PopupKind::Filters
             | PopupKind::Moving
             | PopupKind::Splitting
-            | PopupKind::ChangeChannel
             | PopupKind::Window(_) => None,
         };
         // filled once there is a window; noted first, so that filling them changes nothing
@@ -502,7 +490,6 @@ impl ChatWindow {
                 PopupKind::Settings,
                 PopupKind::List(PanelKind::Emotes),
                 PopupKind::RenameTab,
-                PopupKind::ChangeChannel,
             ]
             .contains(&kind);
             let around = parent.map(|(bounds, _)| bounds);
