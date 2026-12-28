@@ -7,7 +7,7 @@ use std::sync::Arc;
 use chat_model::color::Rgba;
 use chat_model::emote::{Emote, EmotePtr};
 use pcre2::bytes::{Regex, RegexBuilder};
-use serde::Deserialize;
+use twitch_helix::{CheermoteSet, CheermoteUrls};
 
 use crate::images::{ImageUrl, image_urls};
 use crate::user_color::parse_color;
@@ -15,71 +15,13 @@ use crate::user_color::parse_color;
 /// `BASE_BADGE_SIZE`
 const IMAGE_SIZE: u32 = 18;
 
-/// A cheermote as Twitch's API gives it.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
-#[serde(default)]
-pub struct CheermoteSet {
-    /// What comes before the number, such as `Cheer`.
-    pub prefix: String,
-    /// The looks for different amounts.
-    pub tiers: Vec<CheermoteTier>,
-}
-
-/// How a cheermote looks from some amount on.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
-#[serde(default)]
-pub struct CheermoteTier {
-    /// The smallest amount.
-    pub min_bits: i32,
-    /// The amount as text.
-    pub id: String,
-    /// `#RRGGBB`
-    pub color: String,
-    /// The images.
-    pub images: CheermoteThemes,
-}
-
-/// The images by theme. Only those for dark themes are used, as in C++.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
-#[serde(default)]
-pub struct CheermoteThemes {
-    /// For dark themes.
-    pub dark: CheermoteImages,
-}
-
-/// The images of a cheermote.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
-#[serde(default)]
-pub struct CheermoteImages {
-    /// Moving.
-    pub animated: CheermoteUrls,
-    /// Still.
-    #[serde(rename = "static")]
-    pub still: CheermoteUrls,
-}
-
-/// The addresses of an image in three sizes.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
-#[serde(default)]
-pub struct CheermoteUrls {
-    /// 1x
-    #[serde(rename = "1")]
-    pub x1: String,
-    /// 2x
-    #[serde(rename = "2")]
-    pub x2: String,
-    /// 4x
-    #[serde(rename = "4")]
-    pub x4: String,
-}
-
 /// One look of a cheermote.
 #[derive(Debug)]
 pub struct CheerEmote<Set> {
     /// The colour of the amount.
     pub color: Option<Rgba>,
     /// The smallest amount.
-    pub min_bits: i32,
+    pub min_bits: i64,
     /// The moving emote.
     pub animated: EmotePtr<Set>,
     /// The still emote.
@@ -123,8 +65,8 @@ impl<Set> CheerEmotes<Set> {
                     CheerEmote {
                         color: parse_color(&tier.color),
                         min_bits: tier.min_bits,
-                        animated: make_emote(&tooltip, &tier.images.dark.animated),
-                        still: make_emote(&tooltip, &tier.images.dark.still),
+                        animated: make_emote(&tooltip, &tier.dark_animated),
+                        still: make_emote(&tooltip, &tier.dark_static),
                     }
                 })
                 .collect();
@@ -142,7 +84,9 @@ impl<Set> CheerEmotes<Set> {
             let captures = regex.captures(word.as_bytes()).ok()??;
             let amount = std::str::from_utf8(captures.get(1)?.as_bytes()).ok()?;
             let amount = amount.parse().unwrap_or_default();
-            let emote = emotes.iter().find(|emote| amount >= emote.min_bits)?;
+            let emote = emotes
+                .iter()
+                .find(|emote| i64::from(amount) >= emote.min_bits)?;
             Some((emote, amount))
         })
     }
@@ -168,6 +112,8 @@ impl<Set> CheerEmotes<Set> {
 
 #[cfg(test)]
 mod tests {
+    use twitch_helix::CheermoteTier;
+
     use super::*;
 
     fn cheermotes() -> CheerEmotes<()> {
@@ -178,6 +124,7 @@ mod tests {
         let set = CheermoteSet {
             prefix: "Cheer".to_owned(),
             tiers: vec![tier(1), tier(1000), tier(100)],
+            ..CheermoteSet::default()
         };
         CheerEmotes::new(&[set], &|_| ())
     }

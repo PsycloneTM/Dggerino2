@@ -6694,8 +6694,8 @@ dependencies = [
  "chat-rules",
  "chat-util",
  "pcre2",
- "serde",
  "serde_json",
+ "twitch-helix",
  "twitch-irc",
 ]
 
@@ -6710,7 +6710,11 @@ dependencies = [
 name = "twitch-helix"
 version = "0.0.0"
 dependencies = [
+ "chat-model",
  "chat-net",
+ "serde_json",
+ "tokio",
+ "url",
 ]
 
 [[package]]

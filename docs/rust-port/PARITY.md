@@ -532,7 +532,7 @@ Every C++ test **case** (`TEST/TEST_F/TEST_P`) is in scope for porting unless it
 | `tests/src/FlagsEnum.cpp` | 12 | chat-util | WP-101 | DROPPED (no Rust type: std, serde or bitflags replace it) |
 | `tests/src/FormatTime.cpp` | 6 | chat-util | WP-101 | PORTED (written 2026-12-24, not run) |
 | `tests/src/FunctionRef.cpp` | 6 | chat-util | WP-101 | DROPPED (no Rust type: std, serde or bitflags replace it) |
-| `tests/src/Helix.cpp` | 1 | twitch-helix | WP-402 | TODO |
+| `tests/src/Helix.cpp` | 1 | twitch-helix | WP-402 | DONE |
 | `tests/src/Helpers.cpp` | 15 | chat-util | WP-101 | PORTED (written 2026-12-24, not run) |
 | `tests/src/HighlightCommon.cpp` | 3 | chat-rules | WP-304 | TODO |
 | `tests/src/HighlightController.cpp` | 3 | chat-rules | WP-304 | DONE |

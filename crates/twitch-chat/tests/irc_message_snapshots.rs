@@ -24,7 +24,7 @@ use chat_rules::highlights::{Highlights, SavedHighlight};
 use chat_rules::ignores::{IgnorePhrase, ShowBlockedUsers};
 use chat_util::aliases::{EmoteName, Url};
 use serde_json::{Map, Value, json};
-use twitch_chat::cheermotes::{CheerEmotes, CheermoteSet};
+use twitch_chat::cheermotes::CheerEmotes;
 use twitch_chat::handler::{HandlerSettings, LineHandler};
 use twitch_chat::images::ImageUrl;
 use twitch_chat::message_builder::{
@@ -33,6 +33,7 @@ use twitch_chat::message_builder::{
 use twitch_chat::replies::ReplyThreads;
 use twitch_chat::rewards::parse_redemption;
 use twitch_chat::system_messages::Moderation;
+use twitch_helix::{CheermoteSet, FromJson};
 use twitch_irc::IrcMessage;
 
 type Message = chat_model::message::Message<ImagePtr, ImageSet>;
@@ -97,14 +98,13 @@ fn cheermote() -> CheermoteSet {
         json!({ "1": url(1), "2": url(2), "4": url(4) })
     };
     let images = json!({ "dark": { "animated": images("gif"), "static": images("png") } });
-    serde_json::from_value(json!({
+    CheermoteSet::from_json(&json!({
         "prefix": "Cheer",
         "tiers": [
             { "min_bits": 1, "id": "1", "color": "#979797", "images": images },
             { "min_bits": 100, "id": "100", "color": "#9c3ee8", "images": images },
         ],
     }))
-    .unwrap()
 }
 
 fn rewards() -> Vec<Value> {

@@ -411,7 +411,7 @@ Checked against the code. A tick means it is written and compiles, not that it w
 | WP | Title | Size | Deps | Scope | Tests to port | Status |
 |---|---|---|---|---|---|---|
 | WP-401 | `twitch-irc` | L | WP-102, WP-103 | IRC client (replacing libcommuni), Twitch tag parsing, read-connection pool, reconnect logic, `IrcMessageHandler` incl. USERNOTICE/CLEARCHAT/etc., UTF-16/code-point emote ranges. | `IrcMessageHandler` (120 snapshots), `TwitchIrc` | IN PROGRESS (line parser, badge, emote and GIF tags, the `TwitchIrc` tests, and the connection with login, pings and reconnect are done, 2026-12-28; the read-connection pool, which joins channels within the limits, is done too; both were tested against a local server, not Twitch. `IrcMessageHandler` is in `twitch-chat`, whose messages match all 120 snapshots. Left: reading the `twitchReadConnectionMode` setting, and the lines that change the channel or the user, such as `ROOMSTATE`, `USERSTATE`, `JOIN` and whispers) |
-| WP-402 | `twitch-helix` | L | WP-102 | Typed client for ~78 Helix methods, rate limiting, error mapping. `StatusMessagesRespectUsernameStyle` (from WP-306). | `Helix` | TODO |
+| WP-402 | `twitch-helix` | L | WP-102 | Typed client for ~78 Helix methods, error mapping. | `Helix` | DONE (2026-12-28, `twitch-helix`: all methods of `Helix.cpp` with their error kinds, paging and the token check, tested against a local server. Not tried against real Twitch, and nothing in the application uses it yet. Like the C++, it reports rate limits but does not wait for them) |
 | WP-403 | Twitch accounts + login | M | WP-108, WP-402 | OAuth/token flow, account manager, `LoginDialog` backend. | — | TODO |
 | WP-404 | `twitch-chat` | XL | WP-401, WP-402, WP-105 | `TwitchChannel` (~2.8k lines of behaviour incl. roomstate, chatters, live status, reply threads), badges, emotes, users, colours, channel-point rewards, Twitch `MessageBuilder` (~3.1k lines shared with the generic builder). Logging Twitch channels (from WP-306). Expanding collapsed messages (from WP-303; only Twitch sets `Collapsed`). Keeping emotes in place through ignore replacements, and badge and subscribed-thread highlight tests (from WP-304). | `TwitchChannel, TwitchUserColor, UtilTwitch` | IN PROGRESS (plain chat messages are built in `twitch-chat`, 2026-12-28: name, badges, emotes, emoji, mentions, links and GIFs, with highlights, blocked users, ignored phrases, replies and reply threads, cheermotes, channel point rewards and shared chat; subscriptions, raids, announcements and other events, timeouts, cleared chats, deleted messages and notices are built too. All 120 snapshots of `IrcMessageHandler` match. Nothing in the application uses them yet) |
 | WP-405 | `twitch-eventsub` | L | WP-102 | Replace the Python AST codegen with hand-written/derived serde structs for the 27 payload types; session, subscription management, message handlers/builders. | `EventSubMessages` (82 snapshots) | TODO |
@@ -420,7 +420,7 @@ Checked against the code. A tick means it is written and compiles, not that it w
 | WP-408 | Misc providers | M | WP-102 | Pronouns, recent-messages API, link resolver/`LinkInfo`, Chatterino badges, colour provider. | `LinkInfo` | TODO |
 | WP-409 | Twitch commands | L | WP-305, WP-402 | ~30 builtins in `controllers/commands/builtin/twitch/*`. Debug commands and the `Commands` end-to-end test (from WP-305). | `Commands` | TODO |
 | WP-410 | Twitch UI | XL | WP-404, WP-303 | `SelectChannelDialog` (0.8k), `UserInfoPopup` (2.3k), `EmotePopup` (1.4k), `ReplyThreadPopup`, `FollowedChannelsWindow`, `QualityPopup`, moderation buttons/UI, `ChatterListWidget`, split header live indicators, banners/predictions/polls. The 11 reply cases of the `SplitInput` tests (from WP-302). | — | TODO |
-| WP-411 | Twitch live notifications | S | WP-404, WP-306 | `TwitchLiveController`, notification hooks. Connecting notifications, stream polling and avatar download; notification clicks on Windows and macOS (from WP-306). Acting on the Live Notifications settings (from WP-303). | — | TODO |
+| WP-411 | Twitch live notifications | S | WP-404, WP-306 | `TwitchLiveController`, notification hooks. Connecting notifications, stream polling and avatar download; notification clicks on Windows and macOS (from WP-306). Acting on the Live Notifications settings (from WP-303). `StatusMessagesRespectUsernameStyle` (from WP-306). | — | TODO |
 
 ### M5 — Kick and long tail
 
@@ -1614,7 +1614,7 @@ Every C++ test **case** (`TEST/TEST_F/TEST_P`) is in scope for porting unless it
 | `tests/src/FlagsEnum.cpp` | 12 | chat-util | WP-101 | DROPPED (no Rust type: std, serde or bitflags replace it) |
 | `tests/src/FormatTime.cpp` | 6 | chat-util | WP-101 | PORTED (written 2026-12-24, not run) |
 | `tests/src/FunctionRef.cpp` | 6 | chat-util | WP-101 | DROPPED (no Rust type: std, serde or bitflags replace it) |
-| `tests/src/Helix.cpp` | 1 | twitch-helix | WP-402 | TODO |
+| `tests/src/Helix.cpp` | 1 | twitch-helix | WP-402 | DONE |
 | `tests/src/Helpers.cpp` | 15 | chat-util | WP-101 | PORTED (written 2026-12-24, not run) |
 | `tests/src/HighlightCommon.cpp` | 3 | chat-rules | WP-304 | TODO |
 | `tests/src/HighlightController.cpp` | 3 | chat-rules | WP-304 | DONE |
