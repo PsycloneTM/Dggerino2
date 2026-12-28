@@ -570,8 +570,7 @@ impl ChatWindow {
                     .cursor_pointer()
                     .hover(|style| style.bg(rgb(0x66_66_66)))
             })
-            // Fusion greys only the words of a button that can't be pressed
-            .when(!enabled, |button| button.text_color(rgb(0x7f_7f_7f)))
+            .when(!enabled, |button| button.opacity(0.4))
             .child(label)
     }
 
@@ -1356,8 +1355,7 @@ impl ChatWindow {
                 };
                 // `HighlightingPage.cpp` puts the check boxes below both tabs
                 root.child(self.tab_pages(&["Highlights", "Blacklisted Users"], content, cx))
-                    .pb(self.scaled(6.0))
-                    .child(div().h(self.scaled(4.0)).flex_none())
+                    .child(div().h(self.scaled(6.0)).flex_none())
                     .child(self.log_check(
                         ALWAYS_PLAY_SOUND,
                         "Play highlight sound even when Chatterino is focused",
