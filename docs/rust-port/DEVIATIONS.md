@@ -84,3 +84,4 @@
 | `src/widgets/settingspages/NotificationPage.cpp` | A note says that live alerts aren't sent yet | the settings are saved, the alerts aren't ported | none |
 | `src/widgets/dialogs/EmotePopup.cpp` | The place and size of the window aren't remembered; its tabs share one scroll position | not ported yet | none |
 | `src/widgets/ChatterListWidget.cpp` | The scroll bar is the one of the other lists, not the flat one of the style sheet | one scroll bar for all lists | none |
+| `resources/qss/settings.qss` | The tables of the settings have the grey of the page behind their rows, not the darker one | the owner's choice | none |
