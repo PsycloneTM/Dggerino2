@@ -22,4 +22,3 @@ rodio = { version = "0.22.2", default-features = false, features = [
 nanomp3 = { version = "0.2.0", default-features = false, features = ["std"] }
 notify-rust = "4.19"
 tracing = "0.1"
-ferrolex-hunspell = "0.6"
