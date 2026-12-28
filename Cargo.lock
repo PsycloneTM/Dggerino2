@@ -1726,6 +1726,7 @@ dependencies = [
  "chat-util",
  "flate2",
  "futures-util",
+ "percent-encoding",
  "serde_json",
  "tokio",
  "tokio-tungstenite",

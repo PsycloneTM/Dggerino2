@@ -20,9 +20,6 @@ pub fn image_urls(urls: [&str; 3], size: (u32, u32)) -> [ImageUrl; 3] {
     [(x1, 1.0, 1), (x2, 0.5, 2), (x4, 0.25, 4)].map(|(url, scale, factor)| ImageUrl {
         url: url.to_owned(),
         scale,
-        expected_size: Some((
-            size.0.saturating_mul(factor),
-            size.1.saturating_mul(factor),
-        )),
+        expected_size: Some((size.0.saturating_mul(factor), size.1.saturating_mul(factor))),
     })
 }

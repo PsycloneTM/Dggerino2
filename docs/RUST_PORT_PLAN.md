@@ -417,7 +417,7 @@ Checked against the code. A tick means it is written and compiles, not that it w
 | WP-405 | `twitch-eventsub` | L | WP-102 | Replace the Python AST codegen with hand-written/derived serde structs for the 27 payload types; session, subscription management, message handlers/builders. | `EventSubMessages` (82 snapshots) | DONE (2026-12-28; only the 7 events that the application subscribes to, and all 82 snapshots match. Connections and subscriptions were tested against a local server, not Twitch) |
 | WP-406 | PubSub (conditional) | M | WP-102, ADR-007 | Only if ADR-007 says keep. | `TwitchPubSubClient` | DONE (2026-12-28, `twitch-chat`, tested against a local server, not Twitch) |
 | WP-407 | `emote-providers` | XL | WP-102, WP-105 | 7TV (REST, EventAPI, paints, badges, personal emotes), BTTV (+live), FFZ (+badges), shared live-update plumbing. | `SeventvEventAPI, BttvLiveUpdates` | IN PROGRESS (2026-12-28: loading with the C++ app's cache files, live updates, badges, personal emotes and activity, used by `twitch-chat` and tested against local servers, not the real ones. Paints are read but not drawn, which needs WP-410, as do the settings) |
-| WP-408 | Misc providers | M | WP-102 | Pronouns, recent-messages API, link resolver/`LinkInfo`, Chatterino badges, colour provider. | `LinkInfo` | TODO |
+| WP-408 | Misc providers | M | WP-102 | Pronouns, recent-messages API, link resolver/`LinkInfo`, Chatterino badges, colour provider. | `LinkInfo` | IN PROGRESS (written 2026-12-28, tested against local servers: Chatterino badges, pronouns, subscription age, and what is behind a link are in `emote-providers`; message history is in `twitch-chat`; the default colours were in the colour dialog already. Left: link previews, unshortened links and pronouns in the application, with WP-410) |
 | WP-409 | Twitch commands | L | WP-305, WP-402 | ~30 builtins in `controllers/commands/builtin/twitch/*`. Debug commands and the `Commands` end-to-end test (from WP-305). | `Commands` | TODO |
 | WP-410 | Twitch UI | XL | WP-404, WP-303 | `SelectChannelDialog` (0.8k), `UserInfoPopup` (2.3k), `EmotePopup` (1.4k), `ReplyThreadPopup`, `FollowedChannelsWindow`, `QualityPopup`, moderation buttons/UI, `ChatterListWidget`, split header live indicators, banners/predictions/polls. The 11 reply cases of the `SplitInput` tests (from WP-302). | — | TODO |
 | WP-411 | Twitch live notifications | S | WP-404, WP-306 | `TwitchLiveController`, notification hooks. Connecting notifications, stream polling and avatar download; notification clicks on Windows and macOS (from WP-306). Acting on the Live Notifications settings (from WP-303). `StatusMessagesRespectUsernameStyle` (from WP-306). | — | TODO |
@@ -1630,7 +1630,7 @@ Every C++ test **case** (`TEST/TEST_F/TEST_P`) is in scope for porting unless it
 | `tests/src/IrcHelpers.cpp` | 1 | chat-util | WP-101 | PORTED (written 2026-12-24, not run) |
 | `tests/src/IrcMessageHandler.cpp` | 4 | twitch-irc | WP-401 | DONE in twitch-chat (all 120 snapshots match) |
 | `tests/src/LimitedQueue.cpp` | 6 | chat-model | WP-103 | DONE |
-| `tests/src/LinkInfo.cpp` | 3 | emote-providers | WP-408 | TODO |
+| `tests/src/LinkInfo.cpp` | 3 | emote-providers | WP-408 | PORTED |
 | `tests/src/LinkParser.cpp` | 4 | chat-util | WP-101 | PORTED (written 2026-12-24, not run) |
 | `tests/src/MessageLayout.cpp` | 1 | chat-layout | WP-201 | PORTED |
 | `tests/src/MessageLayoutContainer.cpp` | 4 | chat-layout | WP-201 | TODO (3/4 matched by name) |

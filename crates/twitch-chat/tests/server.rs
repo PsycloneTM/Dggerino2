@@ -205,6 +205,7 @@ async fn setup() -> Setup {
         ffz: format!("{base}ffz"),
         seventv: format!("{base}7tv"),
         seventv_events: live,
+        chatterino_badges: format!("{base}chatterino"),
     };
     let make_images: MakeImages<()> = Arc::new(|_| ());
     let providers = EmoteProviders::new(

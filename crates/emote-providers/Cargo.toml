@@ -15,6 +15,7 @@ chat-model = { path = "../chat-model" }
 chat-net = { path = "../chat-net" }
 chat-util = { path = "../chat-util" }
 flate2 = "1"
+percent-encoding = "2"
 serde_json = "1"
 tokio = { version = "1", features = ["rt"] }
 tracing = "0.1"

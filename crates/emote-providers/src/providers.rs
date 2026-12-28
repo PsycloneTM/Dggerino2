@@ -23,6 +23,7 @@ use crate::badges::{BadgeEmote, ProviderBadge};
 use crate::bttv::{self, BttvBadgeFactory};
 use crate::bttv_events::{BttvMessage, BttvTopic, broadcast_me};
 use crate::cache::ResponseCache;
+use crate::chatterino::ChatterinoBadges;
 use crate::ffz::{self, FfzBadges, FfzChannelBadges};
 use crate::images::{MakeImages, Maker, int, list, text};
 use crate::seventv::events::{
@@ -112,6 +113,8 @@ pub struct ProviderUrls {
     pub seventv: String,
     /// 7TV's events.
     pub seventv_events: String,
+    /// The badges of Chatterino.
+    pub chatterino_badges: String,
 }
 
 impl ProviderUrls {
@@ -123,6 +126,7 @@ impl ProviderUrls {
             ffz: "https://api.frankerfacez.com/v1".to_owned(),
             seventv: "https://7tv.io/v3".to_owned(),
             seventv_events: format!("wss://events.7tv.io/v3?app=Chatterino&version={version}"),
+            chatterino_badges: "https://api.chatterino.com/badges".to_owned(),
         }
     }
 }
@@ -227,6 +231,7 @@ pub struct EmoteProviders<Set: 'static> {
     bttv_badges: BadgeRegistry<BttvBadgeFactory<Set>>,
     seventv_badges: SeventvBadges<Set>,
     ffz_badges: Mutex<Arc<FfzBadges<Set>>>,
+    chatterino_badges: Mutex<ChatterinoBadges<Set>>,
     personal: Mutex<PersonalEmotes<Set>>,
     /// Who got emote sets that have no emotes yet, by the ID of the set.
     waiting_sets: Mutex<HashMap<String, Vec<SeventvUser>>>,
@@ -353,6 +358,7 @@ impl<Set: Clone + PartialEq + Send + Sync> EmoteProviders<Set> {
                     rules: Box::new(badge_rules),
                 }),
                 ffz_badges: Mutex::default(),
+                chatterino_badges: Mutex::default(),
                 personal: Mutex::default(),
                 waiting_sets: Mutex::default(),
                 paints: RwLock::default(),
@@ -403,13 +409,14 @@ impl<Set: Clone + PartialEq + Send + Sync> EmoteProviders<Set> {
 
     // ---- emotes and badges that are the same everywhere ----
 
-    /// Loads the emotes that all channels have, and the badges of FrankerFaceZ.
+    /// Loads the emotes that all channels have, and the badges of FrankerFaceZ and Chatterino.
     pub async fn load_globals(&self) {
         tokio::join!(
             self.load_bttv_globals(),
             self.load_ffz_globals(),
             self.load_seventv_globals(),
             self.load_ffz_badges(),
+            self.load_chatterino_badges(),
         );
     }
 
@@ -487,6 +494,14 @@ impl<Set: Clone + PartialEq + Send + Sync> EmoteProviders<Set> {
         }
     }
 
+    async fn load_chatterino_badges(&self) {
+        let result = self.get(&self.urls.chatterino_badges).await;
+        if let Some(answer) = result.parse_json().filter(|_| result.is_success()) {
+            let badges = ChatterinoBadges::parse(&answer, &self.ffz);
+            *lock(&self.chatterino_badges) = badges;
+        }
+    }
+
     /// The emotes that all channels have, of BetterTTV, FrankerFaceZ and 7TV.
     pub fn global_emotes(&self) -> [Arc<EmoteMap<Set>>; 3] {
         let globals = lock(&self.globals);
@@ -507,15 +522,17 @@ impl<Set: Clone + PartialEq + Send + Sync> EmoteProviders<Set> {
     /// The badges of a Twitch user. `of_channel` are the IDs of the FrankerFaceZ badges that the
     /// user only has in the channel.
     pub fn twitch_badges(&self, user_id: &str, of_channel: &[i64]) -> Vec<ProviderBadge<Set>> {
+        let chatterino = lock(&self.chatterino_badges).of_twitch_user(user_id);
+        let chatterino = chatterino.map(BadgeEmote);
+        let chatterino = plain_badge(chatterino, MessageElementFlags::BADGE_CHATTERINO);
+        let mut badges: Vec<_> = chatterino.into_iter().collect();
         let ffz = lock(&self.ffz_badges).clone();
         let ffz = ffz.of_user(user_id, of_channel).into_iter();
-        let mut badges: Vec<_> = ffz
-            .map(|badge| ProviderBadge {
-                emote: badge.emote,
-                flag: MessageElementFlags::BADGE_FFZ,
-                variant: BadgeVariant::Ffz(badge.color),
-            })
-            .collect();
+        badges.extend(ffz.map(|badge| ProviderBadge {
+            emote: badge.emote,
+            flag: MessageElementFlags::BADGE_FFZ,
+            variant: BadgeVariant::Ffz(badge.color),
+        }));
         let bttv = self.bttv_badges.badge(user_id);
         badges.extend(plain_badge(bttv, MessageElementFlags::BADGE_BTTV));
         let seventv = self.seventv_badges.badge(user_id);
@@ -523,10 +540,18 @@ impl<Set: Clone + PartialEq + Send + Sync> EmoteProviders<Set> {
         badges
     }
 
-    /// The 7TV badge of a Kick user.
-    pub fn kick_badge(&self, user_id: u64) -> Option<ProviderBadge<Set>> {
-        let badge = self.seventv_badges.kick_badge(user_id);
-        plain_badge(badge, MessageElementFlags::BADGE_SEVEN_TV)
+    /// The badges of a Kick user.
+    pub fn kick_badges(&self, user_id: u64) -> Vec<ProviderBadge<Set>> {
+        let chatterino = lock(&self.chatterino_badges).of_kick_user(user_id);
+        let chatterino = chatterino.map(BadgeEmote);
+        let seventv = self.seventv_badges.kick_badge(user_id);
+        let mut badges = Vec::new();
+        badges.extend(plain_badge(
+            chatterino,
+            MessageElementFlags::BADGE_CHATTERINO,
+        ));
+        badges.extend(plain_badge(seventv, MessageElementFlags::BADGE_SEVEN_TV));
+        badges
     }
 
     // ---- personal emotes and paints ----
@@ -1052,6 +1077,7 @@ impl<Set: Clone + PartialEq + Send + Sync> EmoteProviders<Set> {
             _ => None,
         });
         if let (Some(twitch_id), Some(kick_id)) = (twitch, kick) {
+            lock(&self.chatterino_badges).link_accounts(twitch_id, kick_id);
             self.send(&ProviderEvent::KickAccount {
                 twitch_id: twitch_id.clone(),
                 kick_id,

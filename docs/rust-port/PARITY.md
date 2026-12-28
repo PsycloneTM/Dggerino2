@@ -548,7 +548,7 @@ Every C++ test **case** (`TEST/TEST_F/TEST_P`) is in scope for porting unless it
 | `tests/src/IrcHelpers.cpp` | 1 | chat-util | WP-101 | PORTED (written 2026-12-24, not run) |
 | `tests/src/IrcMessageHandler.cpp` | 4 | twitch-irc | WP-401 | DONE in twitch-chat (all 120 snapshots match) |
 | `tests/src/LimitedQueue.cpp` | 6 | chat-model | WP-103 | DONE |
-| `tests/src/LinkInfo.cpp` | 3 | emote-providers | WP-408 | TODO |
+| `tests/src/LinkInfo.cpp` | 3 | emote-providers | WP-408 | PORTED |
 | `tests/src/LinkParser.cpp` | 4 | chat-util | WP-101 | PORTED (written 2026-12-24, not run) |
 | `tests/src/MessageLayout.cpp` | 1 | chat-layout | WP-201 | PORTED |
 | `tests/src/MessageLayoutContainer.cpp` | 4 | chat-layout | WP-201 | TODO (3/4 matched by name) |

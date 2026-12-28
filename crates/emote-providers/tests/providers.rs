@@ -66,6 +66,7 @@ fn urls(api: &str, bttv_events: &str, seventv_events: &str) -> ProviderUrls {
         ffz: format!("{api}/ffz"),
         seventv: format!("{api}/7tv"),
         seventv_events: seventv_events.to_owned(),
+        chatterino_badges: format!("{api}/chatterino/badges"),
     }
 }
 
@@ -493,6 +494,10 @@ fn api(target: &str) -> HttpResponse {
             seventv_entry("s2", "approved", &["PERSONAL"]),
             seventv_entry("s3", "waiting", &[]),
         ]}),
+        "/chatterino/badges" => json!({"badges": [
+            {"tooltip": "Chatterino Contributor", "image1": "https://c/1", "image2": "https://c/2",
+                "image3": "https://c/3", "users": ["78"]},
+        ]}),
         "/7tv/users/u77/presences" => json!({}),
         _ => return HttpResponse::new(404, "text/plain", "not found"),
     };
@@ -558,7 +563,13 @@ async fn loads_emotes_and_remembers_them() {
         names.collect::<Vec<_>>()
     };
     assert_eq!(names("77"), ["frankerfacez:dev", "frankerfacez:subwoofer"]);
-    assert_eq!(names("78"), ["frankerfacez:subwoofer"]);
+    assert_eq!(
+        names("78"),
+        [
+            "chatterino:Chatterino Contributor",
+            "frankerfacez:subwoofer"
+        ]
+    );
 
     let seventv = Mutex::new(None);
     let keep = |emotes, channel| *seventv.lock().unwrap() = Some((emotes, channel));
