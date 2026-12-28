@@ -221,7 +221,7 @@ impl ChatWindow {
                     .truncate()
                     .px(self.scaled(8.0))
                     .text_color(title_color)
-                    .child("Dggerino"),
+                    .child(super::window_title()),
             )
             .when(user_shown, |bar| bar.child(user))
             .when(settings_shown, |bar| bar.child(settings))

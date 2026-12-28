@@ -493,6 +493,7 @@ impl ChatWindow {
         let title: SharedString = match kind {
             PopupKind::Highlight => self.highlight_editor.title(),
             PopupKind::Hotkey => self.hotkey_title().into(),
+            PopupKind::Window(_) => super::window_title().into(),
             _ => kind.title().into(),
         };
         // As in C++, a card that closes by itself has no title bar.

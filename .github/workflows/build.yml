@@ -46,6 +46,8 @@ concurrency:
 
 env:
   CARGO_TERM_COLOR: always
+  # The title bar shows it; the installers have the same number.
+  DGGERINO_NIGHTLY: 0.0.${{ github.run_number }}
 
 jobs:
   build:

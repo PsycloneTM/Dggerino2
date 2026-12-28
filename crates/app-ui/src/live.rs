@@ -2843,6 +2843,16 @@ impl ChatWindow {
 /// `--safe-mode`: the settings button is shown whatever the settings say.
 static SAFE_MODE: AtomicBool = AtomicBool::new(false);
 
+/// The title of a window with tabs (`Window::onAccountSelected`).
+fn window_title() -> String {
+    let safe = if SAFE_MODE.load(std::sync::atomic::Ordering::Relaxed) {
+        " (safe mode)"
+    } else {
+        ""
+    };
+    app_core::version::full_version() + safe
+}
+
 /// Opens the chat window, connects to destiny.gg and returns when the application quits.
 pub fn run_chat(start: Start, safe_mode: bool) {
     SAFE_MODE.store(safe_mode, std::sync::atomic::Ordering::Relaxed);
@@ -2935,7 +2945,7 @@ pub(crate) fn open_chat(saved: Option<Saved>, replaced: Option<AnyWindowHandle>,
     let open_window = move |bounds: WindowBounds, cx: &mut App| {
         let options = WindowOptions {
             titlebar: Some(TitlebarOptions {
-                title: Some("Dggerino".into()),
+                title: Some(window_title().into()),
                 // The window draws its own title bar (Windows and macOS).
                 appears_transparent: true,
                 ..Default::default()

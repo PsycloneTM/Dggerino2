@@ -15,9 +15,9 @@ use dgg::{
 };
 use gpui::prelude::*;
 use gpui::{
-    Action, AnyWindowHandle, App, Bounds, Context, DispatchPhase, Div, FocusHandle, KeyDownEvent,
-    MouseButton, MouseDownEvent, Pixels, Point, Size, WeakEntity, Window, WindowBounds, WindowKind,
-    WindowOptions, canvas, div, fill, point, px, rgb, rgba, size,
+    Action, AnyWindowHandle, App, Bounds, Context, DispatchPhase, Div, FocusHandle, HighlightStyle,
+    KeyDownEvent, MouseButton, MouseDownEvent, Pixels, Point, Size, StyledText, WeakEntity, Window,
+    WindowBounds, WindowKind, WindowOptions, canvas, div, fill, point, px, rgb, rgba, size,
 };
 use tokio::sync::oneshot;
 use url::Url;
@@ -149,6 +149,10 @@ struct Item {
     label: String,
     keys: Option<String>,
     check: Option<bool>,
+    /// What stands before the label, a character of [`ICON_FONT`].
+    icon: Option<&'static str>,
+    /// Where the label has its underlined letter.
+    letter: Option<usize>,
     does: Does,
 }
 
@@ -174,6 +178,8 @@ fn item(
         label: label.into(),
         keys: None,
         check: None,
+        icon: None,
+        letter: None,
         does: Does::Run(Rc::new(run)),
     }
 }
@@ -184,6 +190,8 @@ fn disabled(label: impl Into<String>) -> Item {
         label: label.into(),
         keys: None,
         check: None,
+        icon: None,
+        letter: None,
         does: Does::Nothing,
     }
 }
@@ -615,24 +623,39 @@ impl ChatWindow {
 
     /// `QTextEdit::createStandardContextMenu`, and what `SplitInput.cpp` adds to it.
     fn input_entries(&self, can: input::Editable) -> Vec<Entry> {
-        let entry = |label: &str, keys: &str, enabled: bool, action: fn() -> Box<dyn Action>| {
-            let item = item(label, move |this, window, cx| {
+        let entry = |icon, label: &str, keys: &str, enabled, action: fn() -> Box<dyn Action>| {
+            let letter = label.find('&');
+            let mut item = item(label.replace('&', ""), move |this, window, cx| {
                 let focus = gpui::Focusable::focus_handle(this.input.read(cx), cx);
                 window.focus(&focus, cx);
                 window.dispatch_action(action(), cx);
             });
+            item.icon = Some(icon);
+            item.letter = letter;
             item.keys(Some(keys.to_owned())).enabled(enabled).into()
         };
         vec![
-            entry("Undo", "Ctrl+Z", can.undo, || Box::new(input::Undo)),
-            entry("Redo", "Ctrl+Y", can.redo, || Box::new(input::Redo)),
+            entry("\u{e7a7}", "&Undo", "Ctrl+Z", can.undo, || {
+                Box::new(input::Undo)
+            }),
+            entry("\u{e7a6}", "&Redo", "Ctrl+Y", can.redo, || {
+                Box::new(input::Redo)
+            }),
             Entry::Line,
-            entry("Cut", "Ctrl+X", can.selection, || Box::new(input::Cut)),
-            entry("Copy", "Ctrl+C", can.selection, || Box::new(input::Copy)),
-            entry("Paste", "Ctrl+V", can.paste, || Box::new(input::Paste)),
-            entry("Delete", "", can.selection, || Box::new(input::Delete)),
+            entry("\u{e8c6}", "Cu&t", "Ctrl+X", can.selection, || {
+                Box::new(input::Cut)
+            }),
+            entry("\u{e8c8}", "&Copy", "Ctrl+C", can.selection, || {
+                Box::new(input::Copy)
+            }),
+            entry("\u{e77f}", "&Paste", "Ctrl+V", can.paste, || {
+                Box::new(input::Paste)
+            }),
+            entry("\u{e74d}", "Delete", "", can.selection, || {
+                Box::new(input::Delete)
+            }),
             Entry::Line,
-            entry("Select All", "Ctrl+A", can.text, || {
+            entry("\u{e8b3}", "Select All", "Ctrl+A", can.text, || {
                 Box::new(input::SelectAll)
             }),
             Entry::Line,
@@ -914,7 +937,7 @@ impl ChatWindow {
             let Entry::Item(item) = entry else {
                 return div()
                     .h(px(LINE_HEIGHT))
-                    .child(div().h(px(1.0)).bg(rgb(0x2a_2a_2a)))
+                    .child(div().mx(px(5.0)).h(px(1.0)).bg(rgb(0x2a_2a_2a)))
                     .into_any_element();
             };
             let enabled = !matches!(item.does, Does::Nothing);
@@ -937,7 +960,8 @@ impl ChatWindow {
                 .when(enabled, |row| row.hover(|style| style.bg(rgb(0x2a_82_da))))
                 .when(shown, |row| row.bg(rgb(0x2a_82_da)))
                 .children(item.check.map(check_box))
-                .child(div().flex_1().child(item.label))
+                .children(item.icon.filter(|_| cfg!(windows)).map(menu_icon))
+                .child(div().flex_1().child(menu_label(item.label, item.letter)))
                 .children(item.keys)
                 .when(arrow, |row| row.child(submenu_arrow(enabled)));
             // Resting on an entry opens its submenu and closes another's.
@@ -1067,6 +1091,37 @@ const CHECK_MARK: [(u8, &[(u8, u8)]); 10] = [
     (10, &[(4, 0x5a), (5, 0xd4), (6, 0xd4), (7, 0x8b)]),
     (11, &[(5, 0x92), (6, 0xbb), (7, 0x41)]),
 ];
+
+/// The font of Windows whose characters Qt shows as the icons of its standard menus.
+const ICON_FONT: &str = "Segoe Fluent Icons";
+/// Where Windows 10 has the same characters.
+const OLD_ICON_FONT: &str = "Segoe MDL2 Assets";
+
+fn menu_icon(icon: &'static str) -> Div {
+    let mut font = gpui::font(ICON_FONT);
+    font.fallbacks = Some(gpui::FontFallbacks::from_fonts(vec![
+        OLD_ICON_FONT.to_owned(),
+    ]));
+    div()
+        .absolute()
+        .left(px(7.0))
+        .top(px(4.0))
+        .font(font)
+        .text_size(px(16.0))
+        .line_height(px(16.0))
+        .child(icon)
+}
+
+fn menu_label(label: String, letter: Option<usize>) -> StyledText {
+    let underlined = HighlightStyle {
+        underline: Some(gpui::UnderlineStyle {
+            thickness: px(1.0),
+            ..Default::default()
+        }),
+        ..Default::default()
+    };
+    StyledText::new(label).with_highlights(letter.map(|at| (at..at + 1, underlined)))
+}
 
 fn check_box(on: bool) -> Div {
     div()

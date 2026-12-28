@@ -1854,7 +1854,8 @@ impl ChatWindow {
                             .flex_col()
                             .flex_none()
                             .w(self.scaled(150.0))
-                            .py(self.scaled(20.0))
+                            .pt(self.scaled(21.0))
+                            .pb(self.scaled(20.0))
                             .overflow_y_scroll()
                             .children(pages),
                     )

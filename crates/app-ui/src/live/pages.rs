@@ -585,7 +585,7 @@ impl ChatWindow {
                 .child(self.link(label, url))
         };
         let mut version = div()
-            .child(format!("Dggerino {}", env!("CARGO_PKG_VERSION")))
+            .child(app_core::version::full_version())
             .child(format!(
                 "Running on {} ({})",
                 std::env::consts::OS,

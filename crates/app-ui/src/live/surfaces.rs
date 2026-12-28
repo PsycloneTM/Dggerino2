@@ -256,7 +256,7 @@ impl ChatWindow {
         // place in the task bar.
         let options = WindowOptions {
             titlebar: Some(TitlebarOptions {
-                title: Some("Dggerino".into()),
+                title: Some(super::window_title().into()),
                 ..Default::default()
             }),
             window_bounds: Some(bounds),
