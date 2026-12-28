@@ -138,11 +138,11 @@ impl ChatWindow {
             .p(self.scaled(9.0))
             .bg(linear_gradient(
                 180.0,
-                linear_color_stop(rgb(0x59_59_59), 0.0),
-                linear_color_stop(rgb(0x56_56_56), 1.0),
+                linear_color_stop(rgb(0x4d_4d_4d), 0.0),
+                linear_color_stop(rgb(0x57_57_57), 1.0),
             ))
             .border_1()
-            .border_color(rgb(0x6a_6a_6a))
+            .border_color(rgb(0x66_66_66))
             .line_height(self.scaled(19.0))
             .child(
                 div()
@@ -171,15 +171,15 @@ impl ChatWindow {
                     .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.verify_login(cx))),
             )
             .child(div().pt(self.scaled(6.0)).children(status));
-        // the C++ dialog's tabs; only destiny.gg's accounts are ported
-        let tabs = ["Basic", "Advanced", "Kick", "Dgg"]
-            .into_iter()
-            .enumerate()
-            .map(|(index, name)| {
-                let open = name == "Dgg";
-                self.fusion_tab(name, index == 0, open)
-                    .when(!open, |tab| tab.text_color(rgb(0x7f_7f_7f)))
-            });
+        let tab = div()
+            .flex_none()
+            .px(self.scaled(11.0))
+            .py(self.scaled(5.0))
+            .bg(rgb(0x4d_4d_4d))
+            .border_1()
+            .border_b_0()
+            .border_color(rgb(0x66_66_66))
+            .child("Dgg");
         div()
             .size_full()
             .flex()
@@ -187,15 +187,8 @@ impl ChatWindow {
             .p(self.scaled(12.0))
             .bg(rgb(0x11_11_11))
             .text_color(rgb(0xff_ff_ff))
-            .child(
-                div()
-                    .flex()
-                    .flex_col_reverse()
-                    .flex_1()
-                    .min_h_0()
-                    .child(page)
-                    .child(div().flex().flex_none().items_end().children(tabs)),
-            )
+            .child(div().flex().child(tab))
+            .child(page)
             .child(
                 div().flex().justify_end().pt(self.scaled(9.0)).child(
                     self.settings_button("login-close", "Close", true)
