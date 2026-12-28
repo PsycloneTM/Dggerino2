@@ -721,12 +721,15 @@ fn pressing_a_header_button_starts_a_ripple(cx: &mut TestAppContext) {
     }
 }
 
-/// `initUpdateButton`: the button is there only while there is an update, and goes once dismissed.
+/// `initUpdateButton` and `UpdateDialog`: the button is there only while there is an update, its
+/// box opens under it, and both go once dismissed.
 #[gpui::test]
 fn an_update_shows_a_button_that_asks(cx: &mut TestAppContext) {
     let mut chat = open(cx, json!({}));
     assert!(chat.cx.debug_bounds("update").is_none());
     chat.window.update(chat.cx, |chat, cx| {
+        // drawn in the window, where it can be looked at
+        chat.menu_native_ok = false;
         chat.update_state = Some(update::UpdateState::Available(crate::updates::Offer {
             version: "0.0.2".to_owned(),
             page: "https://github.com/PsycloneTM/Dggerino2/releases".to_owned(),
@@ -737,14 +740,20 @@ fn an_update_shows_a_button_that_asks(cx: &mut TestAppContext) {
     });
     chat.cx.run_until_parked();
     let button = chat.bounds("update");
-    let windows = chat.cx.windows().len();
+    assert_eq!(button.size, gpui::size(px(30.0), px(30.0)));
     chat.cx
         .simulate_click(button.center(), Modifiers::default());
+    let yes = chat.bounds("update-yes");
+    let dismiss = chat.bounds("update-dismiss");
+    let left = button.left() - px(100.0);
+    assert_eq!(
+        yes.origin,
+        point(left + px(73.0), button.bottom() + px(115.0))
+    );
+    assert_eq!(dismiss.left(), left + px(159.0));
+    chat.cx
+        .simulate_click(dismiss.center(), Modifiers::default());
     chat.cx.run_until_parked();
-    assert_eq!(chat.cx.windows().len(), windows + 1);
-    let question = chat.cx.windows().pop().unwrap();
-    let question = VisualTestContext::from_window(question, chat.cx).into_mut();
-    question.simulate_keystrokes("d");
-    question.run_until_parked();
+    assert!(chat.cx.debug_bounds("update-dismiss").is_none());
     assert!(chat.cx.debug_bounds("update").is_none());
 }

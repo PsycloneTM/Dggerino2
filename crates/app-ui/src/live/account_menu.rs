@@ -49,11 +49,14 @@ impl ChatWindow {
     ) {
         let mut corner = label.bottom_left();
         corner.x -= px(LEFT_OF_NAME);
+        // `QRect::bottomLeft` is the last pixel inside
+        corner.y -= px(1.0);
         self.open_menu(MenuKind::Account, corner, window, cx);
     }
 
-    /// Does what a click in the menu asks for in the window that the menu was opened from.
-    fn act_from_account_menu(
+    /// Does what a click in the menu, or in the box about an update, asks for in the window that
+    /// it was opened from.
+    pub(super) fn act_from_account_menu(
         &mut self,
         cx: &mut Context<Self>,
         run: impl FnOnce(&mut Self, &mut Window, &mut Context<Self>) + 'static,

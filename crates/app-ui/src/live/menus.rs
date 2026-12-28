@@ -55,6 +55,8 @@ pub(super) enum MenuKind {
     Split,
     /// The right-click menu of the box one types in, as it was when opened.
     Input(input::Editable),
+    /// What there is to say about an update (see `update`).
+    Update,
 }
 
 /// A menu that opens beside its entry.
@@ -336,6 +338,10 @@ impl ChatWindow {
             let side = self.scaled(super::account_menu::SIZE);
             return size(side, side);
         }
+        if kind == MenuKind::Update {
+            let (width, height) = super::update::SIZE;
+            return size(self.scaled(width), self.scaled(height));
+        }
         size(px(menu_width(kind)), px(height(&self.menu_entries(kind))))
     }
 
@@ -348,6 +354,9 @@ impl ChatWindow {
     ) -> Div {
         if kind == MenuKind::Account {
             return self.account_panel(at, cx);
+        }
+        if kind == MenuKind::Update {
+            return self.update_panel(at, cx);
         }
         let entries = self.menu_entries(kind);
         self.panel("menu", entries, at, menu_width(kind), Some(open), cx)
@@ -427,13 +436,15 @@ impl ChatWindow {
             .max(screen.top());
         let wanted = Part::Main(kind, left, top);
         let main = Bounds::new(point(x, y), size(width, high));
+        let slip = crate::owned::popup_slip(window);
         let present = |windows: &[MenuWindow], part| {
             windows
                 .iter()
                 .any(|each| each.surface == surface && each.part == part)
         };
         if !present(&self.menu_windows, wanted) {
-            self.open_menu_window(wanted, owner, main, cx);
+            let at = main + point(px(0.0), slip);
+            self.open_menu_window(wanted, owner, at, cx);
         }
         let Some(submenu) = open else {
             return;
@@ -461,7 +472,7 @@ impl ChatWindow {
             self.open_menu_window(
                 part,
                 owner,
-                Bounds::new(point(at, down), size(wide, tall)),
+                Bounds::new(point(at, down + slip), size(wide, tall)),
                 cx,
             );
         }
@@ -528,6 +539,10 @@ impl ChatWindow {
                 && let Ok(Some(window)) = native.await
             {
                 crate::owned::as_menu(window);
+                // windows of the C++ app's own rather than menus, which have no shadow
+                if matches!(part, Part::Main(MenuKind::Account | MenuKind::Update, ..)) {
+                    crate::owned::without_frame(window);
+                }
             }
             // fails only while shutting down
             let _ = this.update(cx, |this: &mut Self, cx| {
@@ -613,8 +628,8 @@ impl ChatWindow {
                 entries.extend(self.strip_entries());
                 entries
             }
-            // drawn by `account_panel`
-            MenuKind::Account => Vec::new(),
+            // drawn by `account_panel` and `update_panel`
+            MenuKind::Account | MenuKind::Update => Vec::new(),
             MenuKind::Strip => self.strip_entries(),
             MenuKind::Split => self.split_entries(),
             MenuKind::Input(can) => self.input_entries(can),
@@ -1040,6 +1055,7 @@ impl ChatWindow {
 fn menu_width(kind: MenuKind) -> f32 {
     match kind {
         MenuKind::Account => super::account_menu::SIZE,
+        MenuKind::Update => super::update::SIZE.0,
         MenuKind::Tab(_) => TAB_WIDTH,
         MenuKind::Strip => STRIP_WIDTH,
         MenuKind::Split => SPLIT_WIDTH,

@@ -138,6 +138,70 @@ pub(crate) fn as_menu(window: isize) {
 #[cfg(not(windows))]
 pub(crate) fn as_menu(_window: isize) {}
 
+/// How far above the place asked for GPUI opens a window without a title bar: it allows for
+/// half of the frame above it, where such a window has none.
+#[cfg(windows)]
+#[allow(unsafe_code)]
+pub(crate) fn popup_slip(window: &Window) -> gpui::Pixels {
+    use windows_sys::Win32::UI::HiDpi::{GetDpiForWindow, GetSystemMetricsForDpi};
+    use windows_sys::Win32::UI::WindowsAndMessaging::{SM_CXPADDEDBORDER, SM_CYSIZEFRAME};
+
+    let Some(handle) = native_handle(window) else {
+        return gpui::px(0.0);
+    };
+    // SAFETY: the calls take no pointers, and return 0 for a window that is gone.
+    let frame = unsafe {
+        let dpi = GetDpiForWindow(handle as _);
+        GetSystemMetricsForDpi(SM_CYSIZEFRAME, dpi) + GetSystemMetricsForDpi(SM_CXPADDEDBORDER, dpi)
+    };
+    gpui::px((frame / 2) as f32 / window.scale_factor())
+}
+
+#[cfg(not(windows))]
+pub(crate) fn popup_slip(_window: &Window) -> gpui::Pixels {
+    gpui::px(0.0)
+}
+
+/// Takes the frame off `window`, and with it the shadow that Windows draws, leaving its
+/// contents where they are. As [`give_to`], not to be called during a GPUI update.
+#[cfg(windows)]
+#[allow(unsafe_code)]
+pub(crate) fn without_frame(window: isize) {
+    use windows_sys::Win32::Foundation::{POINT, RECT};
+    use windows_sys::Win32::Graphics::Gdi::ClientToScreen;
+    use windows_sys::Win32::UI::WindowsAndMessaging::{
+        GWL_STYLE, GetClientRect, GetWindowLongPtrW, SWP_FRAMECHANGED, SWP_NOACTIVATE,
+        SWP_NOZORDER, SetWindowLongPtrW, SetWindowPos, WS_CAPTION, WS_THICKFRAME,
+    };
+
+    let mut inside = RECT::default();
+    let mut corner = POINT::default();
+    // SAFETY: the pointers are to locals of the types asked for, and the calls fail for a
+    // window that is gone.
+    unsafe {
+        if GetClientRect(window as _, &raw mut inside) == 0
+            || ClientToScreen(window as _, &raw mut corner) == 0
+        {
+            return;
+        }
+        let style = GetWindowLongPtrW(window as _, GWL_STYLE);
+        let frame = (WS_CAPTION | WS_THICKFRAME) as isize;
+        SetWindowLongPtrW(window as _, GWL_STYLE, style & !frame);
+        SetWindowPos(
+            window as _,
+            std::ptr::null_mut(),
+            corner.x,
+            corner.y,
+            inside.right,
+            inside.bottom,
+            SWP_FRAMECHANGED | SWP_NOZORDER | SWP_NOACTIVATE,
+        );
+    }
+}
+
+#[cfg(not(windows))]
+pub(crate) fn without_frame(_window: isize) {}
+
 /// Lets the mouse through `window`, to what is behind it. As [`give_to`], not to be called
 /// during a GPUI update.
 #[cfg(windows)]
