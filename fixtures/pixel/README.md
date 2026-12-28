@@ -22,6 +22,13 @@ Start both applications, then run `py tools/capture_pixels.py tabs`. It puts the
 side, captures both in one screenshot, compares them and opens a picture of C++, Rust and
 the differences. Add `--popup` for dialogs, or `--delay 5` for menus.
 
+## The tour
+
+`py tools/ui_tour.py --cpp DIR --rust DIR` starts a portable test copy of each, puts them in the
+states listed in `scenes.json`, has each window draw itself and writes
+`target/ui-tour/index.html` with the worst differences first. It needs no control of the mouse.
+`SCREENS.md` lists what there is to compare; most of it has no scene yet.
+
 ## What can be captured now
 
 Title bar aside, the tab strip, split header, input row and settings pages can be

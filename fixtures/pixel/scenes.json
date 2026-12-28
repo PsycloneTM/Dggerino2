@@ -1,0 +1,7 @@
+{
+  "scenes": [
+    { "name": "empty-window", "tabs": 0, "settle": 3 },
+    { "name": "one-split", "tabs": 1 },
+    { "name": "two-tabs", "tabs": 2 }
+  ]
+}
