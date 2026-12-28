@@ -452,8 +452,7 @@ impl ChatWindow {
             if handle.is_some()
                 && let Ok(Some(window)) = native.await
             {
-                // a click in the menu leaves the keyboard where it was
-                crate::owned::no_activate(window);
+                crate::owned::as_menu(window);
             }
             // fails only while shutting down
             let _ = this.update(cx, |this: &mut Self, cx| {
