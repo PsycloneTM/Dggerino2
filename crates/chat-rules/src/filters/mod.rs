@@ -105,6 +105,46 @@ impl<'a> Subject<'a> {
     }
 }
 
+/// What a filter can ask about, with what the settings call it (`VALID_IDENTIFIERS_MAP`).
+pub const VARIABLES: [(&str, &str); 36] = [
+    ("author.badges", "author badges"),
+    ("author.color", "author color"),
+    ("author.external_badges", "author external badges"),
+    ("author.name", "author name"),
+    ("author.no_color", "author has no color?"),
+    ("author.sub_length", "author sub length"),
+    ("author.subbed", "author subscribed?"),
+    ("author.user_id", "author user id"),
+    ("bits.amount", "bits cheered"),
+    ("channel.live", "channel live?"),
+    ("channel.name", "channel name"),
+    ("channel.watching", "/watching channel?"),
+    ("flags.action", "action/me message?"),
+    ("flags.announcement", "announcement message?"),
+    ("flags.automod", "automod message?"),
+    ("flags.cheer_message", "cheer message?"),
+    ("flags.elevated_message", "deprecated"),
+    ("flags.first_message", "first message?"),
+    ("flags.highlighted", "highlighted?"),
+    ("flags.hype_chat", "deprecated"),
+    ("flags.monitored", "monitored message?"),
+    ("flags.points_redeemed", "redeemed points?"),
+    ("flags.reply", "reply message?"),
+    ("flags.restricted", "restricted message?"),
+    ("flags.reward_message", "channel point reward message?"),
+    ("flags.shared", "shared message?"),
+    ("flags.similar", "unique chat (r9k) filtered message?"),
+    ("flags.sub_message", "sub/resub message?"),
+    ("flags.system_message", "system message?"),
+    ("flags.watch_streak", "watch streak message?"),
+    ("flags.whisper", "whisper message?"),
+    ("message.content", "message text"),
+    ("message.length", "message length"),
+    ("reward.cost", "point reward cost"),
+    ("reward.id", "point reward id"),
+    ("reward.title", "point reward title"),
+];
+
 /// A parsed and type-checked filter.
 #[derive(Debug, Clone)]
 pub struct Filter {
@@ -144,9 +184,27 @@ impl Filter {
         self.expression.execute(subject)
     }
 
+    /// It with every bracket written out (`filterString`).
+    #[must_use]
+    pub fn text(&self) -> String {
+        self.expression.filter_string()
+    }
+
     /// Whether the result counts as true (`QVariant::toBool`).
     #[must_use]
     pub fn matches(&self, subject: &Subject<'_>) -> bool {
         self.execute(subject).to_bool().unwrap_or(false)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn every_listed_variable_parses() {
+        for (name, _) in VARIABLES {
+            assert!(Filter::parse(name).is_ok(), "{name}");
+        }
     }
 }

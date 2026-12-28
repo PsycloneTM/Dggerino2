@@ -252,6 +252,9 @@ pub enum ViewEvent {
     UserCard(String),
     /// Run a command of the user's, chosen in the menu of a message.
     MessageCommand(Box<MessageCommand>),
+    /// Make the emote with this link a favourite, or not one any more; `None` for a click with
+    /// Ctrl, which depends on the page.
+    Favourite(String, Option<bool>),
 }
 
 /// A command and the message it was chosen on.
@@ -282,6 +285,8 @@ enum Action {
     /// Replaces the menu with these entries.
     Submenu(Vec<(SharedString, Action)>),
     Run(Box<MessageCommand>),
+    /// Makes the emote a favourite, or not one any more.
+    Favourite(String, bool),
 }
 
 /// Open and copy the image, then open and copy the page.
@@ -477,6 +482,8 @@ pub struct ChannelView<Img, Set> {
     clicks: Clicks,
     /// `None` where messages have no command entry.
     menu_commands: Option<MenuCommands>,
+    /// The links of the favourite emotes, in the emote menu only.
+    favourites: Option<Vec<String>>,
     /// Whether the next message added takes the other background.
     next_alternate: bool,
     /// The newest message when the chat was last looked away from.
@@ -582,6 +589,7 @@ impl<Img: Clone + PaintImage + 'static, Set: ImageLinks + 'static> ChannelView<I
             look: MessageLook::default(),
             clicks: Clicks::default(),
             menu_commands: None,
+            favourites: None,
             next_alternate: false,
             last_read: None,
             list: false,
@@ -672,6 +680,16 @@ impl<Img: Clone + PaintImage + 'static, Set: ImageLinks + 'static> ChannelView<I
         self.list = true;
     }
 
+    /// Lets a click with Ctrl, and the menu, choose favourites. These are the ones now.
+    pub(crate) fn set_favourites(&mut self, links: Vec<String>) {
+        self.favourites = Some(links);
+    }
+
+    /// Where the view was last painted, in its window.
+    pub(crate) fn painted_bounds(&self) -> Bounds<Pixels> {
+        self.bounds
+    }
+
     /// Drops every message, and shows the first of the next ones.
     pub fn clear(&mut self, cx: &mut Context<Self>) {
         self.layouts.clear();
@@ -755,6 +773,10 @@ impl<Img: Clone + PaintImage + 'static, Set: ImageLinks + 'static> ChannelView<I
     }
 
     fn pause(&mut self, reason: PauseReason, time: Option<Duration>, cx: &mut Context<Self>) {
+        // a list gets nothing new while it is read
+        if self.list {
+            return;
+        }
         let was_paused = self.pauses.any();
         self.pauses.pause(
             reason,
@@ -1250,6 +1272,9 @@ impl<Img: Clone + PaintImage + 'static, Set: ImageLinks + 'static> ChannelView<I
                         });
                     }
                     Action::Run(run) => cx.emit(ViewEvent::MessageCommand(run)),
+                    Action::Favourite(link, add) => {
+                        cx.emit(ViewEvent::Favourite(link, Some(add)));
+                    }
                 }
             }
             cx.notify();
@@ -1309,6 +1334,13 @@ impl<Img: Clone + PaintImage + 'static, Set: ImageLinks + 'static> ChannelView<I
         ))
     }
 
+    /// Closes the context menu.
+    pub(crate) fn close_menu(&mut self, cx: &mut Context<Self>) {
+        if self.menu.take().is_some() {
+            cx.notify();
+        }
+    }
+
     /// A right click mentions the user under it, or else opens the context menu.
     fn right_mouse_down(
         &mut self,
@@ -1355,6 +1387,14 @@ impl<Img: Clone + PaintImage + 'static, Set: ImageLinks + 'static> ChannelView<I
             .into_iter()
             .map(|(label, action)| (label.into(), action))
             .collect();
+        if let (Some(favourites), Some(link)) = (&self.favourites, &link)
+            && !items.is_empty()
+        {
+            let is_one = favourites.contains(&link.value);
+            let label = if is_one { "✓ Favourite" } else { "Favourite" };
+            let action = Action::Favourite(link.value.clone(), !is_one);
+            items.insert(0, (label.into(), action));
+        }
         if let Some(link) = link
             && link.is_url()
         {
@@ -1534,7 +1574,16 @@ impl<Img: Clone + PaintImage + 'static, Set: ImageLinks + 'static> ChannelView<I
             LinkType::CopyToClipboard => {
                 cx.write_to_clipboard(ClipboardItem::new_string(link.value));
             }
-            LinkType::InsertText => cx.emit(ViewEvent::Insert(link.value)),
+            LinkType::InsertText => {
+                // `EmotePopup`: Ctrl makes it a favourite, and with Shift it is also inserted
+                if self.favourites.is_some() && event.modifiers.control {
+                    cx.emit(ViewEvent::Favourite(link.value.clone(), None));
+                    if !event.modifiers.shift {
+                        return;
+                    }
+                }
+                cx.emit(ViewEvent::Insert(link.value));
+            }
             LinkType::UserInfo => cx.emit(ViewEvent::UserCard(link.value)),
             _ => {}
         }
@@ -1857,6 +1906,12 @@ impl<Img: Clone + PaintImage + 'static, Set: ImageLinks + 'static> ChannelView<I
         let colors = self.theme.message_colors();
         for element in container.elements() {
             let at = origin + point(px(element.rect.x as f32), px(element.rect.y as f32));
+            // A page of the emote menu is one message, most of it out of sight.
+            if at.y > self.bounds.bottom()
+                || at.y + px(element.rect.height as f32) < self.bounds.top()
+            {
+                continue;
+            }
             if let Paint::Image(image) = &element.paint {
                 self.animating |= image.animated();
                 self.animated_images += u32::from(image.animated());
@@ -1982,6 +2037,13 @@ impl<Img: Clone + PaintImage + 'static, Set: ImageLinks + 'static> Render
                 window.on_mouse_event(move |event: &MouseMoveEvent, phase, window, cx| {
                     if phase == DispatchPhase::Bubble {
                         moved.update(cx, |this, cx| this.mouse_moved(event, window, cx));
+                    }
+                });
+                // The view itself hears only of clicks in it.
+                let pressed = view.clone();
+                window.on_mouse_event(move |event: &MouseDownEvent, phase, _, cx| {
+                    if phase == DispatchPhase::Capture && !bounds.contains(&event.position) {
+                        pressed.update(cx, |this, cx| this.close_menu(cx));
                     }
                 });
                 let released = view.clone();

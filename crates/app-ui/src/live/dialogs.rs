@@ -65,12 +65,8 @@ const SELECTED: u32 = 0x2a_82_da;
 pub(super) enum ColorTarget {
     /// `/appearance/messages/lastMessageColor`.
     Line,
-    /// A cell of one of the settings' tables.
-    Cell {
-        path: &'static str,
-        row: usize,
-        key: &'static str,
-    },
+    /// The highlight being edited (see `highlights`).
+    Highlight,
 }
 
 /// The part of the picker that the mouse holds.
@@ -418,10 +414,17 @@ impl ChatWindow {
         }
     }
 
-    /// Closes both dialogs, keeping what they have put in use.
+    /// Closes the dialogs over the settings, keeping what they have put in use.
     pub(super) fn close_dialogs(&mut self, cx: &mut Context<Self>) {
         self.dialogs.revert = None;
-        for kind in [PopupKind::FontPicker, PopupKind::ColorPicker] {
+        for kind in [
+            PopupKind::FontPicker,
+            PopupKind::ColorPicker,
+            PopupKind::Highlight,
+            PopupKind::Hotkey,
+            PopupKind::FilterCreator,
+            PopupKind::Login,
+        ] {
             self.close_popup(kind, cx);
         }
     }
@@ -469,7 +472,7 @@ impl ChatWindow {
         let name = Value::from(saved_name(self.dialogs.color));
         match self.dialogs.target {
             ColorTarget::Line => self.put(LINE_COLOR, name, cx),
-            ColorTarget::Cell { path, row, key } => self.set_cell(path, row, key, name, cx),
+            ColorTarget::Highlight => self.set_highlight_color(name, cx),
         }
     }
 
@@ -540,7 +543,7 @@ impl ChatWindow {
         }
     }
 
-    fn input_box(&self, input: &Entity<TextInput>) -> Div {
+    pub(super) fn input_box(&self, input: &Entity<TextInput>) -> Div {
         self.sunken(RING).child(
             div()
                 .flex_1()
