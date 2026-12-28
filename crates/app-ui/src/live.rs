@@ -50,6 +50,7 @@ mod login;
 mod menus;
 mod pages;
 mod panes;
+mod parts;
 mod popup;
 mod resize;
 mod ripple;
@@ -1211,6 +1212,13 @@ struct ChatWindow {
     timeouts: editors::TimeoutButtons,
     /// Which window the fields below belong to for now (see `surfaces`).
     current: u64,
+    /// Raised by every change the parts around the messages could show.
+    revision: u64,
+    /// What the parts of each window were built for.
+    built: HashMap<u64, parts::Built>,
+    /// The window being drawn keeps its parts.
+    parts_kept: bool,
+    parts: std::cell::RefCell<HashMap<parts::Key, Entity<parts::PartView>>>,
     /// The state of the other chat windows.
     parked: Vec<surfaces::Surface>,
     /// Popup chat windows that have not been drawn yet.
@@ -2936,7 +2944,7 @@ fn session(
 
 impl ChatWindow {
     /// The tabs, at the chosen edge, and what the selected one holds.
-    fn notebook(&self, handles: bool, window: &Window, cx: &mut Context<Self>) -> Div {
+    fn notebook(&self, handles: bool, cx: &mut Context<Self>) -> Div {
         let position = self.appearance.tabs.position;
         let page = div()
             .debug_selector(|| "page".to_owned())
@@ -2946,7 +2954,7 @@ impl ChatWindow {
             .min_w_0()
             .min_h_0()
             .child(self.split_area(handles, cx));
-        let tabs = self.tab_strip(window, cx);
+        let tabs = self.part(parts::Part::Tabs, cx);
         let notebook = div().flex().flex_1().min_h_0();
         match position {
             TabPosition::Top => notebook.flex_col().child(tabs).child(page),
@@ -2963,8 +2971,7 @@ impl Render for ChatWindow {
         self.main_bounds = Some(window.bounds());
         let before = self.current;
         self.enter(surfaces::MAIN);
-        let title_bar = self.title_bar(window, cx).into_any_element();
-        let content = self.window_content(Some(title_bar), window, cx);
+        let content = self.window_content(true, window, cx);
         self.enter(before);
         content
     }
@@ -2974,13 +2981,15 @@ impl ChatWindow {
     /// The current window below its title bar: tabs, splits and what is over them.
     fn window_content(
         &mut self,
-        title_bar: Option<gpui::AnyElement>,
+        title_bar: bool,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Div {
         let id = self.current;
         self.window_active = owned::is_active(window);
-        crate::tooltip::window_drawn(window, cx);
+        if !self.keep_parts(window) {
+            crate::tooltip::window_drawn(window, cx);
+        }
         self.clear_marks();
         self.sync_panes(window, cx);
         self.mark_left_tab(cx);
@@ -3018,8 +3027,8 @@ impl ChatWindow {
                 .1))
             .line_height(px(18.0 * self.appearance.scale))
             .on_modifiers_changed(cx.listener(Self::modifiers_changed))
-            .children(title_bar)
-            .child(self.notebook(handles, window, cx))
+            .children(title_bar.then(|| self.part(parts::Part::TitleBar, cx)))
+            .child(self.notebook(handles, cx))
             .children(self.menu_layer(window, cx))
             .children(self.switcher_layer(cx))
             .children(self.resize_tracker(cx))
@@ -3186,6 +3195,8 @@ pub(crate) fn open_chat(saved: Option<Saved>, replaced: Option<AnyWindowHandle>,
                     }
                 })
                 .detach();
+                cx.observe_self(|this: &mut ChatWindow, _| this.parts_changed())
+                    .detach();
                 // stands in until the first split has its own
                 let (view, _) = chat_view(&appearance, window, cx);
                 let pin_view = cx.new(|_| {
@@ -3428,6 +3439,10 @@ pub(crate) fn open_chat(saved: Option<Saved>, replaced: Option<AnyWindowHandle>,
                     header_hovered: None,
                     timeouts: editors::TimeoutButtons::new(cx),
                     current: surfaces::MAIN,
+                    revision: 0,
+                    built: HashMap::new(),
+                    parts_kept: false,
+                    parts: Default::default(),
                     parked: Vec::new(),
                     unopened: popups,
                     popups: Vec::new(),

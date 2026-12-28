@@ -899,3 +899,28 @@ fn a_poll_option_votes_and_copies(cx: &mut TestAppContext) {
         assert_eq!(kind, menus::MenuKind::PollOption);
     });
 }
+
+#[gpui::test]
+fn parts_are_kept_until_the_window_changes(cx: &mut TestAppContext) {
+    let chat = open(cx, json!({}));
+    let (window, cx) = (chat.window, chat.cx);
+    let kept = |cx: &mut VisualTestContext| window.read_with(cx, |chat, _| chat.parts_kept);
+    let view = window.read_with(cx, |chat, _| chat.view.clone());
+    for _ in 0..2 {
+        // as for the next frame of an emote
+        view.update(cx, |_, cx| cx.notify());
+        cx.run_until_parked();
+        assert!(kept(cx));
+    }
+    window.update(cx, |_, cx| cx.notify());
+    cx.run_until_parked();
+    assert!(!kept(cx));
+
+    view.update(cx, |_, cx| cx.notify());
+    cx.run_until_parked();
+    assert!(kept(cx));
+    let input = window.read_with(cx, |chat, _| chat.input.clone());
+    input.update(cx, |_, cx| cx.notify());
+    cx.run_until_parked();
+    assert!(!kept(cx));
+}

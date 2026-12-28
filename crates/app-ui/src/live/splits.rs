@@ -16,7 +16,7 @@ use gpui::{
     div, img, px, rgba,
 };
 
-use super::{ChatWindow, header_color, panes::Pane, tabs};
+use super::{ChatWindow, header_color, panes::Pane, parts::Part, tabs};
 
 /// The split being dragged.
 struct SplitDrag {
@@ -369,10 +369,12 @@ impl ChatWindow {
             .min_w_0()
             .min_h_0()
             // Without the keyboard no split looks focused, as in C++.
-            .child(self.header(
-                selected && self.window_active,
-                pane.filters.is_active(),
-                pane.view.entity_id(),
+            .child(self.part(
+                Part::Header {
+                    view: pane.view.entity_id(),
+                    selected: selected && self.window_active,
+                    filtered: pane.filters.is_active(),
+                },
                 cx,
             ))
             .child({
@@ -400,7 +402,7 @@ impl ChatWindow {
                     .child(pane.view.clone())
                     .children(active.then(|| self.names_layer(cx)).flatten()),
             )
-            .child(self.input_row(pane, cx))
+            .child(self.part(Part::Input(pane.view.entity_id()), cx))
     }
 
     /// A split the chat isn't drawn in.
