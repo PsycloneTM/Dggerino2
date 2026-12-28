@@ -670,15 +670,21 @@ fn hotkeys_move_tabs_and_go_back_through_them(cx: &mut TestAppContext) {
                 .collect::<Vec<_>>()
         })
     };
-    chat.press("ctrl-m");
+    // `Ctrl` in a saved hotkey means Cmd on macOS, as in Qt
+    let [move_tab, second, back] = if cfg!(target_os = "macos") {
+        ["cmd-m", "cmd-j", "cmd-b"]
+    } else {
+        ["ctrl-m", "ctrl-j", "ctrl-b"]
+    };
+    chat.press(move_tab);
     assert_eq!(titles(&mut chat), ["second", "first"]);
     assert_eq!(chat.selected_tab(), 1);
     // past the end, it stays
-    chat.press("ctrl-m");
+    chat.press(move_tab);
     assert_eq!(titles(&mut chat), ["second", "first"]);
-    chat.press("ctrl-j");
+    chat.press(second);
     assert_eq!(chat.selected_tab(), 0);
-    chat.press("ctrl-b");
+    chat.press(back);
     assert_eq!(chat.selected_tab(), 1);
 }
 
