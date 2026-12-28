@@ -10,7 +10,7 @@ The application binary.
 
 ## Beta builds
 
-Every commit to `main` replaces the
+Every commit to `dgg` replaces the
 [nightly release](https://github.com/PsycloneTM/Dggerino2/releases/tag/nightly-build) with a Windows
 installer and portable zip, a macOS package and an Ubuntu package. Install the Ubuntu package with
 `sudo apt install ./Dggerino.Nightly.Ubuntu-amd64.deb`. The builds are unsigned. Each Build run uses

@@ -2,7 +2,7 @@
 
 # Dggerino
 
-[![Build](https://github.com/PsycloneTM/Dggerino2/actions/workflows/build.yml/badge.svg?branch=main)](https://github.com/PsycloneTM/Dggerino2/actions/workflows/build.yml?query=branch%3Amain)
+[![Build](https://github.com/PsycloneTM/Dggerino2/actions/workflows/build.yml/badge.svg?branch=dgg)](https://github.com/PsycloneTM/Dggerino2/actions/workflows/build.yml?query=branch%3Adgg)
 
 Dggerino is a chat client for [destiny.gg](https://destiny.gg), written in Rust by Cyclone. It is a
 rewrite of [Chatterino DGG](https://github.com/PsycloneTM/Dggerino), a fork of Chatterino 7, itself
@@ -21,7 +21,7 @@ It is in beta: destiny.gg chat works, and Twitch and Kick are not ported yet.
 
 ## Downloads
 
-Every commit to `main` publishes a
+Every commit to `dgg` publishes a
 [nightly build](https://github.com/PsycloneTM/Dggerino2/releases/tag/nightly-build) for Windows,
 macOS and Ubuntu. The builds are unsigned.
 

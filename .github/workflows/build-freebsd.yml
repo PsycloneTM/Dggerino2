@@ -34,7 +34,6 @@ on:
   push:
     branches:
       - master
-      - main
       - dgg
     paths:
       - "crates/**"
