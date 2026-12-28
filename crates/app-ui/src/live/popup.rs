@@ -553,10 +553,8 @@ impl ChatWindow {
                     input.update(cx, |input, cx| input.select_everything(window, cx));
                 }
             }
-            // Without a search box the window itself takes the keys, so that Escape works. So
-            // it does for the settings, whose search waits for a click, as in C++.
-            let typed_in = search.as_ref().filter(|_| kind != PopupKind::Settings);
-            let typing = typed_in.map_or_else(
+            // Without a search box the window itself takes the keys, so that Escape works.
+            let typing = search.as_ref().map_or_else(
                 || focus.clone(),
                 |search| search.read(cx).focus_handle.clone(),
             );
