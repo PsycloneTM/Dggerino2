@@ -19,7 +19,7 @@ use super::{
     dialogs::{ColorTarget, color_face},
     display,
     general_rows::{GENERAL, Row, whole_section},
-    is_dark,
+    general_tips, is_dark,
     pages::{CACHE_PATH, SOUND_BACKEND},
     popup::PopupKind,
 };
@@ -243,6 +243,11 @@ fn header_flag<'a>(header: &'a mut HeaderParts, key: &str) -> &'a mut bool {
         "showGame" => &mut header.game,
         _ => &mut header.title,
     }
+}
+
+/// Shows `text` while the pointer rests on `element`.
+fn explained(element: Stateful<Div>, text: &'static str) -> Stateful<Div> {
+    element.tooltip(move |_, cx| cx.new(|_| general_tips::Explanation(text.into())).into())
 }
 
 impl ChatWindow {
@@ -511,8 +516,11 @@ impl ChatWindow {
         sharp_svg("settings/hint.svg", self.scaled(side))
     }
 
-    pub(super) fn label(&self, text: &'static str, hint: bool) -> Div {
+    /// A label, with the info icon and its explanation if `hint`.
+    pub(super) fn label(&self, text: &'static str, hint: bool) -> Stateful<Div> {
         div()
+            .id(text)
+            .when_some(general_tips::of(text).filter(|_| hint), explained)
             .flex()
             .items_center()
             .gap(self.scaled(6.0))
@@ -1607,9 +1615,10 @@ impl ChatWindow {
             }
         };
         // The row's own element keeps the click area to the box and its label.
-        div()
-            .flex()
-            .child(row.children(hint.then(|| self.hint(10.0))))
+        div().flex().child(
+            row.when_some(general_tips::of(label).filter(|_| hint), explained)
+                .children(hint.then(|| self.hint(10.0))),
+        )
     }
 
     fn accounts_page(&self, cx: &mut Context<Self>) -> Div {
