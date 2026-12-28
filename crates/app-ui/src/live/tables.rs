@@ -3,8 +3,7 @@
 //! Hotkeys and Moderation. Every table is a JSON list, kept as C++ keeps it, so that values this
 //! port doesn't know survive an edit.
 
-use std::path::Path;
-use std::sync::{Mutex, PoisonError, RwLockReadGuard};
+use std::sync::{PoisonError, RwLockReadGuard};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use chat_rules::commands::UserCommands;
@@ -13,8 +12,8 @@ use chat_rules::hotkeys::HotkeyCategory;
 use chat_rules::keymap::Keymap;
 use gpui::prelude::*;
 use gpui::{
-    ClickEvent, Context, Div, HighlightStyle, InteractiveText, KeyDownEvent, PathPromptOptions,
-    Stateful, StyledText, UnderlineStyle, div, linear_color_stop, linear_gradient, point, px, rgb,
+    ClickEvent, Context, Div, KeyDownEvent, PathPromptOptions, Stateful, div, linear_color_stop,
+    linear_gradient, point, px, rgb,
 };
 use serde_json::{Map, Value, json};
 
@@ -235,51 +234,6 @@ fn hotkey_object(rows: &[Value]) -> Value {
 
 /// What C++ starts `/appearance/messages/lastMessageColor` at.
 const DEFAULT_LINE_COLOR: &str = "#7f2026";
-
-/// The line saying how much room the logs in `directory` take, as `fetchLogDirectorySize`.
-/// Counted once for each directory: nothing here writes logs yet.
-fn log_space(directory: &str) -> String {
-    static COUNTED: Mutex<Option<(String, String)>> = Mutex::new(None);
-    let mut counted = COUNTED.lock().unwrap_or_else(PoisonError::into_inner);
-    if let Some((of, line)) = counted.as_ref()
-        && of == directory
-    {
-        return line.clone();
-    }
-    let size = format_size(directory_size(Path::new(directory)));
-    let line = format!("Your logs currently take up {size} of space");
-    *counted = Some((directory.to_owned(), line.clone()));
-    line
-}
-
-/// The bytes of the files under `directory`; links aren't followed.
-fn directory_size(directory: &Path) -> u64 {
-    let Ok(entries) = std::fs::read_dir(directory) else {
-        return 0;
-    };
-    entries
-        .flatten()
-        .map(|entry| match entry.metadata() {
-            Ok(data) if data.is_dir() => directory_size(&entry.path()),
-            Ok(data) if data.is_file() => data.len(),
-            _ => 0,
-        })
-        .sum()
-}
-
-/// As `formatSize`: two decimals in the largest unit under 1024 of them.
-#[expect(clippy::cast_precision_loss, reason = "shown with two decimals")]
-fn format_size(bytes: u64) -> String {
-    let mut size = bytes as f64;
-    let mut units = ["Bytes", "KB", "MB", "GB", "TB", "PB"].into_iter();
-    let mut unit = units.next().unwrap_or_default();
-    while size >= 1024.0 {
-        let Some(next) = units.next() else { break };
-        unit = next;
-        size /= 1024.0;
-    }
-    format!("{size:.2} {unit}")
-}
 
 impl ChatWindow {
     pub(super) fn commands(&self) -> RwLockReadGuard<'_, UserCommands> {
@@ -736,8 +690,8 @@ impl ChatWindow {
             .items_center()
             .gap(self.scaled(8.0))
             .px(self.scaled(1.0))
-            .pt(self.scaled(3.0))
-            .pb(self.scaled(7.0))
+            .pt(self.scaled(1.0))
+            .pb(self.scaled(9.0))
             .child(
                 self.settings_button("add-row", "Add", true)
                     .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
@@ -1155,46 +1109,28 @@ impl ChatWindow {
             .map(|format| (format.to_owned(), format))
             .to_vec();
         let logging = self.tables.get(LOG_ENABLED) == Some(&Value::Bool(true));
-        let link = "Logs are saved at\u{a0}".len();
-        let text = format!(
-            "Logs are saved at\u{a0}{shortened} They are saved as plain text files per channel, \
-             containing the messages with timestamps. This version doesn't write them yet."
-        );
-        let path = link..link + shortened.len();
-        let underlined = HighlightStyle {
-            underline: Some(UnderlineStyle {
-                thickness: px(1.0),
-                ..Default::default()
-            }),
-            ..Default::default()
-        };
-        let grey = HighlightStyle {
-            color: Some(rgb(0xbb_bb_bb).into()),
-            ..Default::default()
-        };
-        let explanation = path.end..text.len();
-        let styled = StyledText::new(text)
-            .with_highlights([(path.clone(), underlined), (explanation, grey)]);
-        let taken = log_space(&directory);
         div()
+            .child(self.log_check(LOG_ENABLED, "Enable logging", cx))
             .child(
-                self.log_check(LOG_ENABLED, "Enable logging", cx)
-                    .mt(-self.scaled(3.0))
-                    .mb(self.scaled(3.0)),
+                div().flex().child("Logs are saved at\u{a0}").child(
+                    div()
+                        .id("open-logs")
+                        .underline()
+                        .cursor_pointer()
+                        .child(shortened)
+                        .on_click(move |_, _, cx| cx.reveal_path(directory.as_ref())),
+                ),
             )
-            .child(div().line_height(self.scaled(19.0)).child(
-                InteractiveText::new("open-logs", styled).on_click(vec![path], move |_, _, cx| {
-                    cx.reveal_path(directory.as_ref());
-                }),
+            .child(div().text_color(rgb(0xbb_bb_bb)).child(
+                "They are saved as plain text files per channel, containing the messages with \
+                 timestamps. This version doesn't write them yet.",
             ))
             .child(
                 div()
                     .flex()
                     .flex_none()
                     .gap(self.scaled(8.0))
-                    .px(self.scaled(1.0))
-                    .pt(self.scaled(8.0))
-                    .pb(self.scaled(6.0))
+                    .py(self.scaled(6.0))
                     .child(
                         self.settings_button("log-directory", "Select log directory", true)
                             .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
@@ -1208,21 +1144,10 @@ impl ChatWindow {
                     )),
             )
             .child(
-                div()
-                    .mt(self.scaled(1.0))
-                    .line_height(self.scaled(19.0))
-                    .child(taken),
-            )
-            .child(
-                self.row()
-                    .mt(self.scaled(4.0))
-                    .pb(self.scaled(3.0))
-                    .mr(self.scaled(1.0))
-                    .child("Log file timestamp format:")
-                    .child(
-                        self.dropdown_box("log-format", format, choices, Self::set_log_format, cx)
-                            .w(self.scaled(348.0)),
-                    ),
+                self.row().child("Log file timestamp format:").child(
+                    self.dropdown_box("log-format", format, choices, Self::set_log_format, cx)
+                        .w(self.scaled(348.0)),
+                ),
             )
             .child(self.check_line(LOG_TWITCH_TIME, "Use Twitch's timestamps", logging, cx))
             .child(self.check_line(
@@ -1237,7 +1162,7 @@ impl ChatWindow {
                 logging,
                 cx,
             ))
-            .child(self.table(LOG_CHANNELS, cx).mt(self.scaled(2.0)))
+            .child(self.table(LOG_CHANNELS, cx))
     }
 
     /// The "Users" tab of the ignores. Twitch's list of blocked users is empty for a guest,
