@@ -58,8 +58,7 @@ impl ChatWindow {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> bool {
-        // C++ renames in a dialog, so nothing else happens meanwhile.
-        if self.renaming.is_some() || self.switcher.is_some() {
+        if self.switcher.is_some() {
             return false;
         }
         self.bound(HotkeyCategory::Split, keystroke)
