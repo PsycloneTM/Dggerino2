@@ -1545,7 +1545,8 @@ impl ChatWindow {
         let step = self.clock.tick(now);
         // no window of ours is active while another application is in front
         let focused = !self.appearance.animate_focused_only || cx.active_window().is_some();
-        if self.appearance.animate && focused {
+        let animate = self.appearance.animate && focused;
+        if animate {
             advance_animations(step);
         }
         // streaming software can start or stop at any time
@@ -1565,7 +1566,7 @@ impl ChatWindow {
             view.update(cx, |view, cx| {
                 if dirty {
                     view.relayout(cx);
-                } else if view.is_animating() {
+                } else if view.needs_paint(animate) {
                     cx.notify();
                 }
             });
@@ -1581,7 +1582,7 @@ impl ChatWindow {
         } else {
             let banners = std::iter::once(&self.pin_view).chain(&self.poll_views);
             for view in chats.iter().chain(banners) {
-                if view.read(cx).is_animating() {
+                if view.read(cx).needs_paint(animate) {
                     view.update(cx, |_, cx| cx.notify());
                 }
             }

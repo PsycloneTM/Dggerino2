@@ -12,6 +12,7 @@ use std::{
     time::{Duration, Instant},
 };
 
+use chat_images::Bitmap;
 use chat_layout::{
     ElementSettings, ElementShape, ImageSource, LayoutConfig, LayoutContext, MessageLayout, Paint,
     Point as LayoutPoint,
@@ -38,7 +39,7 @@ use gpui::{
 
 use crate::{
     fonts::{FontSettings, GpuiMeasurer},
-    images::{ImageLinks, PaintImage, RenderCache},
+    images::{ImageLinks, Moving, PaintImage, RenderCache},
     rainbow,
     scrollbar::Scrollbar,
     theme::Theme,
@@ -454,17 +455,15 @@ fn tip_layers(layers: usize) -> (usize, bool) {
     }
 }
 
-/// Paints `image` into `rect`, the room it takes in the layout. Its margins reach beyond that.
+/// Paints `frame` of `image` into `rect`, the room it takes in the layout. Its margins reach beyond that.
 fn paint_picture<Img: PaintImage>(
     image: &Img,
+    frame: Arc<Bitmap>,
     rect: Bounds<Pixels>,
     rendered: &mut RenderCache,
     window: &mut Window,
 ) {
-    let Some(data) = image
-        .current_bitmap()
-        .and_then(|bitmap| rendered.get(bitmap))
-    else {
+    let Some(data) = rendered.get(frame) else {
         return;
     };
     // The margins are scaled as the image is.
@@ -540,10 +539,8 @@ pub struct ChannelView<Img, Set> {
     over_link: bool,
     /// Raised to lay every message out again.
     generation: u64,
-    /// An animated image was on screen at the last paint.
-    animating: bool,
-    /// The animated images painted in messages at the last paint.
-    animated_images: u32,
+    /// What moved at the last paint.
+    moving: Moving<Img>,
     /// The pointer, while it is over the view.
     pointer: Option<gpui::Point<Pixels>>,
     /// The pointer is on the scrollbar, or drags it, so the thumb is drawn wide.
@@ -666,8 +663,7 @@ impl<Img: Clone + PaintImage + 'static, Set: ImageLinks + 'static> ChannelView<I
             pressed_link: None,
             over_link: false,
             generation: 0,
-            animating: false,
-            animated_images: 0,
+            moving: Moving::default(),
             pointer: None,
             over_bar: false,
             scrolls: false,
@@ -945,9 +941,10 @@ impl<Img: Clone + PaintImage + 'static, Set: ImageLinks + 'static> ChannelView<I
         cx.notify();
     }
 
-    /// Whether an animated image was on screen at the last paint, or the view is scrolling.
-    pub fn is_animating(&self) -> bool {
-        self.animating || self.scrollbar.is_animating()
+    /// Whether the view has to be painted again: it is scrolling or, if `animate`, an emote has
+    /// come to its next frame. Painting draws the whole window, so not at every tick.
+    pub fn needs_paint(&self, animate: bool) -> bool {
+        self.scrollbar.is_animating() || (animate && self.moving.outdated())
     }
 
     /// The paint times since the last call.
@@ -1317,12 +1314,12 @@ impl<Img: Clone + PaintImage + 'static, Set: ImageLinks + 'static> ChannelView<I
         let container = layout.container()?;
         let hit = container.elements().get(element)?;
         let source = layout.message().elements.get(hit.source?)?;
-        let mut animated = false;
+        let mut moving = Vec::new();
         let mut picture = |set: &Set, scale: f32| {
             let image = shown.then(|| self.images.exact(set, scale)).flatten()?;
             // starts the load; until then there is only the text
             let bitmap = image.current_bitmap()?;
-            animated |= image.animated();
+            moving.push((image.clone(), bitmap.clone()));
             let (width, height) = image.pixel_size();
             let factor = f64::from(self.clicks.preview_scale);
             let room = size(
@@ -1373,7 +1370,9 @@ impl<Img: Clone + PaintImage + 'static, Set: ImageLinks + 'static> ChannelView<I
                 lines,
             }],
         };
-        self.animating |= animated;
+        for (image, frame) in &moving {
+            self.moving.painted(image, frame);
+        }
         let (font, font_size) = self.fonts.resolve(FontStyle::ChatMediumSmall, self.scale);
         Some(Tip {
             entries,
@@ -1864,8 +1863,7 @@ impl<Img: Clone + PaintImage + 'static, Set: ImageLinks + 'static> ChannelView<I
         let mut y = -(self.layout(index, window) * position.fract());
         let height = f64::from(f32::from(bounds.size.height));
         self.rows.clear();
-        self.animating = false;
-        self.animated_images = 0;
+        self.moving.clear();
         while index < self.layouts.len() && y < height {
             self.rows.push((index, y));
             let row = self.layout(index, window);
@@ -1874,6 +1872,7 @@ impl<Img: Clone + PaintImage + 'static, Set: ImageLinks + 'static> ChannelView<I
             y += row;
             index += 1;
         }
+        let animated = self.moving.images();
 
         if self.banner {
             // The whole message, also while only part of it fits.
@@ -1904,7 +1903,7 @@ impl<Img: Clone + PaintImage + 'static, Set: ImageLinks + 'static> ChannelView<I
         self.stats.total += took;
         self.stats.slowest = self.stats.slowest.max(took);
         self.stats.slow += u32::from(took > SLOW_PAINT);
-        self.stats.animated = self.stats.animated.max(self.animated_images);
+        self.stats.animated = self.stats.animated.max(animated);
     }
 
     /// The highlights of all messages, and the thumb over them.
@@ -2131,13 +2130,20 @@ impl<Img: Clone + PaintImage + 'static, Set: ImageLinks + 'static> ChannelView<I
                 continue;
             }
             if let Paint::Image(image) = &element.paint {
-                self.animating |= image.animated();
-                self.animated_images += u32::from(image.animated());
                 let area = size(
                     px(element.rect.width as f32),
                     px(element.rect.height as f32),
                 );
-                paint_picture(image, Bounds::new(at, area), &mut self.rendered, window);
+                if let Some(frame) = image.current_bitmap() {
+                    self.moving.painted(image, &frame);
+                    paint_picture(
+                        image,
+                        frame,
+                        Bounds::new(at, area),
+                        &mut self.rendered,
+                        window,
+                    );
+                }
                 continue;
             }
             let (text, style, text_color) = match (&element.paint, element.shape) {
@@ -2156,7 +2162,7 @@ impl<Img: Clone + PaintImage + 'static, Set: ImageLinks + 'static> ChannelView<I
             let (font, font_size) = self.fonts.resolve(style, container.scale());
             if element.flags.contains(Flags::DGG_RAINBOW_USERNAME) {
                 // It scrolls, so the view has to keep painting.
-                self.animating = true;
+                self.moving.painted_text();
                 let area = size(
                     px(element.rect.width as f32),
                     px(element.rect.height as f32),
