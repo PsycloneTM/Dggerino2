@@ -4,6 +4,7 @@
 //! `SplitHeader::createMainMenu`. They don't follow the zoom or the theme.
 
 use std::rc::Rc;
+use std::time::Duration;
 
 use app_core::notebook::TabId;
 use chat_rules::hotkeys::HotkeyCategory;
@@ -14,9 +15,11 @@ use dgg::{
 };
 use gpui::prelude::*;
 use gpui::{
-    Context, DispatchPhase, Div, MouseButton, MouseDownEvent, Pixels, Point, Window, canvas, div,
-    px, rgb,
+    AnyWindowHandle, App, Bounds, Context, DispatchPhase, Div, FocusHandle, KeyDownEvent,
+    MouseButton, MouseDownEvent, Pixels, Point, WeakEntity, Window, WindowBounds, WindowKind,
+    WindowOptions, canvas, div, point, px, rgb, size,
 };
+use tokio::sync::oneshot;
 use url::Url;
 
 use super::{
@@ -34,6 +37,9 @@ const LABEL_LEFT: f32 = 28.0;
 const TAB_WIDTH: f32 = 325.0;
 const STRIP_WIDTH: f32 = 190.0;
 const SPLIT_WIDTH: f32 = 253.0;
+/// Whether a menu is a window of its own, as a `QMenu` is, so that it can reach beyond the
+/// window it was opened in. Elsewhere it is drawn in that window.
+const OWN_WINDOWS: bool = cfg!(windows);
 
 /// What a menu is about.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -103,6 +109,28 @@ impl StreamLink {
             .collect()
     }
 }
+
+/// What a window of a menu shows.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(super) enum Part {
+    /// The menu, as opened at this place.
+    Main(MenuKind, Pixels, Pixels),
+    /// The submenu that is open beside it.
+    Sub(Submenu),
+}
+
+/// A window of the open menu.
+pub(super) struct MenuWindow {
+    surface: u64,
+    part: Part,
+    /// The window the menu was opened in.
+    owner: AnyWindowHandle,
+    /// `None` while it is being opened.
+    handle: Option<AnyWindowHandle>,
+}
+
+/// The menu that windows were last asked for: where it is, and which submenu is open.
+pub(super) type Asked = (u64, MenuKind, Pixels, Pixels, Option<Submenu>);
 
 type Run = Rc<dyn Fn(&mut ChatWindow, &mut Window, &mut Context<ChatWindow>)>;
 
@@ -231,20 +259,255 @@ impl ChatWindow {
         window: &Window,
         cx: &mut Context<Self>,
     ) {
-        let size = window.viewport_size();
+        let room = window.viewport_size();
         let bar = self.bar_height();
-        let (width, height) = (menu_width(kind), height(&self.menu_entries(kind)));
-        let left = at.x.min(size.width - px(width)).max(px(0.0));
-        let top = (at.y - bar)
-            .min(size.height - bar - px(height))
-            .max(px(0.0));
+        let (width, high) = (menu_width(kind), height(&self.menu_entries(kind)));
+        // A window of its own is kept on the screen instead.
+        let (left, top) = if self.own_windows() {
+            (at.x, at.y - bar)
+        } else {
+            (
+                at.x.min(room.width - px(width)).max(px(0.0)),
+                (at.y - bar).min(room.height - bar - px(high)).max(px(0.0)),
+            )
+        };
         self.menu = Some(Menu::List {
             kind,
             left,
             top,
             open: None,
+            owner: window.window_handle(),
         });
         cx.notify();
+    }
+
+    fn own_windows(&self) -> bool {
+        OWN_WINDOWS && self.menu_native_ok
+    }
+
+    /// Closes the menus once it is clear that the keyboard went to no window of the menu: a
+    /// click in one of its windows takes it from the window that opened it for a moment.
+    pub(super) fn close_menus_later(&mut self, cx: &mut Context<Self>) {
+        if !self.own_windows() {
+            self.close_menus(cx);
+            return;
+        }
+        let surface = self.current;
+        cx.spawn(async move |this, cx| {
+            cx.background_executor()
+                .timer(Duration::from_millis(100))
+                .await;
+            // fails only while shutting down
+            let _ = this.update(cx, |this: &mut Self, cx| {
+                let mut active = |window: AnyWindowHandle| {
+                    window
+                        .update(cx, |_, window, _| window.is_window_active())
+                        .unwrap_or(false)
+                };
+                let kept = this
+                    .menu_windows
+                    .iter()
+                    .any(|each| each.handle.is_some_and(&mut active) || active(each.owner));
+                if !kept {
+                    this.in_window(surface, |this| this.close_menus(cx));
+                }
+            });
+        })
+        .detach();
+    }
+
+    /// Opens the windows that the open menu needs, once.
+    fn sync_menu_windows(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(Menu::List {
+            kind,
+            left,
+            top,
+            open,
+            owner,
+        }) = self.menu
+        else {
+            return;
+        };
+        let surface = self.current;
+        self.menu_windows.retain(|each| {
+            each.handle
+                .is_none_or(|handle| handle.update(cx, |_, _, _| ()).is_ok())
+        });
+        // where the window's own area is on the screen
+        let bounds = window.bounds();
+        let inside = window.viewport_size();
+        let side = ((bounds.size.width - inside.width) / 2.0).max(px(0.0));
+        let above = (bounds.size.height - inside.height - side).max(px(0.0));
+        let origin = bounds.origin + point(side, above + self.bar_height());
+        let screen = window
+            .display(cx)
+            .map_or(bounds, |display| display.visible_bounds());
+        let entries = self.menu_entries(kind);
+        let (width, high) = (px(menu_width(kind)), px(height(&entries)));
+        let x = (origin.x + left)
+            .min(screen.right() - width)
+            .max(screen.left());
+        let y = (origin.y + top)
+            .min(screen.bottom() - high)
+            .max(screen.top());
+        let wanted = Part::Main(kind, left, top);
+        let main = Bounds::new(point(x, y), size(width, high));
+        let present = |windows: &[MenuWindow], part| {
+            windows
+                .iter()
+                .any(|each| each.surface == surface && each.part == part)
+        };
+        if !present(&self.menu_windows, wanted) {
+            self.open_menu_window(wanted, owner, main, cx);
+        }
+        let Some(submenu) = open else {
+            return;
+        };
+        let Some(offset) = offset_of(&entries, submenu) else {
+            return;
+        };
+        let inner = self.submenu_entries(kind, submenu);
+        let (wide, tall) = (px(submenu.width()), px(height(&inner)));
+        let at = beside(
+            f32::from(x - screen.left()),
+            f32::from(width),
+            f32::from(wide),
+            f32::from(screen.size.width),
+        );
+        // With no room at either side it covers the menu, but starts under the entry that
+        // opened it, so that the entry stays in sight.
+        let below = if at.is_some() { 0.0 } else { ROW_HEIGHT };
+        let at = at.map_or_else(|| screen.right() - wide, |at| screen.left() + px(at));
+        let down = (y + px(offset + below))
+            .min(screen.bottom() - tall)
+            .max(screen.top());
+        let part = Part::Sub(submenu);
+        if !present(&self.menu_windows, part) {
+            self.open_menu_window(
+                part,
+                owner,
+                Bounds::new(point(at, down), size(wide, tall)),
+                cx,
+            );
+        }
+    }
+
+    fn open_menu_window(
+        &mut self,
+        part: Part,
+        owner: AnyWindowHandle,
+        at: Bounds<Pixels>,
+        cx: &mut Context<Self>,
+    ) {
+        let surface = self.current;
+        self.menu_windows.push(MenuWindow {
+            surface,
+            part,
+            owner,
+            handle: None,
+        });
+        let chat = cx.entity();
+        let (found, native) = oneshot::channel();
+        let options = WindowOptions {
+            titlebar: None,
+            window_bounds: Some(WindowBounds::Windowed(at)),
+            kind: WindowKind::PopUp,
+            focus: false,
+            is_movable: false,
+            is_resizable: false,
+            is_minimizable: false,
+            app_id: Some("com.chatterino.chatterino".to_owned()),
+            ..Default::default()
+        };
+        let opened = cx.open_window(options, move |window: &mut Window, cx: &mut App| {
+            // the receiver waits below
+            let _ = found.send(crate::owned::native_handle(window));
+            let focus = cx.focus_handle();
+            window.focus(&focus, cx);
+            cx.new(|cx| {
+                cx.observe(&chat, |_, _, cx| cx.notify()).detach();
+                cx.observe_window_activation(window, |menu: &mut MenuPopup, window, cx| {
+                    if !window.is_window_active() {
+                        // fails only once the application is going
+                        let _ = menu.chat.update(cx, |chat, cx| chat.close_menus_later(cx));
+                    }
+                })
+                .detach();
+                MenuPopup {
+                    chat: chat.downgrade(),
+                    surface,
+                    part,
+                    focus,
+                }
+            })
+        });
+        cx.spawn(async move |this, cx| {
+            let handle = match opened.await {
+                Ok(handle) => Some(handle),
+                Err(error) => {
+                    tracing::error!(%error, "could not open a window for a menu");
+                    None
+                }
+            };
+            if handle.is_some()
+                && let Ok(Some(window)) = native.await
+            {
+                // a click in the menu leaves the keyboard where it was
+                crate::owned::no_activate(window);
+            }
+            // fails only while shutting down
+            let _ = this.update(cx, |this: &mut Self, cx| {
+                let found = this
+                    .menu_windows
+                    .iter_mut()
+                    .find(|each| each.surface == surface && each.part == part);
+                match (found, handle) {
+                    (Some(each), Some(handle)) => each.handle = Some(handle.into()),
+                    _ => {
+                        // the menu goes back into the window
+                        this.menu_windows
+                            .retain(|each| !(each.surface == surface && each.part == part));
+                        this.menu_native_ok = false;
+                        cx.notify();
+                    }
+                }
+            });
+        })
+        .detach();
+    }
+
+    /// What the window of `part` shows, or `None` once it isn't wanted any more.
+    fn menu_window_body(&self, part: Part, cx: &mut Context<Self>) -> Option<Div> {
+        let Some(Menu::List {
+            kind,
+            left,
+            top,
+            open,
+            ..
+        }) = self.menu
+        else {
+            return None;
+        };
+        let origin = (px(0.0), px(0.0));
+        match part {
+            Part::Main(wanted, at_left, at_top) => {
+                (wanted == kind && at_left == left && at_top == top).then(|| {
+                    let width = menu_width(kind);
+                    self.panel(
+                        "menu",
+                        self.menu_entries(kind),
+                        origin,
+                        width,
+                        Some(open),
+                        cx,
+                    )
+                })
+            }
+            Part::Sub(submenu) => (open == Some(submenu)).then(|| {
+                let inner = self.submenu_entries(kind, submenu);
+                self.panel("submenu", inner, origin, submenu.width(), None, cx)
+            }),
+        }
     }
 
     /// Closes what a click elsewhere closes, also one in another window.
@@ -475,7 +738,17 @@ impl ChatWindow {
         let entries = self.menu_entries(kind);
         let width = menu_width(kind);
         let room = window.viewport_size();
-        let submenu = open.and_then(|submenu| {
+        let own = self.own_windows();
+        if own {
+            let asked = (self.current, kind, left, top, open);
+            if self.menu_asked.get() != Some(asked) {
+                self.menu_asked.set(Some(asked));
+                cx.defer_in(window, |this, window, cx| {
+                    this.sync_menu_windows(window, cx)
+                });
+            }
+        }
+        let submenu = open.filter(|_| !own).and_then(|submenu| {
             let offset = offset_of(&entries, submenu)?;
             let inner = self.submenu_entries(kind, submenu);
             let at = beside(
@@ -499,7 +772,7 @@ impl ChatWindow {
                 cx,
             ))
         });
-        let panel = self.panel("menu", entries, (left, top), width, Some(open), cx);
+        let panel = (!own).then(|| self.panel("menu", entries, (left, top), width, Some(open), cx));
         let bar = self.bar_height();
         let chat = cx.entity();
         // The layer doesn't cover the title bar, where a click closes the menu too.
@@ -532,7 +805,7 @@ impl ChatWindow {
             .on_mouse_down(MouseButton::Left, cx.listener(close))
             .on_mouse_down(MouseButton::Right, cx.listener(close))
             .child(above)
-            .child(panel)
+            .children(panel)
             .children(submenu)
     }
 
@@ -546,6 +819,7 @@ impl ChatWindow {
         open: Option<Option<Submenu>>,
         cx: &mut Context<Self>,
     ) -> Div {
+        let surface = self.current;
         let rows = entries.into_iter().enumerate().map(|(index, entry)| {
             let Entry::Item(item) = entry else {
                 return div()
@@ -587,17 +861,45 @@ impl ChatWindow {
             // Resting on an entry opens its submenu and closes another's.
             if open.is_some() {
                 row = row.on_hover(cx.listener(move |this, hovered: &bool, _, cx| {
-                    if *hovered && let Some(Menu::List { open, .. }) = &mut this.menu {
-                        *open = submenu;
-                        cx.notify();
+                    if !*hovered {
+                        return;
                     }
+                    this.in_window(surface, |this| {
+                        if let Some(Menu::List { open, .. }) = &mut this.menu {
+                            *open = submenu;
+                        }
+                    });
+                    cx.notify();
                 }));
             }
             if let Does::Run(run) = item.does {
-                row = row.on_click(cx.listener(move |this, _, window, cx| {
-                    this.menu = None;
-                    run(this, window, cx);
+                row = row.on_click(cx.listener(move |this, _, _, cx| {
+                    // The click may come in a window of the menu, and what it does belongs to
+                    // the window that opened it.
+                    let Some(owner) = this
+                        .in_window(surface, |this| {
+                            let Some(Menu::List { owner, .. }) = this.menu.take() else {
+                                return None;
+                            };
+                            Some(owner)
+                        })
+                        .flatten()
+                    else {
+                        return;
+                    };
+                    let run = run.clone();
+                    let chat = cx.entity();
                     cx.notify();
+                    cx.defer(move |cx| {
+                        // fails if that window is gone
+                        let _ = owner.update(cx, |_, window, cx| {
+                            window.activate_window();
+                            chat.update(cx, |this, cx| {
+                                this.in_window(surface, |this| run(this, window, cx));
+                                cx.notify();
+                            });
+                        });
+                    });
                 }));
             }
             row.into_any_element()
@@ -680,6 +982,44 @@ fn stream_item(link: StreamLink, streams: &[DggLiveStream]) -> Item {
             stream_target(title.to_owned(), link, site_url("/bigscreen"))
         }
         None => disabled(title),
+    }
+}
+
+/// The window of a menu or of its submenu. What it shows belongs to the [`ChatWindow`] that
+/// opened the menu, and it closes by itself once that isn't shown any more.
+pub(super) struct MenuPopup {
+    chat: WeakEntity<ChatWindow>,
+    surface: u64,
+    part: Part,
+    focus: FocusHandle,
+}
+
+impl Render for MenuPopup {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let (surface, part) = (self.surface, self.part);
+        let body = self.chat.upgrade().and_then(|chat| {
+            chat.update(cx, |chat, cx| {
+                chat.in_window(surface, |chat| chat.menu_window_body(part, cx))
+                    .flatten()
+            })
+        });
+        if body.is_none() {
+            window.defer(cx, |window, _| window.remove_window());
+        }
+        let chat = self.chat.clone();
+        div()
+            .size_full()
+            .relative()
+            .track_focus(&self.focus)
+            .on_key_down(move |event: &KeyDownEvent, _, cx| {
+                if event.keystroke.key == "escape" {
+                    // fails only once the application is going
+                    let _ = chat.update(cx, |chat, cx| {
+                        chat.in_window(surface, |chat| chat.close_menus(cx));
+                    });
+                }
+            })
+            .children(body)
     }
 }
 

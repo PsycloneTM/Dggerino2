@@ -38,6 +38,8 @@ pub(super) enum Menu {
         top: Pixels,
         /// The submenu that is open beside it.
         open: Option<Submenu>,
+        /// The window it was opened in, which runs what is chosen.
+        owner: gpui::AnyWindowHandle,
     },
 }
 
@@ -272,12 +274,16 @@ impl ChatWindow {
     /// The open menu: the account popup below the title bar, or a tab's. A click anywhere else
     /// in the window closes it.
     pub(super) fn menu_layer(&self, window: &Window, cx: &mut Context<Self>) -> Option<Div> {
+        if self.menu.is_none() {
+            self.menu_asked.set(None);
+        }
         match self.menu? {
             Menu::List {
                 kind,
                 left,
                 top,
                 open,
+                ..
             } => return Some(self.list_layer(kind, (left, top), open, window, cx)),
             Menu::Account => {}
         }
