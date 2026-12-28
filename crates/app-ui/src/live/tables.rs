@@ -985,6 +985,35 @@ impl ChatWindow {
             )
     }
 
+    /// One tab of a `QTabWidget` as Fusion draws it: a dark line with a light one inside it.
+    pub(super) fn fusion_tab(&self, name: &'static str, first: bool, open: bool) -> Stateful<Div> {
+        div()
+            .id(name)
+            .flex()
+            .h(self.scaled(if open { 31.0 } else { 27.0 }))
+            // neighbours share the dark line between them
+            .when(!first, |tab| tab.ml(-self.scaled(1.0)))
+            // the open one reaches over the pane's edge, and belongs to it
+            .when(open, |tab| tab.mb(-self.scaled(2.0)))
+            .rounded_t(self.scaled(3.0))
+            .border_1()
+            .border_b_0()
+            .border_color(rgb(0x10_10_10))
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .pl(self.scaled(10.0))
+                    .pr(self.scaled(if open { 11.0 } else { 10.0 }))
+                    .rounded_t(self.scaled(2.0))
+                    .border_1()
+                    .border_b_0()
+                    .border_color(rgb(if open { 0x6d_6d_6d } else { 0x65_65_65 }))
+                    .bg(rgb(if open { 0x59_59_59 } else { 0x50_50_50 }))
+                    .child(name),
+            )
+    }
+
     /// Tabs over a pane with the content of the open one (`QTabWidget`).
     pub(super) fn tab_pages(
         &self,
@@ -992,36 +1021,11 @@ impl ChatWindow {
         content: Div,
         cx: &mut Context<Self>,
     ) -> Div {
-        // Fusion draws an edge as a dark line with a light one inside it
         let dark = rgb(0x10_10_10);
         let tabs = names.iter().enumerate().map(|(index, &name)| {
             let open = self.settings_tab == index;
-            div()
-                .id(name)
-                .flex()
-                .h(self.scaled(if open { 31.0 } else { 27.0 }))
-                // neighbours share the dark line between them
-                .when(index > 0, |tab| tab.ml(-self.scaled(1.0)))
-                // the open one reaches over the pane's edge, and belongs to it
-                .when(open, |tab| tab.mb(-self.scaled(2.0)))
-                .rounded_t(self.scaled(3.0))
-                .border_1()
-                .border_b_0()
-                .border_color(dark)
+            self.fusion_tab(name, index == 0, open)
                 .cursor_pointer()
-                .child(
-                    div()
-                        .flex()
-                        .items_center()
-                        .pl(self.scaled(10.0))
-                        .pr(self.scaled(if open { 11.0 } else { 10.0 }))
-                        .rounded_t(self.scaled(2.0))
-                        .border_1()
-                        .border_b_0()
-                        .border_color(rgb(if open { 0x6d_6d_6d } else { 0x65_65_65 }))
-                        .bg(rgb(if open { 0x59_59_59 } else { 0x50_50_50 }))
-                        .child(name),
-                )
                 .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
                     this.settings_tab = index;
                     this.table_scroll.set_offset(point(px(0.0), px(0.0)));
