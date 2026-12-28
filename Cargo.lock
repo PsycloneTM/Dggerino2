@@ -6695,6 +6695,8 @@ dependencies = [
  "chat-util",
  "pcre2",
  "serde_json",
+ "tokio",
+ "tracing",
  "twitch-helix",
  "twitch-irc",
 ]

@@ -8,10 +8,16 @@ Twitch channel, accounts, badges, emotes, users, colours, channel-point rewards,
 - **Planned dependencies (plan section 4.2):** twitch-irc, twitch-helix, twitch-eventsub
 - **Status:** the lines of a channel become messages: chat, with highlights, ignores, replies, cheermotes, channel
   point rewards and shared chat; events such as subscriptions; timeouts, deleted messages and notices. All 120
-  snapshots of `IrcMessageHandler` match. The application does not use this crate yet.
+  snapshots of `IrcMessageHandler` match. Accounts are read and saved as in C++,
+  but the login window does not use them. The application does not use this crate yet.
 
 | Module | Contents |
 |---|---|
+| `accounts` | accounts, login info and permissions |
+| `blocks` | the users that the user blocked |
+| `emotes` | Twitch's emotes, and those that the user can send |
+| `badges` | Twitch's badges, of all channels or of one |
+| `users` | names and pictures of users by ID |
 | `handler` | reads the lines of a channel, live or from its history, into a `MessageSink` |
 | `message_builder` | Twitch chat line to message; the application gives images, emotes and badges through `TwitchMessageHost` |
 | `ignores` | ignored phrases that replace text, keeping emotes in place |

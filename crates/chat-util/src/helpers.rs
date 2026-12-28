@@ -11,6 +11,14 @@ use std::cmp::Ordering;
 
 use unicode_general_category::{GeneralCategory, get_general_category};
 
+/// Escapes text for HTML, like `QString::toHtmlEscaped`.
+pub fn html_escape(text: &str) -> String {
+    text.replace('&', "&amp;")
+        .replace('<', "&lt;")
+        .replace('>', "&gt;")
+        .replace('"', "&quot;")
+}
+
 // ---- duration parsing -------------------------------------------------------------------
 
 /// Is `c` whitespace in the Qt sense (`QChar::isSpace`)?

@@ -14,6 +14,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 
 use chat_net::{NetworkClient, NetworkRequestType};
+use chat_util::helpers::html_escape;
 use emote_css::{DggEmoteContext, DggEmoteCss, DggEmoteStyle, Size, SpriteSheetSpec};
 use serde_json::Value;
 use url::Url;
@@ -81,13 +82,6 @@ fn directory_of(url: &str) -> String {
     clean
         .rfind('/')
         .map_or_else(String::new, |i| clean[..=i].to_owned())
-}
-
-fn html_escape(text: &str) -> String {
-    text.replace('&', "&amp;")
-        .replace('<', "&lt;")
-        .replace('>', "&gt;")
-        .replace('"', "&quot;")
 }
 
 fn sheet_size_of(image: &DggImageRef) -> Size {
