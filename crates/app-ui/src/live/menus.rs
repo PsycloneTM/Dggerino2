@@ -558,8 +558,8 @@ impl ChatWindow {
             |action, arguments| self.keys_of(HotkeyCategory::Window, action, arguments);
         let several = self.shown_tabs().len() > 1;
         vec![
-            item("Rename Tab…", move |this, _, cx| {
-                this.start_rename(id, cx);
+            item("Rename Tab…", move |this, window, cx| {
+                this.start_rename(id, window, cx);
             })
             .into(),
             item("Close Tab", move |this, _, cx| this.close_tab(id, cx))

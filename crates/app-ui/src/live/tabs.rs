@@ -20,8 +20,8 @@ use chat_model::{flags::MessageFlags, font_style::FontStyle};
 use dgg::channel::DggChannel;
 use gpui::prelude::*;
 use gpui::{
-    ClickEvent, Context, Div, Entity, Focusable, PathBuilder, SharedString, TextRun, Window,
-    canvas, div, px, rgb,
+    ClickEvent, Context, Entity, Focusable, KeyDownEvent, PathBuilder, SharedString, TextRun,
+    Window, canvas, div, px,
 };
 
 use super::menus::MenuKind;
@@ -29,8 +29,7 @@ use super::{
     ChatMessage, ChatWindow,
     filters::SplitFilters,
     geometry::Placement,
-    popup::PopupKind,
-    settings_input_style,
+    input_style,
     splits::{DragLabel, has_chat},
     tab_look::TabLook,
 };
@@ -376,113 +375,57 @@ pub(super) enum TabMark {
 /// The tab being dragged.
 struct TabDrag(TabId);
 
-/// The "Rename Tab" dialog (`NotebookTab::showRenameDialog`).
+/// The box in place of the title of the tab being renamed.
 pub(super) struct Rename {
-    /// The window and the tab being renamed.
-    target: Option<(u64, TabId)>,
+    id: TabId,
     input: Entity<input::TextInput>,
 }
 
-impl Rename {
-    pub(super) fn new(cx: &mut Context<ChatWindow>) -> Self {
-        let input = input::new("", "", "Tab name", settings_input_style(), cx);
-        cx.observe(&input, |_, _, cx| cx.notify()).detach();
-        Self {
-            target: None,
-            input,
-        }
-    }
-
-    pub(super) fn input(&self) -> Entity<input::TextInput> {
-        self.input.clone()
-    }
-}
-
 impl ChatWindow {
-    /// Opens the dialog that renames a tab, with its own title as the hint.
-    pub(super) fn start_rename(&mut self, id: TabId, cx: &mut Context<Self>) {
+    /// Puts a box with the tab's own title in its place.
+    pub(super) fn start_rename(&mut self, id: TabId, window: &mut Window, cx: &mut Context<Self>) {
         let Some(tab) = self.tabs.tabs().iter().find(|tab| tab.id == id) else {
             return;
         };
+        let custom = tab.content.custom_title.clone().unwrap_or_default();
         let mut untitled = tab.content.clone();
         untitled.custom_title = None;
         let default_title = title(&untitled);
-        self.rename.target = Some((self.current, id));
-        self.rename
-            .input
-            .update(cx, |input, cx| input.set_placeholder(default_title, cx));
-        // a dialog that is still open was for another tab
-        self.close_popup(PopupKind::RenameTab, cx);
-        self.open_popup(PopupKind::RenameTab, cx);
-    }
-
-    /// What the box starts with: the name the tab was given, if any.
-    pub(super) fn rename_texts(&self) -> Vec<(Entity<input::TextInput>, String)> {
-        let custom = self.rename.target.and_then(|(surface, id)| {
-            let tabs = if surface == self.current {
-                &self.tabs
-            } else {
-                &self.parked.iter().find(|parked| parked.id == surface)?.tabs
-            };
-            let tab = tabs.tabs().iter().find(|tab| tab.id == id)?;
-            tab.content.custom_title.clone()
+        let style = input_style(&self.appearance);
+        let input = input::new("", "Tab name", "Tab name", style, cx);
+        input.update(cx, |input, cx| {
+            input.set_placeholder(default_title, cx);
+            input.set_text(&custom, window, cx);
+            input.select_everything(window, cx);
         });
-        vec![(self.rename.input(), custom.unwrap_or_default())]
+        let focus = input.focus_handle(cx);
+        window.focus(&focus, cx);
+        self.renaming = Some(Rename { id, input });
+        cx.notify();
     }
 
-    /// Keeps the name in the box. An empty name brings the default back.
-    pub(super) fn confirm_rename(&mut self, cx: &mut Context<Self>) {
-        let Some((surface, id)) = self.rename.target.take() else {
+    /// Enter keeps the new name, Escape drops it. An empty name brings the default back.
+    fn rename_key(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        let keep = match event.keystroke.key.as_str() {
+            "enter" => true,
+            "escape" => false,
+            _ => return,
+        };
+        cx.stop_propagation();
+        let Some(Rename { id, input }) = self.renaming.take() else {
             return;
         };
-        let name = self.rename.input.read(cx).content.trim().to_owned();
-        self.in_window(surface, |this| {
-            this.change_tabs(cx, |tabs| {
+        if keep {
+            let name = input.read(cx).content.trim().to_owned();
+            self.change_tabs(cx, |tabs| {
                 if let Some(tab) = tabs.content_mut(id) {
                     tab.custom_title = (!name.is_empty()).then_some(name);
                 }
             });
-        });
+        }
+        let focus = self.input.focus_handle(cx);
+        window.focus(&focus, cx);
         cx.notify();
-    }
-
-    pub(super) fn rename_body(&self, cx: &mut Context<Self>) -> Div {
-        div()
-            .size_full()
-            .flex()
-            .flex_col()
-            .gap(px(6.0))
-            .p(px(11.0))
-            .bg(rgb(0x11_11_11))
-            .text_color(rgb(0xff_ff_ff))
-            .child("Name:")
-            // the ring of the box with the keyboard, and of the button Enter presses
-            .child(
-                div()
-                    .border_1()
-                    .border_color(rgb(0x2a_82_da))
-                    .child(self.input_box(&self.rename.input)),
-            )
-            .child(div().flex_1())
-            .child(
-                div()
-                    .flex()
-                    .justify_end()
-                    .gap(px(8.0))
-                    .child(
-                        self.settings_button("rename-ok", "OK", true)
-                            .border_1()
-                            .border_color(rgb(0x2a_82_da))
-                            .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
-                                this.confirm_rename(cx);
-                                window.remove_window();
-                            })),
-                    )
-                    .child(
-                        self.settings_button("rename-cancel", "Cancel", true)
-                            .on_click(|_, window, _| window.remove_window()),
-                    ),
-            )
     }
 
     /// Marks the other tabs with chat for a new message.
@@ -553,6 +496,7 @@ impl ChatWindow {
         cx: &mut Context<Self>,
         change: impl FnOnce(&mut Notebook<TabDescriptor>),
     ) {
+        self.renaming = None;
         // the splits may no longer be where the drag started; what it did so far is saved here
         self.resizing = None;
         change(&mut self.tabs);
@@ -566,6 +510,7 @@ impl ChatWindow {
         cx: &mut Context<Self>,
         switch: impl FnOnce(&mut Notebook<TabDescriptor>),
     ) {
+        self.renaming = None;
         switch(&mut self.tabs);
         self.save_layout();
         cx.notify();
@@ -958,7 +903,11 @@ impl ChatWindow {
                 .zip(&measured)
                 .enumerate()
                 .filter(|(_, (tab, _))| self.is_shown(tab.id, &tab.content))
-                .map(|(index, (_, measured))| (index, measured.2))
+                .map(|(index, (tab, measured))| {
+                    let renaming = self.renaming.as_ref().is_some_and(|r| r.id == tab.id);
+                    let width = if renaming { 160.0 * scale } else { measured.2 };
+                    (index, width)
+                })
                 .unzip();
             // the sizes of the strip's padding, gap and add button below
             let right = f32::from(window.viewport_size().width);
@@ -1028,6 +977,21 @@ impl ChatWindow {
                         TabPosition::Left => bar.left_0().top_0().bottom_0().w(px(look.line)),
                         TabPosition::Right => bar.right_0().top_0().bottom_0().w(px(look.line)),
                     });
+                let renaming = self.renaming.as_ref().filter(|rename| rename.id == id);
+                if let Some(rename) = renaming {
+                    return element
+                        // a grown row already has its width
+                        .when(!grows, |element| element.w(self.scaled(160.0)))
+                        .on_key_down(cx.listener(Self::rename_key))
+                        .child(indicator)
+                        .child(
+                            div()
+                                .px(px(10.0 * scale))
+                                .py(px(4.0 * scale))
+                                .child(rename.input.clone()),
+                        );
+                }
+
                 // Where the full tab's left and top are, seen from the filled part.
                 let (full_x, full_y) = match position {
                     TabPosition::Top => (0.0, -look.inset),
@@ -1153,10 +1117,15 @@ impl ChatWindow {
                         // not also a click on the strip
                         cx.stop_propagation();
                     }))
-                    .on_click(cx.listener(move |this, event: &ClickEvent, _, cx| {
+                    .on_click(cx.listener(move |this, event: &ClickEvent, window, cx| {
+                        // clicking another tab drops an unfinished name
+                        if this.renaming.take().is_some() {
+                            let focus = this.input.focus_handle(cx);
+                            window.focus(&focus, cx);
+                        }
                         this.tabs.select(id);
                         if event.click_count() == 2 && this.appearance.tabs.rename_on_click {
-                            this.start_rename(id, cx);
+                            this.start_rename(id, window, cx);
                         }
                         cx.notify();
                     }))

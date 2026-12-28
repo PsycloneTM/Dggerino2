@@ -964,6 +964,7 @@ struct ChatWindow {
     backlog: VecDeque<ChatMessage>,
     /// The window's tabs.
     tabs: Notebook<TabDescriptor>,
+    renaming: Option<tabs::Rename>,
     closed_splits: ClosedSplits,
     /// Where the window was last seen to be; `None` until it moves or is resized.
     placement: Option<geometry::Placement>,
@@ -1070,7 +1071,6 @@ struct ChatWindow {
     highlight_editor: highlights::HighlightEditor,
     hotkey_editor: editors::HotkeyEditor,
     filter_creator: editors::FilterCreator,
-    rename: tabs::Rename,
     timeouts: editors::TimeoutButtons,
     /// Which window the fields below belong to for now (see `surfaces`).
     current: u64,
@@ -2278,7 +2278,7 @@ impl ChatWindow {
     /// Keys only arrive along the path to what has the focus. A tab without the chat has no
     /// input box, so the window takes the focus there, and gives it back with the box.
     fn place_focus(&self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.switcher.is_some() {
+        if self.renaming.is_some() || self.switcher.is_some() {
             return;
         }
         if !self.shows_chat() {
@@ -2903,6 +2903,7 @@ pub(crate) fn open_chat(saved: Option<Saved>, replaced: Option<AnyWindowHandle>,
                     settings_file,
                     cache_directory,
                     tabs,
+                    renaming: None,
                     closed_splits: ClosedSplits::default(),
                     adding: false,
                     moving_split: false,
@@ -2992,7 +2993,6 @@ pub(crate) fn open_chat(saved: Option<Saved>, replaced: Option<AnyWindowHandle>,
                     highlight_editor: highlights::HighlightEditor::new(cx),
                     hotkey_editor: editors::HotkeyEditor::new(cx),
                     filter_creator: editors::FilterCreator::new(cx),
-                    rename: tabs::Rename::new(cx),
                     timeouts: editors::TimeoutButtons::new(cx),
                     current: surfaces::MAIN,
                     parked: Vec::new(),

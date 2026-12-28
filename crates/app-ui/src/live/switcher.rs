@@ -98,6 +98,7 @@ fn searched(id: TabId, tab: &TabDescriptor) -> Searched {
 impl ChatWindow {
     pub(super) fn open_switcher(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.menu = None;
+        self.renaming = None;
         self.end_history_search(window, cx);
         let hint = "Jump to a channel";
         let input = input::new("", hint, hint, input_style(&self.appearance), cx);

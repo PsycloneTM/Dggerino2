@@ -58,6 +58,7 @@ macro_rules! surface {
 
 surface! {
     tabs: Notebook<TabDescriptor>,
+    renaming: Option<tabs::Rename>,
     closed_splits: ClosedSplits,
     adding: bool,
     moving_split: bool,
@@ -341,6 +342,7 @@ impl ChatWindow {
         Surface {
             id: popup.id,
             tabs: popup.tabs,
+            renaming: None,
             closed_splits: ClosedSplits::default(),
             adding: false,
             moving_split: false,
