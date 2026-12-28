@@ -19,7 +19,7 @@ use super::{
 /// `setScaleIndependentSize`, for the width and the height.
 pub(super) const SIZE: f32 = 200.0;
 /// How far left of the name it starts (`WindowManager::showAccountSelectPopup`).
-const LEFT_OF_NAME: f32 = 30.0;
+pub(super) const LEFT_OF_NAME: f32 = 30.0;
 /// The margins of a window's layout in Fusion.
 const MARGIN: f32 = 11.0;
 

@@ -684,7 +684,7 @@ impl ChatWindow {
                 .keys(self.split_keys("popupOverlay"))
                 .into(),
             item("Search…", |this, _, cx| {
-                this.open_popup(PopupKind::Search, cx);
+                this.open_search(false, cx);
             })
             .keys(self.split_keys("showSearch"))
             .into(),

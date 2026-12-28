@@ -605,3 +605,76 @@ fn the_name_list_has_the_cpp_popups_size(cx: &mut TestAppContext) {
     chat.press("tab");
     assert_eq!(chat.text(), "zza ");
 }
+
+/// `showGlobalSearch` and `goToMessage`: a message found in another tab's split is gone to.
+#[gpui::test]
+fn global_search_finds_and_goes_to_a_message_of_another_tab(cx: &mut TestAppContext) {
+    let mut chat = open(cx, json!({}));
+    // a split is made when its tab is first opened
+    let window = chat.window.clone();
+    for tab in [1, 0] {
+        chat.cx.update(|gpui_window, cx| {
+            window.update(cx, |chat, cx| {
+                chat.open_shown_tab(tabs::TabChoice::At(tab), cx);
+                chat.sync_panes(gpui_window, cx);
+            });
+        });
+        chat.cx.run_until_parked();
+    }
+    chat.update(Update::Add(Arc::new(Messages.system_message("needle"))));
+    let found = chat.cx.update(|gpui_window, cx| {
+        window.update(cx, |chat, cx| {
+            // only the second tab keeps it
+            let first = chat.view.clone();
+            first.update(cx, |view, cx| view.clear_messages(cx));
+            chat.open_search(false, cx);
+            let alone = chat.search_view.read(cx).messages().count();
+            chat.open_search(true, cx);
+            chat.fill_search(cx);
+            let key = chat
+                .search_view
+                .read(cx)
+                .messages()
+                .find(|message| message.message_text == "needle")
+                .map(crate::channel_view::message_key);
+            if let Some(key) = key {
+                chat.go_to_message(key, gpui_window, cx);
+            }
+            (alone, key.is_some())
+        })
+    });
+    chat.cx.run_until_parked();
+    assert_eq!(found, (0, true));
+    assert_eq!(chat.selected_tab(), 1);
+}
+
+/// `moveTab` and `selectTabHistoryBack` of the window's hotkeys.
+#[gpui::test]
+fn hotkeys_move_tabs_and_go_back_through_them(cx: &mut TestAppContext) {
+    let bind = |keys: &str, action: &str, arguments: &[&str]| json!({ "category": "window", "keySequence": keys, "action": action, "arguments": arguments });
+    let mut chat = open(
+        cx,
+        json!({
+            "move": bind("Ctrl+M", "moveTab", &["next"]),
+            "second": bind("Ctrl+J", "openTab", &["0"]),
+            "back": bind("Ctrl+B", "selectTabHistoryBack", &[]),
+        }),
+    );
+    let titles = |chat: &mut Chat| {
+        chat.window.read_with(chat.cx, |chat, _| {
+            let tabs = chat.tabs.tabs().iter();
+            tabs.filter_map(|tab| tab.content.custom_title.clone())
+                .collect::<Vec<_>>()
+        })
+    };
+    chat.press("ctrl-m");
+    assert_eq!(titles(&mut chat), ["second", "first"]);
+    assert_eq!(chat.selected_tab(), 1);
+    // past the end, it stays
+    chat.press("ctrl-m");
+    assert_eq!(titles(&mut chat), ["second", "first"]);
+    chat.press("ctrl-j");
+    assert_eq!(chat.selected_tab(), 0);
+    chat.press("ctrl-b");
+    assert_eq!(chat.selected_tab(), 1);
+}

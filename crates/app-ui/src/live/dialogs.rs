@@ -250,8 +250,15 @@ fn from_hsv([hue, saturation, value]: [f32; 3]) -> [u8; 3] {
 /// `#RRGGBB` or `#RRGGBBAA`, as typed in the picker.
 fn parse_typed(text: &str) -> Option<[u8; 4]> {
     let digits = text.trim().strip_prefix('#')?;
+    if !digits.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return None;
+    }
     let value = u32::from_str_radix(digits, 16).ok()?;
+    // in the short forms each digit stands for two of itself
+    let doubled = |shift: u32| u8::try_from((value >> shift) & 0xf).map(|d| d * 0x11).ok();
     match digits.len() {
+        3 => Some([doubled(8)?, doubled(4)?, doubled(0)?, 0xff]),
+        4 => Some([doubled(12)?, doubled(8)?, doubled(4)?, doubled(0)?]),
         6 => Some(((value << 8) | 0xff).to_be_bytes()),
         8 => Some(value.to_be_bytes()),
         _ => None,
@@ -1103,5 +1110,18 @@ impl ChatWindow {
                     .child(accept)
                     .child(cancel),
             )
+    }
+}
+
+#[cfg(test)]
+mod hex_tests {
+    use super::parse_typed;
+
+    /// `tests/src/ColorInput.cpp`.
+    #[test]
+    fn parses_short_hex() {
+        assert_eq!(parse_typed("#2468"), Some([0x22, 0x44, 0x66, 0x88]));
+        assert_eq!(parse_typed("#246"), Some([0x22, 0x44, 0x66, 0xff]));
+        assert_eq!(parse_typed("#+46"), None);
     }
 }

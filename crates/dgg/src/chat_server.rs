@@ -1624,7 +1624,10 @@ mod tests {
             server.channel().message_snapshot()[0]
                 .elements
                 .iter()
-                .filter(|e| e.flags.contains(chat_model::element_flags::MessageElementFlags::DGG_COMBO_SPLAT))
+                .filter(|e| {
+                    e.flags
+                        .contains(chat_model::element_flags::MessageElementFlags::DGG_COMBO_SPLAT)
+                })
                 .count()
         };
         assert_eq!(splats(), 2, "grey under red");

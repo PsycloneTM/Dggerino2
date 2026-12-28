@@ -408,8 +408,12 @@ impl ChatWindow {
 
     fn open_now(&mut self, kind: PopupKind, cx: &mut Context<Self>) {
         if kind == PopupKind::Search {
-            let pane = self.pane(self.selected_split());
-            self.search_source = pane.map(|pane| pane.view.clone());
+            self.search_sources = if self.search_everywhere {
+                self.chat_views()
+            } else {
+                let pane = self.pane(self.selected_split());
+                pane.map(|pane| pane.view.clone()).into_iter().collect()
+            };
         }
         if let Some(index) = self.popups.iter().position(|(open, _)| *open == kind) {
             let Some(handle) = self.popups[index].1 else {

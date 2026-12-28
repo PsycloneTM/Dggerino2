@@ -514,7 +514,7 @@ Every C++ test **case** (`TEST/TEST_F/TEST_P`) is in scope for porting unless it
 | `tests/src/ChannelChatters.cpp` | 5 | chat-model | WP-103 | DONE |
 | `tests/src/ChannelHelpers.cpp` | 2 | chat-model | WP-103 | DONE |
 | `tests/src/ChatterSet.cpp` | 3 | chat-model | WP-103 | DONE |
-| `tests/src/ColorInput.cpp` | 1 | app-ui | WP-303 | TODO |
+| `tests/src/ColorInput.cpp` | 1 | app-ui | WP-303 | PORTED (the case as a unit test in `live/dialogs.rs`) |
 | `tests/src/Commands.cpp` | 5 | chat-rules | WP-305 | 4 of 5 PORTED (ban, timeout, unban and custom commands pass. Helix E2E remains in WP-409) |
 | `tests/src/Contributors.cpp` | 1 | app-ui | WP-303 | TODO |
 | `tests/src/DggAccount.cpp` | 2 | dgg | WP-106 | DONE |

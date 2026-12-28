@@ -1047,7 +1047,9 @@ struct ChatWindow {
     search_input: Entity<input::TextInput>,
     search_query: String,
     /// The view of the split the search was opened from.
-    search_source: Option<Entity<BannerView>>,
+    search_sources: Vec<Entity<BannerView>>,
+    /// The search is of every split, not only the selected one.
+    search_everywhere: bool,
     /// What the filter window is choosing, while it is open.
     filter_pick: Option<filters::FilterPick>,
     emotes: Vec<lists::EmoteEntry>,
@@ -1533,6 +1535,7 @@ impl ChatWindow {
             ViewEvent::UserCard(nick) => self.open_user_card(nick, cx),
             ViewEvent::MessageCommand(run) => self.run_message_command(run, cx),
             ViewEvent::Favourite(link, add) => self.set_favourite(link, *add, cx),
+            ViewEvent::GoToMessage(key) => self.go_to_message(*key, window, cx),
         }
     }
 
@@ -2991,12 +2994,14 @@ pub(crate) fn open_chat(saved: Option<Saved>, replaced: Option<AnyWindowHandle>,
                 search_view.update(cx, |view, _| {
                     view.set_pause(0.0, None);
                     view.set_menu_commands(menu_commands(rules.clone()));
+                    view.offer_go_to();
                 });
                 let (card_view, card_events) = chat_view(&appearance, window, cx);
                 card_view.update(cx, |view, cx| {
                     view.set_pause(0.0, None);
                     view.set_menu_commands(menu_commands(rules.clone()));
                     view.set_limit(card_scrollback(), cx);
+                    view.offer_go_to();
                 });
                 let note_input = input::new("", "Notes", "Notes", style, cx);
                 note_input.update(cx, |input, _| input.set_multiline());
@@ -3140,7 +3145,8 @@ pub(crate) fn open_chat(saved: Option<Saved>, replaced: Option<AnyWindowHandle>,
                     search_view,
                     search_input,
                     search_query: String::new(),
-                    search_source: None,
+                    search_sources: Vec::new(),
+                    search_everywhere: false,
                     filter_pick: None,
                     emotes: Vec::new(),
                     emojis: None,

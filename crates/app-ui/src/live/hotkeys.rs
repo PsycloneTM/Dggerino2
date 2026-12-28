@@ -5,16 +5,18 @@
 //! `SplitInput::addShortcuts`. An action that the application has nothing for leaves its key
 //! alone.
 
+use crate::appearance as keys;
 use app_core::split_tree::Direction;
 use chat_rules::{
     commands::Variables,
     hotkeys::{Hotkey, HotkeyCategory},
     keymap::Press,
 };
-use gpui::{Context, Keystroke, Window};
+use gpui::{Bounds, Context, Keystroke, Size, Window, point, px};
 
 use super::{
     ChatWindow, Command, PanelKind, PopupKind,
+    account_menu::LEFT_OF_NAME,
     tabs::{TabChoice, Visibility},
 };
 
@@ -149,7 +151,8 @@ impl ChatWindow {
             "clearMessages" => self.view.update(cx, |view, cx| view.clear_messages(cx)),
             "reconnect" => self.request_reconnect(cx),
             "openViewerList" => self.open_list(PanelKind::Viewers, cx),
-            "showSearch" => self.open_popup(PopupKind::Search, cx),
+            "showSearch" => self.open_search(false, cx),
+            "showGlobalSearch" => self.open_search(true, cx),
             "pickFilters" => self.open_filters(cx),
             "changeChannel" => self.change_channel(cx),
             "runCommand" => return self.run_command(first, cx),
@@ -202,6 +205,26 @@ impl ChatWindow {
                 };
                 self.set_tab_visibility(visibility, window, cx);
             }
+            "moveTab" => return first.is_some_and(|target| self.move_selected_tab(target, cx)),
+            // the history itself is not added to (`selectHistoryBack`)
+            "selectTabHistoryBack" => self.switch_tab(cx, |tabs| tabs.go_back()),
+            "selectTabHistoryForward" => self.switch_tab(cx, |tabs| tabs.go_forward()),
+            "openAccountSelector" => {
+                // C++ opens it at the corner, not by the name
+                let corner = Bounds::new(point(px(LEFT_OF_NAME), px(0.0)), Size::default());
+                self.open_account_menu(corner, window, cx);
+            }
+            "setStreamerMode" => {
+                let mode: u64 = match first.unwrap_or("toggle") {
+                    "off" => 0,
+                    "on" => 1,
+                    "auto" => 2,
+                    "toggle" => u64::from(!self.streaming),
+                    _ => return false,
+                };
+                self.set_display_option(keys::STREAMER_MODE, mode.into(), cx);
+            }
+            "quit" => cx.quit(),
             "zoom" => {
                 // `Settings::setClampedUiScale`
                 let scale = match first {
@@ -213,6 +236,28 @@ impl ChatWindow {
                 self.set_zoom(scale.clamp(0.2, 10.0), cx);
             }
             _ => return false,
+        }
+        true
+    }
+
+    /// `moveTab`: the open tab one place along, or to a place counted from 0. A place past
+    /// either end leaves it, and so does a locked layout (`rearrangePage`).
+    fn move_selected_tab(&mut self, target: &str, cx: &mut Context<Self>) -> bool {
+        let Some(id) = self.tabs.selected() else {
+            return false;
+        };
+        let Some(at) = self.tabs.tabs().iter().position(|tab| tab.id == id) else {
+            return false;
+        };
+        let to = match target {
+            "next" => at.checked_add(1),
+            "previous" => at.checked_sub(1),
+            place => place.parse().ok(),
+        };
+        if let Some(to) = to.filter(|&to| to < self.tabs.tabs().len())
+            && !self.appearance.tabs.locked
+        {
+            self.switch_tab(cx, |tabs| tabs.move_tab(id, to));
         }
         true
     }

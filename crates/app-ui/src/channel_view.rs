@@ -261,6 +261,76 @@ pub enum ViewEvent {
     /// Make the emote with this link a favourite, or not one any more; `None` for a click with
     /// Ctrl, which depends on the page.
     Favourite(String, Option<bool>),
+    /// Show this message where it stands in its chat. It is named by [`message_key`].
+    GoToMessage(usize),
+}
+
+/// Names a message among those held now: views of one chat share their messages.
+pub fn message_key<Img, Set>(message: &Arc<Message<Img, Set>>) -> usize {
+    Arc::as_ptr(message) as usize
+}
+
+/// How long a message that was gone to stays lit (`highlightAnimation_`).
+const FLASH: Duration = Duration::from_millis(1500);
+
+/// `highlightEasingFunction`: how far the colour is from the lit one to the faded one.
+fn flash_easing(progress: f32) -> f32 {
+    if progress <= 0.1 {
+        1.0 - (10.0 * progress).powi(3)
+    } else {
+        1.0 + (20.0 / 9.0 * (0.5 * progress - 0.5)).powi(3)
+    }
+}
+
+/// `Message::toJson`, without what only Twitch messages carry.
+fn message_json<Img, Set>(message: &Message<Img, Set>) -> String {
+    let argb = |c: Rgba| format!("#{:02x}{:02x}{:02x}{:02x}", c.a, c.r, c.g, c.b);
+    let elements: Vec<_> = message
+        .elements
+        .iter()
+        .map(|element| {
+            let (kind, words) = match &element.kind {
+                ElementKind::Text(text) => ("TextElement", Some(&text.words)),
+                ElementKind::SingleLineText(text) => ("SingleLineTextElement", Some(&text.words)),
+                ElementKind::Link { text, .. } => ("LinkElement", Some(&text.words)),
+                ElementKind::Mention { text, .. } => ("MentionElement", Some(&text.words)),
+                ElementKind::Image { .. } => ("ImageElement", None),
+                ElementKind::CircularImage { .. } => ("CircularImageElement", None),
+                _ => ("Element", None),
+            };
+            let flags: Vec<_> = element.flags.iter_names().map(|(name, _)| name).collect();
+            let mut json = serde_json::json!({ "type": kind, "flags": flags });
+            if let Some(words) = words {
+                json["words"] = serde_json::json!(words);
+            }
+            json
+        })
+        .collect();
+    let flags = message.flags.get();
+    let flags: Vec<_> = flags.iter_names().map(|(name, _)| name).collect();
+    let time = jiff::Timestamp::from_millisecond(message.timestamp_ms)
+        .map(|time| time.to_string())
+        .unwrap_or_default();
+    let mut json = serde_json::json!({
+        "flags": flags,
+        "id": message.id,
+        "searchText": message.search_text,
+        "messageText": message.message_text,
+        "loginName": message.login_name,
+        "displayName": message.display_name,
+        "localizedName": message.localized_name,
+        "userID": message.user_id,
+        "timeoutUser": message.timeout_user,
+        "channelName": message.channel_name,
+        "usernameColor": message.username_color.map(argb),
+        "count": message.count,
+        "timestamp": time,
+        "elements": elements,
+    });
+    if let Some(color) = message.highlight_color {
+        json["highlightColor"] = serde_json::json!(argb(color));
+    }
+    format!("{json:#}")
 }
 
 /// A command and the message it was chosen on.
@@ -295,6 +365,7 @@ enum Action {
     Run(Box<MessageCommand>),
     /// Makes the emote a favourite, or not one any more.
     Favourite(String, bool),
+    GoTo(usize),
 }
 
 /// Open and copy the image, then open and copy the page.
@@ -504,6 +575,10 @@ pub struct ChannelView<Img, Set> {
     menu_commands: Option<MenuCommands>,
     /// The links of the favourite emotes, in the emote menu only.
     favourites: Option<Vec<String>>,
+    /// Messages here are out of their place, so their menu offers to go to it.
+    offers_go_to: bool,
+    /// The message gone to last and when, while it is lit.
+    flash: Option<(usize, Instant)>,
     /// Whether the next message added takes the other background.
     next_alternate: bool,
     /// The newest message when the chat was last looked away from.
@@ -611,6 +686,8 @@ impl<Img: Clone + PaintImage + 'static, Set: ImageLinks + 'static> ChannelView<I
             clicks: Clicks::default(),
             menu_commands: None,
             favourites: None,
+            offers_go_to: false,
+            flash: None,
             next_alternate: false,
             last_read: None,
             list: false,
@@ -739,6 +816,29 @@ impl<Img: Clone + PaintImage + 'static, Set: ImageLinks + 'static> ChannelView<I
     /// Leaves all input to the owner.
     pub fn set_passive(&mut self) {
         self.passive = true;
+    }
+
+    /// Puts "Go to message" in the menu of the messages (search results and user cards).
+    pub fn offer_go_to(&mut self) {
+        self.offers_go_to = true;
+    }
+
+    /// Scrolls to the message named `key` and lights it up (`scrollToMessage`). Returns
+    /// whether it is here.
+    pub fn scroll_to_message(&mut self, key: usize, cx: &mut Context<Self>) -> bool {
+        let found = self
+            .layouts
+            .iter()
+            .rposition(|layout| message_key(layout.message()) == key);
+        let Some(index) = found else {
+            return false;
+        };
+        self.flash = Some((key, Instant::now()));
+        let value = self.scrollbar.minimum() + index as f64;
+        self.scrollbar
+            .set_desired_value(value, self.scrolling.smooth_new_messages);
+        cx.notify();
+        true
     }
 
     /// Scrolls up or down by as many messages as fit, like the `scrollPage` hotkey.
@@ -1308,6 +1408,7 @@ impl<Img: Clone + PaintImage + 'static, Set: ImageLinks + 'static> ChannelView<I
                     Action::Favourite(link, add) => {
                         cx.emit(ViewEvent::Favourite(link, Some(add)));
                     }
+                    Action::GoTo(key) => cx.emit(ViewEvent::GoToMessage(key)),
                 }
             }
             cx.notify();
@@ -1476,10 +1577,34 @@ impl<Img: Clone + PaintImage + 'static, Set: ImageLinks + 'static> ChannelView<I
                 items.push((label.into(), Action::Copy(text)));
             }
         }
+        // as in C++, only a right click with Shift offers these
+        let shift = gpui::Modifiers {
+            shift: true,
+            ..gpui::Modifiers::default()
+        };
+        if event.modifiers == shift
+            && let Some((index, _)) = row
+            && let Some(layout) = self.layouts.get(index)
+        {
+            let message = layout.message();
+            if !message.id.is_empty() {
+                let id = Action::Copy(message.id.clone());
+                items.push(("Copy message ID".into(), id));
+            }
+            let json = Action::Copy(message_json(message));
+            items.push(("Copy message JSON".into(), json));
+        }
         let commands =
             row.and_then(|(index, _)| self.command_entries(index, event.position, window));
         if let Some(commands) = commands {
             items.push(("Execute command".into(), Action::Submenu(commands)));
+        }
+        if self.offers_go_to
+            && let Some((index, _)) = row
+            && let Some(layout) = self.layouts.get(index)
+        {
+            let action = Action::GoTo(message_key(layout.message()));
+            items.push(("Go to message".into(), action));
         }
         if !items.is_empty() {
             self.menu = Some(Menu {
@@ -1961,6 +2086,30 @@ impl<Img: Clone + PaintImage + 'static, Set: ImageLinks + 'static> ChannelView<I
         if background != regular {
             let area = size(self.bounds.size.width, px(layout.height() as f32));
             window.paint_quad(fill(Bounds::new(origin, area), color(background)));
+        }
+        if let Some((key, since)) = self.flash
+            && message_key(layout.message()) == key
+        {
+            let progress = since.elapsed().as_secs_f32() / FLASH.as_secs_f32();
+            if progress < 1.0 {
+                let lit = self.theme.color("messages.highlightAnimationStart");
+                let faded = self.theme.color("messages.highlightAnimationEnd");
+                let t = flash_easing(progress);
+                let mix = |a: u8, b: u8| {
+                    (f32::from(a) + (f32::from(b) - f32::from(a)) * t).clamp(0.0, 255.0) as u8
+                };
+                let now = Rgba::new(
+                    mix(lit.r, faded.r),
+                    mix(lit.g, faded.g),
+                    mix(lit.b, faded.b),
+                    mix(lit.a, faded.a),
+                );
+                let area = size(self.bounds.size.width, px(layout.height() as f32));
+                window.paint_quad(fill(Bounds::new(origin, area), color(now)));
+                window.request_animation_frame();
+            } else {
+                self.flash = None;
+            }
         }
 
         if !self.selection.is_empty() {
