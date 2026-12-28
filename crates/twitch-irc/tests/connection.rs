@@ -2,82 +2,16 @@
 //! The IRC connection against a local server.
 #![allow(clippy::unwrap_used)]
 
+mod common;
+
 use std::time::Duration;
 
 use chat_net::StreamConnector;
-use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
-use tokio::net::{TcpListener, TcpStream};
+use common::{LONG, Server, timing};
 use tokio::sync::mpsc::UnboundedReceiver;
 use twitch_irc::connection::{
-    ConnectionEvent, ConnectionSettings, ConnectionTiming, ConnectionType, IrcConnection, IrcLogin,
-    IrcServerAddress,
+    ConnectionEvent, ConnectionTiming, ConnectionType, IrcConnection, IrcLogin,
 };
-
-const LONG: Duration = Duration::from_secs(20);
-
-fn timing() -> ConnectionTiming {
-    ConnectionTiming {
-        // Long enough that no test sees a ping unless it asks for one.
-        ping_interval: LONG,
-        reconnect_delay: Duration::from_millis(20),
-        connect_timeout: LONG,
-    }
-}
-
-struct Server(TcpListener);
-
-impl Server {
-    async fn new() -> Self {
-        Self(TcpListener::bind("127.0.0.1:0").await.unwrap())
-    }
-
-    fn settings(&self, kind: ConnectionType, login: IrcLogin) -> ConnectionSettings {
-        ConnectionSettings {
-            server: IrcServerAddress {
-                host: "127.0.0.1".to_owned(),
-                port: self.0.local_addr().unwrap().port(),
-                secure: false,
-            },
-            kind,
-            login,
-        }
-    }
-
-    fn anonymous(&self) -> ConnectionSettings {
-        self.settings(ConnectionType::Read, IrcLogin::anonymous())
-    }
-
-    async fn accept(&self) -> Client {
-        let accepted = tokio::time::timeout(LONG, self.0.accept()).await;
-        Client(BufReader::new(accepted.unwrap().unwrap().0))
-    }
-
-    /// Accepts a client and lets it log in.
-    async fn accept_login(&self) -> Client {
-        let mut client = self.accept().await;
-        while !client.line().await.starts_with("USER ") {}
-        client.send(":tmi.twitch.tv 001 me :Welcome, GLHF!").await;
-        client
-    }
-}
-
-struct Client(BufReader<TcpStream>);
-
-impl Client {
-    async fn line(&mut self) -> String {
-        let mut line = String::new();
-        tokio::time::timeout(LONG, self.0.read_line(&mut line))
-            .await
-            .unwrap()
-            .unwrap();
-        line.trim_end().to_owned()
-    }
-
-    async fn send(&mut self, line: &str) {
-        let line = format!("{line}\r\n");
-        self.0.get_mut().write_all(line.as_bytes()).await.unwrap();
-    }
-}
 
 /// The next event that is not a message.
 async fn state(events: &mut UnboundedReceiver<ConnectionEvent>) -> ConnectionEvent {
