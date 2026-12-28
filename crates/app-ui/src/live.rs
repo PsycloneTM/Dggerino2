@@ -255,6 +255,8 @@ enum Update {
     /// A new message asks for a sound or a window alert.
     Alert(HighlightAlert),
     Connection(Connection),
+    /// The last split with the chat is gone, and the connection with it.
+    ChatClosed,
     /// The pinned message changed.
     Pinned(Option<PinnedBanner>),
     Poll(Option<DggPoll>),
@@ -372,6 +374,8 @@ enum Command {
     /// A line from the input box, or a vote.
     Say(String),
     Reconnect,
+    /// Whether any split shows the chat now. It is connected only while one does.
+    ChatShown(bool),
     /// Fetch the preview picture of an embed.
     Thumbnail(String),
     /// Check a login key with the site.
@@ -471,8 +475,36 @@ fn local_time(timestamp_ms: i64) -> TimeOfDay {
     }
 }
 
-struct Host {
+/// The window's end for one chat. Says nothing more once that chat is closed, so that what was
+/// still on its way doesn't show up in the next one.
+#[derive(Clone)]
+struct ChatUpdates {
     updates: UnboundedSender<Update>,
+    closed: Arc<AtomicBool>,
+}
+
+impl ChatUpdates {
+    fn new(updates: UnboundedSender<Update>) -> Self {
+        Self {
+            updates,
+            closed: Arc::default(),
+        }
+    }
+
+    fn send(&self, update: Update) {
+        if !self.closed.load(Ordering::Acquire) {
+            // The window is gone only while shutting down.
+            let _ = self.updates.send(update);
+        }
+    }
+
+    fn close(&self) {
+        self.closed.store(true, Ordering::Release);
+    }
+}
+
+struct Host {
+    updates: ChatUpdates,
     rules: Arc<Rules>,
     /// The account's name; `None` for a guest.
     username: Option<String>,
@@ -531,17 +563,16 @@ impl ChatHost<ImagePtr, ImageSet> for Host {
 impl DggChatHost<ImagePtr, ImageSet> for Host {
     fn trigger_highlights(&self, alert: &HighlightAlert) {
         if *alert != HighlightAlert::default() {
-            let _ = self.updates.send(Update::Alert(alert.clone()));
+            self.updates.send(Update::Alert(alert.clone()));
         }
     }
 
     fn open_url(&self, url: &str) {
-        // The window is gone only while shutting down.
-        let _ = self.updates.send(Update::OpenUrl(url.to_owned()));
+        self.updates.send(Update::OpenUrl(url.to_owned()));
     }
 
     fn quit(&self) {
-        let _ = self.updates.send(Update::Quit);
+        self.updates.send(Update::Quit);
     }
 }
 
@@ -549,63 +580,43 @@ fn notice(updates: &UnboundedSender<Update>, text: &str) {
     let _ = updates.send(Update::Add(Arc::new(Messages.system_message(text))));
 }
 
-/// The account of `DGG_LOGIN_KEY`, or the guest if there is none or it doesn't work.
-async fn account(updates: &UnboundedSender<Update>) -> DggAccount {
+/// The account of `DGG_LOGIN_KEY`, or the guest if there is none or it doesn't work, and what to
+/// say about that in the chat.
+async fn account() -> (DggAccount, Option<String>) {
     let key = std::env::var("DGG_LOGIN_KEY").unwrap_or_default();
     if key.trim().is_empty() {
-        notice(
-            updates,
-            "Reading as a guest. Add an account from the name menu to send.",
-        );
-        return DggAccount::anonymous();
+        let text = "Reading as a guest. Add an account from the name menu to send.";
+        return (DggAccount::anonymous(), Some(text.to_owned()));
     }
     match verify_login_key(DggWebSocketConfig::default(), &key, VERIFY_TIMEOUT).await {
-        Ok(data) => DggAccount::new(&data),
-        Err(error) => {
-            notice(updates, &format!("{error} Reading as a guest."));
-            DggAccount::anonymous()
-        }
+        Ok(data) => (DggAccount::new(&data), None),
+        Err(error) => (
+            DggAccount::anonymous(),
+            Some(format!("{error} Reading as a guest.")),
+        ),
     }
 }
 
-/// Runs the chat server until the window drops its end of `typed`.
-async fn serve(
-    mut typed: UnboundedReceiver<Command>,
-    updates: UnboundedSender<Update>,
-    emoji_set: String,
-    chosen: Option<DggAccountData>,
-    rules: Arc<Rules>,
-) {
-    let network = match NetworkClient::new() {
-        Ok(network) => network,
-        Err(error) => {
-            notice(&updates, &format!("Could not set up HTTP: {error}"));
-            return;
-        }
-    };
-    let account = match chosen {
-        Some(data) => DggAccount::new(&data),
-        None => account(&updates).await,
-    };
-    let name = if account.is_anonymous() {
-        "anonymous".to_owned()
-    } else {
-        account.display_name().to_owned()
-    };
-    let _ = updates.send(Update::Account(name));
-    // Starts looking for broadcasting software before the first highlight needs to know.
-    let _ = rules.mutes_for_streaming();
+/// A chat that isn't connected yet, with an empty history.
+fn new_chat(
+    account: &Arc<DggAccount>,
+    network: &NetworkClient,
+    emoji_set: &str,
+    rules: &Arc<Rules>,
+    updates: &UnboundedSender<Update>,
+) -> (Arc<DggChatServer<ImagePtr, ImageSet>>, ChatUpdates) {
+    let updates = ChatUpdates::new(updates.clone());
     let username = (!account.is_anonymous()).then(|| account.username().to_owned());
     let highlights = Mutex::new((rules.revision(), rules.highlighter(username.as_deref())));
     let server = DggChatServer::new(
         scrollback(),
         Arc::new(Messages),
-        Arc::new(account),
+        account.clone(),
         network.clone(),
-        Arc::new(Factory::new(&emoji_set)),
+        Arc::new(Factory::new(emoji_set)),
         Arc::new(Host {
             updates: updates.clone(),
-            rules,
+            rules: rules.clone(),
             username,
             highlights,
         }),
@@ -624,21 +635,55 @@ async fn serve(
             },
             _ => return,
         };
-        let _ = added.send(update);
+        added.send(update);
     });
+    (server, updates)
+}
+
+/// Runs the chat server until the window drops its end of `typed`. As in C++, nothing is asked of
+/// destiny.gg until a split shows the chat (`DggChatServer::getOrCreate`), and the connection ends
+/// with the last such split.
+async fn serve(
+    mut typed: UnboundedReceiver<Command>,
+    updates: UnboundedSender<Update>,
+    emoji_set: String,
+    chosen: Option<DggAccountData>,
+    rules: Arc<Rules>,
+    mut chat_shown: bool,
+) {
+    let network = match NetworkClient::new() {
+        Ok(network) => network,
+        Err(error) => {
+            notice(&updates, &format!("Could not set up HTTP: {error}"));
+            return;
+        }
+    };
+    let (account, greeting) = match chosen {
+        Some(data) => (DggAccount::new(&data), None),
+        None => account().await,
+    };
+    let account = Arc::new(account);
+    let name = if account.is_anonymous() {
+        "anonymous".to_owned()
+    } else {
+        account.display_name().to_owned()
+    };
+    let _ = updates.send(Update::Account(name));
+    // Starts looking for broadcasting software before the first highlight needs to know.
+    let _ = rules.mutes_for_streaming();
+    let next_chat = || new_chat(&account, &network, &emoji_set, &rules, &updates);
+    let (mut server, mut chat_updates) = next_chat();
     // Before the connection starts, so that the first pin isn't missed.
     let mut events = server.channel().subscribe();
     let mut watching = true;
     let mut users_changed = false;
     // The poll whose texts the window has.
     let mut texts_of = String::new();
-    let (socket, live_socket) = server.start();
-    // The live socket retains the last list across reconnects. Send it as soon as the chat
-    // window starts, then poll for changes alongside the connection state below.
-    let mut embeds = live_socket.embeds();
-    if let Some(current) = embeds.as_ref() {
-        let _ = updates.send(Update::Embeds(current.clone()));
-    }
+    // The chat's and the live socket, while a split shows the chat.
+    let mut sockets = None;
+    // The live socket retains the last list across reconnects, so changes are polled for alongside
+    // the connection state below.
+    let mut embeds = None;
     let mut check = tokio::time::interval(CONNECTION_CHECK);
     let mut live_state = (false, 0);
     let mut connection = Connection::Connecting;
@@ -646,6 +691,26 @@ async fn serve(
     let mut load_tick = tokio::time::interval(stress::TICK);
     load_tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
     loop {
+        if chat_shown && sockets.is_none() {
+            if let Some(text) = &greeting {
+                notice(&updates, text);
+            }
+            sockets = Some(server.start());
+        } else if !chat_shown && let Some((socket, live_socket)) = sockets.take() {
+            socket.stop();
+            live_socket.stop();
+            chat_updates.close();
+            // The next split starts with a new chat, as the C++ channel is gone with its last split.
+            (server, chat_updates) = next_chat();
+            events = server.channel().subscribe();
+            watching = true;
+            users_changed = false;
+            texts_of.clear();
+            embeds = None;
+            live_state = (false, 0);
+            connection = Connection::Connecting;
+            let _ = updates.send(Update::ChatClosed);
+        }
         tokio::select! {
             _ = load_tick.tick(), if load.is_some() => {
                 // Not before the emotes are known, or they would queue up as text.
@@ -658,6 +723,7 @@ async fn serve(
             command = typed.recv() => {
                 match command {
                     None => break,
+                    Some(Command::ChatShown(shown)) => chat_shown = shown,
                     Some(Command::Reconnect) => server.channel().reconnect(),
                     Some(Command::Say(line)) if line.trim() == "/reconnect" => {
                         server.channel().reconnect();
@@ -806,6 +872,9 @@ async fn serve(
                 }
             }
             _ = check.tick() => {
+                let Some((socket, live_socket)) = &sockets else {
+                    continue;
+                };
                 if std::mem::take(&mut users_changed) {
                     let _ = updates.send(Update::UsersChanged);
                 }
@@ -838,8 +907,10 @@ async fn serve(
             }
         }
     }
-    socket.stop();
-    live_socket.stop();
+    if let Some((socket, live_socket)) = sockets {
+        socket.stop();
+        live_socket.stop();
+    }
 }
 
 fn connect(
@@ -848,6 +919,7 @@ fn connect(
     emoji_set: String,
     account: Option<DggAccountData>,
     rules: Arc<Rules>,
+    chat_shown: bool,
 ) {
     std::thread::spawn(move || {
         match tokio::runtime::Builder::new_current_thread()
@@ -855,7 +927,7 @@ fn connect(
             .build()
         {
             Ok(runtime) => {
-                runtime.block_on(serve(typed, updates, emoji_set, account, rules));
+                runtime.block_on(serve(typed, updates, emoji_set, account, rules, chat_shown));
             }
             Err(error) => notice(&updates, &format!("Could not start the chat: {error}")),
         }
@@ -1028,6 +1100,8 @@ struct ChatWindow {
     focus: FocusHandle,
     input: Entity<input::TextInput>,
     typed: UnboundedSender<Command>,
+    /// Whether the chat thread was told that a split shows the chat.
+    chat_shown: bool,
     stream: DggStreamInfo,
     /// The site's list of embeds for the DGG embeds window. `None` until it has sent one.
     embeds: Option<Vec<DggLiveEmbed>>,
@@ -1232,6 +1306,38 @@ impl ChatWindow {
 
     /// Drops the connection and starts again as `account`, with an empty chat.
     fn restart(&mut self, account: DggAccountData, window: &mut Window, cx: &mut Context<Self>) {
+        // Dropping the old sender ends the old chat thread.
+        let emoji_set = self.appearance.emoji_set.clone();
+        let rules = self.rules.clone();
+        self.chat_shown = self.any_window_shows_chat();
+        let shown = self.chat_shown;
+        (self.typed, self._updates) = session(emoji_set, Some(account), rules, shown, window, cx);
+        self.login.interrupted();
+        self.forget_chat(cx);
+    }
+
+    /// Whether a split of any window shows the chat.
+    fn any_window_shows_chat(&self) -> bool {
+        let parked = self.parked.iter().map(|surface| &surface.tabs);
+        let unopened = self.unopened.iter().map(|popup| &popup.tabs);
+        std::iter::once(&self.tabs)
+            .chain(parked)
+            .chain(unopened)
+            .any(tabs::any_chat)
+    }
+
+    /// Has the chat connected while a split shows it, and only then. For after the splits change.
+    fn update_chat_shown(&mut self) {
+        let shown = self.any_window_shows_chat();
+        if shown != self.chat_shown {
+            self.chat_shown = shown;
+            // Fails only if the chat thread is gone.
+            let _ = self.typed.send(Command::ChatShown(shown));
+        }
+    }
+
+    /// Empties what came from the chat, for a new connection.
+    fn forget_chat(&mut self, cx: &mut Context<Self>) {
         for view in self.chat_views() {
             view.update(cx, |view, cx| view.clear_messages(cx));
         }
@@ -1239,11 +1345,6 @@ impl ChatWindow {
         self.search_view
             .update(cx, |view, cx| view.clear_messages(cx));
         self.clear_card_messages(cx);
-        // Dropping the old sender ends the old chat thread.
-        let emoji_set = self.appearance.emoji_set.clone();
-        let rules = self.rules.clone();
-        (self.typed, self._updates) = session(emoji_set, Some(account), rules, window, cx);
-        self.login.interrupted();
         self.connection = Connection::Connecting;
         self.embeds_view.reconnected();
         self.header_thumbnail.reconnected();
@@ -1306,6 +1407,10 @@ impl ChatWindow {
             Update::Connection(connection) => {
                 self.connection = connection;
                 cx.notify();
+            }
+            Update::ChatClosed => {
+                self.forget_chat(cx);
+                self.apply(Update::Stream(DggStreamInfo::default()), window, cx);
             }
             Update::Pinned(pin) => {
                 if let Some(pin) = &pin {
@@ -2729,6 +2834,7 @@ fn session(
     emoji_set: String,
     account: Option<DggAccountData>,
     rules: Arc<Rules>,
+    chat_shown: bool,
     window: &Window,
     cx: &mut Context<ChatWindow>,
 ) -> (UnboundedSender<Command>, Task<()>) {
@@ -2736,7 +2842,7 @@ fn session(
     let (updates, mut received) = unbounded_channel();
     // the interaction tests never go online: they play the chat thread's part themselves
     if !cfg!(test) {
-        connect(typed_lines, updates, emoji_set, account, rules);
+        connect(typed_lines, updates, emoji_set, account, rules, chat_shown);
     }
     let task = cx.spawn_in(window, async move |this, cx| {
         while let Some(update) = received.recv().await {
@@ -3013,7 +3119,17 @@ pub(crate) fn open_chat(saved: Option<Saved>, replaced: Option<AnyWindowHandle>,
                 cx.observe_window_appearance(window, ChatWindow::system_appearance_changed)
                     .detach();
                 let emoji_set = appearance.emoji_set.clone();
-                let (typed, updates) = session(emoji_set, start_account, rules.clone(), window, cx);
+                let chat_shown = std::iter::once(&tabs)
+                    .chain(popups.iter().map(|popup| &popup.tabs))
+                    .any(tabs::any_chat);
+                let (typed, updates) = session(
+                    emoji_set,
+                    start_account,
+                    rules.clone(),
+                    chat_shown,
+                    window,
+                    cx,
+                );
                 cx.spawn(async move |this, cx| {
                     loop {
                         cx.background_executor()
@@ -3167,6 +3283,7 @@ pub(crate) fn open_chat(saved: Option<Saved>, replaced: Option<AnyWindowHandle>,
                     backlog: VecDeque::new(),
                     input,
                     typed,
+                    chat_shown,
                     stream: DggStreamInfo::default(),
                     embeds: None,
                     embeds_search,

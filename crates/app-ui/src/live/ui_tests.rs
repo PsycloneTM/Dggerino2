@@ -59,6 +59,7 @@ fn open<'a>(cx: &'a mut TestAppContext, hotkeys: serde_json::Value) -> Chat<'a> 
             ..tabs::empty_tab()
         };
         chat.tabs = tabs::book(vec![tab("first", true), tab("second", false)]);
+        chat.chat_shown = true;
         cx.notify();
     });
     cx.run_until_parked();
@@ -677,6 +678,69 @@ fn hotkeys_move_tabs_and_go_back_through_them(cx: &mut TestAppContext) {
     assert_eq!(chat.selected_tab(), 0);
     chat.press("ctrl-b");
     assert_eq!(chat.selected_tab(), 1);
+}
+
+/// `DggChatServer::getOrCreate` and `DggChannel`'s `aboutToClose`: connected from the first split
+/// with the chat to the last one, in any window.
+#[gpui::test]
+fn the_chat_is_connected_only_while_a_split_shows_it(cx: &mut TestAppContext) {
+    let mut chat = open(cx, json!({}));
+    let shown = |chat: &mut Chat| {
+        chat.requests()
+            .into_iter()
+            .filter_map(|command| match command {
+                Command::ChatShown(shown) => Some(shown),
+                _ => None,
+            })
+            .collect::<Vec<_>>()
+    };
+    let window = chat.window.clone();
+    window.update(chat.cx, |chat, cx| chat.close_split(cx));
+    assert!(shown(&mut chat).is_empty(), "the other tab shows it");
+    window.update(chat.cx, |chat, cx| {
+        let last = chat.tabs.tabs()[1].id;
+        chat.close_tab(last, cx);
+    });
+    assert_eq!(shown(&mut chat), [false]);
+
+    window.update(chat.cx, |chat, cx| chat.add_tab(cx));
+    assert!(shown(&mut chat).is_empty(), "an empty tab needs no chat");
+    window.update(chat.cx, |chat, cx| chat.reopen_split(cx));
+    assert_eq!(shown(&mut chat), [true]);
+
+    window.update(chat.cx, |chat, cx| chat.popup_split(cx));
+    chat.cx.run_until_parked();
+    window.update(chat.cx, |chat, cx| {
+        chat.in_window(surfaces::MAIN, |chat| chat.close_split(cx));
+    });
+    assert!(shown(&mut chat).is_empty(), "the popup still shows it");
+    window.update(chat.cx, |chat, _| {
+        let popup = chat
+            .window_ids()
+            .into_iter()
+            .find(|&id| id != surfaces::MAIN);
+        chat.popup_closed(popup.unwrap(), gpui::size(px(300.0), px(500.0)));
+    });
+    assert_eq!(shown(&mut chat), [false]);
+}
+
+/// A split opened after the last one was closed starts empty.
+#[gpui::test]
+fn closing_the_chat_forgets_it(cx: &mut TestAppContext) {
+    let mut chat = open(cx, json!({}));
+    let line = Arc::new(Messages.system_message("before"));
+    chat.update(Update::Add(line));
+    chat.update(Update::Connection(Connection::Connected));
+    chat.update(Update::Stream(DggStreamInfo {
+        is_live: true,
+        ..DggStreamInfo::default()
+    }));
+    chat.update(Update::ChatClosed);
+    chat.window.read_with(chat.cx, |chat, _| {
+        assert!(chat.backlog.is_empty());
+        assert_eq!(chat.connection, Connection::Connecting);
+        assert!(!chat.stream.is_live);
+    });
 }
 
 /// `QTextEdit`'s own context menu, which the box of the C++ shows.

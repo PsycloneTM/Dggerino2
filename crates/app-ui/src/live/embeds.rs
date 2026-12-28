@@ -292,15 +292,20 @@ fn shown<'a>(embeds: &'a [DggLiveEmbed], query: &str, sort: Sort) -> Vec<&'a Dgg
 }
 
 /// What to say above the table, if anything. `received` is whether the site has sent a list,
-/// `open` whether the connection is up and `closes` how many have ended.
+/// `wanted` whether a split shows the chat, `open` whether the connection is up and `closes` how
+/// many have ended.
 fn status(
     received: bool,
+    wanted: bool,
     open: bool,
     closes: u64,
     total: usize,
     matching: usize,
 ) -> Option<&'static str> {
-    if !received {
+    if !open && !wanted {
+        // connected only while a split shows the chat; any rows are what the site said last
+        Some("Not connected: no DGG chat is open.")
+    } else if !received {
         Some(if open {
             "Waiting for embeds..."
         } else if closes > 0 {
@@ -335,6 +340,7 @@ impl ChatWindow {
         let found = shown(all, &self.embeds_query, view.sort);
         let status = status(
             self.embeds.is_some(),
+            self.chat_shown,
             view.open,
             view.closes,
             all.len(),
@@ -752,19 +758,28 @@ mod tests {
     #[test]
     fn the_status_follows_the_connection() {
         assert_eq!(
-            status(false, false, 0, 0, 0),
+            status(false, true, false, 0, 0, 0),
             Some("Connecting to destiny.gg...")
         );
-        assert_eq!(status(false, true, 0, 0, 0), Some("Waiting for embeds..."));
         assert_eq!(
-            status(false, false, 1, 0, 0),
+            status(false, true, true, 0, 0, 0),
+            Some("Waiting for embeds...")
+        );
+        assert_eq!(
+            status(false, true, false, 1, 0, 0),
             Some("Couldn't connect to destiny.gg. Retrying...")
         );
         assert_eq!(
-            status(true, false, 1, 3, 3),
+            status(true, true, false, 1, 3, 3),
             Some("Connection lost. Reconnecting...")
         );
-        assert_eq!(status(true, true, 0, 3, 0), Some("No matching embeds."));
-        assert_eq!(status(true, true, 0, 3, 1), None);
+        assert_eq!(
+            status(true, true, true, 0, 3, 0),
+            Some("No matching embeds.")
+        );
+        assert_eq!(status(true, true, true, 0, 3, 1), None);
+        let closed = Some("Not connected: no DGG chat is open.");
+        assert_eq!(status(false, false, false, 0, 0, 0), closed);
+        assert_eq!(status(true, false, false, 0, 3, 3), closed);
     }
 }

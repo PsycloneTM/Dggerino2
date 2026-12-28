@@ -150,6 +150,15 @@ impl TabChoice {
 }
 
 /// A tab without splits, as `Notebook::addPage` makes it.
+/// Whether a split of any of the tabs shows the chat.
+pub(super) fn any_chat(book: &Notebook<TabDescriptor>) -> bool {
+    let mut roots = book
+        .tabs()
+        .iter()
+        .filter_map(|tab| tab.content.root.as_ref());
+    roots.any(has_chat)
+}
+
 pub(super) fn empty_tab() -> TabDescriptor {
     TabDescriptor {
         custom_title: None,
@@ -613,6 +622,7 @@ impl ChatWindow {
         // the splits may no longer be where the drag started; what it did so far is saved here
         self.resizing = None;
         change(&mut self.tabs);
+        self.update_chat_shown();
         self.save_layout();
         cx.notify();
     }

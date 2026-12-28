@@ -211,6 +211,7 @@ impl ChatWindow {
             tabs,
             placement: None,
         });
+        self.update_chat_shown();
         self.save_layout();
         self.open_window_of(id, cx);
     }
@@ -299,6 +300,7 @@ impl ChatWindow {
         self.unopened.retain(|popup| popup.id != id);
         self.popups
             .retain(|(kind, _)| *kind != PopupKind::Window(id));
+        self.update_chat_shown();
         #[allow(clippy::cast_possible_truncation)]
         let whole = |side: gpui::Pixels| f32::from(side).round() as i64;
         self.save(
