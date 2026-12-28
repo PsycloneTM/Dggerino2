@@ -174,6 +174,9 @@ enum Connection {
     Refused,
 }
 
+/// How long without a frame means that the window has none for now.
+const FRAMES_STOPPED: Duration = Duration::from_millis(100);
+
 /// The performance check, on if `DGG_PERF` or `DGG_STRESS` is set.
 struct Perf {
     /// Messages repeated a second.
@@ -1236,6 +1239,8 @@ struct ChatWindow {
     /// Set by the image runtime when an image arrived.
     dirty: Arc<AtomicBool>,
     cleaned: Instant,
+    /// When a frame last took a step of the clock, if the next one will too.
+    framed: Option<Instant>,
     connection: Connection,
     perf: Option<Perf>,
     pin: Option<PinnedBanner>,
@@ -1580,6 +1585,40 @@ impl ChatWindow {
             }
             Update::Quit => cx.quit(),
         }
+    }
+
+    /// The timer's step of the animation clock. Returns how long to wait for the next one.
+    ///
+    /// While no window of ours is active, GPUI shows fewer frames than the timer has steps. So
+    /// then the frames themselves take the steps, and the timer only looks whether they still do:
+    /// a minimized window has none.
+    fn timer_tick(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Duration {
+        if cx.active_window().is_none() {
+            match self.framed {
+                Some(at) if at.elapsed() < FRAMES_STOPPED => return FRAMES_STOPPED,
+                Some(_) => {}
+                None => {
+                    self.framed = Some(Instant::now());
+                    cx.on_next_frame(window, Self::frame_tick);
+                }
+            }
+        }
+        // The views need the window to themselves.
+        let chat = cx.entity();
+        cx.defer(move |cx| chat.update(cx, Self::tick));
+        Duration::from_millis(FRAME_LENGTH_MS)
+    }
+
+    /// The step of the animation clock right before a frame, which then shows it.
+    fn frame_tick(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if cx.active_window().is_some() {
+            self.framed = None;
+            return;
+        }
+        self.framed = Some(Instant::now());
+        cx.on_next_frame(window, Self::frame_tick);
+        let chat = cx.entity();
+        cx.defer(move |cx| chat.update(cx, Self::tick));
     }
 
     /// One step of the animation clock.
@@ -3219,15 +3258,15 @@ pub(crate) fn open_chat(saved: Option<Saved>, replaced: Option<AnyWindowHandle>,
                     window,
                     cx,
                 );
-                cx.spawn(async move |this, cx| {
+                cx.spawn_in(window, async move |this, cx| {
+                    let mut wait = Duration::from_millis(FRAME_LENGTH_MS);
                     loop {
-                        cx.background_executor()
-                            .timer(Duration::from_millis(FRAME_LENGTH_MS))
-                            .await;
-                        let ticked = this.update(cx, |this: &mut ChatWindow, cx| this.tick(cx));
-                        if ticked.is_err() {
+                        cx.background_executor().timer(wait).await;
+                        let next = this.update_in(cx, ChatWindow::timer_tick);
+                        let Ok(next) = next else {
                             break;
-                        }
+                        };
+                        wait = next;
                     }
                 })
                 .detach();
@@ -3453,6 +3492,7 @@ pub(crate) fn open_chat(saved: Option<Saved>, replaced: Option<AnyWindowHandle>,
                     clock,
                     dirty,
                     cleaned: Instant::now(),
+                    framed: None,
                     connection: Connection::Connecting,
                     perf: Perf::from_env(),
                     pin: None,
