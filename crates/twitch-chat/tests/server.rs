@@ -62,6 +62,8 @@ impl TwitchHost<(), ()> for Host {
 
     fn shared_chat_icon(&self) {}
 
+    fn automod_icon(&self) {}
+
     fn gif(&self, _id: &str) {}
 
     fn reply_button(&self) {}
@@ -143,6 +145,7 @@ async fn setup() -> Setup {
     let mut options = ServerOptions::new(connector, ReadConnectionMode::Authenticated, "1.0");
     options.address = irc.address();
     options.timing = timing();
+    options.event_sub = None;
     chat.start(options);
     Setup {
         irc,

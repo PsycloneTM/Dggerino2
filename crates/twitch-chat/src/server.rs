@@ -6,6 +6,7 @@
 //! All network work runs on the Tokio runtime that the server was started on. Methods can be called
 //! from any thread.
 
+mod events;
 mod lines;
 mod requests;
 mod sending;
@@ -20,11 +21,12 @@ use chat_model::emote::EmotePtr;
 use chat_model::flags::MessageFlags;
 use chat_model::message::Message;
 use chat_model::message_sink::MessageContext;
-use chat_net::{NetworkClient, StreamConnector};
+use chat_net::{NetworkClient, StreamConnector, WebSocketPool};
 use chat_util::helpers::now_ms;
 use tokio::runtime::Handle;
 use tokio::sync::mpsc;
 use tokio::task::AbortHandle;
+use twitch_eventsub::EventSub;
 use twitch_helix::Helix;
 use twitch_irc::connection::{
     ConnectionEvent, ConnectionSettings, ConnectionTiming, ConnectionType, IrcConnection, IrcLogin,
@@ -33,6 +35,7 @@ use twitch_irc::connection::{
 use twitch_irc::pool::{
     ChannelsChange, JoinLimits, PoolEvent, ReadConnectionMode, ReadConnectionPool,
 };
+use url::Url;
 
 use crate::accounts::{AccountManager, TwitchAccount};
 use crate::badges::TwitchBadges;
@@ -42,6 +45,7 @@ use crate::emotes::{AccountEmotes, TwitchEmotes};
 use crate::host::{TwitchHost, TwitchSettings};
 use crate::names::clean_channel_name;
 use crate::users::TwitchUsers;
+use events::HelixSubscriptions;
 use sending::SendLimits;
 
 /// How often the server looks for channels whose stream isn't known yet.
@@ -66,6 +70,8 @@ pub struct ServerOptions {
     pub limits: JoinLimits,
     /// The version of the application.
     pub version: String,
+    /// Where EventSub is, or `None` to go without its events.
+    pub event_sub: Option<(WebSocketPool, Url)>,
 }
 
 impl ServerOptions {
@@ -78,6 +84,9 @@ impl ServerOptions {
             timing: ConnectionTiming::default(),
             limits: JoinLimits::default(),
             version: version.to_owned(),
+            event_sub: Url::parse(twitch_eventsub::controller::URL)
+                .ok()
+                .map(|url| (WebSocketPool::new("eventsub"), url)),
         }
     }
 }
@@ -85,6 +94,7 @@ impl ServerOptions {
 struct Connections {
     read: ReadConnectionPool,
     write: IrcConnection,
+    event_sub: Option<EventSub>,
     address: IrcServerAddress,
     read_mode: ReadConnectionMode,
     runtime: Handle,
@@ -257,7 +267,17 @@ impl<Img: Send + Sync, Set: Send + Sync + Clone> TwitchServer<Img, Set> {
         );
         let (write, write_events) =
             IrcConnection::spawn(options.connector, options.timing, &options.version);
+        let event_sub = options.event_sub.map(|(pool, url)| {
+            let api = HelixSubscriptions(self.this.clone());
+            let weak = self.this.clone();
+            EventSub::spawn(pool, url, api, move |event| {
+                if let Some(server) = weak.upgrade() {
+                    server.handle_event(&event);
+                }
+            })
+        });
         let connections = Connections {
+            event_sub,
             read,
             write,
             address: options.address,
@@ -516,6 +536,7 @@ impl<Img: Send + Sync, Set: Send + Sync + Clone> TwitchServer<Img, Set> {
         for channel in self.channels() {
             channel.update_user_state(|user| user.is_mod = false);
             self.refresh_follower_emotes(&channel);
+            self.refresh_subscriptions(&channel);
         }
         if let Some(connections) = self.connections.get() {
             if connections.read_mode == ReadConnectionMode::Authenticated {

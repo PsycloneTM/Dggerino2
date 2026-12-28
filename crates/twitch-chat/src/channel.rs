@@ -20,6 +20,7 @@ use chat_model::message_sink::MessageContext;
 use chat_util::format_time::format_time_secs;
 use chat_util::helpers::unix_seconds;
 use tokio::sync::broadcast;
+use twitch_eventsub::{SubscriptionHandle, SubscriptionRequest};
 use twitch_helix::{MinimalUser, PinnedChatMessage, Stream};
 use twitch_irc::{IrcMessage, Tags};
 
@@ -223,6 +224,8 @@ struct State<Img, Set> {
     next_shared_chat_probe: Option<Instant>,
     pin: Option<Arc<PinnedChatMessage>>,
     pin_request: u64,
+    /// What Twitch reports about the channel, for as long as these are kept.
+    subscriptions: Vec<SubscriptionHandle>,
 }
 
 struct Shared<Img, Set> {
@@ -382,6 +385,7 @@ impl<Img: Send + Sync, Set: Send + Sync> TwitchChannel<Img, Set> {
             next_shared_chat_probe: None,
             pin: None,
             pin_request: 0,
+            subscriptions: Vec::new(),
         };
         let shared = Arc::new(Shared {
             name: name.to_owned(),
@@ -520,6 +524,22 @@ impl<Img: Send + Sync, Set: Send + Sync> TwitchChannel<Img, Set> {
             is_watching,
             chatters: &self.chatters,
         })
+    }
+
+    /// Keeps only the subscriptions in `requests`, and makes those that are new.
+    pub fn set_subscriptions(
+        &self,
+        requests: impl Iterator<Item = SubscriptionRequest>,
+        subscribe: impl Fn(SubscriptionRequest) -> SubscriptionHandle,
+    ) {
+        let mut state = self.state();
+        let mut old = std::mem::take(&mut state.subscriptions);
+        state.subscriptions = requests
+            .map(|request| {
+                let known = old.iter().position(|handle| *handle.request() == request);
+                known.map_or_else(|| subscribe(request), |index| old.swap_remove(index))
+            })
+            .collect();
     }
 
     /// The modes of the chat.

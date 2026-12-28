@@ -357,3 +357,10 @@ pub fn unix_seconds(text: &str) -> Option<i64> {
 pub fn now_ms() -> i64 {
     jiff::Timestamp::now().as_millisecond()
 }
+
+/// The Unix time in milliseconds of an ISO 8601 date with a time zone.
+pub fn unix_ms(text: &str) -> Option<i64> {
+    text.parse::<jiff::Timestamp>()
+        .ok()
+        .map(jiff::Timestamp::as_millisecond)
+}

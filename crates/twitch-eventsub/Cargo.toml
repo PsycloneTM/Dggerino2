@@ -12,3 +12,13 @@ workspace = true
 
 [dependencies]
 chat-net = { path = "../chat-net" }
+chat-util = { path = "../chat-util" }
+serde_json = "1"
+tokio = { version = "1", features = ["rt", "sync", "time", "macros"] }
+tracing = "0.1"
+url = "2"
+
+[dev-dependencies]
+futures-util = "0.3"
+tokio = { version = "1", features = ["net"] }
+tokio-tungstenite = "0.30"

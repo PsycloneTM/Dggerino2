@@ -14,6 +14,7 @@ pub mod channel;
 pub mod channel_messages;
 pub mod cheermotes;
 pub mod emotes;
+pub mod eventsub_messages;
 pub mod handler;
 pub mod history;
 pub mod host;

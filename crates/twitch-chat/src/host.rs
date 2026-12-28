@@ -125,6 +125,15 @@ pub trait TwitchHost<Img, Set>: Send + Sync {
     /// The image of the reply button of messages in a thread.
     fn reply_thread_button(&self) -> Img;
 
+    /// The image of AutoMod's badge.
+    fn automod_icon(&self) -> Set;
+
+    /// Whether streamer mode keeps blocked terms off the screen
+    /// (`streamerModeHideBlockedTermText`).
+    fn hides_blocked_terms(&self) -> bool {
+        false
+    }
+
     /// Told about the links in messages, if link metadata is wanted.
     fn link_resolver(&self) -> Option<LinkResolver> {
         None

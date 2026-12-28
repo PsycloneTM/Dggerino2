@@ -1,9 +1,11 @@
 // SPDX-License-Identifier: MIT
-//! Twitch EventSub websocket: serde payload structs (27 types), session and subscription management.
-//!
-//! Replaces C++ paths under `src/` (unless noted): see README.md. Owner: WP-405.
-//!
-//! `chat-net` is a dependency (WP-102 done); `WebSocketPool` will be used once
-//! WP-405 is implemented.
-#[allow(unused_imports)]
-use chat_net::WebSocketPool as _;
+//! Twitch EventSub: what moderators and AutoMod do in a channel. Ported from
+//! `lib/twitch-eventsub-ws` and `src/providers/twitch/eventsub`, whose messages are built in
+//! `twitch-chat`.
+
+pub mod controller;
+pub mod events;
+
+pub use controller::{EventSub, Notification, SubscriptionApi, SubscriptionHandle};
+pub use controller::{SubscribeError, SubscriptionRequest};
+pub use events::{Event, EventKind};

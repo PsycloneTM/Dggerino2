@@ -326,7 +326,7 @@ pub fn deletion_message<Img, Set>(
 }
 
 /// Cuts `text` to `limit` UTF-16 units, like Qt, but never within a character.
-fn shorten(text: &str, limit: usize) -> String {
+pub(crate) fn shorten(text: &str, limit: usize) -> String {
     if limit == 0 || text.encode_utf16().count() <= limit {
         return text.to_owned();
     }

@@ -19,6 +19,7 @@ pcre2 = "0.2"
 serde_json = "1"
 tokio = { version = "1", features = ["rt", "sync", "time"] }
 tracing = "0.1"
+twitch-eventsub = { path = "../twitch-eventsub" }
 twitch-helix = { path = "../twitch-helix" }
 twitch-irc = { path = "../twitch-irc" }
 url = "2"

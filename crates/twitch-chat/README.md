@@ -31,6 +31,7 @@ Twitch channel, accounts, badges, emotes, users, colours, channel-point rewards,
 | `history` | messages from before the channel was joined |
 | `names` | names of users, channels and colours as people type them |
 | `channel_messages` | live status, joins, emote updates, pins and clips |
+| `eventsub_messages` | what moderators and AutoMod do |
 | `system_messages` | timeouts, cleared chats, deleted messages and notices |
 | `images` | addresses of images, which the application makes image sets from |
 | `user_color` | the colour of users who chose none |

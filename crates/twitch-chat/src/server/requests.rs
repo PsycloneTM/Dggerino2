@@ -52,6 +52,7 @@ impl<Img: Send + Sync, Set: Send + Sync + Clone> TwitchServer<Img, Set> {
         self.refresh_follower_emotes(channel);
         lock(&self.unchecked_streams).push(channel.room_id());
         self.refresh_pinned_message(channel);
+        self.refresh_subscriptions(channel);
         self.load_history(channel);
     }
 
@@ -209,6 +210,7 @@ impl<Img: Send + Sync, Set: Send + Sync + Clone> TwitchServer<Img, Set> {
             let is_mod = moderated.contains(channel.name());
             if channel.update_user_state(|user| user.is_mod = is_mod) {
                 self.refresh_pinned_message(&channel);
+                self.refresh_subscriptions(&channel);
             }
         }
     }

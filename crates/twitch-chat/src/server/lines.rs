@@ -144,12 +144,12 @@ impl<Img: Send + Sync, Set: Send + Sync + Clone> TwitchServer<Img, Set> {
         }
     }
 
-    fn add_mention(&self, message: Arc<Message<Img, Set>>) {
+    pub(super) fn add_mention(&self, message: Arc<Message<Img, Set>>) {
         let mentions = &self.special.mentions;
         mentions.add_message(message, MessageContext::Original, None);
     }
 
-    fn alert(&self, channel: &str, alert: &HighlightAlert) {
+    pub(super) fn alert(&self, channel: &str, alert: &HighlightAlert) {
         if *alert != HighlightAlert::default() {
             self.host.alert(channel, alert);
         }
@@ -350,6 +350,7 @@ impl<Img: Send + Sync, Set: Send + Sync + Clone> TwitchServer<Img, Set> {
     ) {
         if channel.update_user_state(update) {
             self.refresh_pinned_message(channel);
+            self.refresh_subscriptions(channel);
         }
     }
 
