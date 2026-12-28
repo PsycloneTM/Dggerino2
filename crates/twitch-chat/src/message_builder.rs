@@ -23,6 +23,7 @@ use chat_util::aliases::Url;
 use chat_util::ascii_art::is_ascii_art;
 use chat_util::helpers::unescape_zero_width_joiner;
 use chat_util::irc_helpers::parse_tag_string;
+pub use emote_providers::badges::ProviderBadge;
 use twitch_irc::{
     IrcMessage, Tags, TwitchOccurrence, TwitchOccurrenceData, parse_badge_info_tag,
     parse_badge_tag, parse_twitch_occurrences,
@@ -40,17 +41,6 @@ use crate::user_color::{parse_color, random_color, user_color};
 const NO_COLOR: Rgba = Rgba::new(153, 153, 153, 255);
 /// `Qt::gray`, behind the reply button.
 const REPLY_BACKGROUND: Rgba = Rgba::new(160, 160, 164, 255);
-
-/// A badge that does not come from Twitch.
-#[derive(Debug, Clone)]
-pub struct ProviderBadge<Set> {
-    /// The badge. Its name is `provider:badgename`, such as `betterttv:pro`.
-    pub emote: EmotePtr<Set>,
-    /// The badge slot, such as [`MessageElementFlags::BADGE_FFZ`].
-    pub flag: MessageElementFlags,
-    /// How it is drawn.
-    pub variant: BadgeVariant,
-}
 
 /// A piece of a word.
 #[derive(Debug, Clone)]

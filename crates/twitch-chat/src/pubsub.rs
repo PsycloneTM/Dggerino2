@@ -4,12 +4,16 @@
 //!
 //! Everything else that PubSub had comes from EventSub, which has no such events for viewers.
 
+use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
 use chat_net::types::NetworkError;
-use chat_net::{PubSubManager, Subscription, WebSocketPool};
+use chat_net::{
+    PubSubManager, SharedSubscriptions, Subscription, SubscriptionGuard, WebSocketPool,
+};
 use serde_json::{Value, json};
+use tokio::runtime::Handle;
 
 /// Where PubSub is.
 pub const URL: &str = "wss://pubsub-edge.twitch.tv";
@@ -92,18 +96,20 @@ impl Subscription for Topic {
 
 /// The connections to PubSub. No login is needed.
 pub struct PubSub {
-    connections: PubSubManager<Topic>,
+    connections: Arc<SharedSubscriptions<Topic>>,
 }
 
 impl PubSub {
-    /// Calls `on_event` with the events of channels. Connects when the first is added.
+    /// Calls `on_event` with the events of channels. Connects on `runtime` when the first is
+    /// added.
     pub fn new(
         pool: WebSocketPool,
         url: &str,
         ping_interval: Duration,
+        runtime: &Handle,
         on_event: impl Fn(PubSubEvent) + Send + Sync + 'static,
     ) -> Result<Self, NetworkError> {
-        let connections = PubSubManager::new(pool, url)?
+        let manager = PubSubManager::new(pool, url)?
             .with_max_subscriptions(MAX_TOPICS)
             .with_ping(br#"{"type":"PING"}"#, ping_interval)
             .with_message_handler(move |message| {
@@ -111,27 +117,18 @@ impl PubSub {
                     on_event(event);
                 }
             });
+        let connections = SharedSubscriptions::new(manager, runtime.clone());
         Ok(Self { connections })
     }
 
-    /// Asks for the events of a channel. Call it on a Tokio runtime.
-    pub fn listen(&self, channel_id: &str) {
-        for topic in [REWARDS, PINS] {
-            self.connections
-                .subscribe(Topic(format!("{topic}{channel_id}")));
-        }
-    }
-
-    /// Stops the events of a channel.
-    pub fn unlisten(&self, channel_id: &str) {
-        for topic in [REWARDS, PINS] {
-            let topic = Topic(format!("{topic}{channel_id}"));
-            self.connections.unsubscribe(&topic);
-        }
+    /// Asks for the events of a channel until the guard is dropped.
+    pub fn listen(&self, channel_id: &str) -> SubscriptionGuard {
+        let topics = [REWARDS, PINS].map(|topic| Topic(format!("{topic}{channel_id}")));
+        self.connections.subscribe(topics.into())
     }
 
     /// The number of connections.
     pub fn connection_count(&self) -> usize {
-        self.connections.client_count()
+        self.connections.manager().client_count()
     }
 }

@@ -189,7 +189,7 @@ pub(crate) struct LineHost<'a, Img: Send + Sync + 'static, Set: Send + Sync + 's
     source: Option<Box<Self>>,
 }
 
-impl<'a, Img: Send + Sync, Set: Send + Sync + Clone> LineHost<'a, Img, Set> {
+impl<'a, Img: Send + Sync + Clone, Set: Send + Sync + Clone + PartialEq> LineHost<'a, Img, Set> {
     /// `source_id` is the ID of the channel that the line comes from, if it says so.
     pub(crate) fn new(
         server: &'a TwitchServer<Img, Set>,
@@ -219,7 +219,7 @@ impl<'a, Img: Send + Sync, Set: Send + Sync + Clone> LineHost<'a, Img, Set> {
     }
 }
 
-impl<Img: Send + Sync, Set: Send + Sync + Clone> TwitchMessageHost<Img, Set>
+impl<Img: Send + Sync + Clone, Set: Send + Sync + Clone + PartialEq> TwitchMessageHost<Img, Set>
     for LineHost<'_, Img, Set>
 {
     fn time_of_day(&self, timestamp_ms: i64) -> TimeOfDay {
@@ -248,19 +248,28 @@ impl<Img: Send + Sync, Set: Send + Sync + Clone> TwitchMessageHost<Img, Set>
         self.channel.as_ref()?.ffz_role_badges().1
     }
 
-    fn provider_badges(&self, _user_id: &str) -> Vec<ProviderBadge<Set>> {
-        Vec::new()
+    fn provider_badges(&self, user_id: &str) -> Vec<ProviderBadge<Set>> {
+        let channel = self.channel.as_ref();
+        let of_channel = channel.map(|channel| channel.ffz_user_badges());
+        let of_channel = of_channel.as_ref().and_then(|badges| badges.get(user_id));
+        let of_channel = of_channel.map(Vec::as_slice).unwrap_or_default();
+        self.server.providers().twitch_badges(user_id, of_channel)
     }
 
     fn twitch_emote(&self, id: &str, name: &str) -> Option<EmotePtr<Set>> {
         Some(self.server.twitch_emote(id, name))
     }
 
-    fn emote(&self, name: &str, _user_id: &str) -> Option<EmotePtr<Set>> {
+    fn emote(&self, name: &str, user_id: &str) -> Option<EmotePtr<Set>> {
+        let providers = self.server.providers();
+        if let Some(personal) = providers.twitch_personal_emote(user_id, name) {
+            return Some(personal);
+        }
         let emotes = &self.emotes;
         [&emotes.ffz, &emotes.bttv, &emotes.seventv]
             .iter()
             .find_map(|emotes| emotes.0.get(name).cloned())
+            .or_else(|| providers.global_emote(name))
     }
 
     fn parse_emoji(&self, word: &str) -> Vec<WordPart<Set>> {

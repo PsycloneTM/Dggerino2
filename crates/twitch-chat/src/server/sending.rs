@@ -78,7 +78,7 @@ fn error_text(error: &HelixError) -> String {
     text.to_owned()
 }
 
-impl<Img: Send + Sync, Set: Send + Sync + Clone> TwitchServer<Img, Set> {
+impl<Img: Send + Sync + Clone, Set: Send + Sync + Clone + PartialEq> TwitchServer<Img, Set> {
     /// Sends what the user wrote, unless a command should have handled it. `reply_to` is the ID of
     /// the message that it answers.
     pub fn send_message(&self, channel: &str, message: &str, reply_to: Option<&str>) {
@@ -103,6 +103,7 @@ impl<Img: Send + Sync, Set: Send + Sync + Clone> TwitchServer<Img, Set> {
             channel.add_system_message(&format!("{command} is not a known command."));
             return;
         }
+        self.send_provider_activity(&channel);
         let limit = lock(&self.send_limits).count(channel.has_high_rate_limit(), Instant::now());
         if let Err(warning) = limit {
             if !warning.is_empty() {

@@ -8,6 +8,7 @@
 
 mod events;
 mod lines;
+mod providers;
 mod requests;
 mod sending;
 
@@ -23,6 +24,7 @@ use chat_model::message::Message;
 use chat_model::message_sink::MessageContext;
 use chat_net::{NetworkClient, StreamConnector, WebSocketPool};
 use chat_util::helpers::now_ms;
+use emote_providers::EmoteProviders;
 use tokio::runtime::Handle;
 use tokio::sync::mpsc;
 use tokio::task::AbortHandle;
@@ -131,6 +133,9 @@ pub struct TwitchServer<Img: Send + Sync + 'static, Set: Send + Sync + 'static> 
     builder: Arc<dyn ChannelMessages<Img, Set>>,
     network: NetworkClient,
     helix: Helix,
+    providers: Arc<EmoteProviders<Set>>,
+    /// The ID of the current account at 7TV, or empty.
+    seventv_user_id: Mutex<String>,
     settings: RwLock<Arc<TwitchSettings>>,
     accounts: Mutex<AccountManager>,
     /// The current account.
@@ -180,7 +185,9 @@ struct Backend<Img: Send + Sync + 'static, Set: Send + Sync + 'static>(
     Weak<TwitchServer<Img, Set>>,
 );
 
-impl<Img: Send + Sync, Set: Send + Sync + Clone> TwitchChannelBackend for Backend<Img, Set> {
+impl<Img: Send + Sync + Clone, Set: Send + Sync + Clone + PartialEq> TwitchChannelBackend
+    for Backend<Img, Set>
+{
     fn user_name(&self) -> String {
         let server = self.0.upgrade();
         server.map_or_else(String::new, |server| server.user().username.clone())
@@ -205,7 +212,7 @@ impl<Img: Send + Sync, Set: Send + Sync + Clone> TwitchChannelBackend for Backen
     }
 }
 
-impl<Img: Send + Sync, Set: Send + Sync + Clone> TwitchServer<Img, Set> {
+impl<Img: Send + Sync + Clone, Set: Send + Sync + Clone + PartialEq> TwitchServer<Img, Set> {
     /// A server that isn't connected yet, see [`Self::start`]. `builder` makes the system messages
     /// of its channels.
     pub fn new(
@@ -213,6 +220,7 @@ impl<Img: Send + Sync, Set: Send + Sync + Clone> TwitchServer<Img, Set> {
         builder: Arc<dyn ChannelMessages<Img, Set>>,
         network: NetworkClient,
         helix: Helix,
+        providers: Arc<EmoteProviders<Set>>,
         settings: TwitchSettings,
         accounts: AccountManager,
     ) -> Arc<Self> {
@@ -236,6 +244,8 @@ impl<Img: Send + Sync, Set: Send + Sync + Clone> TwitchServer<Img, Set> {
             builder,
             network,
             helix,
+            providers,
+            seventv_user_id: Mutex::default(),
             settings: RwLock::new(Arc::new(settings)),
             accounts: Mutex::new(accounts),
             user: RwLock::new(Arc::new(user)),
@@ -283,11 +293,17 @@ impl<Img: Send + Sync, Set: Send + Sync + Clone> TwitchServer<Img, Set> {
         });
         let pub_sub = options.pub_sub.and_then(|(pool, url)| {
             let weak = self.this.clone();
-            let created = PubSub::new(pool, &url, pubsub::PING_INTERVAL, move |event| {
-                if let Some(server) = weak.upgrade() {
-                    server.handle_pubsub_event(event);
-                }
-            });
+            let created = PubSub::new(
+                pool,
+                &url,
+                pubsub::PING_INTERVAL,
+                &Handle::current(),
+                move |event| {
+                    if let Some(server) = weak.upgrade() {
+                        server.handle_pubsub_event(event);
+                    }
+                },
+            );
             created
                 .inspect_err(|error| tracing::error!(target: "twitch.pubsub", "{error}"))
                 .ok()
@@ -317,6 +333,7 @@ impl<Img: Send + Sync, Set: Send + Sync + Clone> TwitchServer<Img, Set> {
             write_events,
         ));
         tokio::spawn(Self::tick(self.this.clone()));
+        self.listen_to_providers();
         self.spawn(|server| async move { server.users.run(&server.helix).await });
         self.spawn(|server| async move { server.load_global_badges().await });
         self.connect();

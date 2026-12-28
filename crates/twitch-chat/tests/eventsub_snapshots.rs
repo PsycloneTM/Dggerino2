@@ -13,11 +13,14 @@ use chat_model::color::Rgba;
 use chat_model::element::TimeOfDay;
 use chat_model::enums::UsernameDisplayMode;
 use chat_model::message_sink::TimeoutStackStyle;
-use chat_net::NetworkClient;
+use chat_net::{NetworkClient, WebSocketPool};
 use chat_rules::highlights::Highlights;
 use chat_rules::ignores::IgnorePhrase;
 use common::{compare, time_of_day};
+use emote_providers::images::MakeImages;
+use emote_providers::{EmoteProviders, ProviderSettings, ProviderUrls};
 use serde_json::{Value, json};
+use tokio::runtime::Handle;
 use twitch_chat::accounts::AccountManager;
 use twitch_chat::host::{TwitchHost, TwitchSettings};
 use twitch_chat::images::ImageUrl;
@@ -92,6 +95,16 @@ impl TwitchHost<ImagePtr, ImageSet> for Host {
 
 fn server() -> Arc<TwitchServer<ImagePtr, ImageSet>> {
     let network = NetworkClient::new_without_proxy().unwrap();
+    let make_images: MakeImages<ImageSet> = Arc::new(|_| ImageSet::default());
+    let providers = EmoteProviders::new(
+        network.clone(),
+        &WebSocketPool::new("emotes"),
+        ProviderUrls::new(""),
+        None,
+        ProviderSettings::default(),
+        &make_images,
+        &Handle::current(),
+    );
     let helix = Helix::new(network.clone());
     let builder = Moderation {
         style: TimeoutStackStyle::default(),
@@ -101,7 +114,7 @@ fn server() -> Arc<TwitchServer<ImagePtr, ImageSet>> {
     settings.lines.message.username_display_mode = UsernameDisplayMode::UsernameAndLocalizedName;
     let accounts = AccountManager::load(&json!({}));
     let (host, builder) = (Arc::new(Host), Arc::new(builder));
-    TwitchServer::new(host, builder, network, helix, settings, accounts)
+    TwitchServer::new(host, builder, network, helix, providers, settings, accounts)
 }
 
 /// `channel-moderate` as `channel.moderate`.
@@ -119,8 +132,8 @@ fn subscription(directory: &str) -> &'static str {
     }
 }
 
-#[test]
-fn snapshots() {
+#[tokio::test]
+async fn snapshots() {
     let dir = concat!(
         env!("CARGO_MANIFEST_DIR"),
         "/../../fixtures/snapshots/EventSub"

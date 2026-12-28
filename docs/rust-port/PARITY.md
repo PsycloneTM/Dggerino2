@@ -509,7 +509,7 @@ Every C++ test **case** (`TEST/TEST_F/TEST_P`) is in scope for porting unless it
 | `tests/src/AsciiArt.cpp` | 3 | chat-util | WP-101 | PORTED (written 2026-12-24, not run) |
 | `tests/src/BalancedResolverResults.cpp` | 14 | chat-net | WP-102 | PORTED (covered by crate tests) |
 | `tests/src/BasicPubSub.cpp` | 3 | chat-net | WP-102 | PORTED (covered by `chat-net/src/pubsub.rs` tests) |
-| `tests/src/BttvLiveUpdates.cpp` | 1 | emote-providers | WP-407 | TODO |
+| `tests/src/BttvLiveUpdates.cpp` | 1 | emote-providers | WP-407 | PORTED (`tests/providers.rs`; the test server is written in Rust) |
 | `tests/src/CancellationToken.cpp` | 11 | chat-util | WP-101 | PORTED (written 2026-12-24, not run) |
 | `tests/src/ChannelChatters.cpp` | 5 | chat-model | WP-103 | DONE |
 | `tests/src/ChannelHelpers.cpp` | 2 | chat-model | WP-103 | DONE |
@@ -567,7 +567,7 @@ Every C++ test **case** (`TEST/TEST_F/TEST_P`) is in scope for porting unless it
 | `tests/src/Scrollbar.cpp` | 2 | app-ui | WP-203 | PORTED |
 | `tests/src/Selection.cpp` | 10 | chat-model | WP-103 | DONE |
 | `tests/src/Settings.cpp` | 5 | app-core | WP-308 | PORTED (passes) |
-| `tests/src/SeventvEventAPI.cpp` | 2 | emote-providers | WP-407 | TODO |
+| `tests/src/SeventvEventAPI.cpp` | 2 | emote-providers | WP-407 | PORTED (`tests/providers.rs`; the test server is written in Rust) |
 | `tests/src/SignalVector.cpp` | 3 | chat-model | WP-103 | DONE |
 | `tests/src/SplitInput.cpp` | 26 | app-ui | WP-302 | PARTIAL (unit tests cover whisper targets, selection and undo, completion undo, popup key routing, multiline and Unicode cycling, and duplicate choices; the popup, send and undo cases also pass through GPUI key delivery. The 11 reply cases moved to WP-410) |
 | `tests/src/SpriteSheet.cpp` | 14 | chat-images | WP-105 | PORTED (written 2026-12-24, not run) |

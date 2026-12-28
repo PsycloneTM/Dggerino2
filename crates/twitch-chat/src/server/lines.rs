@@ -40,7 +40,7 @@ fn is_moderator(irc: &IrcMessage) -> bool {
     has_badge(irc, "moderator") || has_badge(irc, "lead_moderator")
 }
 
-impl<Img: Send + Sync, Set: Send + Sync + Clone> TwitchServer<Img, Set> {
+impl<Img: Send + Sync + Clone, Set: Send + Sync + Clone + PartialEq> TwitchServer<Img, Set> {
     /// Handles a line as if it came from the connection that reads.
     pub fn handle_line(&self, irc: &IrcMessage, now_ms: i64) {
         match irc.command.as_str() {

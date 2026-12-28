@@ -30,7 +30,9 @@ pub(super) struct HelixSubscriptions<Img: Send + Sync + 'static, Set: Send + Syn
     pub(super) Weak<TwitchServer<Img, Set>>,
 );
 
-impl<Img: Send + Sync, Set: Send + Sync + Clone> SubscriptionApi for HelixSubscriptions<Img, Set> {
+impl<Img: Send + Sync + Clone, Set: Send + Sync + Clone + PartialEq> SubscriptionApi
+    for HelixSubscriptions<Img, Set>
+{
     async fn create(
         &self,
         request: &SubscriptionRequest,
@@ -69,15 +71,14 @@ impl<Img: Send + Sync, Set: Send + Sync + Clone> SubscriptionApi for HelixSubscr
     }
 }
 
-impl<Img: Send + Sync, Set: Send + Sync + Clone> TwitchServer<Img, Set> {
+impl<Img: Send + Sync + Clone, Set: Send + Sync + Clone + PartialEq> TwitchServer<Img, Set> {
     /// Asks for the channel's rewards and pins, which anyone may know about.
     pub(super) fn listen_to_pubsub(&self, channel: &TwitchChannel<Img, Set>) {
         let Some(connections) = self.connections.get() else {
             return;
         };
         if let Some(pub_sub) = &connections.pub_sub {
-            let _runtime = connections.runtime.enter();
-            pub_sub.listen(&channel.room_id());
+            channel.keep_pubsub_subscription(pub_sub.listen(&channel.room_id()));
         }
     }
 

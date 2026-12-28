@@ -26,7 +26,9 @@ mod test_tls;
 pub use backoff::{fetch_with_backoff, fetch_with_backoff_result};
 pub use diagnostics::{NetworkDiagnostics, NetworkDiagnosticsSnapshot};
 pub use http_server::{HttpResponse, HttpServer};
-pub use pubsub::{AfterMessage, PubSubManager, Subscription};
+pub use pubsub::{
+    AfterMessage, PubSubManager, SharedSubscriptions, Subscription, SubscriptionGuard,
+};
 pub use request::{NetworkClient, parse_header_list};
 pub use result::NetworkResult;
 pub use stream::{NetworkStream, StreamConnector};

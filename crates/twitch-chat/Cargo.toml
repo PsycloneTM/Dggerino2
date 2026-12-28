@@ -15,6 +15,7 @@ chat-model = { path = "../chat-model" }
 chat-net = { path = "../chat-net" }
 chat-rules = { path = "../chat-rules" }
 chat-util = { path = "../chat-util" }
+emote-providers = { path = "../emote-providers" }
 pcre2 = "0.2"
 serde_json = "1"
 tokio = { version = "1", features = ["rt", "sync", "time"] }

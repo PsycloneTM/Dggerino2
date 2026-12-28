@@ -1721,7 +1721,15 @@ version = "0.0.0"
 name = "emote-providers"
 version = "0.0.0"
 dependencies = [
+ "chat-model",
  "chat-net",
+ "chat-util",
+ "flate2",
+ "futures-util",
+ "serde_json",
+ "tokio",
+ "tokio-tungstenite",
+ "tracing",
 ]
 
 [[package]]
@@ -6693,6 +6701,7 @@ dependencies = [
  "chat-net",
  "chat-rules",
  "chat-util",
+ "emote-providers",
  "futures-util",
  "pcre2",
  "serde_json",

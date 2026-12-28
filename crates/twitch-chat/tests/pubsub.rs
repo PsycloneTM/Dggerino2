@@ -8,6 +8,7 @@ use chat_net::WebSocketPool;
 use futures_util::{SinkExt, StreamExt};
 use serde_json::{Value, json};
 use tokio::net::TcpListener;
+use tokio::runtime::Handle;
 use tokio::sync::mpsc;
 use tokio::time::timeout;
 use tokio_tungstenite::tungstenite::Message;
@@ -30,7 +31,7 @@ async fn serve(server: Server, events: Vec<Value>) -> (String, Seen) {
     let url = format!("ws://{}/", listener.local_addr().unwrap());
     let (sender, seen) = mpsc::unbounded_channel();
     tokio::spawn(async move {
-        for connection in 0.. {
+        for connection in 0..=usize::MAX {
             let (stream, _) = listener.accept().await.unwrap();
             let (sender, events) = (sender.clone(), events.clone());
             tokio::spawn(async move {
@@ -79,7 +80,7 @@ async fn next_topic(seen: &mut Seen) -> (usize, String) {
 fn pub_sub(url: &str) -> (PubSub, mpsc::UnboundedReceiver<PubSubEvent>) {
     let (sender, events) = mpsc::unbounded_channel();
     let pool = WebSocketPool::new("pubsub").without_proxy();
-    let pub_sub = PubSub::new(pool, url, PING, move |event| {
+    let pub_sub = PubSub::new(pool, url, PING, &Handle::current(), move |event| {
         let _ = sender.send(event);
     });
     (pub_sub.unwrap(), events)
@@ -104,7 +105,7 @@ async fn stays_connected_while_pings_are_answered() {
     let (url, mut seen) = serve(Server::Normal, events).await;
     let (pub_sub, mut got) = pub_sub(&url);
     assert_eq!(pub_sub.connection_count(), 0);
-    pub_sub.listen("1");
+    let subscription = pub_sub.listen("1");
     let mut topics = [next_topic(&mut seen).await.1, next_topic(&mut seen).await.1];
     topics.sort();
     assert_eq!(
@@ -122,7 +123,7 @@ async fn stays_connected_while_pings_are_answered() {
     for _ in 0..4 {
         assert_eq!(next(&mut seen).await, (0, json!({"type": "PING"})));
     }
-    pub_sub.unlisten("1");
+    drop(subscription);
     loop {
         let (connection, message) = next(&mut seen).await;
         assert_eq!(connection, 0);
@@ -137,7 +138,7 @@ async fn reconnects_without_answers_and_after_disconnects() {
     for server in [Server::IgnoresPings, Server::ClosesFirst] {
         let (url, mut seen) = serve(server, Vec::new()).await;
         let (pub_sub, _events) = pub_sub(&url);
-        pub_sub.listen("123456");
+        let _subscription = pub_sub.listen("123456");
         let mut connections = Vec::new();
         for _ in 0..4 {
             connections.push(next_topic(&mut seen).await.0);
@@ -150,9 +151,8 @@ async fn reconnects_without_answers_and_after_disconnects() {
 async fn too_many_topics_need_another_connection() {
     let (url, mut seen) = serve(Server::Normal, Vec::new()).await;
     let (pub_sub, _events) = pub_sub(&url);
-    for channel in 0..50 {
-        pub_sub.listen(&channel.to_string());
-    }
+    let listen = |channel: i32| pub_sub.listen(&channel.to_string());
+    let _subscriptions: Vec<_> = (0..50).map(listen).collect();
     let mut topics = [0; 2];
     for _ in 0..100 {
         topics[next_topic(&mut seen).await.0] += 1;

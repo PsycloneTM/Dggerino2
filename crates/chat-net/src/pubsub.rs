@@ -23,11 +23,12 @@
 //! * After a failed connection attempt no retry is scheduled if there is
 //!   nothing left to subscribe (C++ retries unconditionally).
 
-use std::collections::{BTreeMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError, Weak};
 use std::time::Duration;
 
 use chat_util::backoff::ExponentialBackoff;
+use tokio::runtime::Handle;
 use tokio::time::Instant;
 
 use crate::types::NetworkError;
@@ -49,7 +50,8 @@ pub trait Subscription:
     /// Encodes this subscription as a WebSocket text message payload.
     fn encode_subscribe(&self) -> Vec<u8>;
 
-    /// Encodes an unsubscription for this topic as a WebSocket text message payload.
+    /// Encodes an unsubscription for this topic as a WebSocket text message payload. Nothing is
+    /// sent if it is empty.
     fn encode_unsubscribe(&self) -> Vec<u8>;
 }
 
@@ -87,6 +89,8 @@ struct Client<S> {
     open: bool,
     last_message: Instant,
     silence_limit: Option<Duration>,
+    /// The number of the [`keep_alive`] task that looks after it.
+    watcher: u32,
 }
 
 impl<S: Subscription> Client<S> {
@@ -123,7 +127,11 @@ impl<S: Subscription> Client<S> {
             return false;
         }
         tracing::debug!(target: "chat-net::pubsub", "unsubscribing from {sub:?}");
-        if let Err(e) = self.handle.send_text(&sub.encode_unsubscribe()) {
+        let message = sub.encode_unsubscribe();
+        if message.is_empty() {
+            return true;
+        }
+        if let Err(e) = self.handle.send_text(&message) {
             tracing::warn!(target: "chat-net::pubsub", "could not send unsubscribe for {sub:?}: {e}");
         }
         true
@@ -205,24 +213,24 @@ impl<S: Subscription> Inner<S> {
                 open: false,
                 last_message: Instant::now(),
                 silence_limit: self.silence_limit,
+                watcher: 0,
             },
         );
     }
 }
 
 /// Sends pings on connection `id`, and closes it when the server is silent for too long.
-async fn keep_alive<S: Subscription>(shared: Weak<Mutex<Inner<S>>>, id: usize) {
+async fn keep_alive<S: Subscription>(shared: Weak<Mutex<Inner<S>>>, id: usize, number: u32) {
     loop {
         let wait = {
             let Some(shared) = shared.upgrade() else {
                 return;
             };
             let g = lock(&shared);
-            let Some(client) = g.clients.get(&id) else {
+            let Some(client) = g.clients.get(&id).filter(|c| c.watcher == number) else {
                 return;
             };
             let interval = g.ping.as_ref().map(|ping| ping.interval);
-            // The limit may be shortened by the next message, so look more often.
             let limit = client.silence_limit.map(|limit| limit / 3);
             interval.or(limit)
         };
@@ -233,7 +241,7 @@ async fn keep_alive<S: Subscription>(shared: Weak<Mutex<Inner<S>>>, id: usize) {
             return;
         };
         let g = lock(&shared);
-        let Some(client) = g.clients.get(&id) else {
+        let Some(client) = g.clients.get(&id).filter(|c| c.watcher == number) else {
             return;
         };
         if client
@@ -263,9 +271,10 @@ fn on_connection_message<S: Subscription>(shared: &Shared<S>, id: usize, after: 
         AfterMessage::Nothing => {}
         AfterMessage::Reconnect => client.handle.close(),
         AfterMessage::SilenceLimit(limit) => {
-            let had_limit = client.silence_limit.replace(limit).is_some();
-            if !had_limit && g.ping.is_none() {
-                tokio::spawn(keep_alive(Arc::downgrade(shared), id));
+            if client.silence_limit.replace(limit) != Some(limit) {
+                // The task may sleep for longer than the new limit.
+                client.watcher = client.watcher.wrapping_add(1);
+                tokio::spawn(keep_alive(Arc::downgrade(shared), id, client.watcher));
             }
         }
     }
@@ -287,7 +296,7 @@ fn on_connection_open<S: Subscription>(shared: &Shared<S>, id: usize) {
     client.open = true;
     client.last_message = Instant::now();
     if g.ping.is_some() || client.silence_limit.is_some() {
-        tokio::spawn(keep_alive(Arc::downgrade(shared), id));
+        tokio::spawn(keep_alive(Arc::downgrade(shared), id, client.watcher));
     }
 
     let mut take = g.pending.len().min(max);
@@ -531,6 +540,82 @@ impl<S: Subscription> PubSubManager<S> {
 impl<S: Subscription> Drop for PubSubManager<S> {
     fn drop(&mut self) {
         self.stop();
+    }
+}
+
+/// Keeps topics subscribed. They are unsubscribed when nobody has a guard for them any more.
+#[must_use = "the topics are unsubscribed when this is dropped"]
+pub struct SubscriptionGuard(Option<Box<dyn FnOnce() + Send + Sync>>);
+
+impl std::fmt::Debug for SubscriptionGuard {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("SubscriptionGuard")
+    }
+}
+
+impl Drop for SubscriptionGuard {
+    fn drop(&mut self) {
+        if let Some(release) = self.0.take() {
+            release();
+        }
+    }
+}
+
+/// Topics that several users need, on the connections of a [`PubSubManager`].
+pub struct SharedSubscriptions<S: Subscription> {
+    manager: PubSubManager<S>,
+    users: Mutex<HashMap<S, usize>>,
+    runtime: Handle,
+}
+
+impl<S: Subscription> SharedSubscriptions<S> {
+    /// Connects on `runtime`.
+    pub fn new(manager: PubSubManager<S>, runtime: Handle) -> Arc<Self> {
+        Arc::new(Self {
+            manager,
+            users: Mutex::default(),
+            runtime,
+        })
+    }
+
+    /// The connections.
+    pub fn manager(&self) -> &PubSubManager<S> {
+        &self.manager
+    }
+
+    /// Subscribes to `topics` until the guard is dropped. Can be called from any thread.
+    pub fn subscribe(self: &Arc<Self>, topics: Vec<S>) -> SubscriptionGuard {
+        {
+            let mut users = self.users.lock().unwrap_or_else(PoisonError::into_inner);
+            let _runtime = self.runtime.enter();
+            for topic in &topics {
+                let count = users.entry(topic.clone()).or_default();
+                *count += 1;
+                if *count == 1 {
+                    self.manager.subscribe(topic.clone());
+                }
+            }
+        }
+        let shared = Arc::downgrade(self);
+        SubscriptionGuard(Some(Box::new(move || {
+            if let Some(shared) = shared.upgrade() {
+                shared.release(&topics);
+            }
+        })))
+    }
+
+    fn release(&self, topics: &[S]) {
+        let mut users = self.users.lock().unwrap_or_else(PoisonError::into_inner);
+        let _runtime = self.runtime.enter();
+        for topic in topics {
+            if let Some(count) = users.get_mut(topic) {
+                *count -= 1;
+                if *count == 0 {
+                    users.remove(topic);
+                    self.manager.unsubscribe(topic);
+                }
+            }
+        }
     }
 }
 
@@ -813,6 +898,21 @@ mod tests {
         assert_eq!(next(&mut srv.seen).await, (0, "hi".into()));
         srv.push.send("reconnect".into()).unwrap();
         assert_eq!(next(&mut srv.seen).await, (1, "sub:a".into()));
+    }
+
+    #[tokio::test]
+    async fn shared_topics_stay_until_nobody_needs_them() {
+        let mut srv = serve(None).await;
+        let shared = SharedSubscriptions::new(manager(&srv), Handle::current());
+        let first = shared.subscribe(vec![Topic("a")]);
+        assert_eq!(next(&mut srv.seen).await, (0, "sub:a".into()));
+        let second = shared.subscribe(vec![Topic("a"), Topic("b")]);
+        assert_eq!(next(&mut srv.seen).await, (0, "sub:b".into()));
+        drop(first);
+        assert!(shared.manager().is_subscribed(&Topic("a")));
+        drop(second);
+        assert_eq!(next(&mut srv.seen).await, (0, "unsub:a".into()));
+        assert_eq!(next(&mut srv.seen).await, (0, "unsub:b".into()));
     }
 
     #[tokio::test]

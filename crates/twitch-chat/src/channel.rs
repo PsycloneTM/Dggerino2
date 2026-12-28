@@ -17,8 +17,10 @@ use chat_model::emote::{EmoteMap, EmotePtr};
 use chat_model::flags::MessageFlags;
 use chat_model::message::{ChannelPointReward, Message};
 use chat_model::message_sink::MessageContext;
+use chat_net::SubscriptionGuard;
 use chat_util::format_time::format_time_secs;
 use chat_util::helpers::unix_seconds;
+use emote_providers::{ChannelSubscriptions, SeventvChannel};
 use tokio::sync::broadcast;
 use twitch_eventsub::{SubscriptionHandle, SubscriptionRequest};
 use twitch_helix::{MinimalUser, PinnedChatMessage, Stream};
@@ -191,6 +193,13 @@ struct EmoteChange<Img, Set> {
     message: Weak<Message<Img, Set>>,
 }
 
+/// When the providers may be told again that the user is here.
+#[derive(Debug, Default)]
+pub(crate) struct NextActivity {
+    pub(crate) bttv: Option<Instant>,
+    pub(crate) seventv: Option<Instant>,
+}
+
 struct State<Img, Set> {
     room_id: String,
     /// As Twitch tells it, in whatever script.
@@ -226,6 +235,13 @@ struct State<Img, Set> {
     pin_request: u64,
     /// What Twitch reports about the channel, for as long as these are kept.
     subscriptions: Vec<SubscriptionHandle>,
+    /// The same for PubSub.
+    pubsub_subscription: Option<SubscriptionGuard>,
+    /// The same for BetterTTV and 7TV.
+    provider_subscriptions: Option<ChannelSubscriptions>,
+    seventv_subscription: Option<SubscriptionGuard>,
+    seventv: SeventvChannel,
+    next_activity: NextActivity,
 }
 
 struct Shared<Img, Set> {
@@ -386,6 +402,11 @@ impl<Img: Send + Sync, Set: Send + Sync> TwitchChannel<Img, Set> {
             pin: None,
             pin_request: 0,
             subscriptions: Vec::new(),
+            pubsub_subscription: None,
+            provider_subscriptions: None,
+            seventv_subscription: None,
+            seventv: SeventvChannel::default(),
+            next_activity: NextActivity::default(),
         };
         let shared = Arc::new(Shared {
             name: name.to_owned(),
@@ -732,8 +753,55 @@ impl<Img: Send + Sync, Set: Send + Sync> TwitchChannel<Img, Set> {
     }
 
     /// Changes the channel's emotes.
-    pub fn update_emotes(&self, update: impl FnOnce(&mut ChannelEmotes<Set>)) {
-        update(&mut self.state().emotes);
+    pub fn update_emotes<R>(&self, update: impl FnOnce(&mut ChannelEmotes<Set>) -> R) -> R {
+        update(&mut self.state().emotes)
+    }
+
+    /// What 7TV calls the channel. Empty if it isn't at 7TV.
+    pub fn seventv(&self) -> SeventvChannel {
+        self.state().seventv.clone()
+    }
+
+    pub(crate) fn set_seventv(&self, seventv: SeventvChannel) {
+        self.state().seventv = seventv;
+    }
+
+    pub(crate) fn keep_seventv_subscription(&self, subscription: Option<SubscriptionGuard>) {
+        // The old one is dropped last, so that what both need stays subscribed.
+        let _old = std::mem::replace(&mut self.state().seventv_subscription, subscription);
+    }
+
+    pub(crate) fn keep_provider_subscriptions(&self, subscriptions: ChannelSubscriptions) {
+        let _old = self.state().provider_subscriptions.replace(subscriptions);
+    }
+
+    pub(crate) fn keep_pubsub_subscription(&self, subscription: SubscriptionGuard) {
+        let _old = self.state().pubsub_subscription.replace(subscription);
+    }
+
+    /// Whether a provider should be told that the user is here. If so, the next time is after
+    /// `interval`.
+    pub(crate) fn next_activity(
+        &self,
+        provider: impl Fn(&mut NextActivity) -> &mut Option<Instant>,
+        now: Instant,
+        interval: Duration,
+    ) -> bool {
+        let mut state = self.state();
+        let next = provider(&mut state.next_activity);
+        let is_due = next.is_none_or(|next| next <= now);
+        if is_due {
+            *next = Some(now + interval);
+        }
+        is_due
+    }
+
+    pub(crate) fn set_next_activity(
+        &self,
+        provider: impl Fn(&mut NextActivity) -> &mut Option<Instant>,
+        next: Instant,
+    ) {
+        *provider(&mut self.state().next_activity) = Some(next);
     }
 
     /// The channel's own Twitch badges.

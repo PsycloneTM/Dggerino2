@@ -9,14 +9,20 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use chat_model::color::Rgba;
-use chat_model::element::TimeOfDay;
+use chat_model::element::{ElementKind, TimeOfDay};
 use chat_model::flags::MessageFlags;
 use chat_model::message_sink::TimeoutStackStyle;
-use chat_net::{HttpResponse, HttpServer, NetworkClient, StreamConnector};
+use chat_net::{HttpResponse, HttpServer, NetworkClient, StreamConnector, WebSocketPool};
 use chat_rules::highlights::Highlights;
 use chat_rules::ignores::IgnorePhrase;
 use common::{Client, LONG, Server, timing};
+use emote_providers::images::MakeImages;
+use emote_providers::{EmoteProviders, ProviderSettings, ProviderUrls};
+use futures_util::{SinkExt, StreamExt};
 use serde_json::{Value, json};
+use tokio::net::TcpListener;
+use tokio::runtime::Handle;
+use tokio_tungstenite::tungstenite::Message;
 use twitch_chat::accounts::AccountManager;
 use twitch_chat::channel::TwitchChannel;
 use twitch_chat::host::{LiveChange, TwitchHost, TwitchSettings};
@@ -103,8 +109,70 @@ fn answer(target: &str) -> Value {
         "/channels" => json!({ "data": [{
             "broadcaster_id": "11", "broadcaster_name": "CHAN", "title": "new title",
         }]}),
+        "/bttv/users/twitch/11" => json!({
+            "channelEmotes": [{ "id": "b1", "code": "bttvEmote" }], "sharedEmotes": [],
+        }),
+        "/ffz/set/global" => json!({ "default_sets": [1], "sets": { "1": { "id": 1, "emoticons": [
+            { "id": 1, "name": "ffzEmote", "urls": {} },
+        ]}}}),
+        "/7tv/users/twitch/11" => json!({
+            "user": { "id": "u11", "connections": [{ "platform": "TWITCH" }] },
+            "emote_set": { "id": "set1", "emotes": [seventv_emote("s1", "seventvEmote")] },
+        }),
+        "/7tv/emote-sets/set2" => json!({
+            "name": "Second", "emotes": [seventv_emote("s2", "other")],
+        }),
+        "/7tv/users/twitch/1" => json!({ "user": { "id": "u1", "emote_sets": [] } }),
+        "/7tv/users/u1/presences" => json!({}),
         _ => json!({ "data": [] }),
     }
+}
+
+fn seventv_emote(id: &str, name: &str) -> Value {
+    let files = json!([{ "name": "1x.webp", "format": "WEBP", "width": 32, "height": 32 }]);
+    json!({ "id": id, "name": name, "data": {
+        "name": name, "listed": true, "owner": {}, "host": { "url": "//cdn", "files": files },
+    }})
+}
+
+/// The live updates of 7TV. Adds an emote to the channel's first set, then gives it another set.
+async fn event_server() -> String {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!("ws://{}/", listener.local_addr().unwrap());
+    let body = |id: &str| json!({ "id": id, "actor": { "display_name": "Mod" } });
+    let event = |kind: &str, body: Value| json!({ "op": 0, "d": { "type": kind, "body": body } });
+    let mut added = body("set1");
+    added["pushed"] = json!([{ "key": "emotes", "value": seventv_emote("s3", "added") }]);
+    let mut changed = body("u11");
+    changed["updated"] = json!([{ "key": "connections", "index": 0, "value": [
+        { "key": "emote_set", "old_value": { "id": "set1" }, "value": { "id": "set2" } },
+    ]}]);
+    let events = [
+        event("emote_set.update", added),
+        event("user.update", changed),
+    ];
+    tokio::spawn(async move {
+        loop {
+            let (stream, _) = listener.accept().await.unwrap();
+            let events = events.clone();
+            tokio::spawn(async move {
+                let mut socket = tokio_tungstenite::accept_async(stream).await.unwrap();
+                let mut waiting = vec!["set1", "u11"];
+                while let Some(Ok(Message::Text(text))) = socket.next().await {
+                    let message: Value = serde_json::from_str(&text).unwrap();
+                    let id = &message["d"]["condition"]["object_id"];
+                    let is_expected = waiting.iter().any(|waiting| id == waiting);
+                    waiting.retain(|waiting| id != waiting);
+                    if is_expected && waiting.is_empty() {
+                        for event in &events {
+                            let _ = socket.send(Message::text(event.to_string())).await;
+                        }
+                    }
+                }
+            });
+        }
+    });
+    url
 }
 
 type Chat = TwitchServer<(), ()>;
@@ -130,6 +198,25 @@ async fn setup() -> Setup {
         style: TimeoutStackStyle::default(),
         time_of_day: |_| TimeOfDay::default(),
     };
+    let live = event_server().await;
+    let urls = ProviderUrls {
+        bttv: format!("{base}bttv"),
+        bttv_events: live.clone(),
+        ffz: format!("{base}ffz"),
+        seventv: format!("{base}7tv"),
+        seventv_events: live,
+    };
+    let make_images: MakeImages<()> = Arc::new(|_| ());
+    let providers = EmoteProviders::new(
+        network.clone(),
+        &WebSocketPool::new("emotes").without_proxy(),
+        urls,
+        None,
+        ProviderSettings::default(),
+        &make_images,
+        &Handle::current(),
+    );
+    providers.load_globals().await;
     let settings = TwitchSettings {
         history_url: format!("{base}history/%1"),
         show_joins: true,
@@ -140,7 +227,15 @@ async fn setup() -> Setup {
         "uid1": { "username": "me", "userID": "1", "clientID": "c", "oauthToken": "t" },
     }));
     let builder = Arc::new(builder);
-    let chat = TwitchServer::new(host.clone(), builder, network, helix, settings, accounts);
+    let chat = TwitchServer::new(
+        host.clone(),
+        builder,
+        network,
+        helix,
+        providers,
+        settings,
+        accounts,
+    );
     let connector = StreamConnector::direct();
     let mut options = ServerOptions::new(connector, ReadConnectionMode::Authenticated, "1.0");
     options.address = irc.address();
@@ -232,6 +327,36 @@ async fn joins_and_loads_a_channel() {
         }
     }
     assert!(setup.chat.channel("chan").is_none());
+}
+
+/// The names of the emotes in the newest message.
+fn emote_names(channel: &TwitchChannel<(), ()>) -> Vec<String> {
+    let message = channel.last_message().unwrap();
+    let elements = message.elements.iter();
+    let names = elements.filter_map(|element| match &element.kind {
+        ElementKind::Emote { emote, .. } => Some(emote.name.as_str().to_owned()),
+        _ => None,
+    });
+    names.collect()
+}
+
+#[tokio::test]
+async fn shows_emotes_of_other_providers() {
+    let setup = setup().await;
+    let channel = setup.chat.open_channel("chan");
+    let (mut read, _write) = log_in(&setup.irc).await;
+    read.send("@room-id=11 :tmi.twitch.tv ROOMSTATE #chan")
+        .await;
+    until("7TV user", || setup.chat.seventv_user_id() == "u1").await;
+    until_shown(&channel, "added 7TV emote added.").await;
+    until_shown(&channel, "switched the active 7TV Emote Set to \"Second\".").await;
+    until("BetterTTV", || !channel.emotes().bttv.0.is_empty()).await;
+    assert_eq!(channel.seventv().set_id, "set2");
+
+    let line = ":a!a@a PRIVMSG #chan :bttvEmote seventvEmote other ffzEmote";
+    read.send(&format!("@user-id=2;id=e {line}")).await;
+    until("message", || channel.find_message_by_id("e").is_some()).await;
+    assert_eq!(emote_names(&channel), ["bttvEmote", "other", "ffzEmote"]);
 }
 
 #[tokio::test]

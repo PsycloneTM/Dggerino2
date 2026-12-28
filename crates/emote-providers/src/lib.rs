@@ -1,9 +1,21 @@
 // SPDX-License-Identifier: MIT
-//! 7TV, BTTV, FFZ, pronouns, recent-messages, link resolver, Chatterino badges, colours.
+//! Emotes, badges and paints from BetterTTV, FrankerFaceZ and 7TV, for all chat platforms.
 //!
-//! Replaces C++ paths under `src/` (unless noted): see README.md. Owner: WP-407, WP-408.
+//! [`EmoteProviders`] loads them and keeps what is the same everywhere. Channels keep their own
+//! emotes, and change them with what [`ProviderEvent`]s tell.
 //!
-//! `chat-net` is a dependency (WP-102 done); `NetworkClient` will be used once
-//! WP-407/WP-408 are implemented.
-#[allow(unused_imports)]
-use chat_net::NetworkClient as _;
+//! Pronouns, link info, Chatterino badges and colours will come here too (WP-408).
+
+pub mod badges;
+pub mod bttv;
+mod bttv_events;
+mod cache;
+pub mod ffz;
+pub mod images;
+mod providers;
+pub mod seventv;
+
+pub use providers::{
+    ChannelSubscriptions, EmoteProviders, FfzChannel, ProviderEvent, ProviderSettings,
+    ProviderUrls, SeventvChannel,
+};

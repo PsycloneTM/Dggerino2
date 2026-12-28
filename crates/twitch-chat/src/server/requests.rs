@@ -44,7 +44,7 @@ fn message_or_empty(error: &HelixError) -> &str {
     }
 }
 
-impl<Img: Send + Sync, Set: Send + Sync + Clone> TwitchServer<Img, Set> {
+impl<Img: Send + Sync + Clone, Set: Send + Sync + Clone + PartialEq> TwitchServer<Img, Set> {
     /// Loads everything about a channel whose ID became known (`roomIdChanged`).
     pub(super) fn room_id_changed(&self, channel: &Arc<TwitchChannel<Img, Set>>) {
         self.refresh_badges(channel);
@@ -54,6 +54,7 @@ impl<Img: Send + Sync, Set: Send + Sync + Clone> TwitchServer<Img, Set> {
         self.refresh_pinned_message(channel);
         self.refresh_subscriptions(channel);
         self.listen_to_pubsub(channel);
+        self.load_provider_emotes(channel);
         self.load_history(channel);
     }
 
@@ -66,6 +67,7 @@ impl<Img: Send + Sync, Set: Send + Sync + Clone> TwitchServer<Img, Set> {
         }
         self.blocks.clear();
         set(&self.account_emotes, AccountEmotes::default());
+        lock(&self.seventv_user_id).clear();
         let user = self.user();
         if user.is_anonymous() {
             return;
@@ -76,7 +78,8 @@ impl<Img: Send + Sync, Set: Send + Sync + Clone> TwitchServer<Img, Set> {
         });
         let scopes = self.spawn(|server| async move { server.check_login().await });
         let emotes = self.spawn(|server| async move { server.load_account_emotes(None).await });
-        lock(&self.account_tasks).extend([blocks, scopes, emotes].into_iter().flatten());
+        let seventv = self.spawn(|server| async move { server.load_seventv_user().await });
+        lock(&self.account_tasks).extend([blocks, scopes, emotes, seventv].into_iter().flatten());
     }
 
     /// Asks whether the login has all permissions, and whether the user has another name now.
