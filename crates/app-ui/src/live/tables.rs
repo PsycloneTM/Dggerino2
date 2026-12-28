@@ -1002,6 +1002,8 @@ impl ChatWindow {
                 .id(name)
                 .flex()
                 .h(self.scaled(if open { 31.0 } else { 27.0 }))
+                // neighbours share the dark line between them
+                .when(index > 0, |tab| tab.ml(-self.scaled(1.0)))
                 // the open one reaches over the pane's edge, and belongs to it
                 .when(open, |tab| tab.mb(-self.scaled(2.0)))
                 .rounded_t(self.scaled(3.0))
@@ -1013,7 +1015,8 @@ impl ChatWindow {
                     div()
                         .flex()
                         .items_center()
-                        .px(self.scaled(10.0))
+                        .pl(self.scaled(10.0))
+                        .pr(self.scaled(if open { 11.0 } else { 10.0 }))
                         .rounded_t(self.scaled(2.0))
                         .border_1()
                         .border_b_0()

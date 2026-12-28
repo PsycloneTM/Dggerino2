@@ -58,6 +58,8 @@ pub(crate) struct InputStyle {
 pub(crate) struct TextInput {
     style: InputStyle,
     cursor_visible: bool,
+    /// Set by a click outside the box: the cursor stays away until the box is used again.
+    cursor_dismissed: bool,
     blink_state: Option<BlinkState>,
     /// Toggles the cursor. Dropping it stops the blinking.
     blink: Option<Task<()>>,
@@ -199,6 +201,7 @@ impl TextInput {
         cx: &mut Context<Self>,
     ) {
         self.is_selecting = true;
+        self.cursor_dismissed = false;
         window.request_virtual_keyboard();
 
         if event.modifiers.shift {
@@ -833,7 +836,7 @@ impl Element for TextElement {
             caret = Some(fill(
                 Bounds::new(
                     point(bounds.left() + x, top(index)),
-                    size(px(2.), line_height),
+                    size(px(1.), line_height),
                 ),
                 input.style.caret,
             ));
@@ -892,8 +895,11 @@ impl Element for TextElement {
             line.paint(origin, line_height, gpui::TextAlign::Left, None, window, cx)
                 .unwrap();
         }
+        let input = self.input.read(cx);
         if focus_handle.is_focused(window)
-            && self.input.read(cx).cursor_visible
+            && crate::owned::is_active(window)
+            && !input.cursor_dismissed
+            && input.cursor_visible
             && let Some(cursor) = prepaint.cursor.take()
         {
             window.paint_quad(cursor);
@@ -989,6 +995,7 @@ impl TextInput {
         }
         self.blink_state = Some(state);
         self.cursor_visible = true;
+        self.cursor_dismissed = false;
         self.blink = blinking.then(|| {
             cx.spawn(async move |this, cx| {
                 loop {
@@ -1034,6 +1041,10 @@ impl Render for TextInput {
             .on_action(cx.listener(Self::cut))
             .on_action(cx.listener(Self::copy))
             .on_mouse_down(MouseButton::Left, cx.listener(Self::on_mouse_down))
+            .on_mouse_down_out(cx.listener(|this, _: &MouseDownEvent, _, cx| {
+                this.cursor_dismissed = true;
+                cx.notify();
+            }))
             .on_mouse_up(MouseButton::Left, cx.listener(Self::on_mouse_up))
             .on_mouse_up_out(MouseButton::Left, cx.listener(Self::on_mouse_up))
             .on_mouse_move(cx.listener(Self::on_mouse_move))
@@ -1112,6 +1123,7 @@ pub(crate) fn new(
     cx.new(|cx| TextInput {
         style,
         cursor_visible: true,
+        cursor_dismissed: false,
         blink_state: None,
         blink: None,
         focus_handle: cx.focus_handle().tab_stop(true),
