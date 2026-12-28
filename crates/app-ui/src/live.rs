@@ -57,6 +57,8 @@ mod tables;
 mod tabs;
 mod user_card;
 
+pub(crate) use tabs::LAYOUT_FILE;
+
 use complete::{NameList, Names};
 use embeds::{EmbedMenu, EmbedsView};
 use history_search::HistorySearch;
@@ -2570,7 +2572,7 @@ pub fn run_chat(start: Start, safe_mode: bool) {
     application.run(move |cx: &mut App| {
         input::bind(cx);
         match start {
-            Start::Chat(saved) => open_chat(saved, None, cx),
+            Start::Chat(saved) => restore::open_with_layout(saved, None, cx),
             Start::Recover(recovery) => restore::open(recovery, cx),
         }
         cx.activate(true);

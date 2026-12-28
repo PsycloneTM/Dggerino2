@@ -34,7 +34,7 @@ use super::{
 };
 use crate::{appearance::Saved, input};
 
-pub(super) const LAYOUT_FILE: &str = "window-layout.json";
+pub(crate) const LAYOUT_FILE: &str = "window-layout.json";
 
 /// Which tabs an entry of \"Close Multiple Tabs\" closes, counted from the tab whose menu it is
 /// (`NotebookTab::recreateCloseMultipleTabsMenu`). Only tabs that are shown count.
