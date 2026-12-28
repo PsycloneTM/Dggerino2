@@ -6,7 +6,6 @@ use gpui::{ClickEvent, ClipboardItem, Context, Div, PathPromptOptions, Stateful,
 use serde_json::{Map, Value};
 
 use super::ChatWindow;
-use super::settings::explained;
 
 pub(super) const CHANNELS: &str = "/notifications/twitch";
 pub(super) const CACHE_PATH: &str = "/cache/path";
@@ -21,8 +20,6 @@ const UPLOAD_FIELD: &str = "/external/imageUploader/formField";
 const UPLOAD_HEADERS: &str = "/external/imageUploader/headers";
 const UPLOAD_LINK: &str = "/external/imageUploader/link";
 const UPLOAD_DELETE: &str = "/external/imageUploader/deletionLink";
-const SPELLING: &str = "/behaviour/spellChecking/enabled";
-const SUGGESTIONS: &str = "/behaviour/spellChecking/suggestions/count";
 
 /// The values these pages edit, and what C++ starts them at.
 pub(super) fn defaults() -> Vec<(&'static str, Value)> {
@@ -36,7 +33,6 @@ pub(super) fn defaults() -> Vec<(&'static str, Value)> {
         "/notifications/customPlaySound",
         "/external/streamlink/useCustomPath",
         "/external/imageUploader/enabled",
-        SPELLING,
         // on the General page
         crate::links::OPEN_PRIVATE,
         crate::links::SEARCH_PRIVATE,
@@ -60,7 +56,6 @@ pub(super) fn defaults() -> Vec<(&'static str, Value)> {
     values.push((CUSTOM_SOUND, DEFAULT_SOUND.into()));
     values.push((REACTION, 0.into()));
     values.push((QUALITY, "Choose".into()));
-    values.push((SUGGESTIONS, (-1).into()));
     values.push((SOUND_BACKEND, "Miniaudio".into()));
     values
 }
@@ -101,7 +96,6 @@ impl ChatWindow {
     fn note(&self, text: impl Into<gpui::SharedString>) -> Div {
         div()
             .py(self.scaled(3.0))
-            .line_height(self.scaled(19.0))
             .text_color(rgb(0x99_99_99))
             .child(text.into())
     }
@@ -327,7 +321,7 @@ impl ChatWindow {
         } else {
             "streamlink"
         };
-        let qualities = ["Choose", "Source", "High", "Medium", "Low", "Audio only"]
+        let qualities = ["Choose", "Source", "High", "Medium", "Low", "AudioOnly"]
             .map(|name| (name.to_owned(), name))
             .to_vec();
         let links = |first: Stateful<Div>| {
@@ -444,10 +438,6 @@ impl ChatWindow {
             .child(self.field_row(Some(100.0), "Extra Headers", UPLOAD_HEADERS, "", true, cx))
             .child(self.field_row(Some(100.0), "Image link", UPLOAD_LINK, "", true, cx))
             .child(self.field_row(Some(100.0), "Deletion link", UPLOAD_DELETE, "", true, cx))
-            .child(self.note(
-                "Export your current image uploader settings as JSON to share with others, or \
-                 import settings from clipboard (compatible with ShareX .sxcu format).",
-            ))
             .child(
                 div()
                     .flex()
@@ -467,85 +457,6 @@ impl ChatWindow {
                     ),
             )
             .child(self.text_value(UPLOAD_STATUS))
-            .child(room())
-            .child(self.spelling_section(cx))
-    }
-
-    fn spelling_section(&self, cx: &mut Context<Self>) -> Div {
-        // beside the settings' folder, as `Paths::dictionariesDirectory`
-        let dictionaries = self
-            .settings_file
-            .as_ref()
-            .and_then(|file| Some(file.parent()?.parent()?.join("Dictionaries")))
-            .unwrap_or_default();
-        let shown = dictionaries.display().to_string().replace('\\', "/");
-        let count = self
-            .tables
-            .get(SUGGESTIONS)
-            .and_then(Value::as_i64)
-            .unwrap_or(-1);
-        let check = self
-            .log_check(SPELLING, "Check spelling by default", cx)
-            .child(self.hint(10.0));
-        // `SpinBox`: -1 is no limit, and nothing goes under it
-        let step = |id: &'static str, sign: &'static str, to: i64| {
-            self.settings_button(id, sign, true)
-                .min_w(self.scaled(24.0))
-                .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
-                    this.put(SUGGESTIONS, to.max(-1).into(), cx);
-                }))
-        };
-        div()
-            .child(self.heading("Spell checker (experimental):"))
-            .child(self.note(
-                "Check the spelling of words in the input box of splits. Chatterino does not \
-                 include dictionaries - they have to be downloaded or created manually. \
-                 Chatterino expects Hunspell dictionaries in this folder. Dictionaries are pairs \
-                 of .aff (affixes) and .dic (dictionary) files. This version saves these settings \
-                 but doesn't check spelling yet.",
-            ))
-            .child(
-                div().flex().child(
-                    div()
-                        .id("dictionaries")
-                        .cursor_pointer()
-                        .text_color(self.color("accent"))
-                        .underline()
-                        .child(shown)
-                        .on_click(move |_, _, cx| cx.reveal_path(&dictionaries)),
-                ),
-            )
-            .child(div().flex().child(explained(
-                check,
-                "Check the spelling of words in the input box of all splits by default.",
-            )))
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap(self.scaled(6.0))
-                    .py(self.scaled(4.0))
-                    .child(explained(
-                        div()
-                            .id("suggestions")
-                            .flex()
-                            .items_center()
-                            .gap(self.scaled(6.0))
-                            .child("Number of suggestions in context menu:")
-                            .child(self.hint(12.0)),
-                        "When right-clicking any word, show this many suggestions. If this is 0, \
-                         no suggestions will be shown and if it's -1, no limit is set.",
-                    ))
-                    .child(div().flex_1())
-                    .child(
-                        self.sunken(super::settings::RING)
-                            .w(self.scaled(80.0))
-                            .px(self.scaled(5.0))
-                            .child(count.to_string()),
-                    )
-                    .child(step("fewer-suggestions", "-", count - 1))
-                    .child(step("more-suggestions", "+", count.saturating_add(1))),
-            )
     }
 
     fn group(&self, title: &'static str, body: Div) -> Div {
