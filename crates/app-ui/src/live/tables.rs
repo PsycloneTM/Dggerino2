@@ -235,6 +235,9 @@ fn hotkey_object(rows: &[Value]) -> Value {
 /// What C++ starts `/appearance/messages/lastMessageColor` at.
 const DEFAULT_LINE_COLOR: &str = "#7f2026";
 
+/// Behind a table's rows: the grey of the pane around it. C++ has a darker one.
+const TABLE_GROUND: u32 = 0x56_56_56;
+
 impl ChatWindow {
     pub(super) fn commands(&self) -> RwLockReadGuard<'_, UserCommands> {
         let commands = self.rules.commands.read();
@@ -820,14 +823,9 @@ impl ChatWindow {
         let header = div()
             .flex()
             .flex_none()
-            // a shade that falls, under a light line, as Fusion draws a header
-            .h(self.scaled(tall + 1.0))
-            .bg(linear_gradient(
-                180.0,
-                linear_color_stop(rgb(0x56_56_56), 0.0),
-                linear_color_stop(rgb(0x4f_4f_4f), 1.0),
-            ))
-            .relative()
+            .h(self.scaled(tall))
+            .bg(rgb(0x54_54_54))
+            .border_t_1()
             .border_b_1()
             .border_color(rgb(0x10_10_10))
             .children(columns.into_iter().enumerate().map(|(index, column)| {
@@ -838,30 +836,10 @@ impl ChatWindow {
                     .justify_center()
                     .overflow_hidden()
                     .when(index != last, |cell| {
-                        cell.relative()
-                            .border_r_1()
-                            .border_color(rgb(0x48_48_48))
-                            .child(
-                                div()
-                                    .absolute()
-                                    .top_0()
-                                    .bottom_0()
-                                    .right_0()
-                                    .w(px(1.0))
-                                    .bg(rgb(0x69_69_69)),
-                            )
+                        cell.border_r_1().border_color(rgb(0x44_44_44))
                     })
                     .children(column.title.lines().map(|line| div().child(line)))
-            }))
-            .child(
-                div()
-                    .absolute()
-                    .top_0()
-                    .left_0()
-                    .right_0()
-                    .h(px(1.0))
-                    .bg(rgb(0x6a_6a_6a)),
-            );
+            }));
         let shown: Vec<(usize, Value)> = self
             .rows(path)
             .iter()
@@ -925,7 +903,7 @@ impl ChatWindow {
                     .flex()
                     .flex_1()
                     .min_h_0()
-                    .bg(rgb(0x33_33_33))
+                    .bg(rgb(TABLE_GROUND))
                     .border_1()
                     .border_color(rgb(0x11_11_11))
                     .child(
@@ -1006,7 +984,8 @@ impl ChatWindow {
                             .flex_col()
                             .flex_1()
                             .min_h_0()
-                            .p(self.scaled(9.0))
+                            .px(self.scaled(8.0))
+                            .py(self.scaled(9.0))
                             .border_1()
                             .border_color(rgb(0x6a_6a_6a))
                             .bg(linear_gradient(
@@ -1209,7 +1188,7 @@ impl ChatWindow {
                 div()
                     .flex_1()
                     .min_h_0()
-                    .bg(rgb(0x33_33_33))
+                    .bg(rgb(TABLE_GROUND))
                     .border_1()
                     .border_color(rgb(0x11_11_11)),
             )
