@@ -231,6 +231,7 @@ pub struct RequestBuilder {
     url: String,
     headers: HeaderMap,
     body: Option<Vec<u8>>,
+    multipart: Option<reqwest::multipart::Form>,
     timeout: Option<Duration>,
     json_body: Option<Result<serde_json::Value, String>>,
     diagnostics: NetworkDiagnostics,
@@ -250,6 +251,7 @@ impl RequestBuilder {
             url,
             headers: HeaderMap::new(),
             body: None,
+            multipart: None,
             timeout: None,
             json_body: None,
             diagnostics,
@@ -277,6 +279,29 @@ impl RequestBuilder {
     pub fn body(mut self, body: Vec<u8>) -> Self {
         self.body = Some(body);
         self
+    }
+
+    /// Adds a single file as multipart/form-data, including its part length as in
+    /// `src/singletons/ImageUploader.cpp`. Reqwest supplies the boundary and escapes names.
+    pub fn multipart_file(
+        mut self,
+        field: &str,
+        filename: &str,
+        mime: &str,
+        bytes: Vec<u8>,
+    ) -> Result<Self, NetworkError> {
+        use reqwest::multipart::{Form, Part};
+        let mut headers = HeaderMap::new();
+        headers.insert(reqwest::header::CONTENT_LENGTH, bytes.len().into());
+        let part = Part::bytes(bytes)
+            .file_name(filename.to_owned())
+            .mime_str(mime)
+            .map_err(|_| NetworkError::ParseError("Invalid multipart MIME type".into()))?
+            .headers(headers);
+        self.headers.remove(reqwest::header::CONTENT_TYPE);
+        self.headers.remove(reqwest::header::CONTENT_LENGTH);
+        self.multipart = Some(Form::new().part(field.to_owned(), part));
+        Ok(self)
     }
 
     /// Sets the request body as JSON, automatically setting the
@@ -317,7 +342,9 @@ impl RequestBuilder {
         }
 
         // Apply body
-        if let Some(json) = &self.json_body {
+        if let Some(form) = self.multipart {
+            req = req.multipart(form);
+        } else if let Some(json) = &self.json_body {
             match json {
                 Ok(json) => req = req.json(json),
                 Err(e) => {

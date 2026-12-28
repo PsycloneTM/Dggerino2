@@ -17,6 +17,8 @@ use tokio::sync::mpsc::UnboundedReceiver;
 
 use super::*;
 
+mod uploader;
+
 struct Chat<'a> {
     window: Entity<ChatWindow>,
     asked: UnboundedReceiver<Command>,

@@ -39,6 +39,16 @@ static CLIPBOARD_JPG_FORMAT: LazyLock<u32> =
 
 static IMAGE_FORMATS_MAP: LazyLock<FxHashMap<u32, ImageFormat>> = LazyLock::new(|| {
     let mut map = FxHashMap::default();
+    for (name, kind) in [
+        (windows::core::w!("image/apng"), ImageFormat::Png),
+        (windows::core::w!("image/png"), ImageFormat::Png),
+        (windows::core::w!("image/jpeg"), ImageFormat::Jpeg),
+        (windows::core::w!("image/gif"), ImageFormat::Gif),
+        (windows::core::w!("image/webp"), ImageFormat::Webp),
+        (windows::core::w!("WebP"), ImageFormat::Webp),
+    ] {
+        map.insert(register_clipboard_format(name), kind);
+    }
     map.insert(*CLIPBOARD_PNG_FORMAT, ImageFormat::Png);
     map.insert(*CLIPBOARD_GIF_FORMAT, ImageFormat::Gif);
     map.insert(*CLIPBOARD_JPG_FORMAT, ImageFormat::Jpeg);
@@ -94,7 +104,7 @@ pub(crate) fn read_from_clipboard() -> Option<ClipboardItem> {
 
     let mut entries = Vec::new();
     let mut have_text = false;
-    let mut have_image = false;
+    let mut best_image = None;
     let mut have_files = false;
 
     let count = unsafe { CountClipboardFormats() };
@@ -107,11 +117,8 @@ pub(crate) fn read_from_clipboard() -> Option<ClipboardItem> {
                 entries.push(entry);
                 have_text = true;
             }
-        } else if !have_image && is_image_format(format) {
-            if let Some(entry) = read_image(format) {
-                entries.push(entry);
-                have_image = true;
-            }
+        } else if is_image_format(format) && best_image.is_none_or(|old| image_priority(format) < image_priority(old)) {
+            best_image = Some(format);
         } else if !have_files && format == CF_HDROP.0 as u32 {
             if let Some(entry) = read_files() {
                 entries.push(entry);
@@ -120,6 +127,9 @@ pub(crate) fn read_from_clipboard() -> Option<ClipboardItem> {
         }
     }
 
+    if let Some(entry) = best_image.and_then(read_image) {
+        entries.push(entry);
+    }
     if entries.is_empty() {
         log_unsupported_clipboard_formats();
         return None;
@@ -171,6 +181,23 @@ fn get_clipboard_string(format: u32) -> Option<String> {
     let slice = unsafe { std::slice::from_raw_parts(bytes.as_ptr() as *const u16, words_len) };
     let actual_len = slice.iter().position(|&c| c == 0).unwrap_or(words_len);
     Some(String::from_utf16_lossy(&slice[..actual_len]))
+}
+
+fn image_priority(format: u32) -> u8 {
+    match IMAGE_FORMATS_MAP.get(&format) {
+        Some(ImageFormat::Png) => 0,
+        Some(ImageFormat::Jpeg) => 1,
+        Some(ImageFormat::Gif) => 2,
+        Some(ImageFormat::Webp) => 3,
+        _ => 4,
+    }
+}
+
+pub(crate) fn drop_formats() -> Vec<u16> {
+    let mut formats: Vec<_> = IMAGE_FORMATS_MAP.keys().copied().filter(|&f| f != 0).collect();
+    formats.sort_by_key(|&f| image_priority(f));
+    formats.push(CF_DIB.0.into());
+    formats.into_iter().map(|f| f as u16).collect()
 }
 
 fn is_image_format(format: u32) -> bool {
@@ -252,6 +279,14 @@ fn read_clipboard_metadata(text: &str) -> Option<String> {
 
 fn read_image(format: u32) -> Option<ClipboardEntry> {
     let locked = get_clipboard_data(format)?;
+    image_entry(format, locked)
+}
+
+pub(crate) fn dropped_image_entry(format: u16, global: HGLOBAL) -> Option<ClipboardEntry> {
+    image_entry(format.into(), LockedGlobal::lock(global)?)
+}
+
+fn image_entry(format: u32, locked: LockedGlobal) -> Option<ClipboardEntry> {
     let (bytes, image_format) = if format == CF_DIB.0 as u32 {
         (convert_dib_to_bmp(locked.as_bytes())?, ImageFormat::Bmp)
     } else {
@@ -267,8 +302,8 @@ fn read_image(format: u32) -> Option<ClipboardEntry> {
 }
 
 fn read_files() -> Option<ClipboardEntry> {
-    let locked = get_clipboard_data(CF_HDROP.0 as u32)?;
-    let hdrop = HDROP(locked.ptr as *mut _);
+    // SAFETY: DragQueryFileW expects the handle itself while the clipboard is open.
+    let hdrop = HDROP(unsafe { GetClipboardData(CF_HDROP.0 as u32).ok()? }.0);
     let mut filenames = Vec::new();
     with_file_names(hdrop, |name| filenames.push(std::path::PathBuf::from(name)));
     Some(ClipboardEntry::ExternalPaths(ExternalPaths(

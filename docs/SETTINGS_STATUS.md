@@ -141,7 +141,7 @@ Counts are for Windows.
 - [ ] Moderation: moderation buttons are not shown in chat. The relevant moderation UI is part of Twitch UI (WP-410); chat logging is not M3 because the C++ DGG channel does not write chat logs (WP-306 scope note).
 - [ ] Live Notifications: values are saved, but no live alerts are sent. This depends on provider live events and belongs to WP-411.
 - [ ] External tools: custom player URI scheme and stream-link launching are saved but unused (WP-506).
-- [ ] External tools: image uploader settings are saved but unused (WP-504).
+- [x] External tools use the image uploader settings for paste, drop, confirmation, ShareX import/export and response links (WP-504).
 - [ ] Plugins: the page only says that plugins aren't part of this version. Running Lua plugins and the real page come last (WP-701).
 
 ## General page: not complete (97)

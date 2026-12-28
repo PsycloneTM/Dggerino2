@@ -66,6 +66,7 @@ mod tabs;
 #[cfg(test)]
 mod ui_tests;
 mod update;
+mod upload;
 mod user_card;
 
 pub(crate) use tabs::LAYOUT_FILE;
@@ -373,6 +374,8 @@ fn banner_text(view: &Entity<BannerView>, cx: &App) -> impl IntoElement + use<> 
 enum Command {
     /// What chat knows of this user, for the user card.
     UserCard(String),
+    /// An image POST, with a reply for the originating input box.
+    Upload(Box<upload::Request>),
     /// A line from the input box.
     Say(String),
     /// A vote for this option (from 1) of the running poll.
@@ -743,6 +746,9 @@ async fn serve(
                     }
                     Some(Command::Say(line)) => server.channel().send_message(&line),
                     Some(Command::Vote(option)) => server.cast_poll_vote(option),
+                    Some(Command::Upload(request)) => {
+                        tokio::spawn(request.send(network.clone()));
+                    }
                     Some(Command::Thumbnail(url)) => {
                         let network = network.clone();
                         let updates = updates.clone();
@@ -1047,6 +1053,7 @@ struct ChatWindow {
     /// Whether the window had the keyboard when it was last drawn.
     window_active: bool,
     /// Where a dismissed pin is remembered.
+    uploader: upload::State,
     settings_file: Option<PathBuf>,
     /// The update that the title bar has a button for.
     update_state: Option<update::UpdateState>,
@@ -2206,6 +2213,7 @@ impl ChatWindow {
         let input_entity = pane.input.clone();
         let menu_view = pane.view.clone();
         let menu_input = pane.input.clone();
+        let paste_input = pane.input.clone();
         // As long as the C++ counts it, in UTF-16 units.
         let length = pane.input.read(cx).content.encode_utf16().count();
         let hidden = !self.appearance.show_empty_input && length == 0 && searching.is_none();
@@ -2218,15 +2226,24 @@ impl ChatWindow {
         });
         let row = div()
             .debug_selector(|| "input-row".to_owned())
+            .capture_action(cx.listener(move |this, _: &input::Paste, window, cx| {
+                if this.upload_enabled()
+                    && paste_input.read(cx).focus_handle.is_focused(window)
+                    && let Some(source) = cx.read_from_clipboard().and_then(upload::clipboard)
+                {
+                    cx.stop_propagation();
+                    this.upload_images(&paste_input, source, window, cx);
+                }
+            }))
             .on_mouse_down(
                 gpui::MouseButton::Right,
                 cx.listener(move |this, event: &gpui::MouseDownEvent, window, cx| {
                     this.activate(menu_view.clone(), menu_input.clone(), window, cx);
                     let mut can = this.input.read(cx).editable();
-                    can.paste = cx
-                        .read_from_clipboard()
-                        .and_then(|item| item.text())
-                        .is_some();
+                    can.paste = cx.read_from_clipboard().is_some_and(|item| {
+                        item.text().is_some()
+                            || (this.upload_enabled() && upload::clipboard(item).is_some())
+                    });
                     this.open_menu(menus::MenuKind::Input(can), event.position, window, cx);
                     cx.stop_propagation();
                 }),
@@ -3019,6 +3036,18 @@ impl ChatWindow {
             .line_height(px(18.0 * self.appearance.scale))
             .on_modifiers_changed(cx.listener(Self::modifiers_changed))
             .children(title_bar)
+            // GPUI 0.3 translates FileDrop into mouse movement only *after* updating
+            // keyboard modality. Restore hover for a drop immediately after typing.
+            .on_drag_move::<gpui::ExternalPaths>(|event, window, cx| {
+                if window.last_input_was_keyboard() {
+                    let movement = event.event.clone();
+                    window.defer(cx, move |window, cx| {
+                        if cx.has_active_drag() && window.last_input_was_keyboard() {
+                            window.dispatch_event(gpui::PlatformInput::MouseMove(movement), cx);
+                        }
+                    });
+                }
+            })
             .child(self.notebook(handles, window, cx))
             .children(self.menu_layer(window, cx))
             .children(self.switcher_layer(cx))
@@ -3113,6 +3142,8 @@ pub(crate) fn open_chat(saved: Option<Saved>, replaced: Option<AnyWindowHandle>,
                 }
                 _ => saved.themes.parent().map(|root| root.join("Cache")),
             });
+    let uploader = upload::State::new(saved.as_ref());
+    let upload_settings = upload::settings(saved.as_ref());
     let settings_file = saved.and_then(|saved| saved.file);
     let sounds = (!silent)
         .then(|| SoundPlayer::start(rules.keep_sound_open))
@@ -3322,6 +3353,7 @@ pub(crate) fn open_chat(saved: Option<Saved>, replaced: Option<AnyWindowHandle>,
                 })
                 .detach();
                 ChatWindow {
+                    uploader,
                     appearance,
                     streaming: false,
                     shown_tabs: HashMap::new(),
@@ -3402,7 +3434,7 @@ pub(crate) fn open_chat(saved: Option<Saved>, replaced: Option<AnyWindowHandle>,
                     table_drag: Default::default(),
                     cell_input,
                     cell: None,
-                    tables: HashMap::new(),
+                    tables: upload_settings,
                     table_row: None,
                     settings_tab: 0,
                     settings_page: Page::General,

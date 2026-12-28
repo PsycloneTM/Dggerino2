@@ -340,7 +340,7 @@ that day's settings compiles. Test code and behaviour on screen are not covered 
 | WP | Title | Size | Deps | Scope | Tests to port | Status |
 |---|---|---|---|---|---|---|
 | WP-101 | `chat-util` | M | WP-001 | Pure helpers listed in §4.3. | see §4.3 | DONE (ten C++ test files ported; `AccessGuard`, `FlagsEnum`, `FunctionRef`, `QMagicEnum` and `UtilSerializeList` dropped, as std, serde and bitflags replace their types. The ported cases have not been recorded as run) |
-| WP-102 | `chat-net` | L | WP-001 | HTTP client wrapper (`NetworkRequest/Result`, retrying GET), websocket pool with balanced DNS results, exponential backoff + jitter, generic live-update pub/sub client. | `NetworkCommon, NetworkRequest, NetworkResult, WebSocketPool, BalancedResolverResults, BasicPubSub` | DONE (HTTP, WebSocket with balanced DNS and proxies, backoff and pub/sub. C++ cases ported or covered by crate tests; new tests written 2026-12-24, not compiled or run. Not checked against a real proxy. Multipart bodies move to WP-504; binary WebSocket sends are only used by plugins) |
+| WP-102 | `chat-net` | L | WP-001 | HTTP client wrapper (`NetworkRequest/Result`, retrying GET), websocket pool with balanced DNS results, exponential backoff + jitter, generic live-update pub/sub client. | `NetworkCommon, NetworkRequest, NetworkResult, WebSocketPool, BalancedResolverResults, BasicPubSub` | DONE (HTTP, WebSocket with balanced DNS and proxies, backoff and pub/sub. C++ cases ported or covered by crate tests; new tests written 2026-12-24, not compiled or run. Not checked against a real proxy. Multipart image bodies are implemented in WP-504; binary WebSocket sends are only used by plugins) |
 | WP-103 | `chat-model` | L | WP-101 | `Message`, all `MessageElement` kinds, flags, colours, links, `Emote`, `MessageThread`, similarity, `Channel`, chatters, `LimitedQueue`, selection model, change-notifying collection. No painting. | see §4.3 | DONE |
 | WP-104 | `emote-css` | XL | WP-101 | Parse DGG `emotes.css`; evaluate per-emote style in context (`DggEmoteContext`); the animation engine (keyframes, timing functions, `calc()`, transforms, filters, `clip-path`); "bake" frames. Qt-free. Port in two steps: (a) `DggCssAnimation` (no Qt), (b) `DggEmoteCss`. Preserve the documented *unsupported* list and its reporting. | `DggEmoteCss` (51) | DONE |
 | WP-105 | `chat-images` (headless) | L | WP-103 | Image decode (PNG, JPEG, GIF, WebP, AVIF), **built-in APNG decoder** (C++ does not rely on Qt's APNG), `ImageSet` (1x/2x/3x), shared animation clock, frame scheduling, cache with memory cap (`Image::maxBytesRam`), sprite-sheet/“pose” specs, emoji set. | `Image, ApngDecoder, SpriteSheet, Emojis` | DONE (decode incl. AVIF, confirmed complete and working by the owner 2026-12-24; APNG, sprite sheets, emoji, image loader. `Image`, `SpriteSheet` and `Emojis` cases ported; new tests written 2026-12-24, not compiled or run. `grid` AVIF is a recorded gap) |
@@ -429,7 +429,7 @@ Checked against the code. A tick means it is written and compiles, not that it w
 | WP-501 | `kick` | XL | WP-102, WP-404 (patterns) | API, websocket (`providers/kick/ws`), accounts + `KickLoginPage`, channel, emotes, badges, live updates, predictions + `KickPredictionWidget`, message builder, moderation commands, `KickRawEvent`. **No C++ tests exist — write new ones from recorded payloads.** | TODO |
 | WP-502 | Spellcheck | M | WP-302 | Hunspell-compatible spellcheck in the input box; dictionary handling. Input highlighting and the `InputHighlighter` tests (from WP-302). | TODO |
 | WP-503 | Native messaging + single instance | M | WP-108 | `NativeMessaging`, `BrowserExtension`, IPC queue/single-instance, `AttachedWindow`/`FramelessEmbedWindow`/`OverlayWindow` behaviours where the platform allows. | TODO |
-| WP-504 | Image uploader | S | WP-102 | `ImageUploader` + paste/drag integration. Snapshots in fixtures. Acting on the image uploader settings (from WP-303). | TODO |
+| WP-504 | Image uploader | S | WP-102 | `ImageUploader` + paste/drag integration. Snapshots in fixtures. Acting on the image uploader settings (from WP-303). | IN PROGRESS. Implemented and tested on Windows with 16 fixture snapshots, loopback HTTP and offline GPUI events. Native clipboard and drop checks and three-OS CI remain. See `DEVIATIONS.md` for differences. |
 | WP-505 | Updater + crash handler | M | WP-108 | Update check/apply (`Updates`), crash reporting (replaces Crashpad), `LastRunCrashDialog`. | IN PROGRESS (the update check, its button and the Windows installer are done, in `app-ui`; the crash handler covers Rust panics only: a report in `Crashes`, and a restart if "Restart on crash" is ticked, see `DEVIATIONS.md`; Crashpad minidumps and `LastRunCrashDialog` are not ported) |
 | WP-506 | Platform extras | M | WP-101 | Stream-link launching, incognito browser, XDG desktop file/directory helpers, Windows/macOS helpers, Unix signal handler, console attach. Acting on the custom player URI setting, and `/streamlink <target>` (from WP-303, WP-305). | TODO |
 | WP-507 | Packaging for all OSes | L | WP-309 | AppImage, deb, Flatpak (`.CI/com.chatterino.chatterino.yml`), Windows installer (Inno), portable bundle, macOS DMG + signing/notarisation, nightly build. Port `.CI/*` and `.github/workflows/*` equivalents. | TODO |
@@ -1264,7 +1264,7 @@ Extracted from `src/singletons/Settings.hpp`. **Path** is the on-disk JSON path 
 | 170 | `separatelyStoreStreamLogs` | `/logging/separatelyStoreStreamLogs` | `BoolSetting` | `false` | WP-306 (+UI: ModerationPage) | TODO |
 | 171 | `logTimestampFormat` | `/logging/logTimestampFormat` | `QStringSetting` | `"hh:mm:ss"` | WP-306 (+UI: ModerationPage) | TODO |
 | 172 | `tryUseTwitchTimestamps` | `/logging/tryUseTwitchTimestamps` | `BoolSetting` | `false` | WP-306 (+UI: ModerationPage) | TODO |
-| 173 | `logPath` | `/logging/path` | `QStringSetting` | `""` | WP-504, WP-306 (+UI: ModerationPage) | TODO |
+| 173 | `logPath` | `/logging/path` | `QStringSetting` | `""` | WP-504, WP-306 (+UI: ModerationPage) | Implemented, CI pending |
 | 174 | `highlightAlwaysPlaySound` | `/highlighting/alwaysPlaySound` | `BoolSetting` | `false` | WP-404 (+UI: HighlightingPage) | TODO |
 | 175 | `inlineWhispers` | `/whispers/enableInlineWhispers` | `BoolSetting` | `true` | WP-409, WP-401 (+UI: GeneralPage) | TODO |
 | 176 | `notificationFlashTaskbar` | `/notifications/enableFlashTaskbar` | `BoolSetting` | `false` | WP-306 (+UI: NotificationPage) | TODO |
@@ -1280,12 +1280,12 @@ Extracted from `src/singletons/Settings.hpp`. **Path** is the on-disk JSON path 
 | 186 | `preferredQuality` | `/external/streamlink/quality` | `EnumStringSetting<StreamLinkPreferredQuality>` | `StreamLinkPreferredQuality::Choose` | WP-506 (+UI: ExternalToolsPage) | TODO |
 | 187 | `streamlinkOpts` | `/external/streamlink/options` | `QStringSetting` | `""` | WP-506 (+UI: ExternalToolsPage) | TODO |
 | 188 | `customURIScheme` | `/external/urischeme` | `QStringSetting` | `` | WP-306, WP-506, WP-410, WP-203 (+UI: ExternalToolsPage) | TODO |
-| 189 | `imageUploaderEnabled` | `/external/imageUploader/enabled` | `BoolSetting` | `false` | WP-302, WP-504, WP-301 (+UI: ExternalToolsPage) | TODO |
-| 190 | `imageUploaderUrl` | `/external/imageUploader/url` | `QStringSetting` | `""` | WP-504 (+UI: ExternalToolsPage) | TODO |
-| 191 | `imageUploaderFormField` | `/external/imageUploader/formField` | `QStringSetting` | `""` | WP-504 (+UI: ExternalToolsPage) | TODO |
-| 192 | `imageUploaderHeaders` | `/external/imageUploader/headers` | `QStringSetting` | `""` | WP-504 (+UI: ExternalToolsPage) | TODO |
-| 193 | `imageUploaderLink` | `/external/imageUploader/link` | `QStringSetting` | `""` | WP-504 (+UI: ExternalToolsPage) | TODO |
-| 194 | `imageUploaderDeletionLink` | `/external/imageUploader/deletionLink` | `QStringSetting` | `""` | WP-504 (+UI: ExternalToolsPage) | TODO |
+| 189 | `imageUploaderEnabled` | `/external/imageUploader/enabled` | `BoolSetting` | `false` | WP-302, WP-504, WP-301 (+UI: ExternalToolsPage) | Implemented, CI pending |
+| 190 | `imageUploaderUrl` | `/external/imageUploader/url` | `QStringSetting` | `""` | WP-504 (+UI: ExternalToolsPage) | Implemented, CI pending |
+| 191 | `imageUploaderFormField` | `/external/imageUploader/formField` | `QStringSetting` | `""` | WP-504 (+UI: ExternalToolsPage) | Implemented, CI pending |
+| 192 | `imageUploaderHeaders` | `/external/imageUploader/headers` | `QStringSetting` | `""` | WP-504 (+UI: ExternalToolsPage) | Implemented, CI pending |
+| 193 | `imageUploaderLink` | `/external/imageUploader/link` | `QStringSetting` | `""` | WP-504 (+UI: ExternalToolsPage) | Implemented, CI pending |
+| 194 | `imageUploaderDeletionLink` | `/external/imageUploader/deletionLink` | `QStringSetting` | `""` | WP-504 (+UI: ExternalToolsPage) | Implemented, CI pending |
 | 195 | `betaUpdates` | `/misc/beta` | `BoolSetting` | `false` | WP-505 (+UI: GeneralPage) | TODO |
 | 196 | `startUpNotification` | `/misc/startUpNotification` | `IntSetting` | `0` | WP-108 (no direct reader found; verify when porting) | TODO |
 | 197 | `currentVersion` | `/misc/currentVersion` | `QStringSetting` | `""` | WP-108 | TODO |
@@ -1304,7 +1304,7 @@ Extracted from `src/singletons/Settings.hpp`. **Path** is the on-disk JSON path 
 | 210 | `emotesTooltipPreview` | `/misc/emotesTooltipPreview` | `EnumSetting<ThumbnailPreviewMode>` | `ThumbnailPreviewMode::AlwaysShow` | WP-203 (+UI: GeneralPage) | TODO |
 | 211 | `cachePath` | `/cache/path` | `QStringSetting` | `""` | WP-108 (no direct reader found; verify when porting) (+UI: GeneralPage) | TODO |
 | 212 | `attachExtensionToAnyProcess` | `/misc/attachExtensionToAnyProcess` | `BoolSetting` | `false` | WP-503 (+UI: GeneralPage) | TODO |
-| 213 | `askOnImageUpload` | `/misc/askOnImageUpload` | `BoolSetting` | `true` | WP-302 (+UI: ExternalToolsPage) | TODO |
+| 213 | `askOnImageUpload` | `/misc/askOnImageUpload` | `BoolSetting` | `true` | WP-302 (+UI: ExternalToolsPage) | Implemented, CI pending |
 | 214 | `informOnTabVisibilityToggle` | `/misc/askOnTabVisibilityToggle` | `BoolSetting` | `true` | WP-301 | TODO |
 | 215 | `lockNotebookLayout` | `/misc/lockNotebookLayout` | `BoolSetting` | `false` | WP-301 | TODO |
 | 216 | `showPronouns` | `/misc/showPronouns` | `BoolSetting` | `false` | WP-410 (+UI: GeneralPage) | TODO |
@@ -1623,7 +1623,7 @@ Every C++ test **case** (`TEST/TEST_F/TEST_P`) is in scope for porting unless it
 | `tests/src/Hotkeys.cpp` | 1 | chat-rules | WP-305 | PORTED (all 12 argument examples pass) |
 | `tests/src/IgnoreController.cpp` | 1 | chat-rules | WP-304 | TODO |
 | `tests/src/Image.cpp` | 4 | chat-images | WP-105 | PORTED (written 2026-12-24, not run) |
-| `tests/src/ImageUploader.cpp` | 9 | platform | WP-504 | TODO |
+| `tests/src/ImageUploader.cpp` | 9 | platform | WP-504 | Implemented, CI pending |
 | `tests/src/IncognitoBrowser.cpp` | 1 | platform | WP-506 | TODO |
 | `tests/src/InputCompletion.cpp` | 16 | chat-rules | WP-302 | 15 strategy cases covered by chat-rules and app-ui tests. EmptyPopupDoesNotConsumeEnter is covered through GPUI key delivery in app-ui |
 | `tests/src/InputHighlighter.cpp` | 3 | app-ui | WP-302 | TODO |

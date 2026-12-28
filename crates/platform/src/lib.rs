@@ -7,3 +7,4 @@ pub mod sound;
 pub mod streaming;
 pub mod streamlink;
 pub mod toasts;
+pub mod uploader;
