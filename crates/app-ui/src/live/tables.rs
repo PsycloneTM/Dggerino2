@@ -235,6 +235,9 @@ fn hotkey_object(rows: &[Value]) -> Value {
 /// What C++ starts `/appearance/messages/lastMessageColor` at.
 const DEFAULT_LINE_COLOR: &str = "#7f2026";
 
+/// Behind a table's rows: the grey of the pane around it. C++ has a darker one.
+const TABLE_GROUND: u32 = 0x56_56_56;
+
 impl ChatWindow {
     pub(super) fn commands(&self) -> RwLockReadGuard<'_, UserCommands> {
         let commands = self.rules.commands.read();
@@ -900,7 +903,7 @@ impl ChatWindow {
                     .flex()
                     .flex_1()
                     .min_h_0()
-                    .bg(rgb(0x33_33_33))
+                    .bg(rgb(TABLE_GROUND))
                     .border_1()
                     .border_color(rgb(0x11_11_11))
                     .child(
@@ -1185,7 +1188,7 @@ impl ChatWindow {
                 div()
                     .flex_1()
                     .min_h_0()
-                    .bg(rgb(0x33_33_33))
+                    .bg(rgb(TABLE_GROUND))
                     .border_1()
                     .border_color(rgb(0x11_11_11)),
             )
