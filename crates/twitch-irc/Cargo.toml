@@ -11,4 +11,10 @@ publish.workspace = true
 workspace = true
 
 [dependencies]
+chat-model = { path = "../chat-model" }
 chat-net = { path = "../chat-net" }
+chat-util = { path = "../chat-util" }
+tracing = "0.1"
+
+[dev-dependencies]
+serde_json = "1"

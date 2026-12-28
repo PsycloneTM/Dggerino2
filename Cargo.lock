@@ -6709,7 +6709,11 @@ dependencies = [
 name = "twitch-irc"
 version = "0.0.0"
 dependencies = [
+ "chat-model",
  "chat-net",
+ "chat-util",
+ "serde_json",
+ "tracing",
 ]
 
 [[package]]

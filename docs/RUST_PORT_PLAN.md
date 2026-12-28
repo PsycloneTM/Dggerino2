@@ -410,7 +410,7 @@ Checked against the code. A tick means it is written and compiles, not that it w
 
 | WP | Title | Size | Deps | Scope | Tests to port | Status |
 |---|---|---|---|---|---|---|
-| WP-401 | `twitch-irc` | L | WP-102, WP-103 | IRC client (replacing libcommuni), Twitch tag parsing, read-connection pool, reconnect logic, `IrcMessageHandler` incl. USERNOTICE/CLEARCHAT/etc., UTF-16/code-point emote ranges. | `IrcMessageHandler` (120 snapshots), `TwitchIrc` | TODO |
+| WP-401 | `twitch-irc` | L | WP-102, WP-103 | IRC client (replacing libcommuni), Twitch tag parsing, read-connection pool, reconnect logic, `IrcMessageHandler` incl. USERNOTICE/CLEARCHAT/etc., UTF-16/code-point emote ranges. | `IrcMessageHandler` (120 snapshots), `TwitchIrc` | IN PROGRESS (line parser, badge, emote and GIF tags, and the `TwitchIrc` tests are done, 2026-12-28. Left: connection and reconnect, read-connection pool, `IrcMessageHandler` and its snapshots; the snapshot inputs are only parsed so far) |
 | WP-402 | `twitch-helix` | L | WP-102 | Typed client for ~78 Helix methods, rate limiting, error mapping. `StatusMessagesRespectUsernameStyle` (from WP-306). | `Helix` | TODO |
 | WP-403 | Twitch accounts + login | M | WP-108, WP-402 | OAuth/token flow, account manager, `LoginDialog` backend. | — | TODO |
 | WP-404 | `twitch-chat` | XL | WP-401, WP-402, WP-105 | `TwitchChannel` (~2.8k lines of behaviour incl. roomstate, chatters, live status, reply threads), badges, emotes, users, colours, channel-point rewards, Twitch `MessageBuilder` (~3.1k lines shared with the generic builder). Logging Twitch channels (from WP-306). Expanding collapsed messages (from WP-303; only Twitch sets `Collapsed`). Keeping emotes in place through ignore replacements, and badge and subscribed-thread highlight tests (from WP-304). | `TwitchChannel, TwitchUserColor, UtilTwitch` | TODO |
@@ -1655,7 +1655,7 @@ Every C++ test **case** (`TEST/TEST_F/TEST_P`) is in scope for porting unless it
 | `tests/src/SpriteSheet.cpp` | 14 | chat-images | WP-105 | PORTED (written 2026-12-24, not run) |
 | `tests/src/TabHistory.cpp` | 15 | chat-util | WP-301 | PORTED (all 15 pass in `tests/tab_history_parity.rs`) |
 | `tests/src/TwitchChannel.cpp` | 3 | twitch-chat | WP-404 | TODO |
-| `tests/src/TwitchIrc.cpp` | 3 | twitch-irc | WP-401 | TODO |
+| `tests/src/TwitchIrc.cpp` | 3 | twitch-irc | WP-401 | DONE |
 | `tests/src/TwitchPubSubClient.cpp` | 4 | twitch-pubsub | WP-406 | TODO |
 | `tests/src/TwitchUserColor.cpp` | 5 | twitch-chat | WP-404 | TODO |
 | `tests/src/Updates.cpp` | 3 | platform | WP-505 | TODO |

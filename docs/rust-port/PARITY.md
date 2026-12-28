@@ -573,7 +573,7 @@ Every C++ test **case** (`TEST/TEST_F/TEST_P`) is in scope for porting unless it
 | `tests/src/SpriteSheet.cpp` | 14 | chat-images | WP-105 | PORTED (written 2026-12-24, not run) |
 | `tests/src/TabHistory.cpp` | 15 | chat-util | WP-301 | PORTED (all 15 pass in `tests/tab_history_parity.rs`) |
 | `tests/src/TwitchChannel.cpp` | 3 | twitch-chat | WP-404 | TODO |
-| `tests/src/TwitchIrc.cpp` | 3 | twitch-irc | WP-401 | TODO |
+| `tests/src/TwitchIrc.cpp` | 3 | twitch-irc | WP-401 | DONE |
 | `tests/src/TwitchPubSubClient.cpp` | 4 | twitch-pubsub | WP-406 | TODO |
 | `tests/src/TwitchUserColor.cpp` | 5 | twitch-chat | WP-404 | TODO |
 | `tests/src/Updates.cpp` | 3 | platform | WP-505 | TODO |
