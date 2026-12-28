@@ -1,13 +1,19 @@
 ; SPDX-License-Identifier: MIT
+#ifndef ArchAllowed
+  #define ArchAllowed "x64compatible"
+#endif
+#ifndef OutputName
+  #define OutputName "Dggerino.Nightly.Installer"
+#endif
 [Setup]
 AppId=PsycloneTM.Dggerino.Beta
 AppName=Dggerino Beta
 AppVersion={#BetaVersion}
 DefaultDirName={localappdata}\Programs\Dggerino Beta
 PrivilegesRequired=lowest
-ArchitecturesAllowed=x64compatible
+ArchitecturesAllowed={#ArchAllowed}
 OutputDir=..\..\beta
-OutputBaseFilename=dggerino-beta-{#BetaVersion}-x64
+OutputBaseFilename={#OutputName}
 SetupIconFile=..\..\resources\icon.ico
 UninstallDisplayIcon={app}\dggerino-beta.exe
 

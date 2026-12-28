@@ -23,7 +23,7 @@ It is in beta: destiny.gg chat works, and Twitch and Kick are not ported yet.
 
 Every commit to `dgg` publishes a
 [nightly build](https://github.com/PsycloneTM/Dggerino2/releases/tag/nightly-build) for Windows,
-macOS and Ubuntu. The builds are unsigned.
+macOS and Linux (Ubuntu packages, AppImage and Flatpak). The builds are unsigned.
 
 The installed builds share their settings with Chatterino DGG, so close it and back up your settings
 before the first launch. The Windows portable zip keeps its own settings beside the program.

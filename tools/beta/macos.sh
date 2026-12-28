@@ -17,11 +17,12 @@ cat > "$contents/Info.plist" <<EOF
 <key>CFBundlePackageType</key><string>APPL</string>
 <key>CFBundleVersion</key><string>$version</string>
 <key>CFBundleShortVersionString</key><string>$version</string>
+<key>LSMinimumSystemVersion</key><string>13.0</string>
 <key>NSHighResolutionCapable</key><true/>
 </dict></plist>
 EOF
 plutil -lint "$contents/Info.plist"
 codesign --force --sign - "$root/Dggerino Beta.app"
-pkgbuild --root "$root" --install-location /Applications \
-    --identifier com.psyclonetm.dggerino.beta --version "$version" \
-    "beta/dggerino-beta-$version-$(uname -m).pkg"
+ln -s /Applications "$root/Applications"
+hdiutil create -volname "Dggerino Beta" -srcfolder "$root" -ov -format UDZO \
+    beta/Dggerino-macOS-13.0-universal.dmg

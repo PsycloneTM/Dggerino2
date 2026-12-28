@@ -1,0 +1,33 @@
+# SPDX-License-Identifier: MIT
+# Packs the binary of the Ubuntu 22.04 build; see .github/workflows/build.yml.
+app-id: io.github.psyclonetm.Dggerino
+runtime: org.freedesktop.Platform
+runtime-version: "25.08"
+sdk: org.freedesktop.Sdk
+command: dggerino
+finish-args:
+  - --share=network
+  - --share=ipc
+  - --socket=wayland
+  - --socket=fallback-x11
+  - --socket=pulseaudio
+  - --device=dri
+  - --talk-name=org.freedesktop.Notifications
+modules:
+  - name: dggerino
+    buildsystem: simple
+    build-commands:
+      - install -Dm755 app /app/bin/dggerino
+      - install -Dm644 icon.png /app/share/icons/hicolor/256x256/apps/io.github.psyclonetm.Dggerino.png
+      - install -Dm644 LICENSE /app/share/licenses/io.github.psyclonetm.Dggerino/LICENSE
+      - install -Dm644 THIRD-PARTY-LICENSES.txt /app/share/licenses/io.github.psyclonetm.Dggerino/THIRD-PARTY-LICENSES.txt
+      - |
+        mkdir -p /app/share/applications
+        printf '%s\n' '[Desktop Entry]' Type=Application Name=Dggerino Exec=dggerino \
+          Icon=io.github.psyclonetm.Dggerino 'Categories=Network;InstantMessaging;' \
+          > /app/share/applications/io.github.psyclonetm.Dggerino.desktop
+    sources:
+      - { type: file, path: app }
+      - { type: file, path: icon.png }
+      - { type: file, path: LICENSE }
+      - { type: file, path: THIRD-PARTY-LICENSES.txt }

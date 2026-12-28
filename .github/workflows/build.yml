@@ -55,9 +55,12 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { os: ubuntu-latest, name: Ubuntu }
-          - { os: windows-latest, name: Windows }
-          - { os: macos-latest, name: macOS }
+          - { os: ubuntu-22.04, name: Ubuntu-22.04 }
+          - { os: ubuntu-24.04, name: Ubuntu-24.04, check: true }
+          - { os: ubuntu-26.04, name: Ubuntu-26.04 }
+          - { os: windows-latest, name: Windows-x86-64, check: true }
+          - { os: windows-11-arm, name: Windows-ARM64 }
+          - { os: macos-latest, name: macOS, check: true }
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -75,12 +78,31 @@ jobs:
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           workspaces: .
+          # the runner's system is not part of the default key
+          key: ${{ matrix.os }}
 
       - name: cargo build
+        if: matrix.check
         run: cargo build --workspace --all-targets --locked
 
       - name: Build release binaries
+        if: runner.os != 'macOS'
+        env:
+          # line tables for the debug symbol download
+          CARGO_PROFILE_RELEASE_DEBUG: ${{ runner.os == 'Windows' && 'line-tables-only' || 'false' }}
         run: cargo build --release --locked -p app -p dgg-cli
+
+      - name: Build universal release binaries
+        if: runner.os == 'macOS'
+        env:
+          MACOSX_DEPLOYMENT_TARGET: "13.0"
+        run: |
+          rustup target add aarch64-apple-darwin x86_64-apple-darwin
+          cargo build --release --locked -p app -p dgg-cli --target aarch64-apple-darwin --target x86_64-apple-darwin
+          mkdir -p target/release
+          for bin in app dgg-cli; do
+            lipo -create -output "target/release/$bin" "target/aarch64-apple-darwin/release/$bin" "target/x86_64-apple-darwin/release/$bin"
+          done
 
       - name: Install cargo-about
         run: cargo install cargo-about --version 0.9.3 --locked --features cli
@@ -88,45 +110,58 @@ jobs:
       - name: Collect files
         shell: bash
         run: |
-          mkdir dist
+          mkdir dist beta
           ext=""
           if [[ "$RUNNER_OS" == "Windows" ]]; then ext=".exe"; fi
           cp "target/release/app$ext" "target/release/dgg-cli$ext" LICENSE dist/
           cargo about generate --locked --fail -o dist/THIRD-PARTY-LICENSES.txt about.hbs
 
-      - name: Build Windows beta installer
+      - name: Package for Windows
         if: runner.os == 'Windows'
         shell: pwsh
         run: |
-          $compiler = Join-Path ${env:ProgramFiles(x86)} 'Inno Setup 6\ISCC.exe'
-          & $compiler "/DBetaVersion=0.0.${{ github.run_number }}" tools/beta/windows.iss
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          if (-not (Test-Path "beta\dggerino-beta-0.0.${{ github.run_number }}-x64.exe")) {
-            throw 'Inno Setup did not create the beta installer'
+          if ('${{ runner.arch }}' -eq 'ARM64') {
+            $prefix = 'Experimental-ARM64-'; $arch = 'arm64'; $allowed = 'arm64'
+            $zip = 'Experimental-ARM64-dggerino-windows.zip'
+          } else {
+            $prefix = ''; $arch = 'x86-64'; $allowed = 'x64compatible'
+            $zip = 'dggerino-windows-x86-64.zip'
           }
 
-      - name: Build Windows portable zip
-        if: runner.os == 'Windows'
-        shell: pwsh
-        run: |
-          New-Item -ItemType Directory -Path portable\Dggerino | Out-Null
-          Copy-Item dist\app.exe portable\Dggerino\dggerino.exe
-          Copy-Item dist\LICENSE, dist\THIRD-PARTY-LICENSES.txt portable\Dggerino\
-          Set-Content portable\Dggerino\modes 'portable'
-          Compress-Archive portable\Dggerino beta\Dggerino-portable.zip
+          $compiler = Join-Path ${env:ProgramFiles(x86)} 'Inno Setup 6\ISCC.exe'
+          if (-not (Test-Path $compiler)) { choco install innosetup -y --no-progress }
+          & $compiler "/DBetaVersion=0.0.${{ github.run_number }}" "/DArchAllowed=$allowed" "/DOutputName=${prefix}Dggerino.Nightly.Installer" tools/beta/windows.iss
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
-      - name: Build macOS beta installer
+          New-Item -ItemType Directory -Path plain\Dggerino, portable\Dggerino | Out-Null
+          foreach ($folder in 'plain\Dggerino', 'portable\Dggerino') {
+            Copy-Item dist\app.exe "$folder\dggerino.exe"
+            Copy-Item dist\LICENSE, dist\THIRD-PARTY-LICENSES.txt $folder
+          }
+          Set-Content portable\Dggerino\modes 'portable'
+          Compress-Archive plain\Dggerino "beta\$zip"
+          Compress-Archive portable\Dggerino "beta\${prefix}Dggerino.Nightly.Portable.zip"
+
+          7z a "beta\dggerino-$arch.pdb.7z" .\target\release\app.pdb
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Package for macOS
         if: runner.os == 'macOS'
         run: bash tools/beta/macos.sh "0.0.${{ github.run_number }}"
 
-      - name: Build Linux beta installer
+      - name: Package for Ubuntu
         if: runner.os == 'Linux'
         run: bash tools/beta/linux.sh "0.0.${{ github.run_number }}"
 
-      - name: Upload beta installer
+      # built on the oldest system, so that it starts on the most
+      - name: Package the AppImage
+        if: matrix.os == 'ubuntu-22.04'
+        run: bash tools/beta/appimage.sh
+
+      - name: Upload nightly files
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: dggerino-beta-${{ matrix.name }}-${{ runner.arch }}
+          name: nightly-${{ matrix.name }}
           path: beta/
           if-no-files-found: error
 
@@ -147,9 +182,43 @@ jobs:
           path: dist/
           if-no-files-found: error
 
+  flatpak:
+    name: Build Flatpak
+    needs: build
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Download the Ubuntu 22.04 build
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: dggerino-Ubuntu-22.04
+          path: flatpak-files
+
+      - name: Build the bundle
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y flatpak flatpak-builder
+          tar -C flatpak-files -xf flatpak-files/dggerino.tar
+          cp tools/beta/flatpak.yml resources/icon.png flatpak-files/
+          flatpak remote-add --user --if-not-exists flathub https://flathub.org/repo/flathub.flatpakrepo
+          flatpak-builder --user --force-clean --install-deps-from=flathub --repo=flatpak-repo flatpak-build flatpak-files/flatpak.yml
+          mkdir beta
+          flatpak build-bundle --runtime-repo=https://flathub.org/repo/flathub.flatpakrepo flatpak-repo beta/dggerino.flatpak io.github.psyclonetm.Dggerino
+
+      - name: Upload the Flatpak
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: nightly-flatpak
+          path: beta/
+          if-no-files-found: error
+
   nightly:
     name: Publish nightly build
-    needs: build
+    needs: [build, flatpak]
     # One system failing to build doesn't hold back the others.
     if: ${{ !cancelled() && github.ref == 'refs/heads/dgg' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch') }}
     runs-on: ubuntu-latest
@@ -159,7 +228,7 @@ jobs:
       - name: Download the installers
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          pattern: dggerino-beta-*
+          pattern: nightly-*
           path: downloads
           merge-multiple: true
 
@@ -168,17 +237,9 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
         run: |
-          shopt -s nullglob
-          mkdir out
-          for f in downloads/*.exe; do cp "$f" out/Dggerino-windows-x86_64-Installer.exe; done
-          for f in downloads/*.zip; do cp "$f" out/Dggerino-windows-x86_64-Portable.zip; done
-          for f in downloads/*.pkg; do f_arch=${f##*-}; cp "$f" "out/Dggerino-macOS-$f_arch"; done
-          # this job runs on the same Ubuntu as the build
-          . /etc/os-release
-          for f in downloads/*.deb; do cp "$f" "out/Dggerino-ubuntu-$VERSION_ID-x86_64.deb"; done
           # Without the Windows installer, keep the previous nightly.
-          test -f out/Dggerino-windows-x86_64-Installer.exe
+          test -f downloads/Dggerino.Nightly.Installer.exe
           gh release delete nightly-build --cleanup-tag --yes || true
-          gh release create nightly-build out/* --target "$GITHUB_SHA" --prerelease \
+          gh release create nightly-build downloads/* --target "$GITHUB_SHA" --prerelease \
             --title "Nightly Release" \
             --notes "Built from $GITHUB_SHA (run $GITHUB_RUN_NUMBER). Unsigned builds."

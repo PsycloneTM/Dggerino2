@@ -11,10 +11,15 @@ The application binary.
 ## Beta builds
 
 Every commit to `dgg` replaces the
-[nightly release](https://github.com/PsycloneTM/Dggerino2/releases/tag/nightly-build) with a Windows
-installer and portable zip, a macOS package and an Ubuntu package. Install the Ubuntu package with
-`sudo apt install ./Dggerino-ubuntu-<version>-x86_64.deb`. The builds are unsigned. Each Build run uses
-its run number as the last version component. Install a newer package to upgrade manually.
+[nightly release](https://github.com/PsycloneTM/Dggerino2/releases/tag/nightly-build), which holds:
+
+- Windows: an installer, a portable zip, a plain zip and debug symbols, for x86-64 and, marked
+  experimental, for ARM64
+- macOS 13 and later: a universal disk image
+- Linux: packages for Ubuntu 22.04, 24.04 and 26.04, an AppImage and a Flatpak bundle
+
+The builds are unsigned. Each Build run uses its run number as the last version component. Install a
+newer package to upgrade manually.
 
 The installed beta shares settings with the C++ app. Close it and back up your settings before first
 launch. The portable zip keeps its settings beside the program. The separate `dggerino-<system>`
