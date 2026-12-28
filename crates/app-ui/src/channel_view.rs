@@ -276,6 +276,8 @@ pub type MenuCommands = Box<dyn Fn() -> Vec<Command>>;
 #[derive(Debug, Clone)]
 enum Action {
     Open(String),
+    /// Opens in a private window of the browser.
+    OpenPrivate(String),
     Copy(String),
     /// Replaces the menu with these entries.
     Submenu(Vec<(SharedString, Action)>),
@@ -1237,6 +1239,7 @@ impl<Img: Clone + PaintImage + 'static, Set: ImageLinks + 'static> ChannelView<I
             {
                 match action {
                     Action::Open(url) => cx.open_url(&url),
+                    Action::OpenPrivate(url) => crate::links::open_as(&url, true, cx),
                     Action::Copy(text) => cx.write_to_clipboard(ClipboardItem::new_string(text)),
                     Action::Submenu(items) => {
                         self.menu = Some(Menu {
@@ -1357,6 +1360,10 @@ impl<Img: Clone + PaintImage + 'static, Set: ImageLinks + 'static> ChannelView<I
         {
             if is_web_url(&link.value) {
                 items.push(("Open link".into(), Action::Open(link.value.clone())));
+                if platform::incognito::is_supported() {
+                    let private = Action::OpenPrivate(link.value.clone());
+                    items.push(("Open link incognito".into(), private));
+                }
             }
             items.push(("Copy link".into(), Action::Copy(link.value)));
         }
@@ -1364,7 +1371,12 @@ impl<Img: Clone + PaintImage + 'static, Set: ImageLinks + 'static> ChannelView<I
             let text = self.selected_text(window);
             if let Some(search) = &self.clicks.search {
                 let url = format!("{}{}", search.url, percent_encoded(text.trim()));
-                items.push((search.label.clone(), Action::Open(url)));
+                items.push(if crate::links::searches_privately() {
+                    let label = format!("{} in private mode", search.label);
+                    (label.into(), Action::OpenPrivate(url))
+                } else {
+                    (search.label.clone(), Action::Open(url))
+                });
             }
             items.push(("Copy selection".into(), Action::Copy(text)));
         }
@@ -1517,7 +1529,7 @@ impl<Img: Clone + PaintImage + 'static, Set: ImageLinks + 'static> ChannelView<I
             return;
         };
         match link.kind {
-            LinkType::Url => cx.open_url(&link.value),
+            LinkType::Url => crate::links::open(&link.value, cx),
             LinkType::Reconnect => cx.emit(ViewEvent::Reconnect),
             LinkType::CopyToClipboard => {
                 cx.write_to_clipboard(ClipboardItem::new_string(link.value));

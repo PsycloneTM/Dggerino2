@@ -15,6 +15,13 @@ pub enum Builtin {
     Notice(String),
     /// Open this address in the browser.
     OpenUrl(String),
+    /// `/openurl`: open an address as its options or the settings say.
+    OpenAddress {
+        /// The address, with its scheme.
+        url: String,
+        /// Whether the options ask for a private window; `None` leaves it to the settings.
+        private: Option<bool>,
+    },
     /// Put this text on the clipboard.
     Copy(String),
     /// Show the user card of this name.
@@ -147,8 +154,7 @@ fn twitch_page(arguments: &[&str], before: &str, after: &str, usage: &str) -> Bu
     Builtin::OpenUrl(format!("{before}{target}{after}"))
 }
 
-/// `/openurl`. The application cannot open private windows, so like C++ on a system without
-/// them it opens normally.
+/// `/openurl`.
 fn open_url(mut arguments: &[&str]) -> Builtin {
     let mut private = false;
     let mut normal = false;
@@ -185,7 +191,12 @@ fn open_url(mut arguments: &[&str]) -> Builtin {
              the same time.",
         );
     }
-    Builtin::OpenUrl(url.into())
+    // as C++: the option to open normally goes before the setting
+    let private = normal.then_some(false).or(private.then_some(true));
+    Builtin::OpenAddress {
+        url: url.into(),
+        private,
+    }
 }
 
 #[cfg(test)]
@@ -200,7 +211,10 @@ mod tests {
         );
         assert_eq!(
             run(&["/openurl", "--incognito", "destiny.gg/bigscreen"]),
-            Some(Builtin::OpenUrl("http://destiny.gg/bigscreen".to_owned()))
+            Some(Builtin::OpenAddress {
+                url: "http://destiny.gg/bigscreen".to_owned(),
+                private: Some(true),
+            })
         );
         assert_eq!(
             run(&["/popout", "#forsen,"]),

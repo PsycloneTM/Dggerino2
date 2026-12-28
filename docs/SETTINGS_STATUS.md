@@ -4,12 +4,12 @@
 This was checked by reading the code, not by clicking through the running app.
 Counts are for Windows.
 
-## General page: complete (76 of 181)
+## General page: complete (81 of 181)
 
 ### Interface
 
 - Theme
-- Font family, size and weight (written 2026-12-27, not compiled)
+- Font family, size and weight (written 2026-12-27, compiles)
 - Dark system theme (new)
 - Light system theme (new)
 - Zoom
@@ -62,7 +62,7 @@ Counts are for Windows.
 - Use experimental smarter emote completion.
 - Size (emotes)
 - Remove spaces between emotes (new)
-- Emoji style, after a restart (written 2026-12-27, not compiled)
+- Emoji style, after a restart (written 2026-12-27, compiles)
 - Show emote & badge thumbnail on hover
 - Emote & badge thumbnail size on hover
 
@@ -77,6 +77,13 @@ Counts are for Windows.
 ### AppData & Cache
 
 - Open AppData directory
+- Choose cache path, Reset, Clear Cache (written 2026-12-27, not compiled). Clear Cache removes
+  only cached images, where C++ deletes the whole folder; the 14-day clean-up does the same.
+
+### Sound
+
+- Sound backend, after a restart (written 2026-12-27, not compiled)
+- Keep sound backend alive, after a restart (written 2026-12-27, not compiled)
 
 ### Advanced
 
@@ -86,6 +93,9 @@ Counts are for Windows.
 - Title
 - Vanity
 - Enable search in right-click context menu
+- Search in incognito/private mode (written 2026-12-27, not compiled)
+- Open links in incognito/private mode (written 2026-12-27, not compiled). The default browser is
+  asked of `reg` or `xdg-settings`; not offered on macOS, unlike C++.
 - Search engine preset
 - Search engine URL (written 2026-12-27, compiles)
 - Search engine name (written 2026-12-27, compiles)
@@ -116,9 +126,9 @@ Counts are for Windows.
 
 ## Other pages: incomplete
 
-### M3 — required for the DGG beta (NOT DONE)
+### M3 — required for the DGG beta
 
-- [ ] Commands: "In message menu" commands appear in the DGG message context menu under "Execute command" (written 2026-12-27, compiles; WP-305).
+- [x] Commands: "In message menu" commands appear in the DGG message context menu under "Execute command" (written 2026-12-27, compiles; WP-305).
 
 ### Deferred beyond M3 — not part of the DGG beta (NOT DONE)
 
@@ -129,14 +139,14 @@ Counts are for Windows.
 - [ ] External tools: image uploader settings are saved but unused (WP-504).
 - [ ] Plugins: not part of this version; WP-303 explicitly excludes the Plugins page (OUT).
 
-## General page: not complete (105)
+## General page: not complete (100)
 
-The Windows General page has 105 controls whose effects are not wired. The triage below uses the
+The Windows General page has 100 controls whose effects are not wired. The triage below uses the
 current M3 target (a usable DGG beta), the ownership in Appendix B of `RUST_PORT_PLAN.md`, and
 whether the C++ behaviour has a DGG counterpart. Every checkbox below is still **NOT DONE**; this
 is a scope decision, not a claim that the setting is implemented.
 
-### M3 — required for the DGG beta (9 controls, NOT DONE)
+### M3 — required for the DGG beta (4 controls, NOT DONE)
 
 These are common application settings or settings whose source owner is in M3 and whose behaviour
 can affect the DGG client. They remain outstanding in WP-303 or the named M3 package.
@@ -147,19 +157,12 @@ can affect the DGG client. They remain outstanding in WP-303 or the named M3 pac
 
 #### Streamer mode and split header (WP-203 / WP-301 / WP-303 / WP-306)
 
-- [ ] Hide viewer count and stream length while hovering over split header
+- [ ] Hide viewer count and stream length while hovering over split header (needs the stream
+  tooltip of the split header, which is not ported)
 - [ ] Suppress Live Notifications
-
-#### AppData and sound (WP-108 / WP-306)
-
-- [ ] Choose cache path, Reset, Clear Cache
-- [ ] Sound backend (requires restart)
-- [ ] Keep sound backend alive (requires restart)
 
 #### Advanced — search, links and DGG UI (WP-203 / WP-301 / WP-302 / WP-305 / WP-307)
 
-- [ ] Search in incognito/private mode
-- [ ] Open links in incognito/private mode
 - [ ] Messages in /mentions highlights tab
 
 ### Deferred beyond M3 — not part of the DGG beta (71 controls, NOT DONE)

@@ -8,6 +8,8 @@ use serde_json::{Map, Value};
 use super::ChatWindow;
 
 pub(super) const CHANNELS: &str = "/notifications/twitch";
+pub(super) const CACHE_PATH: &str = "/cache/path";
+pub(super) const SOUND_BACKEND: &str = "/sound/backend";
 const UPLOAD_STATUS: &str = "upload-status";
 const CUSTOM_SOUND: &str = "/notifications/highlightSoundPath";
 const DEFAULT_SOUND: &str = "qrc:/sounds/ping3.wav";
@@ -31,11 +33,16 @@ pub(super) fn defaults() -> Vec<(&'static str, Value)> {
         "/notifications/customPlaySound",
         "/external/streamlink/useCustomPath",
         "/external/imageUploader/enabled",
+        // on the General page
+        crate::links::OPEN_PRIVATE,
+        crate::links::SEARCH_PRIVATE,
+        "/sound/miniaudio/keepEngineAlive",
     ];
     let empty = [
         "/external/streamlink/customPath",
         "/external/streamlink/options",
         "/external/urischeme",
+        CACHE_PATH,
         UPLOAD_URL,
         UPLOAD_FIELD,
         UPLOAD_HEADERS,
@@ -49,6 +56,7 @@ pub(super) fn defaults() -> Vec<(&'static str, Value)> {
     values.push((CUSTOM_SOUND, DEFAULT_SOUND.into()));
     values.push((REACTION, 0.into()));
     values.push((QUALITY, "Choose".into()));
+    values.push((SOUND_BACKEND, "Miniaudio".into()));
     values
 }
 

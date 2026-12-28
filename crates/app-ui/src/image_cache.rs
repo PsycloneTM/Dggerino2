@@ -5,7 +5,8 @@
 
 use std::{
     fs, io,
-    path::PathBuf,
+    path::{Path, PathBuf},
+    sync::{Arc, PoisonError, RwLock},
     time::{Duration, SystemTime},
 };
 
@@ -13,12 +14,25 @@ const LIFETIME: Duration = Duration::from_secs(14 * 24 * 60 * 60);
 
 #[derive(Debug, Clone)]
 pub(crate) struct ImageCache {
-    directory: PathBuf,
+    /// Shared, so that a new `/cache/path` applies to the images asked for from then on.
+    directory: Arc<RwLock<PathBuf>>,
 }
 
 impl ImageCache {
     pub(crate) fn new(directory: PathBuf) -> Self {
-        Self { directory }
+        Self {
+            directory: Arc::new(RwLock::new(directory)),
+        }
+    }
+
+    pub(crate) fn directory(&self) -> PathBuf {
+        let directory = self.directory.read();
+        directory.unwrap_or_else(PoisonError::into_inner).clone()
+    }
+
+    pub(crate) fn set_directory(&self, directory: PathBuf) {
+        let current = self.directory.write();
+        *current.unwrap_or_else(PoisonError::into_inner) = directory;
     }
 
     /// The file of `url`: its 128-bit FNV-1a hash, which stays the same between builds.
@@ -29,7 +43,7 @@ impl ImageCache {
                 (hash ^ u128::from(byte)).wrapping_mul(0x0000_0000_0100_0000_0000_0000_0000_013b)
             },
         );
-        self.directory.join(format!("{hash:032x}"))
+        self.directory().join(format!("{hash:032x}"))
     }
 
     pub(crate) fn read(&self, url: &str) -> Option<Vec<u8>> {
@@ -40,8 +54,10 @@ impl ImageCache {
 
     /// Writes aside and renames, so that a half-written file is never read.
     pub(crate) fn write(&self, url: &str, data: &[u8]) -> io::Result<()> {
-        fs::create_dir_all(&self.directory)?;
         let path = self.path(url);
+        if let Some(directory) = path.parent() {
+            fs::create_dir_all(directory)?;
+        }
         let partial = path.with_extension(format!("{}.tmp", std::process::id()));
         fs::write(&partial, data)?;
         fs::rename(&partial, &path)
@@ -49,10 +65,7 @@ impl ImageCache {
 
     /// Removes the files that are too old at `now`.
     pub(crate) fn remove_old(&self, now: SystemTime) {
-        let Ok(entries) = fs::read_dir(&self.directory) else {
-            return;
-        };
-        for entry in entries.flatten() {
+        for entry in cached_files(&self.directory()) {
             let old = entry
                 .metadata()
                 .ok()
@@ -65,6 +78,29 @@ impl ImageCache {
             }
         }
     }
+}
+
+/// Removes every cached image in `directory`, for "Clear Cache". C++ deletes the whole folder,
+/// which would take the user's own files with it if `/cache/path` pointed at one of theirs.
+pub(crate) fn clear(directory: &Path) {
+    for entry in cached_files(directory) {
+        if entry.metadata().is_ok_and(|metadata| metadata.is_file())
+            && let Err(error) = fs::remove_file(entry.path())
+        {
+            tracing::warn!(%error, "could not remove a cached file");
+        }
+    }
+}
+
+/// The entries named as a cache names its files: a hash in hex, here or in C++.
+fn cached_files(directory: &Path) -> impl Iterator<Item = fs::DirEntry> {
+    let entries = fs::read_dir(directory).into_iter().flatten().flatten();
+    entries.filter(|entry| {
+        entry.file_name().to_str().is_some_and(|name| {
+            let hash = name.split('.').next().unwrap_or(name);
+            hash.len() >= 32 && hash.bytes().all(|b| b.is_ascii_hexdigit())
+        })
+    })
 }
 
 #[cfg(test)]

@@ -9,15 +9,16 @@ use gpui::prelude::*;
 use gpui::{
     Background, Bounds, BoxShadow, ClickEvent, Context, DispatchPhase, Div, FontWeight,
     HighlightStyle, Hsla, InteractiveText, KeyDownEvent, MouseButton, MouseDownEvent,
-    MouseMoveEvent, MouseUpEvent, PathBuilder, Pixels, Point, ScrollHandle, SharedString, Stateful,
-    StyledText, UnderlineStyle, Window, canvas, deferred, div, fill, linear_color_stop,
-    linear_gradient, point, px, rgb, rgba, size,
+    MouseMoveEvent, MouseUpEvent, PathBuilder, PathPromptOptions, Pixels, Point, ScrollHandle,
+    SharedString, Stateful, StyledText, UnderlineStyle, Window, canvas, deferred, div, fill,
+    linear_color_stop, linear_gradient, point, px, rgb, rgba, size,
 };
 
 use super::{
     ChatWindow, display,
     general_rows::{GENERAL, Row, whole_section},
     is_dark,
+    pages::{CACHE_PATH, SOUND_BACKEND},
 };
 use crate::{
     appearance::{HeaderParts, TabPosition, TabSettings},
@@ -207,6 +208,22 @@ pub(super) struct Snapshot {
     display: [(&'static str, serde_json::Value); crate::appearance::OPTIONS],
     tables: std::collections::HashMap<&'static str, serde_json::Value>,
 }
+
+/// Checkboxes that only save their value and take effect through `put`: label and settings path.
+const SAVED_FLAGS: [(&str, &str); 3] = [
+    (
+        "Open links in incognito/private mode",
+        crate::links::OPEN_PRIVATE,
+    ),
+    (
+        "Search in incognito/private mode",
+        crate::links::SEARCH_PRIVATE,
+    ),
+    (
+        "Keep sound backend alive (requires restart)",
+        "/sound/miniaudio/keepEngineAlive",
+    ),
+];
 
 /// The checkboxes of the stream header: label and settings key.
 const HEADER_FLAGS: [(&str, &str); 4] = [
@@ -656,8 +673,67 @@ impl ChatWindow {
             )
     }
 
-    /// A push button of the General page. Only the one that opens the data folder works.
-    fn general_button(&self, label: &'static str) -> Stateful<Div> {
+    /// Puts `/cache/path` in use; empty is the `Cache` folder beside `Settings`.
+    pub(super) fn use_cache_path(&mut self, path: &str) {
+        let directory = if path.is_empty() {
+            let data = self.settings_file.as_ref();
+            let data = data.and_then(|file| file.parent()?.parent());
+            data.map(|data| data.join("Cache"))
+        } else {
+            Some(std::path::PathBuf::from(path))
+        };
+        if let Some(directory) = directory {
+            crate::emotes::set_cache_directory(directory.clone());
+            self.cache_directory = Some(directory);
+        }
+    }
+
+    fn choose_cache_path(cx: &mut Context<Self>) {
+        let chosen = cx.prompt_for_paths(PathPromptOptions {
+            files: false,
+            directories: true,
+            multiple: false,
+            prompt: None,
+        });
+        cx.spawn(async move |this, cx| {
+            // Closing the dialog keeps the path, where C++ goes back to the default.
+            let Ok(Ok(Some(paths))) = chosen.await else {
+                return;
+            };
+            let Some(path) = paths.first() else {
+                return;
+            };
+            let path = path.to_string_lossy().into_owned();
+            // Fails only while shutting down.
+            let _ = this.update(cx, |this, cx| this.put(CACHE_PATH, path.into(), cx));
+        })
+        .detach();
+    }
+
+    fn clear_cache(&self, window: &Window, cx: &mut Context<Self>) {
+        let answer = self.ask(
+            "Clear cache",
+            "Are you sure that you want to clear your cache? Emotes may take longer to load \
+             next time Chatterino is started.",
+            ["Yes", "No"],
+            window,
+            cx,
+        );
+        let Some(directory) = self.cache_directory.clone() else {
+            return;
+        };
+        cx.spawn(async move |_, cx| {
+            if matches!(answer.await, Ok(0)) {
+                cx.background_executor()
+                    .spawn(async move { crate::image_cache::clear(&directory) })
+                    .await;
+            }
+        })
+        .detach();
+    }
+
+    /// A push button of the General page.
+    fn general_button(&self, label: &'static str, cx: &mut Context<Self>) -> Stateful<Div> {
         let button = self
             .settings_button(label, label, true)
             .h(self.scaled(25.0));
@@ -671,7 +747,17 @@ impl ChatWindow {
             Some(data) if label == "Open AppData directory" => {
                 button.on_click(move |_, _, cx| cx.open_with_system(&data))
             }
-            _ => button,
+            _ => match label {
+                "Choose cache path" => button
+                    .on_click(cx.listener(|_, _: &ClickEvent, _, cx| Self::choose_cache_path(cx))),
+                "Reset" => button.on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
+                    this.put(CACHE_PATH, "".into(), cx);
+                })),
+                "Clear Cache" => button.on_click(
+                    cx.listener(|this, _: &ClickEvent, window, cx| this.clear_cache(window, cx)),
+                ),
+                _ => button,
+            },
         }
     }
 
@@ -1065,6 +1151,12 @@ impl ChatWindow {
             if !whole && !row.matches(&query) {
                 continue;
             }
+            // as in C++, not offered where the browser has no private windows we know
+            if matches!(row, Row::Check(label, ..) if label.contains("incognito"))
+                && !platform::incognito::is_supported()
+            {
+                continue;
+            }
             let element = self.general_row(row, cx);
             if let Some(mut section) = sections.pop() {
                 // The heading comes with the first row shown under it.
@@ -1141,12 +1233,12 @@ impl ChatWindow {
             Row::Button(text) => div()
                 .flex()
                 .py(self.scaled(2.0))
-                .child(self.general_button(text)),
+                .child(self.general_button(text, cx)),
             Row::Buttons(labels) => div()
                 .flex()
                 .gap(self.scaled(8.0))
                 .py(self.scaled(2.0))
-                .children(labels.iter().map(|&label| self.general_button(label))),
+                .children(labels.iter().map(|&label| self.general_button(label, cx))),
             Row::Combo(label @ "Zoom", _, hint) => self.zoom_row(label, hint, cx),
             Row::Combo(label, value, hint) if display::COMBOS.contains(&label) => {
                 self.general_pick(label, value, hint, cx)
@@ -1338,6 +1430,17 @@ impl ChatWindow {
                 let value = format!("{:?}", self.appearance.poll_size);
                 self.dropdown(label, hint, value, choices, Self::set_poll_size, cx)
             }
+            "Sound backend (requires restart)" => {
+                let choices = ["Miniaudio", "Null"]
+                    .map(|name| (name.to_owned(), name))
+                    .to_vec();
+                let value = self.tables.get(SOUND_BACKEND).and_then(|v| v.as_str());
+                let value = value.unwrap_or(default).to_owned();
+                let choose = |this: &mut Self, name: &'static str, cx: &mut Context<Self>| {
+                    this.put(SOUND_BACKEND, name.into(), cx);
+                };
+                self.dropdown(label, hint, value, choices, choose, cx)
+            }
             _ => {
                 if let Some(pick) = self.display_pick(label, hint, cx) {
                     return pick;
@@ -1402,7 +1505,13 @@ impl ChatWindow {
                     }))
             }
             _ => {
-                if let Some(&(_, key)) = HEADER_FLAGS.iter().find(|(name, _)| *name == label) {
+                if let Some(&(_, path)) = SAVED_FLAGS.iter().find(|(name, _)| *name == label) {
+                    let on = self.tables.get(path).and_then(|v| v.as_bool()) == Some(true);
+                    self.checkbox(label, label, on).on_click(cx.listener(
+                        move |this, _: &ClickEvent, _, cx| this.put(path, (!on).into(), cx),
+                    ))
+                } else if let Some(&(_, key)) = HEADER_FLAGS.iter().find(|(name, _)| *name == label)
+                {
                     let mut header = self.appearance.header;
                     let on = *header_flag(&mut header, key);
                     self.checkbox(key, label, on).on_click(cx.listener(

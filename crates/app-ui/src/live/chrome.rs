@@ -449,7 +449,7 @@ impl ChatWindow {
             row("split-browser-item", "Open in Browser").on_click(cx.listener(
                 |this, _: &ClickEvent, _, cx| {
                     this.menu = None;
-                    cx.open_url(site_url("/embed/chat").as_str());
+                    crate::links::open(site_url("/embed/chat").as_str(), cx);
                     cx.notify();
                 },
             )),
@@ -492,7 +492,7 @@ impl ChatWindow {
                         item.on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
                             this.menu = None;
                             match &target {
-                                Target::Browser(url) => cx.open_url(url.as_str()),
+                                Target::Browser(url) => crate::links::open(url.as_str(), cx),
                                 Target::Streamlink(url) => this.open_streamlink(url, cx),
                             }
                             cx.notify();
