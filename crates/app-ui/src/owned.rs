@@ -98,3 +98,22 @@ pub(crate) fn close_button_only(window: isize) {
 
 #[cfg(not(windows))]
 pub(crate) fn close_button_only(_window: isize) {}
+
+/// Stops `window` from taking the keyboard when it is clicked, as a menu does not. As
+/// [`give_to`], not to be called during a GPUI update.
+#[cfg(windows)]
+#[allow(unsafe_code)]
+pub(crate) fn no_activate(window: isize) {
+    use windows_sys::Win32::UI::WindowsAndMessaging::{
+        GWL_EXSTYLE, GetWindowLongPtrW, SetWindowLongPtrW, WS_EX_NOACTIVATE,
+    };
+
+    // SAFETY: the calls take no pointers, and fail for a window that is gone.
+    unsafe {
+        let style = GetWindowLongPtrW(window as _, GWL_EXSTYLE);
+        SetWindowLongPtrW(window as _, GWL_EXSTYLE, style | WS_EX_NOACTIVATE as isize);
+    }
+}
+
+#[cfg(not(windows))]
+pub(crate) fn no_activate(_window: isize) {}

@@ -949,6 +949,12 @@ struct ChatWindow {
     native_window: Option<isize>,
     /// Where the main window is, for the dialogs that open over it.
     main_bounds: Option<gpui::Bounds<gpui::Pixels>>,
+    /// The windows of the open menu (see `menus`).
+    menu_windows: Vec<menus::MenuWindow>,
+    /// The menu that windows were last asked for, so that drawing again asks for no more.
+    menu_asked: std::cell::Cell<Option<menus::Asked>>,
+    /// Cleared if a window for a menu can't be opened, and the menu is drawn in the window.
+    menu_native_ok: bool,
     /// Set while the input history is being searched.
     searching: Option<HistorySearch>,
     view: Entity<ChannelView<ImagePtr, ImageSet>>,
@@ -2768,7 +2774,7 @@ pub(crate) fn open_chat(saved: Option<Saved>, replaced: Option<AnyWindowHandle>,
                         this.enter(surfaces::MAIN);
                     } else {
                         this.mark_last_read(surfaces::MAIN, cx);
-                        this.in_window(surfaces::MAIN, |this| this.close_menus(cx));
+                        this.in_window(surfaces::MAIN, |this| this.close_menus_later(cx));
                     }
                 })
                 .detach();
@@ -2920,6 +2926,9 @@ pub(crate) fn open_chat(saved: Option<Saved>, replaced: Option<AnyWindowHandle>,
                     tabs_hidden: false,
                     native_window: None,
                     main_bounds: None,
+                    menu_windows: Vec::new(),
+                    menu_asked: std::cell::Cell::new(None),
+                    menu_native_ok: true,
                     searching: None,
                     view,
                     panes: HashMap::new(),
