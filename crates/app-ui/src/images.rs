@@ -46,6 +46,9 @@ pub trait PaintImage {
     /// The frame to show now, if it is ready.
     fn current_bitmap(&self) -> Option<Arc<Bitmap>>;
 
+    /// The frame to show now, without loading it or counting as a use of the image.
+    fn loaded_bitmap(&self) -> Option<Arc<Bitmap>>;
+
     /// Whether the picture changes over time.
     fn animated(&self) -> bool {
         false
@@ -87,6 +90,10 @@ impl PaintImage for ImagePtr {
         self.bitmap_or_load()
     }
 
+    fn loaded_bitmap(&self) -> Option<Arc<Bitmap>> {
+        chat_images::Image::loaded_bitmap(self)
+    }
+
     fn animated(&self) -> bool {
         chat_images::Image::animated(self)
     }
@@ -113,6 +120,64 @@ impl PaintImage for ImagePtr {
 impl PaintImage for () {
     fn current_bitmap(&self) -> Option<Arc<Bitmap>> {
         None
+    }
+
+    fn loaded_bitmap(&self) -> Option<Arc<Bitmap>> {
+        None
+    }
+}
+
+/// What moves in the last painted picture of a view, to paint it again only once that has changed.
+#[derive(Debug)]
+pub(crate) struct Moving<Img> {
+    /// The animated images, each with the frame that was painted.
+    images: Vec<(Img, Arc<Bitmap>)>,
+    /// Something without frames, a rainbow nick, which is different at every tick.
+    always: bool,
+}
+
+impl<Img> Default for Moving<Img> {
+    fn default() -> Self {
+        Self {
+            images: Vec::new(),
+            always: false,
+        }
+    }
+}
+
+impl<Img: Clone + PaintImage> Moving<Img> {
+    /// Forgets everything, before the view is painted again.
+    pub(crate) fn clear(&mut self) {
+        self.images.clear();
+        self.always = false;
+    }
+
+    /// `image` was painted, showing `frame`. Still images are not kept.
+    pub(crate) fn painted(&mut self, image: &Img, frame: &Arc<Bitmap>) {
+        if image.animated() {
+            self.images.push((image.clone(), frame.clone()));
+        }
+    }
+
+    /// Something that moves all the time was painted.
+    pub(crate) fn painted_text(&mut self) {
+        self.always = true;
+    }
+
+    /// How many animated images were painted.
+    pub(crate) fn images(&self) -> u32 {
+        u32::try_from(self.images.len()).unwrap_or(u32::MAX)
+    }
+
+    /// Whether painting now would show something else.
+    pub(crate) fn outdated(&self) -> bool {
+        self.always
+            || self.images.iter().any(|(image, painted)| {
+                // unused frames can have been freed: that alone is nothing new to show
+                image
+                    .loaded_bitmap()
+                    .is_some_and(|now| !Arc::ptr_eq(&now, painted))
+            })
     }
 }
 
@@ -196,8 +261,61 @@ fn straight_bgra(data: &[u8]) -> Vec<u8> {
 }
 
 #[cfg(test)]
+#[allow(clippy::unwrap_used)]
 mod tests {
-    use super::straight_bgra;
+    use std::{cell::RefCell, rc::Rc, sync::Arc};
+
+    use chat_images::Bitmap;
+
+    use super::{Moving, PaintImage, straight_bgra};
+
+    /// An image that shows the given frame, if any.
+    #[derive(Clone)]
+    struct Fake {
+        frame: Rc<RefCell<Option<Arc<Bitmap>>>>,
+        animated: bool,
+    }
+
+    impl PaintImage for Fake {
+        fn current_bitmap(&self) -> Option<Arc<Bitmap>> {
+            self.loaded_bitmap()
+        }
+
+        fn loaded_bitmap(&self) -> Option<Arc<Bitmap>> {
+            self.frame.borrow().clone()
+        }
+
+        fn animated(&self) -> bool {
+            self.animated
+        }
+    }
+
+    #[test]
+    fn a_view_is_painted_again_only_when_a_frame_has_changed() {
+        let frame = || Arc::new(Bitmap::new(1, 1, vec![0; 4]).unwrap());
+        let first = frame();
+        let image = |animated| Fake {
+            frame: Rc::new(RefCell::new(Some(first.clone()))),
+            animated,
+        };
+        let (moving, still) = (image(true), image(false));
+        let mut painted = Moving::default();
+        assert!(!painted.outdated());
+        painted.painted(&moving, &first);
+        painted.painted(&still, &first);
+        assert_eq!(painted.images(), 1);
+        assert!(!painted.outdated(), "the same frame is still showing");
+
+        moving.frame.replace(None);
+        assert!(!painted.outdated(), "its frames were freed");
+        moving.frame.replace(Some(frame()));
+        assert!(painted.outdated());
+
+        painted.clear();
+        assert!(!painted.outdated());
+        painted.painted_text();
+        assert!(painted.outdated(), "a rainbow nick never rests");
+    }
 
     #[test]
     fn converts_premultiplied_rgba() {

@@ -304,6 +304,12 @@ impl Image {
         lock(&self.state).frames.as_ref().and_then(Frames::current)
     }
 
+    /// The current frame, if it is loaded. Unlike [`Self::bitmap_or_load`] this neither loads the
+    /// image nor marks it as used, so it only tells whether what was painted is still current.
+    pub fn loaded_bitmap(&self) -> Option<Arc<Bitmap>> {
+        lock(&self.state).frames.as_ref().and_then(Frames::current)
+    }
+
     /// Starts loading, if that has not happened yet.
     pub fn load(self: &Arc<Self>) {
         {
