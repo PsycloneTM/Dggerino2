@@ -209,16 +209,13 @@ fn offset_of(entries: &[Entry], submenu: Submenu) -> Option<f32> {
 }
 
 /// Where a submenu goes along one axis: beside its parent, or on the other side of it if there
-/// is no room. `None` when it fits on neither side, as in a narrow window: the menus are drawn
-/// inside the window, where Qt's popups may leave it.
-fn beside(parent: f32, parent_width: f32, width: f32, room: f32) -> Option<f32> {
+/// is no room, but never outside the window.
+fn beside(parent: f32, parent_width: f32, width: f32, room: f32) -> f32 {
     let after = parent + parent_width;
     if after + width <= room {
-        Some(after)
-    } else if parent >= width {
-        Some(parent - width)
+        after
     } else {
-        None
+        (parent - width).max(0.0)
     }
 }
 
@@ -485,11 +482,7 @@ impl ChatWindow {
                 f32::from(room.width),
             );
             let lowest = f32::from(room.height - self.bar_height()) - height(&inner);
-            // With no room at either side it covers the menu, but starts under the entry that
-            // opened it, so that the entry stays in sight.
-            let below = if at.is_some() { 0.0 } else { ROW_HEIGHT };
-            let down = (f32::from(top) + offset + below).min(lowest).max(0.0);
-            let at = at.unwrap_or_else(|| (f32::from(room.width) - submenu.width()).max(0.0));
+            let down = (f32::from(top) + offset).min(lowest).max(0.0);
             Some(self.panel(
                 "submenu",
                 inner,
@@ -747,9 +740,14 @@ mod tests {
             Some(ROW_HEIGHT + LINE_HEIGHT)
         );
         assert_eq!(offset_of(&list, Submenu::HowTo), None);
-        assert_eq!(beside(10.0, 100.0, 50.0, 400.0), Some(110.0));
-        assert_eq!(beside(300.0, 90.0, 50.0, 400.0), Some(250.0));
-        // no room on either side
-        assert_eq!(beside(20.0, 90.0, 50.0, 120.0), None);
+        assert_eq!(
+            beside(10.0, 100.0, 50.0, 400.0).to_bits(),
+            110_f32.to_bits()
+        );
+        assert_eq!(
+            beside(300.0, 90.0, 50.0, 400.0).to_bits(),
+            250_f32.to_bits()
+        );
+        assert_eq!(beside(20.0, 90.0, 50.0, 120.0).to_bits(), 0_f32.to_bits());
     }
 }
