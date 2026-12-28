@@ -113,7 +113,7 @@ jobs:
           Copy-Item dist\app.exe portable\Dggerino\dggerino.exe
           Copy-Item dist\LICENSE, dist\THIRD-PARTY-LICENSES.txt portable\Dggerino\
           Set-Content portable\Dggerino\modes 'portable'
-          Compress-Archive portable\Dggerino beta\Dggerino.Nightly.Portable.zip
+          Compress-Archive portable\Dggerino beta\Dggerino-portable.zip
 
       - name: Build macOS beta installer
         if: runner.os == 'macOS'
@@ -170,14 +170,14 @@ jobs:
         run: |
           shopt -s nullglob
           mkdir out
-          for f in downloads/*.exe; do cp "$f" out/Dggerino.Nightly.Installer.exe; done
-          for f in downloads/*.zip; do cp "$f" out/; done
+          for f in downloads/*.exe; do cp "$f" out/Dggerino-windows-x86_64-Installer.exe; done
+          for f in downloads/*.zip; do cp "$f" out/Dggerino-windows-x86_64-Portable.zip; done
           for f in downloads/*.pkg; do f_arch=${f##*-}; cp "$f" "out/Dggerino-macOS-$f_arch"; done
           # this job runs on the same Ubuntu as the build
           . /etc/os-release
           for f in downloads/*.deb; do cp "$f" "out/Dggerino-ubuntu-$VERSION_ID-x86_64.deb"; done
           # Without the Windows installer, keep the previous nightly.
-          test -f out/Dggerino.Nightly.Installer.exe
+          test -f out/Dggerino-windows-x86_64-Installer.exe
           gh release delete nightly-build --cleanup-tag --yes || true
           gh release create nightly-build out/* --target "$GITHUB_SHA" --prerelease \
             --title "Nightly Release" \
