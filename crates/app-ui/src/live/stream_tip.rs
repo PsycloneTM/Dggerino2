@@ -6,7 +6,7 @@ use std::{sync::Arc, time::Instant};
 
 use dgg::stream::DggStreamInfo;
 use gpui::prelude::*;
-use gpui::{Context, Image, ObjectFit, Rgba, SharedString, Window, div, img, px, rgb};
+use gpui::{Context, Image, ObjectFit, SharedString, Window, div, img, px, rgb};
 
 use super::embeds::{THUMBNAIL_MAX_AGE, image_format};
 
@@ -70,8 +70,6 @@ pub(super) struct StreamTip {
     pub picture: Option<Arc<Image>>,
     /// Streamer mode hides the uptime and the viewers.
     pub hide_counts: bool,
-    pub background: Rgba,
-    pub foreground: Rgba,
 }
 
 impl Render for StreamTip {
@@ -82,16 +80,18 @@ impl Render for StreamTip {
             .flex_col()
             .items_center()
             .max_w(px(480.0))
-            .px_2()
-            .py_1()
-            .border_1()
-            .border_color(self.foreground)
-            .bg(self.background)
-            .text_color(self.foreground)
-            .text_size(px(12.0));
+            // `TooltipWidget` is black whatever the theme
+            .px(px(10.0))
+            .py(px(5.0))
+            .bg(rgb(0x00_00_00))
+            .text_color(rgb(0xff_ff_ff))
+            .text_size(px(12.0))
+            .line_height(px(16.0));
         let title = SharedString::from(stream.title.clone());
         if !stream.is_live {
-            return tip.child("Offline").child(title);
+            return tip
+                .child("Offline")
+                .child(div().min_h(px(16.0)).child(title));
         }
         let height = self.size.min(4) as f32 * SIZE_STEP;
         let picture = (self.size > 0).then(|| match self.picture.clone() {

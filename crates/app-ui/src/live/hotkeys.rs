@@ -151,6 +151,7 @@ impl ChatWindow {
             "openViewerList" => self.open_list(PanelKind::Viewers, cx),
             "showSearch" => self.open_popup(PopupKind::Search, cx),
             "pickFilters" => self.open_filters(cx),
+            "changeChannel" => self.change_channel(cx),
             "runCommand" => return self.run_command(first, cx),
             _ => return false,
         }

@@ -612,7 +612,7 @@ impl ChatWindow {
         let streams = self.live_streams();
         let mut entries = vec![
             // there is only one channel to choose until Twitch chat is ported
-            disabled("Change channel")
+            item("Change channel", |this, _, cx| this.change_channel(cx))
                 .keys(self.split_keys("changeChannel"))
                 .into(),
             item("Close", |this, _, cx| this.close_split(cx))
