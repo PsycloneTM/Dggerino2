@@ -4,7 +4,7 @@
 This was checked by reading the code, not by clicking through the running app.
 Counts are for Windows.
 
-## General page: complete (81 of 181)
+## General page: complete (84 of 181)
 
 ### Interface
 
@@ -17,6 +17,7 @@ Counts are for Windows.
 - Tab visibility
 - Tab style
 - Show tab close button
+- Extend wrapped tabs (written 2026-12-27, not compiled)
 - Always on top
 - Start with Windows
 - Mark tabs with live channels
@@ -72,6 +73,7 @@ Counts are for Windows.
 - Hide usercard avatars
 - Hide moderation actions
 - Hide user notes
+- Hide viewer count and stream length while hovering over split header (written 2026-12-27, not compiled)
 - Mute mention sounds
 
 ### AppData & Cache
@@ -92,6 +94,7 @@ Counts are for Windows.
 - Category
 - Title
 - Vanity
+- Show thumbnails of streams, for the split header's tooltip (written 2026-12-27, not compiled)
 - Enable search in right-click context menu
 - Search in incognito/private mode (written 2026-12-27, not compiled)
 - Open links in incognito/private mode (written 2026-12-27, not compiled). The default browser is
@@ -139,37 +142,28 @@ Counts are for Windows.
 - [ ] External tools: image uploader settings are saved but unused (WP-504).
 - [ ] Plugins: not part of this version; WP-303 explicitly excludes the Plugins page (OUT).
 
-## General page: not complete (100)
+## General page: not complete (97)
 
-The Windows General page has 100 controls whose effects are not wired. The triage below uses the
+The Windows General page has 97 controls whose effects are not wired. The triage below uses the
 current M3 target (a usable DGG beta), the ownership in Appendix B of `RUST_PORT_PLAN.md`, and
 whether the C++ behaviour has a DGG counterpart. Every checkbox below is still **NOT DONE**; this
 is a scope decision, not a claim that the setting is implemented.
 
-### M3 — required for the DGG beta (4 controls, NOT DONE)
+### M3 — required for the DGG beta
 
-These are common application settings or settings whose source owner is in M3 and whose behaviour
-can affect the DGG client. They remain outstanding in WP-303 or the named M3 package.
+None left.
 
-#### Interface (WP-301 / WP-303)
-
-- [ ] Extend wrapped tabs
-
-#### Streamer mode and split header (WP-203 / WP-301 / WP-303 / WP-306)
-
-- [ ] Hide viewer count and stream length while hovering over split header (needs the stream
-  tooltip of the split header, which is not ported)
-- [ ] Suppress Live Notifications
-
-#### Advanced — search, links and DGG UI (WP-203 / WP-301 / WP-302 / WP-305 / WP-307)
-
-- [ ] Messages in /mentions highlights tab
-
-### Deferred beyond M3 — not part of the DGG beta (71 controls, NOT DONE)
+### Deferred beyond M3 — not part of the DGG beta (72 controls, NOT DONE)
 
 These settings depend on providers or UI that are explicitly scheduled after M3. They remain in the
 settings inventory, but must not block the DGG beta. The owning work package is shown in each
 subsection so the item has a future home rather than disappearing from the plan.
+
+#### Waiting on a feature that is not there yet (WP-411 / WP-410)
+
+- [ ] Suppress Live Notifications (no live notification is sent until WP-411)
+- [ ] Messages in /mentions highlights tab (only for a `/mentions` split, which the port does not
+  have; destiny.gg's `/mentions` command is disabled)
 
 #### Reply threads and reply context (WP-410)
 
@@ -234,7 +228,6 @@ subsection so the item has a future home rather than disappearing from the plan.
 - [ ] Unshorten links (WP-408)
 - [ ] Enable link previews (WP-408)
 - [ ] Also show thumbnails if available (WP-408)
-- [ ] Show thumbnails of streams (WP-408)
 - [ ] Hide link thumbnails (streamer mode; there are no link previews until WP-408)
 
 #### Overlay, browser, updater and external tools (WP-503 / WP-504 / WP-505 / WP-506)

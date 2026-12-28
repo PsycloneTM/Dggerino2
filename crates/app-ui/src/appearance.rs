@@ -117,6 +117,8 @@ pub(crate) struct StreamerOptions {
     pub hide_mod_actions: bool,
     pub hide_notes: bool,
     pub mute_mentions: bool,
+    /// `hideViewerCountAndDuration`: in the header's tooltip.
+    pub hide_viewers: bool,
 }
 
 impl Default for StreamerOptions {
@@ -127,6 +129,7 @@ impl Default for StreamerOptions {
             hide_mod_actions: true,
             hide_notes: true,
             mute_mentions: true,
+            hide_viewers: false,
         }
     }
 }
@@ -142,6 +145,7 @@ fn streamer_options(settings: &SettingsStore) -> StreamerOptions {
         hide_mod_actions: flag(settings, HIDE_MOD_ACTIONS, default.hide_mod_actions),
         hide_notes: flag(settings, HIDE_NOTES, default.hide_notes),
         mute_mentions: flag(settings, MUTE_MENTIONS, default.mute_mentions),
+        hide_viewers: flag(settings, HIDE_VIEWERS, default.hide_viewers),
     }
 }
 
@@ -215,6 +219,10 @@ pub(crate) struct Appearance {
     pub preview_size: String,
     /// `/appearance/showTabLiveButton`: a dot on tabs whose stream is live.
     pub mark_live_tabs: bool,
+    /// `/appearance/growWrappedNotebookLines`: wrapped rows of tabs fill the width.
+    pub grow_tabs: bool,
+    /// `/appearance/thumbnailSizeStream`: 0 off, then small, medium and large.
+    pub stream_thumbnails: u64,
     /// `/experiments/useSmartEmoteCompletion`.
     pub smart_emotes: bool,
     /// `/appearance/tabStyle` is "Compact".
@@ -286,6 +294,8 @@ impl Appearance {
                 preview: 1,
                 preview_size: "Medium".to_owned(),
                 mark_live_tabs: true,
+                grow_tabs: false,
+                stream_thumbnails: 2,
                 smart_emotes: false,
                 compact_tabs: false,
                 message_overflow: 0,
@@ -337,6 +347,8 @@ impl Appearance {
             preview: whole(settings, PREVIEW, 1),
             preview_size: text(settings, PREVIEW_SIZE, "Medium"),
             mark_live_tabs: flag(settings, MARK_LIVE_TABS, true),
+            grow_tabs: flag(settings, GROW_TABS, false),
+            stream_thumbnails: whole(settings, STREAM_THUMBNAILS, 2),
             smart_emotes: flag(settings, SMART_EMOTES, false),
             compact_tabs: text(settings, TAB_STYLE, "Normal") == "Compact",
             message_overflow: whole(settings, MESSAGE_OVERFLOW, 0),
@@ -445,6 +457,9 @@ impl Appearance {
             (PREVIEW, self.preview.into()),
             (PREVIEW_SIZE, self.preview_size.clone().into()),
             (MARK_LIVE_TABS, self.mark_live_tabs.into()),
+            (GROW_TABS, self.grow_tabs.into()),
+            (STREAM_THUMBNAILS, self.stream_thumbnails.into()),
+            (HIDE_VIEWERS, self.streamer.hide_viewers.into()),
             (ANIMATE, self.animate.into()),
             (ANIMATE_FOCUSED, self.animate_focused_only.into()),
             (SMART_EMOTES, self.smart_emotes.into()),
@@ -544,6 +559,11 @@ impl Appearance {
                 }
             }
             MARK_LIVE_TABS => flag(&mut self.mark_live_tabs),
+            GROW_TABS => flag(&mut self.grow_tabs),
+            STREAM_THUMBNAILS => {
+                self.stream_thumbnails = value.as_u64().unwrap_or(self.stream_thumbnails);
+            }
+            HIDE_VIEWERS => flag(&mut self.streamer.hide_viewers),
             ANIMATE => flag(&mut self.animate),
             ANIMATE_FOCUSED => flag(&mut self.animate_focused_only),
             SMART_EMOTES => flag(&mut self.smart_emotes),
@@ -693,6 +713,9 @@ pub(crate) const HIDE_LIVE_TIMESTAMPS: &str = "/appearance/messages/hideMessageT
 pub(crate) const ANIMATE: &str = "/emotes/enableGifAnimations";
 pub(crate) const ANIMATE_FOCUSED: &str = "/appearance/enableAnimationsWhenFocused";
 pub(crate) const MARK_LIVE_TABS: &str = "/appearance/showTabLiveButton";
+pub(crate) const GROW_TABS: &str = "/appearance/growWrappedNotebookLines";
+pub(crate) const STREAM_THUMBNAILS: &str = "/appearance/thumbnailSizeStream";
+pub(crate) const HIDE_VIEWERS: &str = "/streamerMode/hideViewerCountAndDuration";
 pub(crate) const COLON_POPUP: &str = "/behaviour/autocompletion/emoteCompletionWithColon";
 pub(crate) const USER_POPUP: &str = "/behaviour/autocompletion/showUsernameCompletionMenu";
 pub(crate) const PREFIX_ONLY: &str = "/behaviour/autocompletion/prefixOnlyCompletion";
@@ -722,7 +745,7 @@ pub(crate) const DEFAULT_SCROLLBACK: u64 = 1000;
 /// `Qt::ShiftModifier`.
 const SHIFT_MODIFIER: u64 = 0x0200_0000;
 /// How many settings [`Appearance::options`] lists.
-pub(crate) const OPTIONS: usize = 61;
+pub(crate) const OPTIONS: usize = 64;
 
 fn whole(settings: &SettingsStore, path: &str, default: u64) -> u64 {
     settings

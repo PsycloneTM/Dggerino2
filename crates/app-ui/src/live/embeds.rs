@@ -37,7 +37,7 @@ const TIP_WIDTH: f32 = 320.0;
 /// The picture's width, inside the tooltip's padding and border.
 const PICTURE_WIDTH: f32 = TIP_WIDTH - 18.0;
 /// A picture is fetched again after this long, as in the C++.
-const THUMBNAIL_MAX_AGE: Duration = Duration::from_secs(5 * 60);
+pub(super) const THUMBNAIL_MAX_AGE: Duration = Duration::from_secs(5 * 60);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Column {
@@ -125,7 +125,7 @@ impl EmbedsView {
     }
 }
 
-fn image_format(data: &[u8]) -> Option<ImageFormat> {
+pub(super) fn image_format(data: &[u8]) -> Option<ImageFormat> {
     if data.starts_with(&[0xff, 0xd8, 0xff]) {
         Some(ImageFormat::Jpeg)
     } else if data.starts_with(b"\x89PNG") {

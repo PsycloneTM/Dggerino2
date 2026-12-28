@@ -893,6 +893,30 @@ impl ChatWindow {
                 tab.2 = widest;
             }
         }
+        let grows = self.appearance.grow_tabs && !position.is_side();
+        if grows {
+            let (shown, widths): (Vec<usize>, Vec<f32>) = self
+                .tabs
+                .tabs()
+                .iter()
+                .zip(&measured)
+                .enumerate()
+                .filter(|(_, (tab, _))| self.is_shown(tab.id, &tab.content))
+                .map(|(index, (tab, measured))| {
+                    let renaming = self.renaming.as_ref().is_some_and(|r| r.id == tab.id);
+                    let width = if renaming { 160.0 * scale } else { measured.2 };
+                    (index, width)
+                })
+                .unzip();
+            // the sizes of the strip's padding, gap and add button below
+            let right = f32::from(window.viewport_size().width);
+            let widths = grow_wrapped(&widths, 2.0 * scale, right, scale, 28.0 * scale);
+            for (index, width) in shown.into_iter().zip(widths) {
+                if let Some(tab) = measured.get_mut(index) {
+                    tab.2 = width;
+                }
+            }
+        }
         let focused = crate::owned::is_active(window);
         let tabs: Vec<_> = self
             .tabs
@@ -955,7 +979,8 @@ impl ChatWindow {
                 let renaming = self.renaming.as_ref().filter(|rename| rename.id == id);
                 if let Some(rename) = renaming {
                     return element
-                        .w(self.scaled(160.0))
+                        // a grown row already has its width
+                        .when(!grows, |element| element.w(self.scaled(160.0)))
                         .on_key_down(cx.listener(Self::rename_key))
                         .child(indicator)
                         .child(
@@ -1148,9 +1173,46 @@ impl ChatWindow {
     }
 }
 
+/// The widths of tabs `widths` wide once every row but the last is stretched from `start` to
+/// `right`, as `Notebook::performHorizontalLayout` does. `add` is the button after the last tab.
+fn grow_wrapped(widths: &[f32], start: f32, right: f32, gap: f32, add: f32) -> Vec<f32> {
+    let mut grown = widths.to_vec();
+    let mut row = 0;
+    let mut x = start;
+    for (index, &width) in widths.iter().enumerate() {
+        let after = if index + 1 == widths.len() { add } else { 0.0 };
+        if index > row && x + width + after > right {
+            if let Some(line) = grown.get_mut(row..index) {
+                // `x` is past the row's last tab and its gap
+                let count = line.len() as f32;
+                let extra = ((right - x) / count).floor().max(0.0);
+                let mut left = right - start - gap * (count - 1.0);
+                if let Some((last, others)) = line.split_last_mut() {
+                    for tab in others {
+                        *tab += extra;
+                        left -= *tab;
+                    }
+                    // a hair short, so that rounding doesn't push it to the next row
+                    *last = (left - 0.5).max(*last);
+                }
+            }
+            row = index;
+            x = start;
+        }
+        x += width + gap;
+    }
+    grown
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn wrapped_rows_fill_the_width() {
+        let widths = grow_wrapped(&[40.0, 40.0, 40.0], 0.0, 100.0, 0.0, 0.0);
+        assert_eq!(widths, [50.0, 49.5, 40.0]);
+    }
 
     #[test]
     fn hotkeys_pick_among_the_shown_tabs() {
