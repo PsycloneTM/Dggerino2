@@ -2164,6 +2164,23 @@ impl<Img: Clone + PaintImage + 'static, Set: ImageLinks + 'static> ChannelView<I
             }
         }
 
+        // The splatter behind a finished combo. Every layer is asked for its picture, also one under
+        // the next, so that it is loaded once that is gone.
+        let splat = container.background_rect();
+        let area = Bounds::new(
+            origin + point(px(splat.x as f32), px(splat.y as f32)),
+            size(px(splat.width as f32), px(splat.height as f32)),
+        );
+        let mut layers = container.background_layers().iter().peekable();
+        while let Some((layer, _)) = layers.next() {
+            if let Paint::Image(image) = layer
+                && let Some(frame) = image.current_bitmap()
+                && layers.peek().is_none_or(|(_, opacity)| *opacity < 1.0)
+            {
+                paint_picture(image, frame, area, &mut self.rendered, window);
+            }
+        }
+
         let colors = self.theme.message_colors();
         for element in container.elements() {
             let at = origin + point(px(element.rect.x as f32), px(element.rect.y as f32));

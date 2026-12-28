@@ -945,3 +945,27 @@ fn a_rainbow_nick_moves_without_a_paint(cx: &mut TestAppContext) {
     let stats = view.update(chat.cx, |view, _| view.take_paint_stats());
     assert_eq!((stats.frames, stats.touch_ups), (0, 0));
 }
+
+/// The splatter of a finished combo is stretched behind its text, unless another one covers it.
+#[gpui::test]
+fn a_combo_has_its_splatter(cx: &mut TestAppContext) {
+    use chat_model::{element::MessageElement, element_flags::MessageElementFlags as Flags};
+
+    let mut chat = open(cx, json!({}));
+    let mut message = Messages.system_message("combo");
+    message.elements[0].add_flags(Flags::DGG_COMBO_BODY);
+    for shade in [1, 2] {
+        let pixels = chat_images::Bitmap::new(2, 2, vec![shade; 16]).unwrap();
+        let image = chat_images::Image::from_bitmap(Arc::new(pixels), 1.0);
+        let flags = Flags::TEXT | Flags::DGG_COMBO_SPLAT;
+        message.elements.push(MessageElement::image(image, flags));
+    }
+    chat.update(Update::Add(Arc::new(message)));
+    let painted = chat.cx.update(|window, _| {
+        let sprites = &window.rendered_scene().polychrome_sprites;
+        let sizes = sprites.iter().map(|sprite| sprite.bounds.size);
+        sizes.collect::<Vec<_>>()
+    });
+    assert_eq!(painted.len(), 1);
+    assert!(painted[0].width > painted[0].height);
+}
