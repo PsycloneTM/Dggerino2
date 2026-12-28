@@ -32,9 +32,10 @@ use chat_model::{
 use chat_rules::commands::Command;
 use gpui::prelude::*;
 use gpui::{
-    App, Bounds, ClipboardItem, Context, DispatchPhase, EventEmitter, FocusHandle, KeyDownEvent,
-    Modifiers, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, ScrollEvent,
-    SharedString, TextAlign, TextRun, Window, canvas, div, fill, point, px, size,
+    AnyView, App, Bounds, ClipboardItem, Context, DispatchPhase, Entity, EventEmitter, FocusHandle,
+    KeyDownEvent, Modifiers, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels,
+    ScrollEvent, SharedString, StyleRefinement, TextAlign, TextRun, WeakEntity, Window, canvas,
+    div, fill, point, px, size,
 };
 
 use crate::{
@@ -507,8 +508,41 @@ impl<Img, Set> ImageSource<Img, Set> for NoImages {
     }
 }
 
+/// How long the text is kept without being painted again, should a change go unnoticed.
+const KEPT: Duration = Duration::from_secs(1);
+
+/// Everything of a [`ChannelView`] that stays as it is while only emotes move: backgrounds,
+/// selection and text. A view of its own, so that GPUI can draw it again from the last frame.
+struct StillLayer<Img, Set> {
+    chat: WeakEntity<ChannelView<Img, Set>>,
+}
+
+impl<Img: Clone + PaintImage + 'static, Set: ImageLinks + 'static> Render for StillLayer<Img, Set> {
+    fn render(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
+        let chat = self.chat.clone();
+        canvas(
+            |_, _, _| {},
+            move |bounds, (), window, cx| {
+                window.with_content_mask(Some(gpui::ContentMask { bounds }), |window| {
+                    // gone with the view it belongs to
+                    let _ = chat.update(cx, |chat, cx| chat.paint_still(bounds, window, cx));
+                });
+            },
+        )
+        .size_full()
+    }
+}
+
 /// A scrolling list of messages.
 pub struct ChannelView<Img, Set> {
+    still: Option<Entity<StillLayer<Img, Set>>>,
+    /// When the still layer was last painted, and how long that took if in this frame.
+    still_at: Instant,
+    still_took: Duration,
+    /// The images of the rows painted last, and where. They are painted at every frame.
+    pictures: Vec<(Img, Bounds<Pixels>)>,
+    /// What lies over text and images alike: dimming and the lines between messages.
+    over: Vec<(Bounds<Pixels>, gpui::Rgba)>,
     layouts: VecDeque<MessageLayout<Img, Set>>,
     limit: usize,
     /// Also holds one highlight colour, or none, for every message.
@@ -636,6 +670,11 @@ impl<Img: Clone + PaintImage + 'static, Set: ImageLinks + 'static> ChannelView<I
     /// An empty view keeping at most `limit` messages.
     pub fn new(limit: usize, theme: Theme, images: Box<dyn ImageSource<Img, Set>>) -> Self {
         Self {
+            still: None,
+            still_at: Instant::now(),
+            still_took: Duration::ZERO,
+            pictures: Vec::new(),
+            over: Vec::new(),
             layouts: VecDeque::new(),
             limit: limit.max(1),
             scrollbar: Scrollbar::new(limit.max(1)),
@@ -694,6 +733,20 @@ impl<Img: Clone + PaintImage + 'static, Set: ImageLinks + 'static> ChannelView<I
         }
     }
 
+    /// Something other than the frame of an emote changed, so all is to be painted again.
+    fn changed(&mut self, cx: &mut Context<Self>) {
+        if let Some(still) = &self.still {
+            still.update(cx, |_, cx| cx.notify());
+        }
+        cx.notify();
+    }
+
+    /// When the kept text was last painted.
+    #[cfg(test)]
+    pub(crate) fn still_painted_at(&self) -> Instant {
+        self.still_at
+    }
+
     /// Takes how messages are built.
     pub fn set_elements(&mut self, settings: ElementSettings) {
         self.settings = settings;
@@ -721,7 +774,7 @@ impl<Img: Clone + PaintImage + 'static, Set: ImageLinks + 'static> ChannelView<I
     /// Sets how messages are told apart.
     pub fn set_look(&mut self, look: MessageLook, cx: &mut Context<Self>) {
         self.look = look;
-        cx.notify();
+        self.changed(cx);
     }
 
     /// Sets what clicks and the right-click menu do.
@@ -738,7 +791,7 @@ impl<Img: Clone + PaintImage + 'static, Set: ImageLinks + 'static> ChannelView<I
     pub fn mark_last_read(&mut self, cx: &mut Context<Self>) {
         if let Some(newest) = self.layouts.back() {
             self.last_read = Some(newest.message().clone());
-            cx.notify();
+            self.changed(cx);
         }
     }
 
@@ -756,7 +809,7 @@ impl<Img: Clone + PaintImage + 'static, Set: ImageLinks + 'static> ChannelView<I
     /// Changes the colours.
     pub fn set_theme(&mut self, theme: Theme, cx: &mut Context<Self>) {
         self.theme = theme;
-        cx.notify();
+        self.changed(cx);
     }
 
     /// Chooses the kinds of element shown.
@@ -796,7 +849,7 @@ impl<Img: Clone + PaintImage + 'static, Set: ImageLinks + 'static> ChannelView<I
         self.scrollbar = Scrollbar::new(self.limit);
         self.dragging_bar = false;
         self.open_at_top = true;
-        cx.notify();
+        self.changed(cx);
     }
 
     /// How tall the messages were at the last paint.
@@ -833,7 +886,7 @@ impl<Img: Clone + PaintImage + 'static, Set: ImageLinks + 'static> ChannelView<I
         let value = self.scrollbar.minimum() + index as f64;
         self.scrollbar
             .set_desired_value(value, self.scrolling.smooth_new_messages);
-        cx.notify();
+        self.changed(cx);
         true
     }
 
@@ -841,7 +894,7 @@ impl<Img: Clone + PaintImage + 'static, Set: ImageLinks + 'static> ChannelView<I
     pub fn scroll_page(&mut self, up: bool, cx: &mut Context<Self>) {
         let page = self.scrollbar.page_size();
         self.scrollbar.offset(if up { -page } else { page });
-        cx.notify();
+        self.changed(cx);
     }
 
     /// The `scrollToTop` and `scrollToBottom` hotkeys.
@@ -852,7 +905,7 @@ impl<Img: Clone + PaintImage + 'static, Set: ImageLinks + 'static> ChannelView<I
         } else {
             self.scrollbar.scroll_to_bottom(animate);
         }
-        cx.notify();
+        self.changed(cx);
     }
 
     /// Empties a view that goes on following new messages, unlike a list after [`Self::clear`].
@@ -880,7 +933,7 @@ impl<Img: Clone + PaintImage + 'static, Set: ImageLinks + 'static> ChannelView<I
             self.unpause(PauseReason::KeyboardModifier, cx);
         }
         if self.hovered.is_some() && self.clicks.preview == Preview::WithShift {
-            cx.notify();
+            self.changed(cx);
         }
     }
 
@@ -903,7 +956,7 @@ impl<Img: Clone + PaintImage + 'static, Set: ImageLinks + 'static> ChannelView<I
             time.and_then(|time| Instant::now().checked_add(time)),
         );
         if !was_paused {
-            cx.notify();
+            self.changed(cx);
         }
     }
 
@@ -922,7 +975,7 @@ impl<Img: Clone + PaintImage + 'static, Set: ImageLinks + 'static> ChannelView<I
         for message in std::mem::take(&mut self.held) {
             self.push(message, cx);
         }
-        cx.notify();
+        self.changed(cx);
     }
 
     fn pause_for_hover(&mut self, cx: &mut Context<Self>) {
@@ -938,7 +991,7 @@ impl<Img: Clone + PaintImage + 'static, Set: ImageLinks + 'static> ChannelView<I
     /// Lays the messages out again, after an image arrived with its real size.
     pub fn relayout(&mut self, cx: &mut Context<Self>) {
         self.generation += 1;
-        cx.notify();
+        self.changed(cx);
     }
 
     /// Whether the view has to be painted again: it is scrolling or, if `animate`, an emote has
@@ -995,7 +1048,7 @@ impl<Img: Clone + PaintImage + 'static, Set: ImageLinks + 'static> ChannelView<I
             self.selection = Selection::default();
             self.selecting = false;
         }
-        cx.notify();
+        self.changed(cx);
     }
 
     /// The messages held, oldest first, with those waiting for a pause to end.
@@ -1046,7 +1099,7 @@ impl<Img: Clone + PaintImage + 'static, Set: ImageLinks + 'static> ChannelView<I
         } else {
             self.scrollbar.set_maximum(self.layouts.len() as f64);
         }
-        cx.notify();
+        self.changed(cx);
     }
 
     /// Lays out message `index` if needed and returns its height.
@@ -1106,7 +1159,7 @@ impl<Img: Clone + PaintImage + 'static, Set: ImageLinks + 'static> ChannelView<I
             self.layout(i, window)
         });
         self.scrollbar.set_desired_value(target, true);
-        cx.notify();
+        self.changed(cx);
     }
 
     fn measurer(&self, window: &Window) -> GpuiMeasurer {
@@ -1410,13 +1463,13 @@ impl<Img: Clone + PaintImage + 'static, Set: ImageLinks + 'static> ChannelView<I
                     Action::GoTo(key) => cx.emit(ViewEvent::GoToMessage(key)),
                 }
             }
-            cx.notify();
+            self.changed(cx);
             return;
         }
         cx.emit(ViewEvent::Pressed);
         if self.over_jump(event.position) {
             self.scrollbar.jump_to_bottom();
-            cx.notify();
+            self.changed(cx);
             return;
         }
         if self.over_scrollbar(event.position) {
@@ -1443,7 +1496,7 @@ impl<Img: Clone + PaintImage + 'static, Set: ImageLinks + 'static> ChannelView<I
             self.selecting = true;
             self.pressed_link = self.link_at(event.position);
         }
-        cx.notify();
+        self.changed(cx);
     }
 
     fn word_at(
@@ -1479,7 +1532,7 @@ impl<Img: Clone + PaintImage + 'static, Set: ImageLinks + 'static> ChannelView<I
     /// Closes the context menu.
     pub(crate) fn close_menu(&mut self, cx: &mut Context<Self>) {
         if self.menu.take().is_some() {
-            cx.notify();
+            self.changed(cx);
         }
     }
 
@@ -1491,7 +1544,7 @@ impl<Img: Clone + PaintImage + 'static, Set: ImageLinks + 'static> ChannelView<I
         cx: &mut Context<Self>,
     ) {
         self.menu = None;
-        cx.notify();
+        self.changed(cx);
         if self.over_scrollbar(event.position) || self.over_jump(event.position) {
             return;
         }
@@ -1677,13 +1730,13 @@ impl<Img: Clone + PaintImage + 'static, Set: ImageLinks + 'static> ChannelView<I
                     .is_some_and(|p| self.over_scrollbar(p) && !self.over_jump(p)));
         if over_bar != self.over_bar {
             self.over_bar = over_bar;
-            cx.notify();
+            self.changed(cx);
         }
         if self.dragging_bar {
             if event.dragging() {
                 let (y, height) = self.bar_position(event.position);
                 self.scrollbar.drag(y, height);
-                cx.notify();
+                self.changed(cx);
                 return;
             }
             // The release never reached the window.
@@ -1691,22 +1744,22 @@ impl<Img: Clone + PaintImage + 'static, Set: ImageLinks + 'static> ChannelView<I
         }
         if self.menu.is_some() {
             // For the entry under the pointer.
-            cx.notify();
+            self.changed(cx);
         }
         let hovered = self.pointer.and_then(|position| self.tip_at(position));
         if hovered != self.hovered {
-            cx.notify();
+            self.changed(cx);
         } else if hovered.is_some() {
             if tooltip::own_window(cx) {
                 tooltip::follow(cx.entity_id(), cx);
             } else {
-                cx.notify();
+                self.changed(cx);
             }
         }
         if self.selecting && event.dragging() {
             if let Some(item) = self.selection_item(event.position, window) {
                 self.selection = Selection::new(self.selection.start, item);
-                cx.notify();
+                self.changed(cx);
             }
             return;
         }
@@ -1715,12 +1768,12 @@ impl<Img: Clone + PaintImage + 'static, Set: ImageLinks + 'static> ChannelView<I
         let on_jump = self.over_jump(event.position);
         if on_jump != self.on_jump {
             self.on_jump = on_jump;
-            cx.notify();
+            self.changed(cx);
         }
         let over_link = on_jump || self.link_at(event.position).is_some();
         if over_link != self.over_link {
             self.over_link = over_link;
-            cx.notify();
+            self.changed(cx);
         }
     }
 
@@ -1734,7 +1787,7 @@ impl<Img: Clone + PaintImage + 'static, Set: ImageLinks + 'static> ChannelView<I
             let (y, height) = self.bar_position(event.position);
             self.scrollbar.release(y, height);
             self.over_bar = self.over_scrollbar(event.position);
-            cx.notify();
+            self.changed(cx);
             return;
         }
         if !self.selecting {
@@ -1804,7 +1857,7 @@ impl<Img: Clone + PaintImage + 'static, Set: ImageLinks + 'static> ChannelView<I
     fn key_down(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         let keystroke = &event.keystroke;
         if keystroke.key == "escape" && self.menu.take().is_some() {
-            cx.notify();
+            self.changed(cx);
             return;
         }
         if keystroke.key == "c" && keystroke.modifiers.secondary(cx) && !self.selection.is_empty() {
@@ -1819,11 +1872,11 @@ impl<Img: Clone + PaintImage + 'static, Set: ImageLinks + 'static> ChannelView<I
             self.pointer = None;
             self.over_bar = self.dragging_bar;
             self.unpause(PauseReason::Mouse, cx);
-            cx.notify();
+            self.changed(cx);
         }
     }
 
-    fn paint(&mut self, bounds: Bounds<Pixels>, window: &mut Window, cx: &mut Context<Self>) {
+    fn paint_still(&mut self, bounds: Bounds<Pixels>, window: &mut Window, cx: &mut App) {
         let started = Instant::now();
         self.bounds = bounds;
         if self.scrollbar.is_animating() {
@@ -1863,6 +1916,8 @@ impl<Img: Clone + PaintImage + 'static, Set: ImageLinks + 'static> ChannelView<I
         let mut y = -(self.layout(index, window) * position.fract());
         let height = f64::from(f32::from(bounds.size.height));
         self.rows.clear();
+        self.pictures.clear();
+        self.over.clear();
         self.moving.clear();
         while index < self.layouts.len() && y < height {
             self.rows.push((index, y));
@@ -1872,8 +1927,6 @@ impl<Img: Clone + PaintImage + 'static, Set: ImageLinks + 'static> ChannelView<I
             y += row;
             index += 1;
         }
-        let animated = self.moving.images();
-
         if self.banner {
             // The whole message, also while only part of it fits.
             let total: f64 = self
@@ -1886,7 +1939,26 @@ impl<Img: Clone + PaintImage + 'static, Set: ImageLinks + 'static> ChannelView<I
                 // The owner sizes the banner from this, at its next tick.
                 self.resized = true;
             }
-        } else {
+        }
+        self.still_at = started;
+        self.still_took = started.elapsed();
+    }
+
+    /// The images, which may have come to another frame, and all that lies over the messages.
+    fn paint(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let started = Instant::now();
+        self.moving.clear_images();
+        for (image, area) in &self.pictures {
+            if let Some(frame) = image.current_bitmap() {
+                self.moving.painted(image, &frame);
+                paint_picture(image, frame, *area, &mut self.rendered, window);
+            }
+        }
+        for (area, color) in &self.over {
+            window.paint_quad(fill(*area, *color));
+        }
+        let animated = self.moving.images();
+        if !self.banner {
             self.paint_jump_button(window, cx);
             // over the button, so that the thumb stays in sight and can be dragged there
             if self.scrolls {
@@ -1898,7 +1970,7 @@ impl<Img: Clone + PaintImage + 'static, Set: ImageLinks + 'static> ChannelView<I
         self.paint_menu(window, cx);
         self.rendered.sweep(window);
 
-        let took = started.elapsed();
+        let took = started.elapsed() + std::mem::take(&mut self.still_took);
         self.stats.frames += 1;
         self.stats.total += took;
         self.stats.slowest = self.stats.slowest.max(took);
@@ -2134,16 +2206,7 @@ impl<Img: Clone + PaintImage + 'static, Set: ImageLinks + 'static> ChannelView<I
                     px(element.rect.width as f32),
                     px(element.rect.height as f32),
                 );
-                if let Some(frame) = image.current_bitmap() {
-                    self.moving.painted(image, &frame);
-                    paint_picture(
-                        image,
-                        frame,
-                        Bounds::new(at, area),
-                        &mut self.rendered,
-                        window,
-                    );
-                }
+                self.pictures.push((image.clone(), Bounds::new(at, area)));
                 continue;
             }
             let (text, style, text_color) = match (&element.paint, element.shape) {
@@ -2192,7 +2255,7 @@ impl<Img: Clone + PaintImage + 'static, Set: ImageLinks + 'static> ChannelView<I
         if layout.message().flags.contains(MessageFlags::DISABLED) {
             let area = size(self.bounds.size.width, px(layout.height() as f32));
             let dim = color(self.theme.color("messages.disabled"));
-            window.paint_quad(fill(Bounds::new(origin, area), dim));
+            self.over.push((Bounds::new(origin, area), dim));
         }
         // So are those from before the chat was opened.
         if self.look.fade_history
@@ -2203,13 +2266,13 @@ impl<Img: Clone + PaintImage + 'static, Set: ImageLinks + 'static> ChannelView<I
         {
             let area = size(self.bounds.size.width, px(layout.height() as f32));
             let dim = color(self.theme.color("messages.disabled"));
-            window.paint_quad(fill(Bounds::new(origin, area), dim));
+            self.over.push((Bounds::new(origin, area), dim));
         }
         // A hidden message has no height and gets no line.
         if self.look.separators && layout.height() > 0 {
             let area = size(self.bounds.size.width, px(1.0));
             let line = color(self.theme.color("splits.messageSeperator"));
-            window.paint_quad(fill(Bounds::new(origin, area), line));
+            self.over.push((Bounds::new(origin, area), line));
         }
         let read = self
             .last_read
@@ -2231,7 +2294,8 @@ impl<Img: Clone + PaintImage + 'static, Set: ImageLinks + 'static> ChannelView<I
             let mut x = 0.0;
             while x < width {
                 let at = top + point(px(x), px(0.0));
-                window.paint_quad(fill(Bounds::new(at, size(px(dot), px(1.0))), color(line)));
+                self.over
+                    .push((Bounds::new(at, size(px(dot), px(1.0))), color(line)));
                 x += step;
             }
         }
@@ -2247,11 +2311,30 @@ impl<Img: Clone + PaintImage + 'static, Set: ImageLinks + 'static> Render
         let focus = self.focus.get_or_insert_with(|| cx.focus_handle()).clone();
         let view = cx.entity();
         let passive = self.passive;
+        let still = self
+            .still
+            .get_or_insert_with(|| {
+                let chat = cx.weak_entity();
+                cx.new(|_| StillLayer { chat })
+            })
+            .clone();
+        // Not kept while something in it changes from frame to frame.
+        let keep = !self.scrollbar.is_animating()
+            && !self.moving.always()
+            && self.flash.is_none()
+            && self.still_at.elapsed() < KEPT;
+        let still = if keep {
+            AnyView::from(still)
+                .cached(StyleRefinement::default().absolute().size_full())
+                .into_any_element()
+        } else {
+            div().absolute().size_full().child(still).into_any_element()
+        };
         let chat = canvas(
             |_, _, _| {},
             move |bounds, (), window, cx| {
                 window.with_content_mask(Some(gpui::ContentMask { bounds }), |window| {
-                    view.update(cx, |this, cx| this.paint(bounds, window, cx));
+                    view.update(cx, |this, cx| this.paint(window, cx));
                 });
                 if passive {
                     return;
@@ -2281,6 +2364,7 @@ impl<Img: Clone + PaintImage + 'static, Set: ImageLinks + 'static> Render
         .size_full();
         div()
             .id("channel-view")
+            .relative()
             .size_full()
             .when(self.over_link, |view| view.cursor_pointer())
             .when(!passive, |view| {
@@ -2291,6 +2375,7 @@ impl<Img: Clone + PaintImage + 'static, Set: ImageLinks + 'static> Render
                     .on_mouse_down(MouseButton::Right, cx.listener(Self::right_mouse_down))
                     .on_scroll(cx.listener(Self::wheel))
             })
+            .child(still)
             .child(chat)
     }
 }

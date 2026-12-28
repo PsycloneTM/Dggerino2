@@ -152,6 +152,16 @@ impl<Img: Clone + PaintImage> Moving<Img> {
         self.always = false;
     }
 
+    /// Forgets the images, before they are painted again over text that stays.
+    pub(crate) fn clear_images(&mut self) {
+        self.images.clear();
+    }
+
+    /// Whether something without frames was painted.
+    pub(crate) fn always(&self) -> bool {
+        self.always
+    }
+
     /// `image` was painted, showing `frame`. Still images are not kept.
     pub(crate) fn painted(&mut self, image: &Img, frame: &Arc<Bitmap>) {
         if image.animated() {

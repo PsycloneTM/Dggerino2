@@ -901,6 +901,27 @@ fn a_poll_option_votes_and_copies(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn text_is_kept_while_only_emotes_move(cx: &mut TestAppContext) {
+    let chat = open(cx, json!({}));
+    let (window, cx) = (chat.window, chat.cx);
+    let view = window.read_with(cx, |chat, _| chat.view.clone());
+    let painted =
+        |cx: &mut VisualTestContext| view.read_with(cx, |view, _| view.still_painted_at());
+    // the first frame that keeps it paints it once more
+    for _ in 0..2 {
+        view.update(cx, |_, cx| cx.notify());
+        cx.run_until_parked();
+    }
+    let before = painted(cx);
+    view.update(cx, |_, cx| cx.notify());
+    cx.run_until_parked();
+    assert_eq!(painted(cx), before);
+    view.update(cx, |view, cx| view.relayout(cx));
+    cx.run_until_parked();
+    assert_ne!(painted(cx), before);
+}
+
+#[gpui::test]
 fn parts_are_kept_until_the_window_changes(cx: &mut TestAppContext) {
     let chat = open(cx, json!({}));
     let (window, cx) = (chat.window, chat.cx);
