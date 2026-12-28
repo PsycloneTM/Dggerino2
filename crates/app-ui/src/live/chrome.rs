@@ -597,6 +597,14 @@ impl ChatWindow {
                 cx.notify();
             }));
         let maximized = window.is_maximized();
+        // `Notebook.cpp` adds these buttons to the tabs, where they can be hidden, only when it
+        // cannot draw its own window frame: not on Windows.
+        let fixed = cfg!(windows);
+        let user_shown = fixed || !self.appearance.hide_user_button;
+        // never lock anyone out of the settings
+        let settings_shown = fixed
+            || super::SAFE_MODE.load(std::sync::atomic::Ordering::Relaxed)
+            || !self.appearance.hide_preferences_button;
         // `BaseWindow` greys the title a little
         let title_color = if self.appearance.theme.is_light() {
             gpui::rgb(0x33_33_33)
@@ -623,8 +631,8 @@ impl ChatWindow {
                     .text_color(title_color)
                     .child("Dggerino DGG"),
             )
-            .child(user)
-            .child(settings)
+            .when(user_shown, |bar| bar.child(user))
+            .when(settings_shown, |bar| bar.child(settings))
             .when(cfg!(target_os = "windows"), |bar| {
                 bar.child(self.caption_button("min", WindowControlArea::Min, maximized))
                     .child(self.caption_button("max", WindowControlArea::Max, maximized))

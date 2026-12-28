@@ -18,7 +18,9 @@ use super::ChatWindow;
 use super::pages::{self, CACHE_PATH, CHANNELS};
 use super::settings::Page;
 use crate::appearance::{FONT_FAMILY, LINE_COLOR, SEARCH_NAME, SEARCH_URL};
-use crate::saved::{self, EXCLUDE_OWN, FILTERS, save_value};
+use chat_rules::highlights::SavedHighlight;
+
+use crate::saved::{self, ALWAYS_PLAY_SOUND, EXCLUDE_OWN, FILTERS, LONG_ALERTS, save_value};
 
 const NICKNAMES: &str = saved::NICKNAMES;
 const COMMANDS: &str = "/commands";
@@ -46,18 +48,18 @@ const LISTS: [&str; 9] = [
     LOG_CHANNELS,
 ];
 
-/// The built-in highlights and their names, in the engine's order.
-const BUILT_IN: [(&str, &str); 10] = [
-    ("whispers", "Whispers"),
-    ("yourusername", "Your Username"),
-    ("yourmessages", "Your messages"),
-    ("dggsubscription", "Subscriptions"),
-    ("dgggift", "Gifted subscriptions"),
-    ("dggdonation", "Donations"),
-    ("dggspotlight", "Spotlights"),
-    ("dggbroadcast", "Broadcasts"),
-    ("dggxpost", "X posts"),
-    ("dggvestaboard", "Vestaboard"),
+/// The built-in highlights, in the engine's order.
+const BUILT_IN: [&str; 10] = [
+    "whispers",
+    "yourusername",
+    "yourmessages",
+    "dggsubscription",
+    "dgggift",
+    "dggdonation",
+    "dggspotlight",
+    "dggbroadcast",
+    "dggxpost",
+    "dggvestaboard",
 ];
 
 const TIMESTAMP_FORMATS: [&str; 4] = ["hh:mm:ss", "hh:mm", "h:mm:ss a", "h:mm a"];
@@ -163,7 +165,7 @@ fn text_of<'a>(row: &'a Value, key: &str) -> &'a str {
 
 /// The key the name cell of a highlight edits; `None` for a built-in one.
 fn highlight_key(row: &Value) -> Option<&'static str> {
-    if BUILT_IN.iter().any(|(id, _)| *id == text_of(row, "id")) {
+    if BUILT_IN.contains(&text_of(row, "id")) {
         return None;
     }
     Some(match text_of(row, "type") {
@@ -219,7 +221,7 @@ fn new_id() -> String {
 
 /// Every built-in highlight gets a row, listed or not.
 fn with_built_ins(mut rows: Vec<Value>) -> Vec<Value> {
-    for (id, _) in BUILT_IN {
+    for id in BUILT_IN {
         if !rows.iter().any(|row| text_of(row, "id") == id) {
             rows.push(json!({ "id": id }));
         }
@@ -290,7 +292,14 @@ impl ChatWindow {
             };
             tables.insert(path, Value::Array(rows));
         }
-        for path in [LOG_ENABLED, LOG_ONLY_LISTED, LOG_SEPARATE, EXCLUDE_OWN] {
+        for path in [
+            LOG_ENABLED,
+            LOG_ONLY_LISTED,
+            LOG_SEPARATE,
+            EXCLUDE_OWN,
+            ALWAYS_PLAY_SOUND,
+            LONG_ALERTS,
+        ] {
             let on = value(path) == Some(Value::Bool(true));
             tables.insert(path, on.into());
         }
@@ -355,6 +364,11 @@ impl ChatWindow {
                 self.appearance.set_option(path, &value);
                 self.save(path, value);
                 self.apply_scale(cx);
+            }
+            ALWAYS_PLAY_SOUND | LONG_ALERTS => {
+                self.rules
+                    .set_alert_option(path, value == Value::Bool(true));
+                self.save(path, value);
             }
             EXCLUDE_OWN => {
                 self.rules.set_excludes_own(value == Value::Bool(true));
@@ -584,11 +598,12 @@ impl ChatWindow {
         };
         let text = text_of(row, key).to_owned();
         if !editable {
-            let label = BUILT_IN
-                .iter()
-                .find(|(id, _)| column.kind == Kind::HighlightName && *id == text)
-                .map_or(text.as_str(), |(_, name)| *name)
-                .to_owned();
+            // a built-in highlight goes by its name, not by the ID shown here
+            let built_in = column.kind == Kind::HighlightName && BUILT_IN.contains(&text.as_str());
+            let label = built_in
+                .then(|| serde_json::from_value::<SavedHighlight>(row.clone()).ok())
+                .flatten()
+                .map_or_else(|| text.clone(), |saved| saved.display_name().to_owned());
             return cell
                 .child(label)
                 .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
@@ -955,7 +970,7 @@ impl ChatWindow {
                 .child("{1} => first word    {1+} => first word and after    {{ => {"),
             Page::Highlights => {
                 let root = root.child(self.tab_bar(&["Highlights", "Blacklisted Users"], cx));
-                if self.settings_tab == 0 {
+                let page = if self.settings_tab == 0 {
                     root.child(note(
                         "Highlights are evaluated from top to bottom. Filter highlights are \
                          handy for advanced highlights.",
@@ -964,7 +979,18 @@ impl ChatWindow {
                 } else {
                     root.child(note("Messages from these users are never highlighted."))
                         .child(self.table(BLACKLIST, cx))
-                }
+                };
+                // `HighlightingPage.cpp` puts these below both tabs
+                page.child(self.log_check(
+                    ALWAYS_PLAY_SOUND,
+                    "Play highlight sound even when Chatterino is focused",
+                    cx,
+                ))
+                .child(self.log_check(
+                    LONG_ALERTS,
+                    "Flash taskbar only stops highlighting when Chatterino is focused",
+                    cx,
+                ))
             }
             Page::Ignores => root
                 .child(note(

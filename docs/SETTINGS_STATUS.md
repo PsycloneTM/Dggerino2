@@ -17,10 +17,11 @@ Counts are for Windows.
 - Tab visibility
 - Tab style
 - Show tab close button
-- Extend wrapped tabs (written 2026-12-27, not compiled)
+- Extend wrapped tabs (written 2026-12-27, compiles)
 - Always on top
 - Start with Windows
 - Mark tabs with live channels
+- Show preferences button, Show user button (macOS and Linux only, so not counted here)
 
 ### Chat
 
@@ -73,19 +74,19 @@ Counts are for Windows.
 - Hide usercard avatars
 - Hide moderation actions
 - Hide user notes
-- Hide viewer count and stream length while hovering over split header (written 2026-12-27, not compiled)
+- Hide viewer count and stream length while hovering over split header (written 2026-12-27, compiles)
 - Mute mention sounds
 
 ### AppData & Cache
 
 - Open AppData directory
-- Choose cache path, Reset, Clear Cache (written 2026-12-27, not compiled). Clear Cache removes
+- Choose cache path, Reset, Clear Cache (written 2026-12-27, compiles). Clear Cache removes
   only cached images, where C++ deletes the whole folder; the 14-day clean-up does the same.
 
 ### Sound
 
-- Sound backend, after a restart (written 2026-12-27, not compiled)
-- Keep sound backend alive, after a restart (written 2026-12-27, not compiled)
+- Sound backend, after a restart (written 2026-12-27, compiles)
+- Keep sound backend alive, after a restart (written 2026-12-27, compiles)
 
 ### Advanced
 
@@ -94,10 +95,10 @@ Counts are for Windows.
 - Category
 - Title
 - Vanity
-- Show thumbnails of streams, for the split header's tooltip (written 2026-12-27, not compiled)
+- Show thumbnails of streams, for the split header's tooltip (written 2026-12-27, compiles)
 - Enable search in right-click context menu
-- Search in incognito/private mode (written 2026-12-27, not compiled)
-- Open links in incognito/private mode (written 2026-12-27, not compiled). The default browser is
+- Search in incognito/private mode (written 2026-12-27, compiles)
+- Open links in incognito/private mode (written 2026-12-27, compiles). The default browser is
   asked of `reg` or `xdg-settings`; not offered on macOS, unlike C++.
 - Search engine preset
 - Search engine URL (written 2026-12-27, compiles)
@@ -121,7 +122,8 @@ Counts are for Windows.
 - Accounts: add, remove, switch.
 - Nicknames.
 - Commands: trigger and command text.
-- Highlights: phrases, users, color, sound, flash, mentions, blacklisted users.
+- Highlights: phrases, users, color, sound, flash, mentions, blacklisted users, play sound while
+  focused, long taskbar flash.
 - Ignores: blocking.
 - Filters, including "Do not filter my own messages".
 - Hotkeys.

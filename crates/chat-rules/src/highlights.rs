@@ -127,6 +127,8 @@ const BUILT_IN: [(&str, Trigger, Defaults); 10] = [
 pub struct SavedHighlight {
     /// Which built-in highlight this is, or the ID of one of the user's.
     pub id: String,
+    /// What the user called it; empty for the default name.
+    pub name: String,
     /// `message`, `user` or `filter` for the user's own highlights.
     #[serde(rename = "type")]
     pub kind: String,
@@ -150,6 +152,46 @@ pub struct SavedHighlight {
     pub sound: Option<String>,
     /// `#AARRGGBB`, or `none` for no colour.
     pub background_color: Option<String>,
+}
+
+/// The built-in highlights' `DEFAULT_NAME`s, under `types/`.
+const DEFAULT_NAMES: [(&str, &str); 10] = [
+    ("whispers", "Whispers"),
+    ("yourusername", "Your Username"),
+    ("yourmessages", "Your messages"),
+    ("dggsubscription", "DGG Subscriptions"),
+    ("dgggift", "DGG Gifted Subscriptions"),
+    ("dggdonation", "DGG Donations"),
+    ("dggspotlight", "DGG Spotlights"),
+    ("dggbroadcast", "DGG Broadcasts"),
+    ("dggxpost", "DGG X Posts"),
+    ("dggvestaboard", "DGG Vestaboard"),
+];
+
+impl SavedHighlight {
+    /// The name it has unless the user gave it one (`getDefaultName`): a built-in highlight's
+    /// own, or what one of the user's looks for.
+    #[must_use]
+    pub fn default_name(&self) -> &str {
+        if let Some((_, name)) = DEFAULT_NAMES.iter().find(|(id, _)| *id == self.id) {
+            return name;
+        }
+        match self.kind.as_str() {
+            "user" => &self.username,
+            "filter" => &self.filter_text,
+            _ => &self.pattern,
+        }
+    }
+
+    /// What the settings list it as (`getName`).
+    #[must_use]
+    pub fn display_name(&self) -> &str {
+        if self.name.is_empty() {
+            self.default_name()
+        } else {
+            &self.name
+        }
+    }
 }
 
 /// One entry of `/highlighting/blacklist`.
@@ -574,6 +616,44 @@ mod tests {
         let off = saved(r#"[{"id":"dggdonation","enabled":false}]"#);
         let highlights = Highlights::new(None, &off, Vec::new());
         assert_eq!(highlights.check(&donation), None);
+    }
+
+    /// `tests/src/HighlightCommon.cpp`. Its `getID` case is the `id` field itself, and the
+    /// announcements highlight is Twitch's (WP-404).
+    #[test]
+    fn cpp_names() {
+        let mut phrase = SavedHighlight {
+            id: "123".to_owned(),
+            kind: "message".to_owned(),
+            pattern: "message pattern".to_owned(),
+            name: "this is not being checked".to_owned(),
+            ..SavedHighlight::default()
+        };
+        assert_eq!(phrase.default_name(), "message pattern");
+        "message pattern 2".clone_into(&mut phrase.pattern);
+        assert_eq!(phrase.default_name(), "message pattern 2");
+
+        "message pattern".clone_into(&mut phrase.pattern);
+        phrase.name.clear();
+        assert_eq!(phrase.display_name(), "message pattern");
+        "custom name".clone_into(&mut phrase.name);
+        assert_eq!(phrase.display_name(), "custom name");
+
+        let mut username = SavedHighlight {
+            id: "yourusername".to_owned(),
+            ..SavedHighlight::default()
+        };
+        assert_eq!(username.default_name(), "Your Username");
+        assert_eq!(username.display_name(), "Your Username");
+        "custom name".clone_into(&mut username.name);
+        assert_eq!(username.display_name(), "custom name");
+    }
+
+    #[test]
+    fn every_built_in_has_a_name() {
+        for (id, ..) in BUILT_IN {
+            assert!(DEFAULT_NAMES.iter().any(|(named, _)| *named == id), "{id}");
+        }
     }
 
     #[test]

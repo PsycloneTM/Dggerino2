@@ -60,5 +60,5 @@ fn main() {
         // The log file can't be opened: log without it. Fails only if logging is set up.
         let _ = logging::init(args.verbose, None);
     }
-    app_ui::run_chat(start(&args).unwrap_or(Start::Chat(None)));
+    app_ui::run_chat(start(&args).unwrap_or(Start::Chat(None)), args.safe_mode);
 }

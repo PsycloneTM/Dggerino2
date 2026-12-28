@@ -167,6 +167,10 @@ pub(crate) struct Appearance {
     pub always_on_top: bool,
     /// `/ui/showSendButton`.
     pub send_button: bool,
+    /// `/appearance/hidePreferencesButton`: not on Windows, as in C++.
+    pub hide_preferences_button: bool,
+    /// `/appearance/hideUserButton`: not on Windows, as in C++.
+    pub hide_user_button: bool,
     /// `/appearance/showEmptyInputBox`.
     pub show_empty_input: bool,
     /// `/appearance/messages/showMessageLength`.
@@ -209,7 +213,7 @@ pub(crate) struct Appearance {
     pub search_name: String,
     /// `/behaviour/usernameRightClickBehavior`: 0 reply, 1 mention, 2 ignore.
     pub name_click: u64,
-    /// `/behaviour/usernameRightClickModifierBehavior`.
+    /// `/behaviour/usernameRightClickBehaviorWithModifier`.
     pub modified_name_click: u64,
     /// `/behaviour/usernameRightClickModifier`: a `Qt::KeyboardModifier`.
     pub name_click_modifier: u64,
@@ -267,6 +271,8 @@ impl Appearance {
                 emoji_set: "Twitter".to_owned(),
                 always_on_top: false,
                 send_button: false,
+                hide_preferences_button: false,
+                hide_user_button: false,
                 show_empty_input: true,
                 show_message_length: false,
                 streamer: StreamerOptions::default(),
@@ -320,6 +326,8 @@ impl Appearance {
             emoji_set: text(settings, EMOJI_SET, "Twitter"),
             always_on_top: flag(settings, "/appearance/windowAlwaysOnTop", false),
             send_button: flag(settings, SEND_BUTTON, false),
+            hide_preferences_button: flag(settings, HIDE_PREFERENCES_BUTTON, false),
+            hide_user_button: flag(settings, HIDE_USER_BUTTON, false),
             show_empty_input: flag(settings, EMPTY_INPUT, true),
             show_message_length: flag(settings, MESSAGE_LENGTH, false),
             streamer: streamer_options(settings),
@@ -419,6 +427,8 @@ impl Appearance {
             (BOLD_NAMES, elements.bold_usernames.into()),
             (COLOR_NAMES, elements.color_usernames.into()),
             (SEND_BUTTON, self.send_button.into()),
+            (HIDE_PREFERENCES_BUTTON, self.hide_preferences_button.into()),
+            (HIDE_USER_BUTTON, self.hide_user_button.into()),
             (EMPTY_INPUT, self.show_empty_input.into()),
             (MESSAGE_LENGTH, self.show_message_length.into()),
             (STREAMER_MODE, self.streamer.mode.into()),
@@ -496,6 +506,8 @@ impl Appearance {
             BOLD_NAMES => flag(&mut self.elements.bold_usernames),
             COLOR_NAMES => flag(&mut self.elements.color_usernames),
             SEND_BUTTON => flag(&mut self.send_button),
+            HIDE_PREFERENCES_BUTTON => flag(&mut self.hide_preferences_button),
+            HIDE_USER_BUTTON => flag(&mut self.hide_user_button),
             EMPTY_INPUT => flag(&mut self.show_empty_input),
             MESSAGE_LENGTH => flag(&mut self.show_message_length),
             STREAMER_MODE => {
@@ -684,6 +696,8 @@ pub(crate) const LOWERCASE_DOMAINS: &str = "/links/linkLowercase";
 pub(crate) const BOLD_NAMES: &str = "/appearance/messages/boldUsernames";
 pub(crate) const COLOR_NAMES: &str = "/appearance/messages/colorUsernames";
 pub(crate) const SEND_BUTTON: &str = "/ui/showSendButton";
+pub(crate) const HIDE_PREFERENCES_BUTTON: &str = "/appearance/hidePreferencesButton";
+pub(crate) const HIDE_USER_BUTTON: &str = "/appearance/hideUserButton";
 pub(crate) const STREAMER_MODE: &str = "/streamerMode/enabled";
 pub(crate) const HIDE_AVATARS: &str = "/streamerMode/hideUsercardAvatars";
 pub(crate) const HIDE_MOD_ACTIONS: &str = "/streamerMode/hideModActions";
@@ -730,7 +744,7 @@ pub(crate) const SEARCH_ENABLED: &str = "/behaviour/search/enabled";
 pub(crate) const SEARCH_URL: &str = "/behaviour/search/engineUrl";
 pub(crate) const SEARCH_NAME: &str = "/behaviour/search/engineName";
 pub(crate) const NAME_CLICK: &str = "/behaviour/usernameRightClickBehavior";
-pub(crate) const MODIFIED_NAME_CLICK: &str = "/behaviour/usernameRightClickModifierBehavior";
+pub(crate) const MODIFIED_NAME_CLICK: &str = "/behaviour/usernameRightClickBehaviorWithModifier";
 pub(crate) const NAME_CLICK_MODIFIER: &str = "/behaviour/usernameRightClickModifier";
 pub(crate) const PREVIEW: &str = "/misc/emotesTooltipPreview";
 pub(crate) const PREVIEW_SIZE: &str = "/emotes/tooltipScale";
@@ -745,7 +759,7 @@ pub(crate) const DEFAULT_SCROLLBACK: u64 = 1000;
 /// `Qt::ShiftModifier`.
 const SHIFT_MODIFIER: u64 = 0x0200_0000;
 /// How many settings [`Appearance::options`] lists.
-pub(crate) const OPTIONS: usize = 64;
+pub(crate) const OPTIONS: usize = 66;
 
 fn whole(settings: &SettingsStore, path: &str, default: u64) -> u64 {
     settings
@@ -956,6 +970,31 @@ mod tests {
         assert!(scrolling(&settings).hide_thumb);
         assert_eq!(PollSize::from_name("small"), PollSize::Small);
         assert_eq!(PollSize::from_name("huge"), PollSize::Large);
+    }
+
+    /// The keys a C++ `settings.json` has, so that its choices are kept.
+    #[test]
+    fn cpp_keys_are_read() {
+        let settings = empty();
+        for (path, value) in [
+            (
+                "/behaviour/usernameRightClickBehaviorWithModifier",
+                json!(2),
+            ),
+            ("/appearance/hidePreferencesButton", json!(true)),
+            ("/appearance/hideUserButton", json!(true)),
+        ] {
+            settings.set_value(path, value).unwrap();
+        }
+        let saved = Saved {
+            settings,
+            file: None,
+            themes: std::env::temp_dir(),
+        };
+        let appearance = Appearance::load(Some(&saved), false);
+        assert_eq!(appearance.modified_name_click, 2);
+        assert!(appearance.hide_preferences_button);
+        assert!(appearance.hide_user_button);
     }
 
     #[test]

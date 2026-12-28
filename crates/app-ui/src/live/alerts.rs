@@ -45,13 +45,12 @@ impl ChatWindow {
                 .any(|(_, popup)| popup.and_then(|popup| popup.is_active(cx)) == Some(true));
         if let Some(url) = &alert.sound
             && let Some(sounds) = &self.sounds
-            && (!focused || self.rules.always_play_sound)
+            && (!focused || self.rules.always_plays_sound())
         {
             sounds.play(sound_of(url));
         }
         if alert.window_alert {
-            // does nothing for a focused window, and on Wayland
-            window.request_attention();
+            crate::attention::request(window, self.rules.long_alerts(), cx);
         }
     }
 }
