@@ -901,27 +901,6 @@ fn a_poll_option_votes_and_copies(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
-fn text_is_kept_while_only_emotes_move(cx: &mut TestAppContext) {
-    let chat = open(cx, json!({}));
-    let (window, cx) = (chat.window, chat.cx);
-    let view = window.read_with(cx, |chat, _| chat.view.clone());
-    let painted =
-        |cx: &mut VisualTestContext| view.read_with(cx, |view, _| view.still_painted_at());
-    // the first frame that keeps it paints it once more
-    for _ in 0..2 {
-        view.update(cx, |_, cx| cx.notify());
-        cx.run_until_parked();
-    }
-    let before = painted(cx);
-    view.update(cx, |_, cx| cx.notify());
-    cx.run_until_parked();
-    assert_eq!(painted(cx), before);
-    view.update(cx, |view, cx| view.relayout(cx));
-    cx.run_until_parked();
-    assert_ne!(painted(cx), before);
-}
-
-#[gpui::test]
 fn parts_are_kept_until_the_window_changes(cx: &mut TestAppContext) {
     let chat = open(cx, json!({}));
     let (window, cx) = (chat.window, chat.cx);
@@ -944,4 +923,25 @@ fn parts_are_kept_until_the_window_changes(cx: &mut TestAppContext) {
     input.update(cx, |_, cx| cx.notify());
     cx.run_until_parked();
     assert!(!kept(cx));
+}
+
+/// A rainbow nick scrolls in the frame on screen, without the chat being painted.
+#[gpui::test]
+fn a_rainbow_nick_moves_without_a_paint(cx: &mut TestAppContext) {
+    let mut chat = open(cx, json!({}));
+    let mut message = Messages.system_message("rainbow");
+    message.elements[0]
+        .add_flags(chat_model::element_flags::MessageElementFlags::DGG_RAINBOW_USERNAME);
+    chat.update(Update::Add(Arc::new(message)));
+    let view = chat.window.read_with(chat.cx, |chat, _| chat.view.clone());
+    view.update(chat.cx, |view, _| view.take_paint_stats());
+    view.update(chat.cx, |view, cx| view.step(true, cx));
+    chat.cx.run_until_parked();
+    let stats = view.update(chat.cx, |view, _| view.take_paint_stats());
+    assert_eq!((stats.frames, stats.touch_ups), (0, 1));
+
+    // nothing moves with animations off
+    view.update(chat.cx, |view, cx| view.step(false, cx));
+    let stats = view.update(chat.cx, |view, _| view.take_paint_stats());
+    assert_eq!((stats.frames, stats.touch_ups), (0, 0));
 }

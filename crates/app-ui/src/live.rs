@@ -1610,8 +1610,8 @@ impl ChatWindow {
             view.update(cx, |view, cx| {
                 if dirty {
                     view.relayout(cx);
-                } else if view.needs_paint(animate) {
-                    cx.notify();
+                } else {
+                    view.step(animate, cx);
                 }
             });
         }
@@ -1626,9 +1626,7 @@ impl ChatWindow {
         } else {
             let banners = std::iter::once(&self.pin_view).chain(&self.poll_views);
             for view in chats.iter().chain(banners) {
-                if view.read(cx).needs_paint(animate) {
-                    view.update(cx, |_, cx| cx.notify());
-                }
+                view.update(cx, |view, cx| view.step(animate, cx));
             }
         }
         for view in std::iter::once(&self.pin_view).chain(&self.poll_views) {
@@ -1666,10 +1664,11 @@ impl ChatWindow {
         let stats = self.view.update(cx, |view, _| view.take_paint_stats());
         let average = stats.total.as_secs_f64() * 1000.0 / f64::from(stats.frames.max(1));
         perf.report = format!(
-            "{:.0} msg/s · {:.0} paints/s · {average:.1} ms average · {:.1} ms slowest · \
+            "{:.0} msg/s · {:.0} paints/s · {:.0} touch-ups/s · {average:.1} ms average · {:.1} ms slowest · \
              {} over 16.7 ms · {} animated",
             f64::from(perf.received) / seconds,
             f64::from(stats.frames) / seconds,
+            f64::from(stats.touch_ups) / seconds,
             stats.slowest.as_secs_f64() * 1000.0,
             stats.slow,
             stats.animated,
