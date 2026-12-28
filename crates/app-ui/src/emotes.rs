@@ -6,7 +6,7 @@ use std::{
     collections::HashMap,
     path::PathBuf,
     sync::{
-        Arc,
+        Arc, OnceLock,
         atomic::{AtomicBool, Ordering},
     },
     time::{Duration, SystemTime},
@@ -89,6 +89,16 @@ async fn load(network: &NetworkClient, cache: Option<ImageCache>, url: String) -
     written.await.ok()
 }
 
+/// The cache the image thread uses, for a change of `/cache/path`.
+static CACHE: OnceLock<ImageCache> = OnceLock::new();
+
+/// Keeps the images asked for from now on in `directory`.
+pub(crate) fn set_cache_directory(directory: PathBuf) {
+    if let Some(cache) = CACHE.get() {
+        cache.set_directory(directory);
+    }
+}
+
 /// Starts the image thread and installs the image runtime. Call once, before any image is used.
 ///
 /// `dirty` is set whenever layouts have to be redone because an image arrived. Without a
@@ -98,6 +108,11 @@ pub(crate) fn start(
     cache_directory: Option<PathBuf>,
 ) -> Arc<AnimationClock> {
     let (requests, mut received) = unbounded_channel::<(String, Done)>();
+    let cache = cache_directory.map(ImageCache::new);
+    if let Some(cache) = &cache {
+        // fails if started before, and then the first one stays
+        let _ = CACHE.set(cache.clone());
+    }
     std::thread::spawn(move || {
         let runtime = match tokio::runtime::Builder::new_current_thread()
             .enable_all()
@@ -118,7 +133,6 @@ pub(crate) fn start(
                 }
             };
             let slots = Arc::new(Semaphore::new(PARALLEL_LOADS));
-            let cache = cache_directory.map(ImageCache::new);
             if let Some(cache) = cache.clone() {
                 tokio::spawn(async move {
                     tokio::time::sleep(CLEANUP_DELAY).await;

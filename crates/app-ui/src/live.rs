@@ -1192,7 +1192,7 @@ impl ChatWindow {
             Update::Alert(alert) => self.alert(&alert, window, cx),
             Update::OpenUrl(url) => {
                 if url.starts_with("https://") {
-                    cx.open_url(&url);
+                    crate::links::open(&url, cx);
                 }
             }
             Update::Connection(connection) => {
@@ -2278,6 +2278,10 @@ impl ChatWindow {
         match builtin {
             Builtin::Notice(text) => self.notice(&text, cx),
             Builtin::OpenUrl(url) => cx.open_url(&url),
+            Builtin::OpenAddress { url, private } => match private {
+                Some(private) => crate::links::open_as(&url, private, cx),
+                None => crate::links::open(&url, cx),
+            },
             Builtin::Copy(text) => cx.write_to_clipboard(ClipboardItem::new_string(text)),
             Builtin::PopupSplit => self.popup_split(cx),
             Builtin::PopupChannel => self.popup_channel(cx),
@@ -2559,6 +2563,14 @@ pub(crate) fn open_chat(saved: Option<Saved>, replaced: Option<AnyWindowHandle>,
             .and_then(|value| value.as_bool())
             .unwrap_or(default)
     };
+    for path in [crate::links::OPEN_PRIVATE, crate::links::SEARCH_PRIVATE] {
+        crate::links::configure(path, flag(path, false));
+    }
+    // `/sound/backend`: "Null" plays nothing.
+    let silent = saved
+        .as_ref()
+        .and_then(|saved| saved.settings.value("/sound/backend"))
+        .is_some_and(|backend| backend.as_str() == Some("Null"));
     // read once, as the settings page says a change needs a restart
     let limit = |saved: u64| usize::try_from(saved.clamp(100, 100_000)).unwrap_or(1000);
     let _ = SCROLLBACK_LIMITS.set((limit(appearance.split_limit), limit(appearance.card_limit)));
@@ -2585,9 +2597,13 @@ pub(crate) fn open_chat(saved: Option<Saved>, replaced: Option<AnyWindowHandle>,
                 _ => saved.themes.parent().map(|root| root.join("Cache")),
             });
     let settings_file = saved.and_then(|saved| saved.file);
-    let sounds = SoundPlayer::start(rules.keep_sound_open)
-        .inspect_err(|error| tracing::warn!(%error, "could not start the sound thread"))
-        .ok();
+    let sounds = (!silent)
+        .then(|| SoundPlayer::start(rules.keep_sound_open))
+        .and_then(|player| {
+            player
+                .inspect_err(|error| tracing::warn!(%error, "could not start the sound thread"))
+                .ok()
+        });
     // Before the chat connects, so that no image is asked for without a loader.
     let dirty = Arc::new(AtomicBool::new(false));
     let clock = emotes::start(dirty.clone(), cache_directory.clone());

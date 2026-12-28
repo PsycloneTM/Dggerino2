@@ -12,6 +12,7 @@ mod icons;
 mod image_cache;
 pub mod images;
 mod input;
+mod links;
 mod live;
 mod overlay_text;
 mod owned;

@@ -15,7 +15,7 @@ use gpui::{ClickEvent, Context, Div, KeyDownEvent, PathPromptOptions, Stateful, 
 use serde_json::{Map, Value, json};
 
 use super::ChatWindow;
-use super::pages::{self, CHANNELS};
+use super::pages::{self, CACHE_PATH, CHANNELS};
 use super::settings::Page;
 use crate::appearance::{FONT_FAMILY, LINE_COLOR, SEARCH_NAME, SEARCH_URL};
 use crate::saved::{self, EXCLUDE_OWN, FILTERS, save_value};
@@ -358,6 +358,14 @@ impl ChatWindow {
             }
             EXCLUDE_OWN => {
                 self.rules.set_excludes_own(value == Value::Bool(true));
+                self.save(path, value);
+            }
+            crate::links::OPEN_PRIVATE | crate::links::SEARCH_PRIVATE => {
+                crate::links::configure(path, value == Value::Bool(true));
+                self.save(path, value);
+            }
+            CACHE_PATH => {
+                self.use_cache_path(value.as_str().unwrap_or_default());
                 self.save(path, value);
             }
             _ => {
