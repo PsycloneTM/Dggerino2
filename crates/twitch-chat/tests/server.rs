@@ -146,6 +146,7 @@ async fn setup() -> Setup {
     options.address = irc.address();
     options.timing = timing();
     options.event_sub = None;
+    options.pub_sub = None;
     chat.start(options);
     Setup {
         irc,

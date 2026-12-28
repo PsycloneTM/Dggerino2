@@ -22,6 +22,7 @@ pub mod ignores;
 pub mod images;
 pub mod message_builder;
 pub mod names;
+pub mod pubsub;
 pub mod replies;
 pub mod rewards;
 pub mod server;

@@ -53,6 +53,7 @@ impl<Img: Send + Sync, Set: Send + Sync + Clone> TwitchServer<Img, Set> {
         lock(&self.unchecked_streams).push(channel.room_id());
         self.refresh_pinned_message(channel);
         self.refresh_subscriptions(channel);
+        self.listen_to_pubsub(channel);
         self.load_history(channel);
     }
 

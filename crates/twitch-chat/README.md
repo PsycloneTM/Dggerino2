@@ -2,9 +2,9 @@
 
 Twitch channel, accounts, badges, emotes, users, colours, channel-point rewards, built-in commands, live notifications.
 
-- **Replaces (C++):** `providers/twitch/{TwitchChannel,TwitchAccount*,TwitchBadge*,TwitchEmotes,TwitchUser*,UserColor,ChannelPointReward,TwitchHelpers,TwitchCommon,EmoteValue}`, `controllers/twitch/*`, `controllers/commands/builtin/twitch/*`, `util/Twitch.*`
-- **Owning WP:** WP-403, WP-404, WP-409, WP-411
-- **Tests to port:** `TwitchChannel`, `TwitchUserColor`, `UtilTwitch`, `Commands` (twitch parts)
+- **Replaces (C++):** `providers/twitch/{TwitchChannel,TwitchAccount*,TwitchBadge*,TwitchEmotes,TwitchUser*,UserColor,ChannelPointReward,TwitchHelpers,TwitchCommon,EmoteValue}`, `controllers/twitch/*`, `controllers/commands/builtin/twitch/*`, `util/Twitch.*`, `providers/twitch/{PubSub*,pubsubmessages/*}`
+- **Owning WP:** WP-403, WP-404, WP-406, WP-409, WP-411
+- **Tests to port:** `TwitchChannel`, `TwitchUserColor`, `UtilTwitch`, `TwitchPubSubClient`, `Commands` (twitch parts)
 - **Planned dependencies (plan section 4.2):** twitch-irc, twitch-helix, twitch-eventsub
 - **Status:** channels work without the application: joining, messages with highlights, ignores, replies, cheermotes,
   rewards and shared chat, events, timeouts and notices, whispers, sending, message history, live status, pins, clips and
@@ -28,6 +28,7 @@ Twitch channel, accounts, badges, emotes, users, colours, channel-point rewards,
 | `cheermotes` | words such as `Cheer100` that spend bits |
 | `rewards` | reads the channel point rewards that Twitch reports |
 | `user_notice` | subscriptions, raids, announcements and other events |
+| `pubsub` | channel point rewards and pins, as Twitch reports them |
 | `history` | messages from before the channel was joined |
 | `names` | names of users, channels and colours as people type them |
 | `channel_messages` | live status, joins, emote updates, pins and clips |

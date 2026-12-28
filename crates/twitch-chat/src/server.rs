@@ -44,6 +44,7 @@ use crate::channel::{TwitchChannel, TwitchChannelBackend};
 use crate::emotes::{AccountEmotes, TwitchEmotes};
 use crate::host::{TwitchHost, TwitchSettings};
 use crate::names::clean_channel_name;
+use crate::pubsub::{self, PubSub};
 use crate::users::TwitchUsers;
 use events::HelixSubscriptions;
 use sending::SendLimits;
@@ -72,6 +73,8 @@ pub struct ServerOptions {
     pub version: String,
     /// Where EventSub is, or `None` to go without its events.
     pub event_sub: Option<(WebSocketPool, Url)>,
+    /// Where PubSub is, or `None` to go without its events.
+    pub pub_sub: Option<(WebSocketPool, String)>,
 }
 
 impl ServerOptions {
@@ -87,6 +90,7 @@ impl ServerOptions {
             event_sub: Url::parse(twitch_eventsub::controller::URL)
                 .ok()
                 .map(|url| (WebSocketPool::new("eventsub"), url)),
+            pub_sub: Some((WebSocketPool::new("pubsub"), pubsub::URL.to_owned())),
         }
     }
 }
@@ -95,6 +99,7 @@ struct Connections {
     read: ReadConnectionPool,
     write: IrcConnection,
     event_sub: Option<EventSub>,
+    pub_sub: Option<PubSub>,
     address: IrcServerAddress,
     read_mode: ReadConnectionMode,
     runtime: Handle,
@@ -276,8 +281,20 @@ impl<Img: Send + Sync, Set: Send + Sync + Clone> TwitchServer<Img, Set> {
                 }
             })
         });
+        let pub_sub = options.pub_sub.and_then(|(pool, url)| {
+            let weak = self.this.clone();
+            let created = PubSub::new(pool, &url, pubsub::PING_INTERVAL, move |event| {
+                if let Some(server) = weak.upgrade() {
+                    server.handle_pubsub_event(event);
+                }
+            });
+            created
+                .inspect_err(|error| tracing::error!(target: "twitch.pubsub", "{error}"))
+                .ok()
+        });
         let connections = Connections {
             event_sub,
+            pub_sub,
             read,
             write,
             address: options.address,

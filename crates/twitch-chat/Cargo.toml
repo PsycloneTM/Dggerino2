@@ -26,4 +26,6 @@ url = "2"
 
 [dev-dependencies]
 chat-images = { path = "../chat-images" }
+futures-util = "0.3"
 tokio = { version = "1", features = ["macros", "net", "io-util"] }
+tokio-tungstenite = "0.30"

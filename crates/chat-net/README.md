@@ -73,7 +73,8 @@ Run from `rust/` with Rust 1.97.1 (Ubuntu packages). `rust-toolchain.toml` pins 
 - `WebSocketListener::on_error` (default no-op) reports why a connection or attempt failed; the TLS tests use it to assert the exact certificate error.
 - The resolver, proxy, HTTP server and diagnostics regression tests in this update were not run in the authoring sandbox (no Rust toolchain). Re-run `cargo fmt`, Clippy, `cargo test` and `cargo deny` on the pinned toolchain after integration. SOCKS5 support adds the `reqwest` `socks` feature and its locked `tokio-socks` dependency; verify this lockfile with `cargo check --locked`.
 - `WebSocketListener` callbacks run on the socket task; the pubsub message handler must not block.
-- `PubSubManager` does not enable the heartbeat by itself; configure it on the `WebSocketPool` it is given. No provider uses it yet.
+- `PubSubManager` does not enable the heartbeat of WebSockets by itself; configure it on the `WebSocketPool` it is given.
+- `PubSubManager::with_ping` and the silence limit count every message of the server as a sign of life; the C++ clients only count its answers to pings or its heartbeats.
 - Certificate trust comes from the operating system store (`rustls-tls-native-roots`), chosen over the bundled `webpki-roots` because `deny.toml` allows only permissive licences and `webpki-roots` is CDLA-licensed. `reqwest` and `tokio-tungstenite` use different rustls versions, so two copies are in the lockfile (`multiple-versions = "warn"`). `cargo deny` has not been run on the new dependency set.
 
 This crate has dependencies so that `Cargo.lock` stays valid. Add each one with the WP that

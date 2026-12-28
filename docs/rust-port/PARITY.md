@@ -574,7 +574,7 @@ Every C++ test **case** (`TEST/TEST_F/TEST_P`) is in scope for porting unless it
 | `tests/src/TabHistory.cpp` | 15 | chat-util | WP-301 | PORTED (all 15 pass in `tests/tab_history_parity.rs`) |
 | `tests/src/TwitchChannel.cpp` | 3 | twitch-chat | WP-404 | DONE |
 | `tests/src/TwitchIrc.cpp` | 3 | twitch-irc | WP-401 | DONE |
-| `tests/src/TwitchPubSubClient.cpp` | 4 | twitch-pubsub | WP-406 | TODO |
+| `tests/src/TwitchPubSubClient.cpp` | 4 | twitch-chat | WP-406 | PORTED (`tests/pubsub.rs`; the test server is written in Rust) |
 | `tests/src/TwitchUserColor.cpp` | 5 | twitch-chat | WP-404 | DONE |
 | `tests/src/Updates.cpp` | 3 | platform | WP-505 | TODO |
 | `tests/src/UtilSerializeList.cpp` | 3 | chat-util | WP-101 | DROPPED (no Rust type: std, serde or bitflags replace it) |

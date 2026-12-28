@@ -16,7 +16,7 @@
 - [10. Risks](#10-risks-and-mitigations) · [11. Open decisions](#11-open-decisions-and-assumptions) · [12. Reference](#12-reference)
 - [13. Coverage map and parity inventory](#13-coverage-map-and-parity-inventory-nothing-missed) · Appendices: [A files](#appendix-a--file-ownership-rules-complete) · [B settings](#appendix-b--settings-inventory-249) · [C commands](#appendix-c--built-in-command-inventory-96-registrations) · [D hotkeys](#appendix-d--hotkey-action-inventory-76) · [E DGG](#appendix-e--dgg-protocol-inventory-wp-106--wp-107) · [F tests](#appendix-f--test-inventory-549-cases-and-where-each-is-ported) · [G checker](#appendix-g--coverage-checker)
 
-**Decisions at a glance:** scope = everything, Lua plugins last (M7) · order = DGG → Twitch → Kick/long tail · UI and text = GPUI 0.3.0 (ADR-014, supersedes 001/002), **no hybrid** (ADR-013) · licence = MIT (ADR-010) · WP-004 signed off 2026-12-21 · M0 still has WP-003 open · other open decisions: Twitch PubSub (ADR-007), credential storage (ADR-008), `chatterino-embed` (ADR-009, assumed dropped).
+**Decisions at a glance:** scope = everything, Lua plugins last (M7) · order = DGG → Twitch → Kick/long tail · UI and text = GPUI 0.3.0 (ADR-014, supersedes 001/002), **no hybrid** (ADR-013) · licence = MIT (ADR-010) · WP-004 signed off 2026-12-21 · M0 still has WP-003 open · other open decisions: Twitch PubSub (ADR-007, kept for now), credential storage (ADR-008), `chatterino-embed` (ADR-009, assumed dropped).
 
 ---
 
@@ -143,7 +143,7 @@ Write the blocker into the WP's notes, mark the WP `BLOCKED`, and move to anothe
     chat-layout/               # message layout engine behind a TextMeasurer trait
     emote-css/                 # DGG emotes.css engine + animation baking
     dgg/                       # Destiny.gg provider
-    twitch-irc/  twitch-helix/  twitch-eventsub/  twitch-pubsub/?  twitch-chat/
+    twitch-irc/  twitch-helix/  twitch-eventsub/  twitch-chat/
     kick/
     emote-providers/           # 7TV, BTTV, FFZ, pronouns, recent-messages, link resolver, badges
     chat-rules/                # highlights, filters(+lang), ignores, nicknames, hotkeys, commands, completion, notifications logic
@@ -190,7 +190,7 @@ Current path dependencies, read from each `Cargo.toml` (dev-dependencies exclude
 | `twitch-irc` | `providers/twitch/{IrcMessageHandler,TwitchIrc,TwitchIrcServer,TwitchReadConnectionPool}`, `providers/irc/*` | `IrcMessageHandler` (+120 snapshots), `TwitchIrc` |
 | `twitch-helix` | `providers/twitch/api/*` | `Helix` |
 | `twitch-eventsub` | `lib/twitch-eventsub-ws/**`, `providers/twitch/eventsub/*` | `EventSubMessages` (+82 snapshots) |
-| `twitch-pubsub` (conditional) | `providers/twitch/{PubSub*,pubsubmessages/*}` | `TwitchPubSubClient` |
+| `twitch-chat` (module `pubsub`, ADR-007) | `providers/twitch/{PubSub*,pubsubmessages/*}` | `TwitchPubSubClient` |
 | `twitch-chat` | `providers/twitch/{TwitchChannel,TwitchAccount*,TwitchBadge*,TwitchEmotes,TwitchUser*,UserColor,ChannelPointReward,TwitchHelpers,TwitchCommon,EmoteValue}`, `controllers/twitch/*`, `controllers/commands/builtin/twitch/*` | `TwitchChannel, TwitchUserColor, Commands (twitch parts)` |
 | `kick` | `providers/kick/**`, `controllers/commands/builtin/kick/*` | *(none exist — write new tests)* |
 | `emote-providers` | `providers/{seventv,bttv,ffz,pronouns,recentmessages,links,chatterino,colors}/*` | `SeventvEventAPI, BttvLiveUpdates, LinkInfo` |
@@ -199,8 +199,7 @@ Current path dependencies, read from each `Cargo.toml` (dev-dependencies exclude
 | `platform` | `controllers/sound/*`, `singletons/{Toasts,Updates,CrashHandler,NativeMessaging,ImageUploader}`, `util/{Clipboard,StreamLink,IncognitoBrowser,IpcQueue,XDG*,UnixSignalHandler,WindowsHelper,MacOsHelpers,AttachToConsole,SelfCheck,Backup,RenameThread}`, `controllers/spellcheck/*`, `BrowserExtension.*` | `NativeMessaging, ImageUploader` (+16 snapshots), `IncognitoBrowser, XDGDesktopFile, XDGDirectory, XDGHelper, Updates` |
 | `app-ui` | `widgets/**`, `singletons/{Theme,Fonts,Resources}`, `providers/dgg/DggRainbowPaint` (painting part) | `Scrollbar, NotebookTab, SplitInput, InputHighlighter` (UI-level) |
 
-Not yet a workspace member: `twitch-pubsub`, which waits for ADR-007. (`platform` was added by
-WP-306.)
+`platform` was added by WP-306. PubSub is a module of `twitch-chat`, not a crate of its own.
 
 Qt-only utilities with **no Rust equivalent needed**: `FunctionEventFilter`, `LayoutCreator`, `StandardItemHelper`, `RemoveScrollAreaBackground`, `Q*Hash/QCompareTransparent/QMagicEnum*`, `RapidJson*Serialize*`, `BoostJsonWrap`, `PostToThread`, `SignalListener`, `ThreadGuard`.
 
@@ -415,7 +414,7 @@ Checked against the code. A tick means it is written and compiles, not that it w
 | WP-403 | Twitch accounts + login | M | WP-108, WP-402 | OAuth/token flow, account manager, `LoginDialog` backend. | — | IN PROGRESS (2026-12-28, `twitch-chat`: accounts and login info as in C++, saved in the same settings, with the check for missing permissions, blocked users, and the emotes an account can send. The login window's Twitch tabs still do nothing) |
 | WP-404 | `twitch-chat` | XL | WP-401, WP-402, WP-105 | `TwitchChannel` (~2.8k lines of behaviour incl. roomstate, chatters, live status, reply threads), badges, emotes, users, colours, channel-point rewards, Twitch `MessageBuilder` (~3.1k lines shared with the generic builder). Logging Twitch channels (from WP-306). Expanding collapsed messages (from WP-303; only Twitch sets `Collapsed`). Keeping emotes in place through ignore replacements, and badge and subscribed-thread highlight tests (from WP-304). | `TwitchChannel, TwitchUserColor, UtilTwitch` | IN PROGRESS (plain chat messages are built in `twitch-chat`, 2026-12-28: name, badges, emotes, emoji, mentions, links and GIFs, with highlights, blocked users, ignored phrases, replies and reply threads, cheermotes, channel point rewards and shared chat; subscriptions, raids, announcements and other events, timeouts, cleared chats, deleted messages and notices are built too. All 120 snapshots of `IrcMessageHandler` match. The channel and the server are written, 2026-12-28: joining, sending, send limits, room modes, roles, whispers, joins and parts, message history (from WP-408), live status, chatters, shared chat, pins and clips, tested against local servers, not Twitch. Left: emotes of other providers (WP-407), and everything the application does with it (WP-410)) |
 | WP-405 | `twitch-eventsub` | L | WP-102 | Replace the Python AST codegen with hand-written/derived serde structs for the 27 payload types; session, subscription management, message handlers/builders. | `EventSubMessages` (82 snapshots) | DONE (2026-12-28; only the 7 events that the application subscribes to, and all 82 snapshots match. Connections and subscriptions were tested against a local server, not Twitch) |
-| WP-406 | PubSub (conditional) | M | WP-102, ADR-007 | Only if ADR-007 says keep. | `TwitchPubSubClient` | TODO |
+| WP-406 | PubSub (conditional) | M | WP-102, ADR-007 | Only if ADR-007 says keep. | `TwitchPubSubClient` | DONE (2026-12-28, `twitch-chat`, tested against a local server, not Twitch) |
 | WP-407 | `emote-providers` | XL | WP-102, WP-105 | 7TV (REST, EventAPI, paints, badges, personal emotes), BTTV (+live), FFZ (+badges), shared live-update plumbing. | `SeventvEventAPI, BttvLiveUpdates` | TODO |
 | WP-408 | Misc providers | M | WP-102 | Pronouns, recent-messages API, link resolver/`LinkInfo`, Chatterino badges, colour provider. | `LinkInfo` | TODO |
 | WP-409 | Twitch commands | L | WP-305, WP-402 | ~30 builtins in `controllers/commands/builtin/twitch/*`. Debug commands and the `Commands` end-to-end test (from WP-305). | `Commands` | TODO |
@@ -604,7 +603,7 @@ Patch file: <name>.patch
 | ADR-004 | Regex engine | **DECIDED** — PCRE2 semantics with per-feature UTF/UCP/caseless flags; see `docs/rust-port/ADRs/ADR-004-regex.md` | project owner | WP-304 |
 | ADR-005 | State/concurrency model (§6.3) | PROPOSED | project owner | WP-103+ |
 | ADR-006 | Repo layout (Cargo workspace at the repository root) | **DECIDED** — reusable libraries in flat `crates/`; executable packages in `apps/`; shared tools/docs/fixtures at workspace root | project owner | WP-001 |
-| ADR-007 | Keep Twitch PubSub? | **OPEN** — verify Twitch's current service status and whether the C++ path is still live; if dead, drop `twitch-pubsub` and WP-406 | project owner | WP-406 |
+| ADR-007 | Keep Twitch PubSub? | PROPOSED: keep it for channel point rewards and pinned messages, the only things that the C++ app still uses it for, without a login. It is one small module and easy to remove. Not checked: whether Twitch still runs the service | project owner | WP-406 |
 | ADR-008 | Credential storage (mirror C++ vs OS keychain) | **OPEN** | project owner | WP-108, WP-403 |
 | ADR-009 | `tools/chatterino-embed` | **ASSUMED dropped (needs confirmation)** | project owner | — |
 | ADR-010 | Licensing: the Rust port stays **MIT**, original copyright/SPDX headers kept; dependencies must be MIT-compatible (enforced by `deny.toml`) | **DECIDED** | project owner | WP-001 |
@@ -945,8 +944,8 @@ Ordered; first matching row wins. Parsed by the checker between the markers. `Fi
 | `src/providers/dgg/**` | dgg | WP-107 | PORT | 10 |  |
 | `src/providers/twitch/api/**` | twitch-helix | WP-402 | PORT | 4 |  |
 | `src/providers/twitch/eventsub/**` | twitch-eventsub | WP-405 | PORT | 12 |  |
-| `src/providers/twitch/{PubSub*,pubsubmessages}/**` | twitch-pubsub | WP-406 | PORT | 11 | conditional on ADR-007 |
-| `src/providers/twitch/PubSub*` | twitch-pubsub | WP-406 | PORT | 5 | conditional on ADR-007 |
+| `src/providers/twitch/{PubSub*,pubsubmessages}/**` | twitch-chat | WP-406 | PORT | 11 | conditional on ADR-007 |
+| `src/providers/twitch/PubSub*` | twitch-chat | WP-406 | PORT | 5 | conditional on ADR-007 |
 | `src/providers/twitch/{IrcMessageHandler,TwitchIrc,TwitchIrcServer,TwitchReadConnectionPool}.*` | twitch-irc | WP-401 | PORT | 8 |  |
 | `src/providers/twitch/TwitchAccount*` | twitch-chat | WP-403 | PORT | 4 |  |
 | `src/providers/twitch/**` | twitch-chat | WP-404 | PORT | 21 |  |
@@ -1008,7 +1007,7 @@ Ordered; first matching row wins. Parsed by the checker between the markers. `Fi
 | `tests/src/{IrcMessageHandler,TwitchIrc}.cpp` | twitch-irc | WP-401 | TEST | 2 |  |
 | `tests/src/Helix.cpp` | twitch-helix | WP-402 | TEST | 1 |  |
 | `tests/src/EventSubMessages.cpp` | twitch-eventsub | WP-405 | TEST | 1 |  |
-| `tests/src/TwitchPubSubClient.cpp` | twitch-pubsub | WP-406 | TEST | 1 | conditional on ADR-007 |
+| `tests/src/TwitchPubSubClient.cpp` | twitch-chat | WP-406 | TEST | 1 | conditional on ADR-007 |
 | `tests/src/{SeventvEventAPI,BttvLiveUpdates}.cpp` | emote-providers | WP-407 | TEST | 2 |  |
 | `tests/src/LinkInfo.cpp` | emote-providers | WP-408 | TEST | 1 |  |
 | `tests/src/{Filters,HighlightCommon,HighlightController,HighlightOutcome,IgnoreController}.cpp` | chat-rules | WP-304 | TEST | 5 |  |
@@ -1656,7 +1655,7 @@ Every C++ test **case** (`TEST/TEST_F/TEST_P`) is in scope for porting unless it
 | `tests/src/TabHistory.cpp` | 15 | chat-util | WP-301 | PORTED (all 15 pass in `tests/tab_history_parity.rs`) |
 | `tests/src/TwitchChannel.cpp` | 3 | twitch-chat | WP-404 | DONE |
 | `tests/src/TwitchIrc.cpp` | 3 | twitch-irc | WP-401 | DONE |
-| `tests/src/TwitchPubSubClient.cpp` | 4 | twitch-pubsub | WP-406 | TODO |
+| `tests/src/TwitchPubSubClient.cpp` | 4 | twitch-chat | WP-406 | PORTED (`tests/pubsub.rs`; the test server is written in Rust) |
 | `tests/src/TwitchUserColor.cpp` | 5 | twitch-chat | WP-404 | DONE |
 | `tests/src/Updates.cpp` | 3 | platform | WP-505 | TODO |
 | `tests/src/UtilSerializeList.cpp` | 3 | chat-util | WP-101 | DROPPED (no Rust type: std, serde or bitflags replace it) |

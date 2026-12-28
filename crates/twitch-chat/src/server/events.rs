@@ -21,6 +21,8 @@ use crate::eventsub_messages::{
     own_message_message, suspicious_message, suspicious_update_message,
 };
 use crate::message_builder::highlight;
+use crate::pubsub::PubSubEvent;
+use crate::rewards::parse_redemption;
 use crate::system_messages::clear_chat_message;
 
 /// Makes subscriptions with the login of the current account.
@@ -68,6 +70,37 @@ impl<Img: Send + Sync, Set: Send + Sync + Clone> SubscriptionApi for HelixSubscr
 }
 
 impl<Img: Send + Sync, Set: Send + Sync + Clone> TwitchServer<Img, Set> {
+    /// Asks for the channel's rewards and pins, which anyone may know about.
+    pub(super) fn listen_to_pubsub(&self, channel: &TwitchChannel<Img, Set>) {
+        let Some(connections) = self.connections.get() else {
+            return;
+        };
+        if let Some(pub_sub) = &connections.pub_sub {
+            let _runtime = connections.runtime.enter();
+            pub_sub.listen(&channel.room_id());
+        }
+    }
+
+    /// Handles an event of PubSub.
+    pub fn handle_pubsub_event(&self, event: PubSubEvent) {
+        match event {
+            PubSubEvent::RewardRedeemed(redemption) => {
+                let make_images = |images| self.host.image_set(images);
+                self.add_reward(parse_redemption(&redemption, &make_images));
+            }
+            PubSubEvent::Pinned(channel) => {
+                if let Some(channel) = self.channel_by_id(&channel) {
+                    self.refresh_pinned_message(&channel);
+                }
+            }
+            PubSubEvent::Unpinned(channel) => {
+                if let Some(channel) = self.channel_by_id(&channel) {
+                    channel.clear_pinned_message();
+                }
+            }
+        }
+    }
+
     /// Asks for the events that the user may know about in a channel. Moderators get all of them,
     /// others only what happens to their own messages.
     pub(super) fn refresh_subscriptions(&self, channel: &TwitchChannel<Img, Set>) {

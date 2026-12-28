@@ -28,6 +28,7 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError, Weak};
 use std::time::Duration;
 
 use chat_util::backoff::ExponentialBackoff;
+use tokio::time::Instant;
 
 use crate::types::NetworkError;
 use crate::websocket::{
@@ -52,13 +53,40 @@ pub trait Subscription:
     fn encode_unsubscribe(&self) -> Vec<u8>;
 }
 
-type MessageHandler = Arc<dyn Fn(&[u8]) + Send + Sync>;
+/// What a message means for the connection that it came from. `()` stands for [`Self::Nothing`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum AfterMessage {
+    /// It goes on.
+    #[default]
+    Nothing,
+    /// It is closed, and its topics are subscribed on another one.
+    Reconnect,
+    /// It is closed once nothing came for this long.
+    SilenceLimit(Duration),
+}
+
+impl From<()> for AfterMessage {
+    fn from((): ()) -> Self {
+        Self::Nothing
+    }
+}
+
+type MessageHandler = Arc<dyn Fn(&[u8]) -> AfterMessage + Send + Sync>;
+
+/// A message sent to the server at an interval.
+#[derive(Clone)]
+struct Ping {
+    message: Arc<[u8]>,
+    interval: Duration,
+}
 
 /// One pooled connection (C++ `BasicPubSubClient`).
 struct Client<S> {
     handle: WebSocketHandle,
     subscriptions: HashSet<S>,
     open: bool,
+    last_message: Instant,
+    silence_limit: Option<Duration>,
 }
 
 impl<S: Subscription> Client<S> {
@@ -107,6 +135,8 @@ struct Inner<S> {
     url: url::Url,
     max_subscriptions: usize,
     on_message: MessageHandler,
+    ping: Option<Ping>,
+    silence_limit: Option<Duration>,
     clients: BTreeMap<usize, Client<S>>,
     pending: Vec<S>,
     next_id: usize,
@@ -173,8 +203,71 @@ impl<S: Subscription> Inner<S> {
                 handle,
                 subscriptions: HashSet::new(),
                 open: false,
+                last_message: Instant::now(),
+                silence_limit: self.silence_limit,
             },
         );
+    }
+}
+
+/// Sends pings on connection `id`, and closes it when the server is silent for too long.
+async fn keep_alive<S: Subscription>(shared: Weak<Mutex<Inner<S>>>, id: usize) {
+    loop {
+        let wait = {
+            let Some(shared) = shared.upgrade() else {
+                return;
+            };
+            let g = lock(&shared);
+            let Some(client) = g.clients.get(&id) else {
+                return;
+            };
+            let interval = g.ping.as_ref().map(|ping| ping.interval);
+            // The limit may be shortened by the next message, so look more often.
+            let limit = client.silence_limit.map(|limit| limit / 3);
+            interval.or(limit)
+        };
+        let Some(wait) = wait else { return };
+        tokio::time::sleep(wait.max(Duration::from_millis(10))).await;
+
+        let Some(shared) = shared.upgrade() else {
+            return;
+        };
+        let g = lock(&shared);
+        let Some(client) = g.clients.get(&id) else {
+            return;
+        };
+        if client
+            .silence_limit
+            .is_some_and(|limit| client.last_message.elapsed() > limit)
+        {
+            tracing::debug!(target: "chat-net::pubsub", "connection {id} is silent, closing it");
+            client.handle.close();
+            return;
+        }
+        if let Some(ping) = &g.ping
+            && let Err(e) = client.handle.send_text(&ping.message)
+        {
+            tracing::debug!(target: "chat-net::pubsub", "could not send a ping: {e}");
+        }
+    }
+}
+
+/// Called from the socket task when connection `id` got a message.
+fn on_connection_message<S: Subscription>(shared: &Shared<S>, id: usize, after: AfterMessage) {
+    let mut g = lock(shared);
+    let Some(client) = g.clients.get_mut(&id) else {
+        return;
+    };
+    client.last_message = Instant::now();
+    match after {
+        AfterMessage::Nothing => {}
+        AfterMessage::Reconnect => client.handle.close(),
+        AfterMessage::SilenceLimit(limit) => {
+            let had_limit = client.silence_limit.replace(limit).is_some();
+            if !had_limit && g.ping.is_none() {
+                tokio::spawn(keep_alive(Arc::downgrade(shared), id));
+            }
+        }
     }
 }
 
@@ -192,6 +285,10 @@ fn on_connection_open<S: Subscription>(shared: &Shared<S>, id: usize) {
         return;
     };
     client.open = true;
+    client.last_message = Instant::now();
+    if g.ping.is_some() || client.silence_limit.is_some() {
+        tokio::spawn(keep_alive(Arc::downgrade(shared), id));
+    }
 
     let mut take = g.pending.len().min(max);
     while take > 0 {
@@ -265,6 +362,15 @@ struct PubSubListener<S> {
     on_message: MessageHandler,
 }
 
+impl<S: Subscription> PubSubListener<S> {
+    fn on_message(&self, data: &[u8]) {
+        let after = (self.on_message)(data);
+        if let Some(shared) = self.shared.upgrade() {
+            on_connection_message(&shared, self.id, after);
+        }
+    }
+}
+
 impl<S: Subscription> WebSocketListener for PubSubListener<S> {
     fn on_open(&self) {
         if let Some(shared) = self.shared.upgrade() {
@@ -273,11 +379,11 @@ impl<S: Subscription> WebSocketListener for PubSubListener<S> {
     }
 
     fn on_text_message(&self, data: &[u8]) {
-        (self.on_message)(data);
+        self.on_message(data);
     }
 
     fn on_binary_message(&self, data: &[u8]) {
-        (self.on_message)(data);
+        self.on_message(data);
     }
 
     fn on_close(&self) {
@@ -306,7 +412,9 @@ impl<S: Subscription> PubSubManager<S> {
                 pool,
                 url,
                 max_subscriptions: DEFAULT_MAX_SUBSCRIPTIONS,
-                on_message: Arc::new(|_| {}),
+                on_message: Arc::new(|_| AfterMessage::Nothing),
+                ping: None,
+                silence_limit: None,
                 clients: BTreeMap::new(),
                 pending: Vec::new(),
                 next_id: 0,
@@ -338,9 +446,42 @@ impl<S: Subscription> PubSubManager<S> {
     /// connection. It runs on the socket's task and must not block. Call before
     /// subscribing.
     #[must_use]
-    pub fn with_message_handler(self, f: impl Fn(&[u8]) + Send + Sync + 'static) -> Self {
-        lock(&self.shared).on_message = Arc::new(f);
+    pub fn with_message_handler<R: Into<AfterMessage>>(
+        self,
+        f: impl Fn(&[u8]) -> R + Send + Sync + 'static,
+    ) -> Self {
+        lock(&self.shared).on_message = Arc::new(move |data| f(data).into());
         self
+    }
+
+    /// Sends `message` at an interval on every connection, and closes those where the server sent
+    /// nothing for one and a half intervals. Call before subscribing.
+    #[must_use]
+    pub fn with_ping(self, message: &[u8], interval: Duration) -> Self {
+        {
+            let mut g = lock(&self.shared);
+            g.ping = Some(Ping {
+                message: message.into(),
+                interval,
+            });
+            g.silence_limit = Some(interval * 3 / 2);
+        }
+        self
+    }
+
+    /// Closes connections where the server sent nothing for this long, unless
+    /// [`AfterMessage::SilenceLimit`] says otherwise. Call before subscribing.
+    #[must_use]
+    pub fn with_silence_limit(self, limit: Duration) -> Self {
+        lock(&self.shared).silence_limit = Some(limit);
+        self
+    }
+
+    /// Sends a message on one of the connections. Returns `false` if there is none.
+    pub fn send_on_any(&self, message: &[u8]) -> bool {
+        let g = lock(&self.shared);
+        let client = g.clients.values().next();
+        client.is_some_and(|client| client.handle.send_text(message).is_ok())
     }
 
     /// Subscribes to a topic. Does nothing if it is already subscribed or
@@ -635,6 +776,43 @@ mod tests {
             .unwrap()
             .unwrap();
         assert_eq!(got, b"hello");
+    }
+
+    #[tokio::test]
+    async fn silent_connections_are_replaced() {
+        let mut srv = serve(None).await;
+        let m = manager(&srv).with_ping(b"ping", Duration::from_millis(100));
+        m.subscribe(Topic("a"));
+        assert_eq!(next(&mut srv.seen).await, (0, "sub:a".into()));
+        assert_eq!(next(&mut srv.seen).await, (0, "ping".into()));
+        // The server doesn't answer, so the second round closes the connection.
+        assert_eq!(next(&mut srv.seen).await, (1, "sub:a".into()));
+    }
+
+    #[tokio::test]
+    async fn messages_can_ask_for_a_reconnect_or_set_a_limit() {
+        let mut srv = serve(None).await;
+        let m = manager(&srv).with_message_handler(|data| match data {
+            b"limit" => AfterMessage::SilenceLimit(Duration::from_millis(60)),
+            b"reconnect" => AfterMessage::Reconnect,
+            _ => AfterMessage::Nothing,
+        });
+        m.subscribe(Topic("a"));
+        assert_eq!(next(&mut srv.seen).await, (0, "sub:a".into()));
+        srv.push.send("hello".into()).unwrap();
+        quiet(&mut srv.seen).await;
+        srv.push.send("limit".into()).unwrap();
+        assert_eq!(next(&mut srv.seen).await, (1, "sub:a".into()));
+
+        let mut srv = serve(None).await;
+        let m = manager(&srv).with_message_handler(|_| AfterMessage::Reconnect);
+        assert!(!m.send_on_any(b"hi"));
+        m.subscribe(Topic("a"));
+        assert_eq!(next(&mut srv.seen).await, (0, "sub:a".into()));
+        assert!(m.send_on_any(b"hi"));
+        assert_eq!(next(&mut srv.seen).await, (0, "hi".into()));
+        srv.push.send("reconnect".into()).unwrap();
+        assert_eq!(next(&mut srv.seen).await, (1, "sub:a".into()));
     }
 
     #[tokio::test]
