@@ -84,4 +84,5 @@
 | `src/widgets/settingspages/NotificationPage.cpp` | A note says that live alerts aren't sent yet | the settings are saved, the alerts aren't ported | none |
 | `src/widgets/dialogs/EmotePopup.cpp` | The place and size of the window aren't remembered; its tabs share one scroll position | not ported yet | none |
 | `src/widgets/ChatterListWidget.cpp` | The scroll bar is the one of the other lists, not the flat one of the style sheet | one scroll bar for all lists | none |
+| `src/widgets/dialogs/LoginDialog.cpp` | The Basic, Advanced and Kick tabs are greyed and can't be opened | only destiny.gg accounts are ported | none |
 | `src/widgets/settingspages/ExternalToolsPage.cpp` | The spell checker's settings are saved but nothing checks spelling, and there is no choice of dictionary; its number has - and + buttons and can't be typed; the custom player's note says the split menu doesn't offer it | spell checking and the custom player aren't ported yet | none |
