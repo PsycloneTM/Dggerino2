@@ -31,7 +31,8 @@ const IGNORES: &str = "/ignore/phrases";
 const MUTED: &str = "/pings/muted";
 pub(crate) const FILTERS: &str = "/filtering/filters";
 pub(crate) const EXCLUDE_OWN: &str = "/filtering/excludeUserMessages";
-const ALWAYS_PLAY_SOUND: &str = "/highlighting/alwaysPlaySound";
+pub(crate) const ALWAYS_PLAY_SOUND: &str = "/highlighting/alwaysPlaySound";
+pub(crate) const LONG_ALERTS: &str = "/highlighting/alerts";
 const STREAMER_MODE: &str = "/streamerMode/enabled";
 const MUTE_MENTIONS: &str = "/streamerMode/muteMentions";
 const KEEP_SOUND_OPEN: &str = "/sound/miniaudio/keepEngineAlive";
@@ -80,7 +81,9 @@ pub(crate) struct Rules {
     /// The channels that make no sound and don't flash.
     pub muted: MutedChannels,
     /// Play highlight sounds while the application has the focus too.
-    pub always_play_sound: bool,
+    always_play_sound: AtomicBool,
+    /// The window asks for attention until it gets the focus.
+    long_alerts: AtomicBool,
     /// Don't close the audio device between sounds.
     pub keep_sound_open: bool,
     /// The number of a [`StreamerMode`].
@@ -124,6 +127,23 @@ impl Rules {
 
     pub(crate) fn set_excludes_own(&self, on: bool) {
         self.exclude_own.store(on, Ordering::Release);
+    }
+
+    pub(crate) fn always_plays_sound(&self) -> bool {
+        self.always_play_sound.load(Ordering::Acquire)
+    }
+
+    pub(crate) fn long_alerts(&self) -> bool {
+        self.long_alerts.load(Ordering::Acquire)
+    }
+
+    /// Takes the value of [`ALWAYS_PLAY_SOUND`] or [`LONG_ALERTS`].
+    pub(crate) fn set_alert_option(&self, path: &str, on: bool) {
+        match path {
+            ALWAYS_PLAY_SOUND => self.always_play_sound.store(on, Ordering::Release),
+            LONG_ALERTS => self.long_alerts.store(on, Ordering::Release),
+            _ => {}
+        }
     }
 
     pub(crate) fn revision(&self) -> u64 {
@@ -233,7 +253,8 @@ pub(crate) fn rules(saved: &Saved) -> Rules {
                 .filter_map(|entry| serde_json::from_value(entry).ok())
                 .collect(),
         ),
-        always_play_sound: flag(ALWAYS_PLAY_SOUND),
+        always_play_sound: AtomicBool::new(flag(ALWAYS_PLAY_SOUND)),
+        long_alerts: AtomicBool::new(flag(LONG_ALERTS)),
         keep_sound_open: flag(KEEP_SOUND_OPEN),
         streamer_mode: AtomicU8::new(
             saved

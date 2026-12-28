@@ -2557,8 +2557,12 @@ impl ChatWindow {
     }
 }
 
+/// `--safe-mode`: the settings button is shown whatever the settings say.
+static SAFE_MODE: AtomicBool = AtomicBool::new(false);
+
 /// Opens the chat window, connects to destiny.gg and returns when the application quits.
-pub fn run_chat(start: Start) {
+pub fn run_chat(start: Start, safe_mode: bool) {
+    SAFE_MODE.store(safe_mode, std::sync::atomic::Ordering::Relaxed);
     let application = gpui_platform::application().with_assets(Icons);
     application.run(move |cx: &mut App| {
         input::bind(cx);

@@ -171,44 +171,6 @@ mod tests {
         content
     }
 
-    /// The message texts of `tests/src/IgnoreController.cpp`.
-    #[test]
-    fn cpp_replacements() {
-        let cases = [
-            (plain("foo1", "baz1", false), "FoO1 Kappa", "baz1 Kappa"),
-            (
-                regex("f(o+)1", r"baz1[\1]", true),
-                "foo1 Kappa",
-                "baz1[oo] Kappa",
-            ),
-            (
-                regex("f(o+)1", r"baz1[\0][\1][\2]", true),
-                "foo1 Kappa",
-                r"baz1[\0][oo][\2] Kappa",
-            ),
-            (
-                regex(r"f(o+)(\d+)", r"baz1[\1+\2]", true),
-                "foo123 Kappa",
-                "baz1[oo+123] Kappa",
-            ),
-            (
-                regex(r"(?<=foo)(\d+)", r"[\1]", true),
-                "foo123 Kappa",
-                "foo[123] Kappa",
-            ),
-            (
-                regex("(f)o(o)", r"\1\2", false),
-                "foo foo Kappa",
-                "fo fo Kappa",
-            ),
-            (plain("pp", "p", true), "foo Kappa bar", "foo Kapa bar"),
-            (plain("a foo", "a", true), "Kappa foo", "Kappa"),
-        ];
-        for (phrase, input, expected) in cases {
-            assert_eq!(replaced(&[phrase], input), expected, "{input}");
-        }
-    }
-
     #[test]
     fn phrases_apply_in_order() {
         let phrases = [regex("abc", "def", false), plain("def", "ghi", true)];

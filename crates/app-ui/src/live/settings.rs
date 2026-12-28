@@ -3,6 +3,7 @@
 //! settings that work here; changes show at once, and Cancel takes them back.
 
 use std::rc::Rc;
+use std::sync::PoisonError;
 
 use dgg::site::{profile_url, site_url};
 use gpui::prelude::*;
@@ -489,7 +490,7 @@ impl ChatWindow {
     pub(super) fn checkbox(
         &self,
         id: &'static str,
-        label: &'static str,
+        label: impl Into<SharedString>,
         on: bool,
     ) -> Stateful<Div> {
         div()
@@ -500,7 +501,7 @@ impl ChatWindow {
             .h(self.scaled(27.0))
             .cursor_pointer()
             .child(self.check_box(on))
-            .child(label)
+            .child(label.into())
     }
 
     /// The info icon beside a label that C++ explains in a tooltip.
@@ -1452,6 +1453,25 @@ impl ChatWindow {
         }
     }
 
+    /// `GeneralPage.cpp` names the key that opens the settings without the button.
+    fn preferences_button_label(&self, label: &str) -> String {
+        let hotkeys = self
+            .rules
+            .hotkeys
+            .read()
+            .unwrap_or_else(PoisonError::into_inner);
+        let key = hotkeys
+            .hotkeys()
+            .iter()
+            .find(|hotkey| hotkey.action == "openSettings")
+            .map(|hotkey| hotkey.key_sequence.as_str())
+            .filter(|key| !key.is_empty());
+        match key {
+            Some(key) => format!("{label} ({key} to show)"),
+            None => format!("{label} (no key bound to open them otherwise)"),
+        }
+    }
+
     fn general_check(
         &self,
         label: &'static str,
@@ -1465,6 +1485,24 @@ impl ChatWindow {
                 self.checkbox("tab-close", label, on).on_click(cx.listener(
                     move |this, _: &ClickEvent, _, cx| this.set_tab_close_button(!on, cx),
                 ))
+            }
+            // both are ticked while the button is not hidden
+            "Show preferences button" => {
+                let hidden = self.appearance.hide_preferences_button;
+                let label = self.preferences_button_label(label);
+                self.checkbox("preferences-button", label, !hidden)
+                    .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                        let key = crate::appearance::HIDE_PREFERENCES_BUTTON;
+                        this.set_display_option(key, (!hidden).into(), cx);
+                    }))
+            }
+            "Show user button" => {
+                let hidden = self.appearance.hide_user_button;
+                self.checkbox("user-button", label, !hidden)
+                    .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                        let key = crate::appearance::HIDE_USER_BUTTON;
+                        this.set_display_option(key, (!hidden).into(), cx);
+                    }))
             }
             "Always on top" => {
                 let on = self.appearance.always_on_top;
