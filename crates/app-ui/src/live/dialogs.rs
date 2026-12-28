@@ -4,17 +4,23 @@
 
 use std::{cell::Cell, rc::Rc, sync::OnceLock};
 
+use chat_rules::highlights::SavedHighlight;
 use cosmic_text::fontdb;
 use gpui::prelude::*;
 use gpui::{
-    Background, BorderStyle, Bounds, ClickEvent, Context, DispatchPhase, Div, Entity, FontWeight,
-    MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, Point, ScrollHandle,
-    SharedString, Stateful, Window, canvas, div, fill, linear_color_stop, linear_gradient, point,
-    px, quad, rgb, rgba, size,
+    Background, BorderStyle, Bounds, ClickEvent, Context, Corners, DispatchPhase, Div, Entity,
+    FontWeight, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, Point,
+    ScrollHandle, SharedString, Stateful, Window, canvas, div, fill, linear_color_stop,
+    linear_gradient, point, px, quad, rgb, rgba, size,
 };
 use serde_json::Value;
 
-use super::{ChatWindow, popup::PopupKind, settings_input_style};
+use super::{
+    ChatWindow,
+    popup::PopupKind,
+    settings::{RING, SCROLL_DOWN, SCROLL_UP, bevel, face, paint_glyph},
+    settings_input_style,
+};
 use crate::{
     appearance::{FONT_FAMILY, FONT_SIZE, FONT_WEIGHT, LINE_COLOR},
     fonts::PX_PER_POINT,
@@ -43,6 +49,10 @@ const DEFAULT_COLORS: [u32; 15] = [
     0x50c8_7864,
     0xffbe_3c64,
 ];
+/// The blue edge of a dialog's default button.
+const DEFAULT_EDGE: u32 = 0x53_a0_ed;
+/// The smallest and largest size in the box, as the `QSpinBox` of the C++ has them.
+const SIZE_LIMITS: (i32, i32) = (1, 99);
 /// The side of the saturation and brightness square, and the width of the sliders.
 const CANVAS: f32 = 256.0;
 const SLIDER: f32 = 12.0;
@@ -124,6 +134,8 @@ pub(super) struct Dialogs {
     size: Entry,
     family_scroll: ScrollHandle,
     family_drag: Rc<Cell<Option<Pixels>>>,
+    size_scroll: ScrollHandle,
+    size_drag: Rc<Cell<Option<Pixels>>>,
     target: ColorTarget,
     /// Red, green, blue, alpha.
     color: [u8; 4],
@@ -146,6 +158,8 @@ impl Dialogs {
             size: Entry::new("", "Font size", cx),
             family_scroll: ScrollHandle::new(),
             family_drag: Rc::default(),
+            size_scroll: ScrollHandle::new(),
+            size_drag: Rc::default(),
             target: ColorTarget::Line,
             color: [0, 0, 0, 0xff],
             hsv: [0.0; 3],
@@ -265,16 +279,46 @@ fn saved_name([r, g, b, a]: [u8; 4]) -> String {
     format!("#{a:02x}{r:02x}{g:02x}{b:02x}")
 }
 
+/// The corners of `area` that are also corners of `bounds`, rounded.
+fn rounded(area: Bounds<Pixels>, bounds: Bounds<Pixels>, radius: Pixels) -> Corners<Pixels> {
+    let pick = |on: bool| if on { radius } else { px(0.0) };
+    let (top, left) = (area.top() <= bounds.top(), area.left() <= bounds.left());
+    let (bottom, right) = (
+        area.bottom() >= bounds.bottom(),
+        area.right() >= bounds.right(),
+    );
+    Corners {
+        top_left: pick(top && left),
+        top_right: pick(top && right),
+        bottom_right: pick(bottom && right),
+        bottom_left: pick(bottom && left),
+    }
+}
+
+/// Fills `area`, rounding it where it reaches the corners of `bounds`.
+fn fill_within(
+    window: &mut Window,
+    area: Bounds<Pixels>,
+    bounds: Bounds<Pixels>,
+    radius: Pixels,
+    color: impl Into<Background>,
+) {
+    let mut square = fill(area, color);
+    square.corner_radii = rounded(area, bounds, radius);
+    window.paint_quad(square);
+}
+
 /// The squares behind a colour that can be seen through.
-fn checkerboard(window: &mut Window, bounds: Bounds<Pixels>, side: Pixels) {
-    window.paint_quad(fill(bounds, rgb(0xff_ff_ff)));
+fn checkerboard(window: &mut Window, bounds: Bounds<Pixels>, side: Pixels, radius: Pixels) {
+    fill_within(window, bounds, bounds, radius, rgb(0xff_ff_ff));
     let mut y = bounds.top();
     let mut odd_row = false;
     while y < bounds.bottom() {
         let mut x = bounds.left() + if odd_row { side } else { px(0.0) };
         while x < bounds.right() {
             let square = size(side.min(bounds.right() - x), side.min(bounds.bottom() - y));
-            window.paint_quad(fill(Bounds::new(point(x, y), square), rgb(0xaa_aa_aa)));
+            let area = Bounds::new(point(x, y), square);
+            fill_within(window, area, bounds, radius, rgb(0xcc_cc_cc));
             x += side * 2.0;
         }
         y += side;
@@ -288,7 +332,8 @@ pub(super) fn color_face(color: [u8; 4]) -> impl IntoElement {
         |_, _, _| (),
         move |bounds, (), window, _| {
             if color[3] != 0xff {
-                checkerboard(window, bounds, (bounds.size.height / 2.0).min(px(10.0)));
+                let side = (bounds.size.height / 2.0).min(px(10.0));
+                checkerboard(window, bounds, side, px(5.0));
             }
             window.paint_quad(quad(
                 bounds,
@@ -344,7 +389,10 @@ impl ChatWindow {
                 .iter()
                 .position(|(name, _)| *name == self.dialogs.family)
             {
-                self.dialogs.family_scroll.scroll_to_item(index);
+                // the chosen family at the foot of the list, as Qt leaves it
+                let above = u16::try_from(index.saturating_sub(13)).unwrap_or(u16::MAX);
+                let offset = point(px(0.0), px(-19.0 * f32::from(above)));
+                self.dialogs.family_scroll.set_offset(offset);
             }
         }
         self.open_popup(PopupKind::FontPicker, cx);
@@ -493,16 +541,13 @@ impl ChatWindow {
     }
 
     fn input_box(&self, input: &Entity<TextInput>) -> Div {
-        div()
-            .flex()
-            .items_center()
-            .h(self.scaled(25.0))
-            .px(self.scaled(5.0))
-            .overflow_hidden()
-            .bg(rgb(0x33_33_33))
-            .border_1()
-            .border_color(rgb(0x55_55_55))
-            .child(div().flex_1().min_w_0().child(input.clone()))
+        self.sunken(RING).child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .px(self.scaled(5.0))
+                .child(input.clone()),
+        )
     }
 
     /// A box for a number with the arrows of a `QSpinBox`.
@@ -510,20 +555,38 @@ impl ChatWindow {
         &self,
         id: usize,
         input: &Entity<TextInput>,
+        (value, (min, max)): (i32, (i32, i32)),
         step: fn(&mut Self, usize, i32, &mut Context<Self>),
         cx: &Context<Self>,
     ) -> Div {
-        let arrows = [(1, "▲"), (-1, "▼")].map(|(by, glyph)| {
-            div()
-                .id((glyph, id))
+        let arrows = [(1, SCROLL_UP), (-1, SCROLL_DOWN)].map(|(by, glyph)| {
+            let pixel = self.scaled(1.0);
+            let enabled = if by > 0 { value < max } else { value > min };
+            let color = if enabled { 0xc0_c0_c0 } else { 0x89_89_89 };
+            let triangle = canvas(
+                |_, _, _| (),
+                move |bounds, (), window, _| {
+                    paint_glyph(window, bounds.origin, pixel, &glyph, color);
+                },
+            )
+            .w(pixel * 8.0)
+            .h(pixel * 4.0);
+            let half = div()
+                .id((if by > 0 { "up" } else { "down" }, id))
                 .flex()
                 .flex_1()
-                .items_center()
-                .justify_center()
-                .bg(rgb(0x55_55_55))
-                .text_size(self.scaled(7.0))
-                .cursor_pointer()
-                .child(glyph)
+                .justify_center();
+            // the triangles lean to the middle of the button
+            let half = if by > 0 {
+                half.items_end().pb(self.scaled(3.0))
+            } else {
+                half.items_start().pt(self.scaled(3.0))
+            };
+            half.child(triangle)
+                .when(enabled, |half| {
+                    half.cursor_pointer()
+                        .hover(|style| style.bg(rgb(0x66_66_66)))
+                })
                 .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
                     step(this, id, by, cx);
                     let kind = if id < CHANNELS.len() {
@@ -535,18 +598,20 @@ impl ChatWindow {
                     cx.notify();
                 }))
         });
-        div()
+        let button = div()
             .flex()
-            .child(self.input_box(input).flex_1().min_w_0())
-            .child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .flex_none()
-                    .w(self.scaled(13.0))
-                    .h(self.scaled(25.0))
-                    .children(arrows),
-            )
+            .flex_col()
+            .flex_none()
+            .w(self.scaled(13.0))
+            .h_full()
+            .bg(face())
+            .border_1()
+            .border_color(bevel())
+            .rounded_r(self.scaled(2.0))
+            .children(arrows);
+        self.input_box(input)
+            .child(div().flex_none().w(self.scaled(1.0)).h_full().bg(rgb(RING)))
+            .child(button)
     }
 
     fn dialog_row(&self, id: impl Into<gpui::ElementId>, chosen: bool) -> Stateful<Div> {
@@ -611,7 +676,8 @@ impl ChatWindow {
                 .bg(rgb(0x2d_2d_2d))
         };
         let step: fn(&mut Self, usize, i32, &mut Context<Self>) = |this, _, by, _| {
-            this.dialogs.points = (this.dialogs.points + by).clamp(1, 200);
+            let (min, max) = SIZE_LIMITS;
+            this.dialogs.points = (this.dialogs.points + by).clamp(min, max);
         };
 
         let families_column = div()
@@ -655,11 +721,30 @@ impl ChatWindow {
                     .justify_between()
                     .child("Size")
                     .child(
-                        self.spin_box(CHANNELS.len(), &dialogs.size.input, step, cx)
-                            .w(self.scaled(74.0)),
+                        self.spin_box(
+                            CHANNELS.len(),
+                            &dialogs.size.input,
+                            (dialogs.points, SIZE_LIMITS),
+                            step,
+                            cx,
+                        )
+                        .w(self.scaled(74.0)),
                     ),
             )
-            .child(list("font-sizes").flex_1().min_h_0().children(sizes))
+            .child(
+                div()
+                    .flex()
+                    .flex_1()
+                    .min_h_0()
+                    .child(
+                        list("font-sizes")
+                            .flex_1()
+                            .min_w_0()
+                            .track_scroll(&dialogs.size_scroll)
+                            .children(sizes),
+                    )
+                    .child(self.scrollbar(&dialogs.size_scroll, &dialogs.size_drag, 19.0)),
+            )
             .child("Weight")
             .child(list("font-weights").flex_1().min_h_0().children(weights));
         let preview = div()
@@ -681,6 +766,7 @@ impl ChatWindow {
             );
         let apply = self
             .settings_button("font-apply", "Apply", true)
+            .border_color(rgb(DEFAULT_EDGE))
             .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.apply_font(cx)));
         let accept = self
             .settings_button("font-ok", "Ok", true)
@@ -728,11 +814,10 @@ impl ChatWindow {
     fn recent_colors(&self) -> Vec<[u8; 4]> {
         let mut colors = Vec::new();
         for row in self.rows(super::tables::HIGHLIGHTS) {
-            if row.get("enabled").and_then(Value::as_bool) == Some(false) {
-                continue;
-            }
-            let color = row.get("backgroundColor").and_then(Value::as_str);
-            if let Some(color) = color.and_then(parse_saved)
+            let shown = serde_json::from_value::<SavedHighlight>(row.clone())
+                .ok()
+                .and_then(|saved| saved.shown_color());
+            if let Some(color) = shown.map(|color| [color.r, color.g, color.b, color.a])
                 && !colors.contains(&color)
             {
                 colors.push(color);
@@ -795,7 +880,11 @@ impl ChatWindow {
                             start + length * saturation,
                             bounds.top() + bounds.size.height * (1.0 - value),
                         );
-                        let edge = if value >= 0.5 { 0x0032_3232 } else { 0xc8_c8_c8 };
+                        let edge = if value >= 0.5 {
+                            0x0032_3232
+                        } else {
+                            0xc8_c8_c8
+                        };
                         marker(window, center, 6.0, [r, g, b], edge);
                     }
                     Part::Hue => {
@@ -820,22 +909,26 @@ impl ChatWindow {
                             }
                             from += step;
                         }
-                        for (x, end) in [(bounds.left(), 0xff_00_00), (start + length, 0xff_00_00)]
-                        {
+                        for x in [bounds.left(), start + length] {
                             let cap = size(px(radius), bounds.size.height);
-                            window.paint_quad(fill(
-                                Bounds::new(point(x, bounds.top()), cap),
-                                rgb(end),
-                            ));
+                            let area = Bounds::new(point(x, bounds.top()), cap);
+                            fill_within(window, area, bounds, px(radius), rgb(0xff_00_00));
                         }
                         let center = point(start + length * (hue / 360.0), middle);
                         marker(window, center, radius, from_hsv([hue, 1.0, 1.0]), 0);
                     }
                     Part::Alpha => {
-                        checkerboard(window, bounds, px(radius));
+                        checkerboard(window, bounds, px(radius), px(radius));
                         let clear = u32::from_be_bytes([r, g, b, 0]);
                         let solid = u32::from_be_bytes([r, g, b, 0xff]);
-                        window.paint_quad(fill(bounds, across(clear, solid)));
+                        let between = Bounds::new(
+                            point(start, bounds.top()),
+                            size(length, bounds.size.height),
+                        );
+                        window.paint_quad(fill(between, across(clear, solid)));
+                        let cap = size(px(radius), bounds.size.height);
+                        let end = Bounds::new(point(start + length, bounds.top()), cap);
+                        fill_within(window, end, bounds, px(radius), rgba(solid));
                         let center = point(start + length * (f32::from(a) / 255.0), middle);
                         marker(window, center, radius, [r, g, b], 0);
                     }
@@ -913,12 +1006,14 @@ impl ChatWindow {
             .enumerate()
             .zip(&self.dialogs.channels)
             .map(|((index, name), entry)| {
+                let part = self.dialogs.color.get(index).copied().unwrap_or(0);
+                let range = (i32::from(part), (0, 255));
                 div()
                     .flex()
                     .items_center()
                     .child(div().w(self.scaled(48.0)).child(name))
                     .child(
-                        self.spin_box(index, &entry.input, step, cx)
+                        self.spin_box(index, &entry.input, range, step, cx)
                             .flex_1()
                             .min_w_0(),
                     )
@@ -941,15 +1036,12 @@ impl ChatWindow {
                     .h(self.scaled(30.0))
                     .child(color_face(self.dialogs.color)),
             );
-        let controls = div()
+        let fields = div()
             .flex()
             .flex_col()
-            .flex_none()
-            .w(self.scaled(CANVAS))
-            .gap(self.scaled(8.0))
-            .child(self.color_area(Part::Shade, cx))
-            .child(self.color_area(Part::Hue, cx))
-            .child(self.color_area(Part::Alpha, cx))
+            .px(self.scaled(9.0))
+            .pt(self.scaled(11.0))
+            .gap(self.scaled(9.0))
             .children(channels)
             .child(
                 div()
@@ -958,8 +1050,19 @@ impl ChatWindow {
                     .child(div().w(self.scaled(48.0)).child("Hex:"))
                     .child(self.input_box(&self.dialogs.hex.input).flex_1().min_w_0()),
             );
+        let controls = div()
+            .flex()
+            .flex_col()
+            .flex_none()
+            .w(self.scaled(CANVAS))
+            .gap(self.scaled(6.0))
+            .child(self.color_area(Part::Shade, cx))
+            .child(self.color_area(Part::Hue, cx))
+            .child(self.color_area(Part::Alpha, cx))
+            .child(fields);
         let accept = self
             .settings_button("color-ok", "OK", true)
+            .border_color(rgb(DEFAULT_EDGE))
             .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
                 this.confirm_color(cx);
                 window.remove_window();
@@ -972,7 +1075,9 @@ impl ChatWindow {
             .size_full()
             .flex()
             .flex_col()
-            .p(self.scaled(10.0))
+            .px(self.scaled(20.0))
+            .pt(self.scaled(18.0))
+            .pb(self.scaled(10.0))
             .bg(rgb(0x11_11_11))
             .text_color(rgb(0xff_ff_ff))
             .child(

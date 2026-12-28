@@ -63,8 +63,8 @@ impl PopupKind {
             Self::UserCard => (420.0, 530.0),
             Self::Embeds => (700.0, 400.0),
             Self::Filters => (360.0, 340.0),
-            Self::FontPicker => (450.0, 470.0),
-            Self::ColorPicker => (533.0, 570.0),
+            Self::FontPicker => (450.0, 450.0),
+            Self::ColorPicker => (533.0, 550.0),
             Self::Moving | Self::Splitting => (470.0, 420.0),
             Self::Window(_) => (300.0, 500.0),
         }
