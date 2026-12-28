@@ -10,6 +10,18 @@
     { "name": "input-menu", "steps": [["right", 300, 576]], "capture": "popup" },
     { "name": "emote-popup", "steps": [["click", 786, 588], ["wait", 3]], "capture": "popup" },
     { "name": "account-switcher", "steps": [["click", 594, 15], ["wait", 1]], "capture": "popup" },
-    { "name": "settings-general", "steps": [["click", 647, 15], ["wait", 2]], "capture": "popup" }
+    { "name": "settings-general", "steps": [["click", 647, 15], ["wait", 2]], "capture": "popup" },
+    { "name": "settings-accounts", "steps": [["click", 647, 15], ["wait", 2], ["click", 70, 131, "popup"], ["wait", 1]], "capture": "popup" },
+    { "name": "settings-nicknames", "steps": [["click", 647, 15], ["wait", 2], ["click", 70, 161, "popup"], ["wait", 1]], "capture": "popup" },
+    { "name": "settings-commands", "steps": [["click", 647, 15], ["wait", 2], ["click", 70, 207, "popup"], ["wait", 1]], "capture": "popup" },
+    { "name": "settings-highlights", "steps": [["click", 647, 15], ["wait", 2], ["click", 70, 237, "popup"], ["wait", 1]], "capture": "popup" },
+    { "name": "settings-ignores", "steps": [["click", 647, 15], ["wait", 2], ["click", 70, 267, "popup"], ["wait", 1]], "capture": "popup" },
+    { "name": "settings-filters", "steps": [["click", 647, 15], ["wait", 2], ["click", 70, 297, "popup"], ["wait", 1]], "capture": "popup" },
+    { "name": "settings-hotkeys", "steps": [["click", 647, 15], ["wait", 2], ["click", 70, 343, "popup"], ["wait", 1]], "capture": "popup" },
+    { "name": "settings-moderation", "steps": [["click", 647, 15], ["wait", 2], ["click", 70, 373, "popup"], ["wait", 1]], "capture": "popup" },
+    { "name": "settings-notifications", "steps": [["click", 647, 15], ["wait", 2], ["click", 70, 403, "popup"], ["wait", 1]], "capture": "popup" },
+    { "name": "settings-external-tools", "steps": [["click", 647, 15], ["wait", 2], ["click", 70, 433, "popup"], ["wait", 1]], "capture": "popup" },
+    { "name": "settings-plugins", "steps": [["click", 647, 15], ["wait", 2], ["click", 70, 463, "popup"], ["wait", 1]], "capture": "popup" },
+    { "name": "settings-about", "steps": [["click", 647, 15], ["wait", 2], ["click", 70, 515, "popup"], ["wait", 1]], "capture": "popup" }
   ]
 }

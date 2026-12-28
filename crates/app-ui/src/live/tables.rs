@@ -205,12 +205,22 @@ fn with_built_ins(mut rows: Vec<Value>) -> Vec<Value> {
     rows
 }
 
+/// By name, as C++ lists them: it reads them back from an object of the settings.
 fn hotkey_rows(keymap: &Keymap) -> Vec<Value> {
-    keymap
+    let mut rows: Vec<Value> = keymap
         .hotkeys()
         .iter()
         .filter_map(|hotkey| serde_json::to_value(hotkey).ok())
-        .collect()
+        .collect();
+    rows.sort_by(|a, b| text_of(a, "name").cmp(text_of(b, "name")));
+    rows
+}
+
+/// A key sequence as `QKeySequence` writes it for the table.
+fn shown_keys(keys: &str) -> String {
+    keys.replace("Escape", "Esc")
+        .replace("Delete", "Del")
+        .replace("Insert", "Ins")
 }
 
 /// `/hotkeys` as C++ writes it: an object by name, and the defaults it has seen.
@@ -581,7 +591,8 @@ impl ChatWindow {
             .border_1()
             .border_color(rgb(0x26_26_26))
             .bg(rgb(0x33_33_33))
-            .child(if on { "✓" } else { "" })
+            .relative()
+            .when(on, |check| check.child(super::menus::check_mark()))
     }
 
     /// A grey button of the settings window; greyed and inert when not `enabled`.
@@ -672,7 +683,10 @@ impl ChatWindow {
             Kind::Text => true,
             Kind::Fixed => false,
         };
-        let text = text_of(row, key).to_owned();
+        let mut text = text_of(row, key).to_owned();
+        if key == "keySequence" {
+            text = shown_keys(&text);
+        }
         if !editable {
             return cell.child(text).on_click(cx.listener(
                 move |this, event: &ClickEvent, _, cx| {
@@ -1343,7 +1357,9 @@ impl ChatWindow {
                     .collect();
                 triggers.sort_unstable();
                 let repeated = triggers.windows(2).any(|pair| pair[0] == pair[1]);
-                root.child(self.table(COMMANDS, cx))
+                // C++ starts this page a little higher than the others
+                root.mt(-self.scaled(2.0))
+                    .child(self.table(COMMANDS, cx))
                     .child(
                         div()
                             .flex()
@@ -1413,7 +1429,7 @@ impl ChatWindow {
             // one more margin than the others have
             Page::Hotkeys => root
                 .p(self.scaled(9.0))
-                .pt(self.scaled(20.0))
+                .pt(self.scaled(17.0))
                 .pb(self.scaled(18.0))
                 .child(self.table(HOTKEYS, cx)),
             Page::Moderation => {

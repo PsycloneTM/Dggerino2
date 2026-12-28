@@ -188,6 +188,8 @@ impl ChatWindow {
                  receive live notifications.",
             )
             .child("You can be informed in multiple ways:")
+            // the gap of the C++ layout before its first box
+            .child(div().h(self.scaled(5.0)))
             .child(self.flag("/notifications/enableFlashTaskbar", "Flash taskbar", cx))
             .child(self.flag(
                 "/notifications/enablePlaySound",
@@ -557,13 +559,16 @@ impl ChatWindow {
     }
 
     pub(super) fn plugins_page(&self) -> Div {
-        self.group(
-            "General plugin settings",
-            div().child(
-                "Plugins aren't part of this version, so Lua plugins made for Chatterino won't \
+        div()
+            .pt(self.scaled(12.0))
+            .px(self.scaled(8.0))
+            .child(self.group(
+                "General plugin settings",
+                div().child(
+                    "Plugins aren't part of this version, so Lua plugins made for Chatterino won't \
                  load. Your plugin files and settings are left as they are.",
-            ),
-        )
+                ),
+            ))
     }
 
     pub(super) fn about_page(&self) -> Div {

@@ -1629,7 +1629,8 @@ impl ChatWindow {
         let buttons = div()
             .flex()
             .gap(self.scaled(8.0))
-            .py(self.scaled(8.0))
+            .pt(self.scaled(11.0))
+            .pb(self.scaled(8.0))
             .child(
                 self.settings_button("add", "Add", true)
                     .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {

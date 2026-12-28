@@ -1252,6 +1252,7 @@ impl ChatWindow {
                         self.color("messages.textColors.regular"),
                     )),
             )
+            .child(super::ripple::ripple(self.appearance.theme.is_light()))
             .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.add_tab(cx)));
         div()
             .id("tab-strip")

@@ -107,6 +107,17 @@ struct Draft {
     reversed: bool,
 }
 
+/// Which entries of the box's right-click menu have something to do.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct Editable {
+    pub(crate) undo: bool,
+    pub(crate) redo: bool,
+    pub(crate) selection: bool,
+    pub(crate) text: bool,
+    /// Not the box's to tell: whether the clipboard holds text.
+    pub(crate) paste: bool,
+}
+
 #[derive(Default)]
 struct DraftHistory {
     undo: Vec<Draft>,
@@ -196,6 +207,16 @@ fn line_of(line_starts: &[usize], offset: usize) -> usize {
 
 impl TextInput {
     /// Enables multiline editing with a separate undo history for this split.
+    pub(crate) fn editable(&self) -> Editable {
+        Editable {
+            undo: !self.history.undo.is_empty(),
+            redo: !self.history.redo.is_empty(),
+            selection: !self.selected_range.is_empty(),
+            text: !self.content.is_empty(),
+            paste: false,
+        }
+    }
+
     pub(crate) fn set_chat_draft(&mut self) {
         self.set_multiline();
         self.chat_draft = true;

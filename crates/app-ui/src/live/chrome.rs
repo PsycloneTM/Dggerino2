@@ -151,6 +151,7 @@ impl ChatWindow {
             .pl(self.scaled(10.0))
             .pr(self.scaled(6.0))
             .child(self.user_name.clone())
+            .child(super::ripple::ripple(self.appearance.theme.is_light()))
             .child(
                 gpui::canvas(move |bounds, _, _| place.set(bounds), |_, (), _, _| ())
                     .absolute()
@@ -178,6 +179,8 @@ impl ChatWindow {
                 // the C++ draws it into 30 less a padding of 3 on each side
                 24.0,
             )
+            .relative()
+            .child(super::ripple::ripple(self.appearance.theme.is_light()))
             .occlude()
             .hover(move |style| style.bg(hover))
             .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {

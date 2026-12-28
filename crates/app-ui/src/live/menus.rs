@@ -15,7 +15,7 @@ use dgg::{
 };
 use gpui::prelude::*;
 use gpui::{
-    AnyWindowHandle, App, Bounds, Context, DispatchPhase, Div, FocusHandle, KeyDownEvent,
+    Action, AnyWindowHandle, App, Bounds, Context, DispatchPhase, Div, FocusHandle, KeyDownEvent,
     MouseButton, MouseDownEvent, Pixels, Point, Size, WeakEntity, Window, WindowBounds, WindowKind,
     WindowOptions, canvas, div, fill, point, px, rgb, rgba, size,
 };
@@ -28,10 +28,11 @@ use super::{
     popup::PopupKind,
     tabs::{CloseTabs, Visibility},
 };
-use crate::topmost;
+use crate::{input, topmost};
 
 const ROW_HEIGHT: f32 = 24.0;
 const LINE_HEIGHT: f32 = 2.0;
+const INPUT_WIDTH: f32 = 177.0;
 /// The room for a check box at the left of the labels.
 const LABEL_LEFT: f32 = 28.0;
 const TAB_WIDTH: f32 = 325.0;
@@ -52,6 +53,8 @@ pub(super) enum MenuKind {
     Strip,
     /// The menu of the selected split.
     Split,
+    /// The right-click menu of the box one types in, as it was when opened.
+    Input(input::Editable),
 }
 
 /// A menu that opens beside its entry.
@@ -606,7 +609,36 @@ impl ChatWindow {
             MenuKind::Account => Vec::new(),
             MenuKind::Strip => self.strip_entries(),
             MenuKind::Split => self.split_entries(),
+            MenuKind::Input(can) => self.input_entries(can),
         }
+    }
+
+    /// `QTextEdit::createStandardContextMenu`, and what `SplitInput.cpp` adds to it.
+    fn input_entries(&self, can: input::Editable) -> Vec<Entry> {
+        let entry = |label: &str, keys: &str, enabled: bool, action: fn() -> Box<dyn Action>| {
+            let item = item(label, move |this, window, cx| {
+                let focus = gpui::Focusable::focus_handle(this.input.read(cx), cx);
+                window.focus(&focus, cx);
+                window.dispatch_action(action(), cx);
+            });
+            item.keys(Some(keys.to_owned())).enabled(enabled).into()
+        };
+        vec![
+            entry("Undo", "Ctrl+Z", can.undo, || Box::new(input::Undo)),
+            entry("Redo", "Ctrl+Y", can.redo, || Box::new(input::Redo)),
+            Entry::Line,
+            entry("Cut", "Ctrl+X", can.selection, || Box::new(input::Cut)),
+            entry("Copy", "Ctrl+C", can.selection, || Box::new(input::Copy)),
+            entry("Paste", "Ctrl+V", can.paste, || Box::new(input::Paste)),
+            entry("Delete", "", can.selection, || Box::new(input::Delete)),
+            Entry::Line,
+            entry("Select All", "Ctrl+A", can.text, || {
+                Box::new(input::SelectAll)
+            }),
+            Entry::Line,
+            // this version checks no spelling yet
+            disabled("Check spelling").check(false).into(),
+        ]
     }
 
     fn tab_entries(&self, id: TabId) -> Vec<Entry> {
@@ -987,6 +1019,7 @@ fn menu_width(kind: MenuKind) -> f32 {
         MenuKind::Tab(_) => TAB_WIDTH,
         MenuKind::Strip => STRIP_WIDTH,
         MenuKind::Split => SPLIT_WIDTH,
+        MenuKind::Input(_) => INPUT_WIDTH,
     }
 }
 
@@ -1036,18 +1069,6 @@ const CHECK_MARK: [(u8, &[(u8, u8)]); 10] = [
 ];
 
 fn check_box(on: bool) -> Div {
-    let mark = canvas(
-        |_, _, _| (),
-        |bounds, (), window, _| {
-            for (y, row) in CHECK_MARK {
-                for &(x, grey) in row {
-                    let at = bounds.origin + point(px(f32::from(x)), px(f32::from(y)));
-                    let grey = u32::from(grey) * 0x0001_0101;
-                    window.paint_quad(fill(Bounds::new(at, size(px(1.0), px(1.0))), rgb(grey)));
-                }
-            }
-        },
-    );
     div()
         .absolute()
         .left(px(8.0))
@@ -1056,10 +1077,32 @@ fn check_box(on: bool) -> Div {
         .bg(rgb(0x33_33_33))
         .border_1()
         .border_color(rgb(0x26_26_26))
-        .when(on, |it| {
-            // from the outer corner, not from inside the border
-            it.child(mark.absolute().left(px(-1.0)).top(px(-1.0)).size(px(14.0)))
-        })
+        .when(on, |it| it.child(check_mark()))
+}
+
+/// The mark in a ticked box of 14 pixels, or of as many as the box is scaled to.
+pub(super) fn check_mark() -> Div {
+    let mark = canvas(
+        |_, _, _| (),
+        |bounds, (), window, _| {
+            let unit = bounds.size.width / 14.0;
+            for (y, row) in CHECK_MARK {
+                for &(x, grey) in row {
+                    let at = bounds.origin + point(unit * f32::from(x), unit * f32::from(y));
+                    let grey = u32::from(grey) * 0x0001_0101;
+                    window.paint_quad(fill(Bounds::new(at, size(unit, unit)), rgb(grey)));
+                }
+            }
+        },
+    );
+    // from the outer corner, not from inside the border
+    div()
+        .absolute()
+        .left(px(-1.0))
+        .top(px(-1.0))
+        .right(px(-1.0))
+        .bottom(px(-1.0))
+        .child(mark.size_full())
 }
 
 /// The arrow of an entry with a submenu, as the C++ style draws it: four pixels wide, its

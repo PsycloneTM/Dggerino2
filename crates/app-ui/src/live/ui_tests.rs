@@ -678,3 +678,45 @@ fn hotkeys_move_tabs_and_go_back_through_them(cx: &mut TestAppContext) {
     chat.press("ctrl-b");
     assert_eq!(chat.selected_tab(), 1);
 }
+
+/// `QTextEdit`'s own context menu, which the box of the C++ shows.
+#[gpui::test]
+fn the_input_menu_selects_all_of_the_text(cx: &mut TestAppContext) {
+    let mut chat = open(cx, json!({}));
+    chat.insert("hello");
+    // the menu is drawn in the window, where the test can click it
+    chat.window
+        .update(chat.cx, |chat, _| chat.menu_native_ok = false);
+    let row = chat.bounds("input-row");
+    chat.cx
+        .simulate_mouse_down(row.center(), gpui::MouseButton::Right, Modifiers::default());
+    chat.cx.run_until_parked();
+    let at = chat.window.read_with(chat.cx, |chat, _| {
+        let Some(chrome::Menu::List { left, top, .. }) = chat.menu else {
+            panic!("the menu is open");
+        };
+        // the middle of "Select All", six entries and two lines down
+        point(left + px(60.0), top + chat.bar_height() + px(160.0))
+    });
+    chat.cx.simulate_click(at, Modifiers::default());
+    chat.cx.run_until_parked();
+    chat.press("backspace");
+    assert_eq!(chat.text(), "");
+}
+
+/// `Button::addClickEffect`: a press on a header button starts a ripple there.
+#[gpui::test]
+fn pressing_a_header_button_starts_a_ripple(cx: &mut TestAppContext) {
+    let mut chat = open(cx, json!({}));
+    for (before, name) in ["header-menu", "header-viewers"].into_iter().enumerate() {
+        let button = chat.bounds(name);
+        assert_eq!(ripple::spreading(), before);
+        chat.cx.simulate_mouse_down(
+            button.center(),
+            gpui::MouseButton::Left,
+            Modifiers::default(),
+        );
+        // one only, though the icon is a button within the button
+        assert_eq!(ripple::spreading(), before + 1);
+    }
+}

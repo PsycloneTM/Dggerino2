@@ -52,6 +52,7 @@ mod pages;
 mod panes;
 mod popup;
 mod resize;
+mod ripple;
 mod search;
 mod settings;
 mod splits;
@@ -1781,7 +1782,9 @@ impl ChatWindow {
             .mb(-(self.scaled(1.0) + px(2.0)))
             .pb(self.scaled(1.0) + px(2.0))
             .hover(move |style| style.bg(hover))
+            .relative()
             .child(button)
+            .child(ripple::ripple(self.appearance.theme.is_light()))
     }
 
     /// Makes the tooltip of a split's title.
@@ -1908,6 +1911,7 @@ impl ChatWindow {
             }))
             .child(
                 self.header_button("header-viewers", viewers, (3.0, 3.0), 4.0)
+                    .debug_selector(|| "header-viewers".to_owned())
                     .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
                         this.open_list(PanelKind::Viewers, cx);
                     })),
@@ -1969,6 +1973,7 @@ impl ChatWindow {
                             .child(plus(self.scaled(9.0), self.hover_ink())),
                     ),
             )
+            .child(ripple::ripple(self.appearance.theme.is_light()))
             .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
                 this.add_split(window, cx);
             }));
@@ -2029,6 +2034,8 @@ impl ChatWindow {
                 },
                 12.0,
             )
+            .relative()
+            .child(ripple::ripple(self.appearance.theme.is_light()))
             .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
                 this.activate(emote_view.clone(), emote_input.clone(), window, cx);
                 this.open_list(PanelKind::Emotes, cx);
@@ -2047,6 +2054,8 @@ impl ChatWindow {
             }));
         let input_view = pane.view.clone();
         let input_entity = pane.input.clone();
+        let menu_view = pane.view.clone();
+        let menu_input = pane.input.clone();
         // As long as the C++ counts it, in UTF-16 units.
         let length = pane.input.read(cx).content.encode_utf16().count();
         let hidden = !self.appearance.show_empty_input && length == 0 && searching.is_none();
@@ -2058,6 +2067,20 @@ impl ChatWindow {
                 .child(length.to_string())
         });
         let row = div()
+            .debug_selector(|| "input-row".to_owned())
+            .on_mouse_down(
+                gpui::MouseButton::Right,
+                cx.listener(move |this, event: &gpui::MouseDownEvent, window, cx| {
+                    this.activate(menu_view.clone(), menu_input.clone(), window, cx);
+                    let mut can = this.input.read(cx).editable();
+                    can.paste = cx
+                        .read_from_clipboard()
+                        .and_then(|item| item.text())
+                        .is_some();
+                    this.open_menu(menus::MenuKind::Input(can), event.position, window, cx);
+                    cx.stop_propagation();
+                }),
+            )
             .flex()
             .items_center()
             .gap(self.scaled(6.0))
