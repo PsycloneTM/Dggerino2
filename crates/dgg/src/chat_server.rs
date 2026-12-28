@@ -1131,8 +1131,9 @@ impl<Img: 'static + Send + Sync, Set: 'static + Send + Sync> DggChatServer<Img, 
             return;
         }
         self.end_combo();
-        let (message, alert) =
-            self.with_chat_context(|ctx| make_vestaboard_message(board, backlog, ctx));
+        let (message, alert) = self.with_chat_context(|ctx| {
+            make_vestaboard_message(board, backlog, ctx, self.renderer.as_ref())
+        });
         if !backlog {
             self.host.trigger_highlights(&alert);
         }

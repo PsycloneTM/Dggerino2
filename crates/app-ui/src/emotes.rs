@@ -23,6 +23,7 @@ use chat_util::aliases::{Tooltip, Url};
 use dgg::{
     assets::{BadgeAsset, EmoteAsset, EmoteImage},
     builder::{
+        board::{BOARD_SCALE, board_picture},
         combo::{ImageFactory, LineImage},
         words::{EmoteFactory, WordPart},
     },
@@ -268,6 +269,11 @@ impl ImageFactory<ImagePtr> for Factory {
             LineImage::SpriteSheet { url, spec } => {
                 Image::from_sprite_sheet(&Url::from(url.as_str()), spec)
             }
+            LineImage::Board { rows } => board_picture(rows)
+                .and_then(|picture| Bitmap::new(picture.width, picture.height, picture.rgba))
+                .map_or_else(Image::empty, |bitmap| {
+                    Image::from_bitmap(Arc::new(bitmap), 1.0 / f64::from(BOARD_SCALE))
+                }),
             LineImage::Spacer { width } => {
                 let width = u32::from(*width).max(1);
                 Bitmap::new(width, 1, vec![0; width as usize * 4])

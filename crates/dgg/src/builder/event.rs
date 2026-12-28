@@ -29,7 +29,7 @@ fn displayed<Img, Set>(nick: &str, ctx: &ChatContext<'_, Img, Set>) -> String {
 }
 
 /// A builder without a timestamp element: the headers have their own.
-fn event_builder<Img, Set>(
+pub(super) fn event_builder<Img, Set>(
     timestamp_ms: i64,
     ctx: &ChatContext<'_, Img, Set>,
 ) -> MessageBuilder<Img, Set> {
@@ -45,7 +45,7 @@ fn event_builder<Img, Set>(
 }
 
 /// Adds an element that only shows with all of its flags.
-fn append_exhaustive<Img, Set>(
+pub(super) fn append_exhaustive<Img, Set>(
     builder: &mut MessageBuilder<Img, Set>,
     element: MessageElement<Img, Set>,
 ) {
@@ -71,17 +71,17 @@ fn header_flags(
 }
 
 /// The header of an event, piece by piece.
-struct Header<'a, 'c, Img, Set> {
-    builder: MessageBuilder<Img, Set>,
-    ctx: &'a ChatContext<'c, Img, Set>,
-    has_content: bool,
+pub(super) struct Header<'a, 'c, Img, Set> {
+    pub(super) builder: MessageBuilder<Img, Set>,
+    pub(super) ctx: &'a ChatContext<'c, Img, Set>,
+    pub(super) has_content: bool,
     /// The pieces shown so far, for the search.
-    shown: Vec<String>,
+    pub(super) shown: Vec<String>,
 }
 
 impl<Img, Set> Header<'_, '_, Img, Set> {
     /// A piece of text in the plain style of Twitch's system lines.
-    fn text(&mut self, text: &str, color: MessageColor, rainbow: bool) {
+    pub(super) fn text(&mut self, text: &str, color: MessageColor, rainbow: bool) {
         let (flags, exhaustive) =
             header_flags(MessageElementFlags::TEXT, rainbow, self.has_content);
         self.builder
@@ -95,12 +95,19 @@ impl<Img, Set> Header<'_, '_, Img, Set> {
         self.shown.push(text.to_owned());
     }
 
-    fn words(&mut self, words: &str) {
+    pub(super) fn words(&mut self, words: &str) {
         self.text(words, MessageColor::System, false);
     }
 
     /// A name, shown like a mentioned user; a click opens the user card.
-    fn name(&mut self, user: &DggUser) {
+    /// Leaves no space after the last piece.
+    pub(super) fn join_next(&mut self) {
+        if let Some(element) = self.builder.message_mut().elements.last_mut() {
+            element.trailing_space = false;
+        }
+    }
+
+    pub(super) fn name(&mut self, user: &DggUser) {
         if user.nick.is_empty() {
             self.words("Anonymous");
             return;

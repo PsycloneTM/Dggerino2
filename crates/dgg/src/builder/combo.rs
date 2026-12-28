@@ -32,6 +32,11 @@ pub enum LineImage {
         /// Which part, and how it is filtered.
         spec: Box<SpriteSheetSpec>,
     },
+    /// The picture of a Vestaboard ([`super::board::board_picture`]), shown at half size.
+    Board {
+        /// Rows of tile codes.
+        rows: Vec<Vec<i32>>,
+    },
     /// A transparent box, one pixel high.
     Spacer {
         /// Its width in pixels.

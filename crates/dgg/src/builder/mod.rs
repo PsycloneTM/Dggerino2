@@ -16,8 +16,9 @@
 //!
 //! 7. [`event`]: site events and broadcasts.
 //!
-//! The rest (X posts, Vestaboards, pins and polls) follows in later steps.
+//! 8. [`xpost`], [`vestaboard`] (its picture is in [`board`]), [`pin`] and [`poll`].
 
+pub mod board;
 pub mod chat;
 pub mod combo;
 pub mod death;
