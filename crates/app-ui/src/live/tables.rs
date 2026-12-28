@@ -458,6 +458,10 @@ impl ChatWindow {
                 crate::links::configure(path, value == Value::Bool(true));
                 self.save(path, value);
             }
+            super::update::BETAS => {
+                self.check_for_updates(value.as_bool(), cx);
+                self.save(path, value);
+            }
             CACHE_PATH => {
                 self.use_cache_path(value.as_str().unwrap_or_default());
                 self.save(path, value);

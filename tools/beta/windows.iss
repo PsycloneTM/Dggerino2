@@ -24,3 +24,7 @@ Source: "..\..\dist\THIRD-PARTY-LICENSES.txt"; DestDir: "{app}"; Flags: ignoreve
 
 [Icons]
 Name: "{userprograms}\Dggerino Beta"; Filename: "{app}\dggerino-beta.exe"
+
+[Run]
+; also after the silent install of an update
+Filename: "{app}\dggerino-beta.exe"; Description: "Start Dggerino Beta"; Flags: nowait postinstall

@@ -720,3 +720,30 @@ fn pressing_a_header_button_starts_a_ripple(cx: &mut TestAppContext) {
         assert_eq!(ripple::spreading(), before + 1);
     }
 }
+
+/// `initUpdateButton`: the button is there only while there is an update, and goes once dismissed.
+#[gpui::test]
+fn an_update_shows_a_button_that_asks(cx: &mut TestAppContext) {
+    let mut chat = open(cx, json!({}));
+    assert!(chat.cx.debug_bounds("update").is_none());
+    chat.window.update(chat.cx, |chat, cx| {
+        chat.update_state = Some(update::UpdateState::Available(crate::updates::Offer {
+            version: "0.0.2".to_owned(),
+            page: "https://github.com/PsycloneTM/Dggerino2/releases".to_owned(),
+            installer: None,
+        }));
+        cx.notify();
+    });
+    chat.cx.run_until_parked();
+    let button = chat.bounds("update");
+    let windows = chat.cx.windows().len();
+    chat.cx
+        .simulate_click(button.center(), Modifiers::default());
+    chat.cx.run_until_parked();
+    assert_eq!(chat.cx.windows().len(), windows + 1);
+    let question = chat.cx.windows().pop().unwrap();
+    let question = VisualTestContext::from_window(question, chat.cx).into_mut();
+    question.simulate_keystrokes("d");
+    question.run_until_parked();
+    assert!(chat.cx.debug_bounds("update").is_none());
+}

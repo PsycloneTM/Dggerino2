@@ -41,6 +41,7 @@ pub(super) fn defaults() -> Vec<(&'static str, Value)> {
         crate::links::OPEN_PRIVATE,
         crate::links::SEARCH_PRIVATE,
         "/sound/miniaudio/keepEngineAlive",
+        super::update::BETAS,
     ];
     let empty = [
         "/external/streamlink/customPath",

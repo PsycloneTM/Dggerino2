@@ -25,6 +25,7 @@ pub mod scrollbar;
 pub mod theme;
 mod tooltip;
 mod topmost;
+mod updates;
 
 pub use appearance::Saved;
 pub use live::run_chat;

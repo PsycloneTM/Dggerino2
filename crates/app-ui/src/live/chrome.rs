@@ -224,6 +224,7 @@ impl ChatWindow {
                     .child(super::window_title()),
             )
             .when(user_shown, |bar| bar.child(user))
+            .children(self.update_button(cx))
             .when(settings_shown, |bar| bar.child(settings))
             .when(cfg!(target_os = "windows"), |bar| {
                 bar.child(self.caption_button("min", WindowControlArea::Min, maximized))

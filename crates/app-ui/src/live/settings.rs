@@ -213,7 +213,8 @@ pub(super) struct Snapshot {
 }
 
 /// Checkboxes that only save their value and take effect through `put`: label and settings path.
-const SAVED_FLAGS: [(&str, &str); 3] = [
+const SAVED_FLAGS: [(&str, &str); 4] = [
+    ("Receive beta updates", super::update::BETAS),
     (
         "Open links in incognito/private mode",
         crate::links::OPEN_PRIVATE,

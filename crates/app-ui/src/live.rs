@@ -65,6 +65,7 @@ mod tables;
 mod tabs;
 #[cfg(test)]
 mod ui_tests;
+mod update;
 mod user_card;
 
 pub(crate) use tabs::LAYOUT_FILE;
@@ -961,6 +962,8 @@ struct ChatWindow {
     window_active: bool,
     /// Where a dismissed pin is remembered.
     settings_file: Option<PathBuf>,
+    /// The update that the title bar has a button for.
+    update_state: Option<update::UpdateState>,
     /// Where images are cached, shown in the settings.
     cache_directory: Option<PathBuf>,
     /// Kept for the chat thread of the next account.
@@ -3127,6 +3130,7 @@ pub(crate) fn open_chat(saved: Option<Saved>, replaced: Option<AnyWindowHandle>,
                     streaming: false,
                     shown_tabs: HashMap::new(),
                     settings_file,
+                    update_state: None,
                     cache_directory,
                     tabs,
                     closed_splits: ClosedSplits::default(),
@@ -3252,7 +3256,10 @@ pub(crate) fn open_chat(saved: Option<Saved>, replaced: Option<AnyWindowHandle>,
         cx.spawn(async move |cx| match opened.await {
             Ok(chat) => {
                 // Fails only if the window was closed at once.
-                let _ = chat.update(cx, |chat, _, cx| chat.restore_popups(cx));
+                let _ = chat.update(cx, |chat, _, cx| {
+                    chat.restore_popups(cx);
+                    chat.check_for_updates(None, cx);
+                });
                 if let Some(replaced) = replaced {
                     // Fails only if it is closed already.
                     let _ = replaced.update(cx, |_, window, _| window.remove_window());

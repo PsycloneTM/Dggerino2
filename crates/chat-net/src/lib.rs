@@ -9,6 +9,7 @@
 
 pub mod backoff;
 pub mod diagnostics;
+pub mod digest;
 pub mod http_server;
 pub mod proxy;
 pub mod pubsub;
