@@ -39,6 +39,7 @@ mod editors;
 mod embeds;
 mod filters;
 mod general_rows;
+mod general_tips;
 mod geometry;
 mod highlights;
 mod history_search;
