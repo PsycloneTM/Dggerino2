@@ -24,6 +24,7 @@ fn start(args: &Args) -> Option<Start> {
     let paths = Paths::create(&root)
         .map_err(|error| tracing::warn!(%error, "cannot create the data directories"))
         .ok()?;
+    app_ui::install_crash_handler(paths.crashes.clone(), args.crash_recovery);
     let file = paths.settings_file();
     let may_save = !args.dont_save_settings;
     let has_backups = !SettingsStore::backups(&file).is_empty();

@@ -695,6 +695,11 @@ async fn serve(
             if let Some(text) = &greeting {
                 notice(&updates, text);
             }
+            if crate::crash::take_recovered() {
+                let text = "Dggerino unexpectedly crashed and restarted. You can disable \
+                            automatic restarts in the settings.";
+                notice(&updates, text);
+            }
             sockets = Some(server.start());
         } else if !chat_shown && let Some((socket, live_socket)) = sockets.take() {
             socket.stop();

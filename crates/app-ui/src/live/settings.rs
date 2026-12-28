@@ -1583,6 +1583,14 @@ impl ChatWindow {
                     cx.listener(move |this, _: &ClickEvent, _, cx| this.set_tab_rename(!on, cx)),
                 )
             }
+            "Restart on crash (requires restart)" => {
+                let on = crate::crash::restarts();
+                self.checkbox("restart-on-crash", label, on)
+                    .on_click(cx.listener(move |_, _: &ClickEvent, _, cx| {
+                        crate::crash::set_restarts(!on);
+                        cx.notify();
+                    }))
+            }
             // "Enable" is also the label of the link previews box, which is off by default.
             "Enable" if default => {
                 let on = self.appearance.emote_images;

@@ -7,6 +7,7 @@ mod appearance;
 mod attention;
 mod autostart;
 pub mod channel_view;
+mod crash;
 mod emotes;
 pub mod fonts;
 mod icons;
@@ -28,5 +29,6 @@ mod topmost;
 mod updates;
 
 pub use appearance::Saved;
+pub use crash::install as install_crash_handler;
 pub use live::run_chat;
 pub use restore::{Recovery, Start};
