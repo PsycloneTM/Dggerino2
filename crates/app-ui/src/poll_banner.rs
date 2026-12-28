@@ -72,6 +72,9 @@ impl PollSize {
 /// How long an ended poll stays on screen.
 const END_VISIBLE: Duration = Duration::from_secs(7);
 
+/// How long the bars take to slide to new shares.
+const BAR_SLIDE: Duration = Duration::from_millis(220);
+
 /// Which poll is shown, and for how long.
 #[derive(Debug, Default)]
 pub(crate) struct PollState {
@@ -83,6 +86,9 @@ pub(crate) struct PollState {
     pub collapsed: bool,
     /// Seconds left as last shown.
     seconds: i64,
+    /// The widths the bars slide from, and since when.
+    from: Vec<f64>,
+    moved_at: Option<Instant>,
 }
 
 impl PollState {
@@ -93,6 +99,19 @@ impl PollState {
             self.ended_at = None;
             self.collapsed = false;
         }
+        // A poll that just appeared, or another one, starts at its shares.
+        let before = self.bars(now).0;
+        let same = self
+            .poll
+            .as_ref()
+            .zip(poll.as_ref())
+            .is_some_and(|(old, new)| {
+                !old.id.is_empty() && old.id == new.id && old.options.len() == new.options.len()
+            });
+        let after = poll.as_ref().map(shares).unwrap_or_default();
+        let moves = |(old, new): (&f64, &f64)| (old - new).abs() > 0.0005;
+        self.moved_at = (same && before.iter().zip(&after).any(moves)).then_some(now);
+        self.from = before;
         match &poll {
             Some(poll) if !poll.ended => {
                 self.saw_running = true;
@@ -112,6 +131,25 @@ impl PollState {
         self.poll
             .as_ref()
             .filter(|poll| self.saw_running && (!poll.ended || self.ended_at.is_some()))
+    }
+
+    /// How wide each bar is, from 0 to 1, and whether they are still on their way.
+    pub fn bars(&self, now: Instant) -> (Vec<f64>, bool) {
+        let mut bars = self.poll.as_ref().map(shares).unwrap_or_default();
+        let Some(moved) = self.moved_at else {
+            return (bars, false);
+        };
+        let left = 1.0
+            - now
+                .duration_since(moved)
+                .div_duration_f64(BAR_SLIDE)
+                .min(1.0);
+        // `QEasingCurve::OutCubic`
+        let done = 1.0 - left.powi(3);
+        for (bar, from) in bars.iter_mut().zip(&self.from) {
+            *bar = from + (*bar - from) * done;
+        }
+        (bars, left > 0.0)
     }
 
     /// Seconds left of a running poll.
@@ -162,6 +200,17 @@ fn seconds_left(poll: &DggPoll) -> i64 {
         / 1000
 }
 
+/// Each option's share of the votes. A hidden poll draws its bars faintly full instead.
+fn shares(poll: &DggPoll) -> Vec<f64> {
+    let all = all_votes(poll);
+    (0..poll.options.len())
+        .map(|index| match poll.totals.get(index) {
+            Some(&votes) if !poll.hidden && all > 0 && votes > 0 => votes as f64 / all as f64,
+            _ => 0.0,
+        })
+        .collect()
+}
+
 /// All the votes: what the shares are a share of.
 pub(crate) fn all_votes(poll: &DggPoll) -> i64 {
     let sum = poll
@@ -187,5 +236,37 @@ pub(crate) fn votes_text(votes: i64) -> String {
         "1 vote".to_owned()
     } else {
         format!("{votes} votes")
+    }
+}
+
+#[cfg(test)]
+mod slide_tests {
+    use super::*;
+
+    fn poll(totals: [i64; 2], hidden: bool) -> Option<DggPoll> {
+        Some(DggPoll {
+            id: "a".to_owned(),
+            options: vec!["x".to_owned(), "y".to_owned()],
+            totals: totals.to_vec(),
+            hidden,
+            ..DggPoll::default()
+        })
+    }
+
+    #[test]
+    fn bars_slide_to_new_shares_but_a_new_poll_starts_there() {
+        let mut state = PollState::default();
+        let start = Instant::now();
+        state.set(poll([1, 1], false), start);
+        assert_eq!(state.bars(start), (vec![0.5, 0.5], false));
+
+        state.set(poll([3, 1], false), start);
+        assert_eq!(state.bars(start), (vec![0.5, 0.5], true));
+        let (half, sliding) = state.bars(start + BAR_SLIDE / 2);
+        assert!(sliding && half[0] > 0.7 && half[0] < 0.75, "{half:?}");
+        assert_eq!(state.bars(start + BAR_SLIDE), (vec![0.75, 0.25], false));
+
+        state.set(poll([3, 1], true), start + BAR_SLIDE * 2);
+        assert_eq!(state.bars(start + BAR_SLIDE * 4).0, [0.0, 0.0]);
     }
 }

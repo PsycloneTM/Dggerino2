@@ -9,12 +9,14 @@ use std::rc::Rc;
 use chat_images::{Image, ImagePtr};
 use chat_model::flags::MessageFlags;
 use chat_util::aliases::Url;
+use chat_util::format_time::format_long_friendly_duration;
 use dgg::site::{bigscreen_url, logs_url, profile_url};
 use dgg::{DggProfile, DggUser};
 use gpui::prelude::*;
 use gpui::{
     AnyElement, ClipboardItem, Context, Div, FontWeight, MouseButton, MouseDownEvent, Pixels,
-    Point, Stateful, Window, WindowControlArea, canvas, div, img, px, rgb, rgba, size,
+    Point, SharedString, Stateful, Window, WindowControlArea, canvas, div, img, px, rgb, rgba,
+    size,
 };
 use serde_json::{Value, json};
 
@@ -24,6 +26,9 @@ use crate::saved::{self, BLACKLIST};
 
 const LOGIN_WANTED: &str =
     "destiny.gg did not give out profile details (it wants a login it did not accept).";
+
+const LOADING: &str = "(loading...)";
+const UNAVAILABLE: &str = "(not available)";
 
 pub(super) struct UserCard {
     /// As asked for, then as the user spells it.
@@ -333,12 +338,27 @@ impl ChatWindow {
             .child(sharp_svg(path, self.scaled(12.0)))
             .tooltip(move |_, cx| {
                 cx.new(|_| Tip {
-                    text: tip,
+                    text: tip.into(),
                     background,
                     foreground,
                 })
                 .into()
             })
+    }
+
+    /// `element` with a tooltip.
+    fn with_tip(&self, element: Stateful<Div>, tip: impl Into<SharedString>) -> Stateful<Div> {
+        let text = tip.into();
+        let background = self.color("splits.background");
+        let foreground = self.color("messages.textColors.regular");
+        element.tooltip(move |_, cx| {
+            cx.new(|_| Tip {
+                text: text.clone(),
+                background,
+                foreground,
+            })
+            .into()
+        })
     }
 
     /// The button that copies `text`.
@@ -407,20 +427,19 @@ impl ChatWindow {
             )
             .child(self.copy_button("usercard-copy-name", "Copy name", card.nick.clone(), cx))
             .child(div().flex_1())
+            .child(
+                div()
+                    .flex_none()
+                    .mr(self.scaled(8.0))
+                    .text_color(rgb(0xaa_aa_aa))
+                    .child(match id {
+                        Some(id) => format!("ID: {id}"),
+                        None if card.profile.is_none() => format!("ID: {LOADING}"),
+                        None => format!("ID {UNAVAILABLE}"),
+                    }),
+            )
             .when_some(id, |line, id| {
-                line.child(
-                    div()
-                        .flex_none()
-                        .mr(self.scaled(8.0))
-                        .text_color(rgb(0xaa_aa_aa))
-                        .child(format!("ID: {id}")),
-                )
-                .child(self.copy_button(
-                    "usercard-copy-id",
-                    "Copy ID",
-                    id.to_string(),
-                    cx,
-                ))
+                line.child(self.copy_button("usercard-copy-id", "Copy ID", id.to_string(), cx))
             })
             .when(card.auto_close, |line| line.child(self.pin_button(cx)))
     }
@@ -672,8 +691,11 @@ impl ChatWindow {
                 )
             })
             .child(
-                self.flat_button("usercard-logs", "Logs")
-                    .on_click(cx.listener(move |_, _, _, cx| cx.open_url(logs.as_str()))),
+                self.with_tip(
+                    self.flat_button("usercard-logs", "Logs"),
+                    "Open the user's logs on RustleSearch",
+                )
+                .on_click(cx.listener(move |_, _, _, cx| cx.open_url(logs.as_str()))),
             )
     }
 
@@ -836,20 +858,16 @@ impl ChatWindow {
         let row = self.scaled(16.0);
         let blank = || div().flex_none().h(row).into_any_element();
         let mut lines = Vec::new();
-        let (profile, status) = match &card.profile {
-            Some(Ok(profile)) => (Some(profile), None),
-            Some(Err(status)) => (None, Some(*status)),
-            None => (None, None),
-        };
+        let profile = card
+            .profile
+            .as_ref()
+            .and_then(|answer| answer.as_ref().ok());
         // What the site says, else what chat already knows.
-        let Some(user) = profile.map(|profile| &profile.user).or(card.user.as_ref()) else {
-            lines.push(line(match status {
-                None => "Loading...".to_owned(),
-                Some(Some(401 | 403)) => LOGIN_WANTED.to_owned(),
-                Some(_) => "Profile details unavailable.".to_owned(),
-            }));
-            return lines;
-        };
+        let nobody = DggUser::default();
+        let user = profile
+            .map(|profile| &profile.user)
+            .or(card.user.as_ref())
+            .unwrap_or(&nobody);
 
         if !user.watching_platform.is_empty() {
             let (platform, id) = (&user.watching_platform, &user.watching_id);
@@ -875,9 +893,23 @@ impl ChatWindow {
                     .into_any_element(),
             );
         }
-        if let Some(created) = user.created.and_then(local_date) {
-            lines.push(line(format!("Created: {created}")));
-        }
+        let created = user.created.and_then(|created| {
+            let created = jiff::Timestamp::from_second(created).ok()?;
+            let ago = format_long_friendly_duration(created, jiff::Timestamp::now());
+            Some((local_date(created), format!("{ago} ago")))
+        });
+        lines.push(match created {
+            Some((date, ago)) => self
+                .with_tip(
+                    div()
+                        .id("usercard-created")
+                        .child(format!("Created: {date}")),
+                    ago,
+                )
+                .into_any_element(),
+            None if card.profile.is_none() => line(format!("Created: {LOADING}")),
+            None => line(format!("Created: {UNAVAILABLE}")),
+        });
         // The site has `subscriber` among the features but no tier.
         if user.sub_tier > 0 {
             lines.push(line(format!("Subscriber, tier {}", user.sub_tier)));
@@ -889,10 +921,9 @@ impl ChatWindow {
         }
 
         let Some(profile) = profile else {
-            match status {
-                None => lines.push(line("Loading profile...".to_owned())),
-                Some(Some(401 | 403)) => lines.push(line(LOGIN_WANTED.to_owned())),
-                Some(_) => lines.push(line("Profile details unavailable.".to_owned())),
+            lines.push(blank());
+            if let Some(Err(Some(401 | 403))) = &card.profile {
+                lines.push(line(LOGIN_WANTED.to_owned()));
             }
             return lines;
         };
@@ -913,14 +944,11 @@ impl ChatWindow {
     }
 }
 
-/// The day of a time in Unix seconds, where the user is.
-fn local_date(seconds: i64) -> Option<String> {
-    let time = jiff::Timestamp::from_second(seconds).ok()?;
-    Some(
-        time.to_zoned(jiff::tz::TimeZone::system())
-            .date()
-            .to_string(),
-    )
+/// The day of a time, where the user is.
+fn local_date(time: jiff::Timestamp) -> String {
+    time.to_zoned(jiff::tz::TimeZone::system())
+        .date()
+        .to_string()
 }
 
 /// Whether the card of `nick` lists the message (`checkMessageUserName`): what they said, what was

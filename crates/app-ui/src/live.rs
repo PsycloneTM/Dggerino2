@@ -286,6 +286,8 @@ enum Update {
     },
     /// The name the chat is connected as.
     Account(String),
+    /// The user's name as the site spells it.
+    NameConfirmed(String),
     /// What the site said about the key of [`Command::Login`].
     Login {
         attempt: u64,
@@ -371,8 +373,10 @@ fn banner_text(view: &Entity<BannerView>, cx: &App) -> impl IntoElement + use<> 
 enum Command {
     /// What chat knows of this user, for the user card.
     UserCard(String),
-    /// A line from the input box, or a vote.
+    /// A line from the input box.
     Say(String),
+    /// A vote for this option (from 1) of the running poll.
+    Vote(usize),
     Reconnect,
     /// Whether any split shows the chat now. It is connected only while one does.
     ChatShown(bool),
@@ -405,7 +409,7 @@ const PANEL_ROWS: usize = 20_000;
 
 /// The text shown when the pointer rests on a button.
 struct Tip {
-    text: &'static str,
+    text: gpui::SharedString,
     background: gpui::Rgba,
     foreground: gpui::Rgba,
 }
@@ -420,7 +424,7 @@ impl Render for Tip {
             .bg(self.background)
             .text_color(self.foreground)
             .text_size(px(12.0))
-            .child(self.text)
+            .child(self.text.clone())
     }
 }
 
@@ -573,6 +577,10 @@ impl DggChatHost<ImagePtr, ImageSet> for Host {
 
     fn quit(&self) {
         self.updates.send(Update::Quit);
+    }
+
+    fn name_confirmed(&self, name: &str) {
+        self.updates.send(Update::NameConfirmed(name.to_owned()));
     }
 }
 
@@ -734,6 +742,7 @@ async fn serve(
                         server.channel().reconnect();
                     }
                     Some(Command::Say(line)) => server.channel().send_message(&line),
+                    Some(Command::Vote(option)) => server.cast_poll_vote(option),
                     Some(Command::Thumbnail(url)) => {
                         let network = network.clone();
                         let updates = updates.clone();
@@ -1228,6 +1237,10 @@ struct ChatWindow {
     pin_closed: bool,
     pin_view: Entity<ChannelView<ImagePtr, ImageSet>>,
     poll: PollState,
+    /// The option of a poll that the open menu copies.
+    poll_option: String,
+    /// How many splits showed the chat when last counted.
+    chats: usize,
     /// The question, then the options.
     poll_views: Vec<Entity<BannerView>>,
 }
@@ -1323,17 +1336,31 @@ impl ChatWindow {
 
     /// Whether a split of any window shows the chat.
     fn any_window_shows_chat(&self) -> bool {
+        self.count_chats() > 0
+    }
+
+    /// How many splits of all windows show the chat.
+    fn count_chats(&self) -> usize {
         let parked = self.parked.iter().map(|surface| &surface.tabs);
         let unopened = self.unopened.iter().map(|popup| &popup.tabs);
         std::iter::once(&self.tabs)
             .chain(parked)
             .chain(unopened)
-            .any(tabs::any_chat)
+            .map(tabs::count_chats)
+            .sum()
     }
 
     /// Has the chat connected while a split shows it, and only then. For after the splits change.
     fn update_chat_shown(&mut self) {
-        let shown = self.any_window_shows_chat();
+        let chats = self.count_chats();
+        let added = chats > std::mem::replace(&mut self.chats, chats);
+        let shown = chats > 0;
+        // A chat that gave up (banned, too many connections) is tried again for a new split.
+        if added && self.chat_shown && self.connection == Connection::Refused {
+            self.connection = Connection::Connecting;
+            // Fails only if the chat thread is gone.
+            let _ = self.typed.send(Command::Reconnect);
+        }
         if shown != self.chat_shown {
             self.chat_shown = shown;
             // Fails only if the chat thread is gone.
@@ -1530,6 +1557,15 @@ impl ChatWindow {
                 self.user_name = name;
                 // whose messages the filters let through depends on it
                 self.refresh_filters(cx);
+            }
+            Update::NameConfirmed(name) => {
+                // the account only knows the name in lower case until now
+                if self.accounts.set_current_display_name(&name) {
+                    if let Some(file) = &self.settings_file {
+                        crate::saved::save_accounts(file, &self.accounts);
+                    }
+                    self.apply(Update::Account(name), window, cx);
+                }
             }
             Update::Login { attempt, answer } => {
                 self.login_answered(attempt, answer, window, cx);
@@ -1831,7 +1867,7 @@ impl ChatWindow {
             .when(!tip.is_empty(), |button| {
                 button.tooltip(move |_, cx| {
                     cx.new(|_| Tip {
-                        text: tip,
+                        text: tip.into(),
                         background,
                         foreground,
                     })
@@ -2276,6 +2312,8 @@ impl ChatWindow {
         } else {
             rgb(0x28_28_28)
         };
+        let tip_background = self.color("splits.background");
+        let tip_foreground = self.color("messages.textColors.regular");
         let content = div()
             .flex()
             .flex_col()
@@ -2302,17 +2340,27 @@ impl ChatWindow {
                                 self.scaled(9.0),
                                 self.color("messages.textColors.regular"),
                             ))
+                            .tooltip(move |_, cx| {
+                                cx.new(|_| Tip {
+                                    text: "Hide the pinned message".into(),
+                                    background: tip_background,
+                                    foreground: tip_foreground,
+                                })
+                                .into()
+                            })
                             .on_click(cx.listener(Self::dismiss_pin)),
                     ),
             )
             .child(banner_text(&self.pin_view, cx))
-            .child(
-                div()
-                    .pt(self.scaled(1.0))
-                    .text_size(self.scaled(12.0))
-                    .text_color(rgb(0xad_ad_b8))
-                    .child(footer),
-            );
+            .when(self.appearance.timestamps, |content| {
+                content.child(
+                    div()
+                        .pt(self.scaled(1.0))
+                        .text_size(self.scaled(12.0))
+                        .text_color(rgb(0xad_ad_b8))
+                        .child(footer),
+                )
+            });
         // the two lines have different colours, so only one can be a border
         Some(
             div()
@@ -2329,16 +2377,10 @@ impl ChatWindow {
         cx.notify();
     }
 
-    /// Typing an option's number votes, so a click sends the same.
-    fn vote(&mut self, option: usize, cx: &mut Context<Self>) {
-        let open = self
-            .poll
-            .shown()
-            .is_some_and(|poll| !poll.ended && poll.can_vote);
+    /// Votes for an option. The chat says so if the user can't.
+    fn vote(&self, option: usize) {
         // Fails only if the chat thread is gone.
-        if open && self.typed.send(Command::Say(option.to_string())).is_ok() {
-            cx.notify();
-        }
+        let _ = self.typed.send(Command::Vote(option));
     }
 
     /// The running poll, or the result of the one that just ended, laid out as
@@ -2349,6 +2391,7 @@ impl ChatWindow {
         let scale = self.appearance.scale;
         let all = all_votes(poll);
         let best = poll.totals.iter().copied().max().unwrap_or(0);
+        let (bars, sliding) = self.poll.bars(Instant::now());
         let status = if poll.ended {
             format!("Poll ended · {}", votes_text(poll.votes_cast))
         } else {
@@ -2392,7 +2435,7 @@ impl ChatWindow {
                     };
                     let leads = poll.ended && best > 0 && votes == best;
                     let mine = usize::try_from(poll.my_vote).is_ok_and(|mine| mine == number);
-                    let width = if poll.hidden { 0.0 } else { share as f32 };
+                    let width = bars.get(index).copied().unwrap_or(0.0) as f32;
                     // While a hidden poll runs every bar is faintly full, so none reads as zero.
                     let alpha = match (poll.hidden, leads) {
                         (true, _) => 40,
@@ -2450,12 +2493,30 @@ impl ChatWindow {
                     // The gaps belong to the row, so a click there votes too.
                     div()
                         .id(("poll-option", index))
+                        .debug_selector(|| format!("poll-option-{index}"))
                         .py(px(gap))
                         .when(!poll.ended && poll.can_vote, |row| row.cursor_pointer())
                         .child(option)
-                        .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
-                            this.vote(number, cx);
+                        .on_click(cx.listener(move |this, _: &ClickEvent, _, _| {
+                            this.vote(number);
                         }))
+                        // A left click votes, so the text is copied from a menu.
+                        .on_mouse_down(
+                            MouseButton::Right,
+                            cx.listener(move |this, event: &MouseDownEvent, window, cx| {
+                                cx.stop_propagation();
+                                let option = this
+                                    .poll
+                                    .shown()
+                                    .and_then(|poll| poll.options.get(index))
+                                    .map(|option| option.replace(['\n', '\r'], " "));
+                                if let Some(option) = option {
+                                    this.poll_option = option;
+                                    let kind = menus::MenuKind::PollOption;
+                                    this.open_menu(kind, event.position, window, cx);
+                                }
+                            }),
+                        )
                 })
                 .collect()
         };
@@ -2494,7 +2555,8 @@ impl ChatWindow {
                                 "Show the options"
                             } else {
                                 "Collapse the poll"
-                            },
+                            }
+                            .into(),
                             background: tip_background,
                             foreground: tip_foreground,
                         })
@@ -2520,7 +2582,16 @@ impl ChatWindow {
                 .child(header)
                 .children(self.poll_views.first().map(|view| banner_text(view, cx)))
                 .when(!rows.is_empty(), |banner| {
-                    banner.child(div().children(rows))
+                    banner.child(div().children(rows)).when(sliding, |banner| {
+                        banner.child(
+                            gpui::canvas(
+                                |_, _, _| (),
+                                |_, (), window, _| window.request_animation_frame(),
+                            )
+                            .absolute()
+                            .size_0(),
+                        )
+                    })
                 })
                 .when(!poll.ended, |banner| {
                     banner.child(
@@ -3125,9 +3196,11 @@ pub(crate) fn open_chat(saved: Option<Saved>, replaced: Option<AnyWindowHandle>,
                 cx.observe_window_appearance(window, ChatWindow::system_appearance_changed)
                     .detach();
                 let emoji_set = appearance.emoji_set.clone();
-                let chat_shown = std::iter::once(&tabs)
+                let chats: usize = std::iter::once(&tabs)
                     .chain(popups.iter().map(|popup| &popup.tabs))
-                    .any(tabs::any_chat);
+                    .map(tabs::count_chats)
+                    .sum();
+                let chat_shown = chats > 0;
                 let (typed, updates) = session(
                     emoji_set,
                     start_account,
@@ -3290,6 +3363,7 @@ pub(crate) fn open_chat(saved: Option<Saved>, replaced: Option<AnyWindowHandle>,
                     input,
                     typed,
                     chat_shown,
+                    chats,
                     stream: DggStreamInfo::default(),
                     embeds: None,
                     embeds_search,
@@ -3373,6 +3447,7 @@ pub(crate) fn open_chat(saved: Option<Saved>, replaced: Option<AnyWindowHandle>,
                     pin_closed: false,
                     pin_view,
                     poll: PollState::default(),
+                    poll_option: String::new(),
                     poll_views: Vec::new(),
                 }
             })

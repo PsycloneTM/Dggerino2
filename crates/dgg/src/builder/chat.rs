@@ -220,6 +220,7 @@ pub fn make_chat_message<Img, Set>(
             backlog,
             greentext: msg.greentext,
             style: body_style,
+            plain_names: false,
         },
         ctx,
     );
@@ -274,6 +275,8 @@ pub(super) struct TextLook {
     pub(super) backlog: bool,
     pub(super) greentext: bool,
     pub(super) style: FontStyle,
+    /// Names are words like any other: no colour, no click.
+    pub(super) plain_names: bool,
 }
 
 /// The words of a user's text, with emotes, emoji, links and names. Returns the text shown.
@@ -311,7 +314,7 @@ pub(super) fn append_text<Img, Set>(
             &ctx.words,
             &emotes,
             look.style,
-            false,
+            look.plain_names,
         );
     }
     words.join(" ")

@@ -149,16 +149,16 @@ impl TabChoice {
     }
 }
 
-/// A tab without splits, as `Notebook::addPage` makes it.
-/// Whether a split of any of the tabs shows the chat.
-pub(super) fn any_chat(book: &Notebook<TabDescriptor>) -> bool {
-    let mut roots = book
+/// How many splits of all the tabs show the chat.
+pub(super) fn count_chats(book: &Notebook<TabDescriptor>) -> usize {
+    let roots = book
         .tabs()
         .iter()
         .filter_map(|tab| tab.content.root.as_ref());
-    roots.any(has_chat)
+    roots.map(super::splits::count_chats).sum()
 }
 
+/// A tab without splits, as `Notebook::addPage` makes it.
 pub(super) fn empty_tab() -> TabDescriptor {
     TabDescriptor {
         custom_title: None,

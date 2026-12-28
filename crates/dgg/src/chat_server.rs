@@ -15,6 +15,8 @@ use chat_net::types::NetworkError;
 use chat_net::{NetworkClient, NetworkRequestType, NetworkResult};
 use serde_json::{Value, json};
 use tokio::sync::mpsc;
+use tokio::task::JoinSet;
+use tokio::time::Instant;
 use url::Url;
 
 use crate::account::DggAccount;
@@ -32,7 +34,7 @@ use crate::channel::{DggChannel, DggChannelBackend};
 use crate::combo::{combo_step, strip_slash_command};
 use crate::frame::DggFrame;
 use crate::links::{convert_to_hash_link, hash_link_url};
-use crate::live::{DggLiveSocket, default_live_url};
+use crate::live::{DggLiveEvent, DggLiveSocket, default_live_url};
 use crate::message::{
     DggChatMessage, DggPin, DggSiteEvent, DggVestaboard, error_text, message_hash, moderation_text,
     parse_chat_message, parse_death, parse_pin, parse_poll_start, parse_poll_stop, parse_poll_vote,
@@ -40,6 +42,7 @@ use crate::message::{
 };
 use crate::site_images::SiteImages;
 use crate::socket::{DggWebSocket, DggWebSocketConfig, DggWebSocketControl};
+use crate::stream::{DggStreamInfo, parse_stream_info, stream_info_url};
 use crate::time::{now_millis, now_seconds};
 use crate::user::{DggProfile, DggUser, parse_user_info};
 
@@ -51,6 +54,12 @@ const MAX_MESSAGE_LENGTH: usize = 512;
 const SITE_TIMEOUT_MS: u64 = 10_000;
 /// How long the page and its stylesheets may take together. Chat waits for them.
 const SITE_DEADLINE: Duration = Duration::from_secs(15);
+/// How long the live socket has for its first stream info before the site is asked for it.
+const STREAM_SOCKET_GRACE: Duration = Duration::from_secs(3);
+/// How often the site is asked, while the live socket doesn't tell.
+const STREAM_POLL_INTERVAL: Duration = Duration::from_secs(60);
+/// How long what the live socket told is taken to be current.
+const STREAM_SOCKET_FRESH: Duration = Duration::from_secs(5 * 60);
 /// How long the splatter behind a completed x10+ combo stays red.
 const COMBO_GREY_AFTER: Duration = Duration::from_secs(3);
 /// Which links `/embed` and `/postembed` take.
@@ -76,6 +85,9 @@ pub trait DggChatHost<Img, Set>: ChatHost<Img, Set> + Send + Sync {
 
     /// Closes the application after `/quit`.
     fn quit(&self);
+
+    /// The site accepted the login and spells the user's name like this.
+    fn name_confirmed(&self, _name: &str) {}
 }
 
 /// What the chat server reports to the caller.
@@ -127,6 +139,8 @@ pub struct DggEndpoints {
     pub chat: DggWebSocketConfig,
     /// The live (stream status) websocket.
     pub live: Url,
+    /// Where to ask for the stream status while the live socket doesn't tell. `None` to not ask.
+    pub stream_info: Option<Url>,
     /// Whether to fetch the manifests and site images from the site. If not, frames are shown as
     /// they arrive, without emotes and flairs.
     pub load_assets: bool,
@@ -285,6 +299,7 @@ impl<Img: 'static + Send + Sync, Set: 'static + Send + Sync> DggChatServer<Img, 
         self.start_with(DggEndpoints {
             chat: DggWebSocketConfig::default(),
             live: default_live_url(),
+            stream_info: Some(stream_info_url()),
             load_assets: true,
         })
     }
@@ -322,19 +337,8 @@ impl<Img: 'static + Send + Sync, Set: 'static + Send + Sync> DggChatServer<Img, 
             server.set_site_images_loaded();
         }
 
-        let (live_socket, mut live_events_rx) = DggLiveSocket::start(endpoints.live);
-        let live_server = Arc::clone(&server);
-        tokio::spawn(async move {
-            let channel = live_server.channel();
-            while let Some(event) = live_events_rx.recv().await {
-                match event {
-                    crate::live::DggLiveEvent::StreamInfo(info) => channel.set_stream_info(info),
-                    crate::live::DggLiveEvent::Embeds(_) => {}
-                    crate::live::DggLiveEvent::Opened
-                    | crate::live::DggLiveEvent::Closed { .. } => {}
-                }
-            }
-        });
+        let (live_socket, live_events_rx) = DggLiveSocket::start(endpoints.live);
+        tokio::spawn(Arc::clone(&server).follow_stream(live_events_rx, endpoints.stream_info));
 
         let chat_server = Arc::clone(&server);
         tokio::spawn(async move {
@@ -342,6 +346,65 @@ impl<Img: 'static + Send + Sync, Set: 'static + Send + Sync> DggChatServer<Img, 
         });
 
         (socket, live_socket)
+    }
+
+    /// Keeps the stream info current until the live socket is stopped. The socket tells as soon
+    /// as something changes; `fallback` is asked only while it is down or silent.
+    async fn follow_stream(
+        self: Arc<Self>,
+        mut events: mpsc::UnboundedReceiver<DggLiveEvent>,
+        fallback: Option<Url>,
+    ) {
+        let started = Instant::now();
+        let mut ask_at = started + STREAM_SOCKET_GRACE;
+        let mut open = false;
+        let mut told: Option<Instant> = None;
+        // At most one request. It ends with this function.
+        let mut asking = JoinSet::new();
+        loop {
+            tokio::select! {
+                event = events.recv() => match event {
+                    None => return,
+                    Some(DggLiveEvent::StreamInfo(info)) => {
+                        told = Some(Instant::now());
+                        self.channel().set_stream_info(info);
+                    }
+                    Some(DggLiveEvent::Opened) => open = true,
+                    Some(DggLiveEvent::Closed { .. }) => open = false,
+                    Some(DggLiveEvent::Embeds(_)) => {}
+                },
+                Some(answer) = asking.join_next() => {
+                    // Nothing for a bad answer, so that a hiccup of the site isn't "offline".
+                    let Ok((asked, Some(info))) = answer else {
+                        continue;
+                    };
+                    // unless the socket told something newer meanwhile
+                    if told.is_none_or(|told| told <= asked) {
+                        self.channel().set_stream_info(info);
+                    }
+                }
+                () = tokio::time::sleep_until(ask_at), if fallback.is_some() => {
+                    let now = Instant::now();
+                    ask_at = if ask_at < started + STREAM_POLL_INTERVAL {
+                        started + STREAM_POLL_INTERVAL
+                    } else {
+                        now + STREAM_POLL_INTERVAL
+                    };
+                    let fresh = open
+                        && told.is_some_and(|told| now.duration_since(told) < STREAM_SOCKET_FRESH);
+                    if let Some(url) = fallback.clone().filter(|_| !fresh && asking.is_empty()) {
+                        let server = Arc::clone(&self);
+                        asking.spawn(async move { (now, server.ask_stream_info(&url).await) });
+                    }
+                }
+            }
+        }
+    }
+
+    async fn ask_stream_info(&self, url: &Url) -> Option<DggStreamInfo> {
+        let result = self.fetch_site(url.as_str()).await.ok()?;
+        let answer = result.parse_json().filter(|_| result.is_success())?;
+        parse_stream_info(&answer)
     }
 
     async fn load_initial_assets(self: Arc<Self>) {
@@ -669,7 +732,14 @@ impl<Img: 'static + Send + Sync, Set: 'static + Send + Sync> DggChatServer<Img, 
     /// The pinned message as the banner shows it. Never added to the channel.
     #[must_use]
     pub fn pin_banner_message(&self, pin: &DggPin) -> Message<Img, Set> {
-        self.with_chat_context(|ctx| crate::builder::make_pin_banner_message(pin, ctx))
+        let mut pin = pin.clone();
+        // The flairs the event carries, else what the viewer list knows
+        if pin.user.features.is_empty()
+            && let Some(known) = self.channel().find_user(&pin.user.nick)
+        {
+            pin.user = known;
+        }
+        self.with_chat_context(|ctx| crate::builder::make_pin_banner_message(&pin, ctx))
     }
 
     fn add_system_line(&self, timestamp_ms: i64, text: &str, backlog: bool, moderation: bool) {
@@ -1045,11 +1115,15 @@ impl<Img: 'static + Send + Sync, Set: 'static + Send + Sync> DggChatServer<Img, 
         let nick = obj.get("nick").and_then(Value::as_str).unwrap_or_default();
         if !nick.is_empty() {
             *self.my_nick.lock().unwrap_or_else(|e| e.into_inner()) = Some(nick.to_owned());
+            // the account only knows the name in lower case until now
+            self.host.name_confirmed(nick);
         }
         let text = match &*self.my_nick.lock().unwrap_or_else(|e| e.into_inner()) {
             Some(nick) => format!("Connected to destiny.gg chat as {nick}."),
             None if self.is_logged_in() => {
-                "destiny.gg did not accept the login key, so you are connected as Guest.".to_owned()
+                "destiny.gg did not accept the saved login key, so you are connected as Guest. \
+                 Add a new key under Settings > Accounts > Add new account > Dgg."
+                    .to_owned()
             }
             None => "Connected to destiny.gg chat as Guest.".to_owned(),
         };
@@ -1189,18 +1263,10 @@ impl<Img: 'static + Send + Sync, Set: 'static + Send + Sync> DggChatServer<Img, 
 
         // While a poll runs, an option's number votes instead of chatting.
         if text.bytes().all(|b| b.is_ascii_digit())
-            && let Some(poll) = self.channel().poll().filter(|poll| !poll.ended)
             && let Ok(option) = text.parse::<usize>()
-            && (1..=poll.options.len()).contains(&option)
+            && let Some(vote) = self.vote(option)
         {
-            return if poll.can_vote {
-                OutgoingAction::Send {
-                    name: "CASTVOTE",
-                    data: json!({ "vote": option.to_string() }),
-                }
-            } else {
-                site_error("alreadyvoted")
-            };
+            return vote;
         }
 
         // Before the slash check, so a whisper can never be said in public chat.
@@ -1226,6 +1292,32 @@ impl<Img: 'static + Send + Sync, Set: 'static + Send + Sync> DggChatServer<Img, 
                 )]),
                 _ => chat(text),
             },
+        }
+    }
+
+    /// A vote for the option (from 1) of the running poll. `None` if there is no such option.
+    fn vote(&self, option: usize) -> Option<OutgoingAction> {
+        let poll = self.channel().poll().filter(|poll| !poll.ended)?;
+        if !(1..=poll.options.len()).contains(&option) {
+            return None;
+        }
+        Some(if !self.is_logged_in() {
+            site_error("needlogin")
+        } else if poll.can_vote {
+            OutgoingAction::Send {
+                name: "CASTVOTE",
+                data: json!({ "vote": option.to_string() }),
+            }
+        } else {
+            site_error("alreadyvoted")
+        })
+    }
+
+    /// Votes for an option of the running poll, as a click on it does. Says so if the user can't;
+    /// does nothing without a running poll.
+    pub fn cast_poll_vote(&self, option: usize) {
+        if let Some(vote) = self.vote(option) {
+            self.execute_action(vote);
         }
     }
 
@@ -1696,6 +1788,87 @@ mod tests {
         server.handle_frame(&event("PIN", json!({ "data": "" })));
         assert!(server.channel().pinned_message().is_none());
         assert!(server.channel().message_snapshot().is_empty());
+    }
+
+    #[test]
+    fn a_name_in_the_pin_banner_is_a_plain_word() {
+        use chat_model::element_flags::MessageElementFlags;
+        let server = test_server();
+        server.handle_frame(&event(
+            "NAMES",
+            json!({ "connectioncount": 1, "usercount": 1, "users": [{ "nick": "Alice", "id": 42 }] }),
+        ));
+        let pin = DggPin {
+            text: "thanks Alice".to_owned(),
+            ..DggPin::default()
+        };
+        let banner = server.pin_banner_message(&pin);
+        assert!(!banner.elements.iter().any(|element| {
+            element.flags.contains(MessageElementFlags::MENTION)
+                || element.link.kind != chat_model::link::LinkType::None
+        }));
+    }
+
+    /// Answers every request with the same stream info, and counts them.
+    async fn stream_info_site(answer: &'static str) -> (Url, Arc<std::sync::atomic::AtomicUsize>) {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+            .await
+            .expect("a free port");
+        let address = listener.local_addr().expect("the port");
+        let asked = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let counted = Arc::clone(&asked);
+        tokio::spawn(async move {
+            while let Ok((mut peer, _)) = listener.accept().await {
+                let _ = peer.read(&mut [0; 2048]).await;
+                counted.fetch_add(1, Ordering::SeqCst);
+                let head = format!(
+                    "HTTP/1.1 200 OK\r\nConnection: close\r\nContent-Length: {}\r\n\r\n",
+                    answer.len()
+                );
+                let _ = peer.write_all(head.as_bytes()).await;
+                let _ = peer.write_all(answer.as_bytes()).await;
+            }
+        });
+        let url = Url::parse(&format!("http://{address}/")).expect("test address");
+        (url, asked)
+    }
+
+    const LIVE_ANSWER: &str =
+        r#"{"success":true,"data":{"streams":{"kick":{"live":true,"id":"destiny"}}}}"#;
+
+    #[tokio::test]
+    async fn the_site_is_asked_while_the_live_socket_is_silent() {
+        let (url, _) = stream_info_site(LIVE_ANSWER).await;
+        let server = test_server();
+        let (_events, received) = mpsc::unbounded_channel();
+        let following = tokio::spawn(Arc::clone(&server).follow_stream(received, Some(url)));
+        let deadline = Instant::now() + Duration::from_secs(20);
+        while !server.channel().stream_info().is_live && Instant::now() < deadline {
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+        assert!(server.channel().stream_info().is_live);
+        following.abort();
+    }
+
+    #[tokio::test]
+    async fn the_site_is_not_asked_while_the_live_socket_tells() {
+        let (url, asked) = stream_info_site(LIVE_ANSWER).await;
+        let server = test_server();
+        let (events, received) = mpsc::unbounded_channel();
+        let following = tokio::spawn(Arc::clone(&server).follow_stream(received, Some(url)));
+        let told = [
+            DggLiveEvent::Opened,
+            DggLiveEvent::StreamInfo(DggStreamInfo::default()),
+        ];
+        for event in told {
+            events.send(event).expect("it listens");
+        }
+        tokio::time::sleep(STREAM_SOCKET_GRACE + Duration::from_millis(500)).await;
+        assert_eq!(asked.load(Ordering::SeqCst), 0);
+        // it ends with the socket
+        drop(events);
+        following.await.expect("it ended");
     }
 
     #[test]

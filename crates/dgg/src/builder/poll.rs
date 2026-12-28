@@ -35,6 +35,7 @@ pub fn make_poll_message<Img, Set>(
         backlog,
         greentext: false,
         style: FontStyle::ChatMedium,
+        plain_names: false,
     };
 
     let mut text = String::new();

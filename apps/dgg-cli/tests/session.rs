@@ -100,6 +100,7 @@ async fn logged_in_session_with_a_reconnect() {
     let (socket, live) = server.start_with(DggEndpoints {
         chat: DggWebSocketConfig::new(chat_url),
         live: live_url,
+        stream_info: None,
         load_assets: false,
     });
 

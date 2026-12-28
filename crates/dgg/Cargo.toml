@@ -22,4 +22,4 @@ tracing = "0.1"
 url = "2"
 
 [dev-dependencies]
-tokio = { version = "1", features = ["rt", "macros", "test-util"] }
+tokio = { version = "1", features = ["rt", "macros", "test-util", "net", "io-util"] }

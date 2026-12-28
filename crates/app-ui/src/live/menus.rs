@@ -33,6 +33,7 @@ use crate::{input, topmost};
 const ROW_HEIGHT: f32 = 24.0;
 const LINE_HEIGHT: f32 = 2.0;
 const INPUT_WIDTH: f32 = 177.0;
+const POLL_WIDTH: f32 = 120.0;
 /// The room for a check box at the left of the labels.
 const LABEL_LEFT: f32 = 28.0;
 const TAB_WIDTH: f32 = 325.0;
@@ -57,6 +58,8 @@ pub(super) enum MenuKind {
     Input(input::Editable),
     /// What there is to say about an update (see `update`).
     Update,
+    /// The right-click menu of an option of the poll.
+    PollOption,
 }
 
 /// A menu that opens beside its entry.
@@ -633,6 +636,15 @@ impl ChatWindow {
             MenuKind::Strip => self.strip_entries(),
             MenuKind::Split => self.split_entries(),
             MenuKind::Input(can) => self.input_entries(can),
+            MenuKind::PollOption => {
+                let text = self.poll_option.clone();
+                vec![
+                    item("Copy option", move |_, _, cx| {
+                        cx.write_to_clipboard(gpui::ClipboardItem::new_string(text.clone()));
+                    })
+                    .into(),
+                ]
+            }
         }
     }
 
@@ -1060,6 +1072,7 @@ fn menu_width(kind: MenuKind) -> f32 {
         MenuKind::Strip => STRIP_WIDTH,
         MenuKind::Split => SPLIT_WIDTH,
         MenuKind::Input(_) => INPUT_WIDTH,
+        MenuKind::PollOption => POLL_WIDTH,
     }
 }
 

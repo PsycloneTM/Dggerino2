@@ -196,6 +196,7 @@ fn append_body<Img, Set>(
         backlog,
         greentext,
         style: FontStyle::ChatMedium,
+        plain_names: false,
     };
     append_text(builder, &event.text, user, look, ctx)
 }
@@ -407,6 +408,7 @@ pub fn make_broadcast_message<Img, Set>(
         backlog,
         greentext: false,
         style: FontStyle::ChatMedium,
+        plain_names: false,
     };
     let shown = append_text(&mut builder, text, user, look, ctx);
     let message = builder.message_mut();

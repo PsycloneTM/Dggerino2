@@ -346,8 +346,17 @@ impl ChatWindow {
         if let Some(file) = &self.settings_file {
             save_accounts(file, &self.accounts);
         }
-        let data = self.accounts.current().to_data();
+        let account = self.accounts.current();
+        let text = if account.is_anonymous() {
+            "Logged out. Reconnecting as Guest...".to_owned()
+        } else {
+            format!("Reconnecting as {}...", account.display_name())
+        };
+        let data = account.to_data();
         self.restart(data, window, cx);
+        if self.chat_shown {
+            self.notice(&text, cx);
+        }
     }
 
     pub(super) fn save(&self, path: &str, value: serde_json::Value) {

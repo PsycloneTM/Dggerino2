@@ -28,6 +28,7 @@ pub fn make_pin_banner_message<Img, Set>(
         backlog: false,
         greentext: false,
         style: FontStyle::ChatMedium,
+        plain_names: true,
     };
     let shown = append_text(&mut builder, &pin.text, &pin.user, look, ctx);
     builder.message_mut().message_text = shown;
@@ -71,6 +72,7 @@ pub fn make_pin_message<Img, Set>(
         backlog,
         greentext: false,
         style: FontStyle::ChatMedium,
+        plain_names: false,
     };
     let shown = append_text(&mut builder, &text, user, look, ctx);
     let message = builder.message_mut();

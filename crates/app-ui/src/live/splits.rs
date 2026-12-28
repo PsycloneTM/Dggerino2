@@ -49,6 +49,14 @@ pub(super) fn has_chat(node: &LayoutNode) -> bool {
     }
 }
 
+/// How many splits below `node` show the chat.
+pub(super) fn count_chats(node: &LayoutNode) -> usize {
+    match &node.node {
+        Node::Split(split) => usize::from(split.kind == "dgg"),
+        Node::Container { items, .. } => items.iter().map(count_chats).sum(),
+    }
+}
+
 /// The weight of a node in a column or a row.
 fn weight(node: &LayoutNode, vertical: bool) -> f64 {
     usable(if vertical { node.flex_v } else { node.flex_h })

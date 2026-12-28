@@ -824,3 +824,78 @@ fn an_update_shows_a_button_that_asks(cx: &mut TestAppContext) {
     assert!(chat.cx.debug_bounds("update-dismiss").is_none());
     assert!(chat.cx.debug_bounds("update").is_none());
 }
+
+/// `DggChatServer::onMe`: an account saved in lower case is shown as the site spells it.
+#[gpui::test]
+fn the_name_is_shown_as_the_site_spells_it(cx: &mut TestAppContext) {
+    let mut chat = open(cx, json!({}));
+    chat.window.update(chat.cx, |chat, _| {
+        chat.accounts.add_and_activate(&DggAccountData {
+            username: "tester".to_owned(),
+            user_id: 7,
+            login_key: "a".repeat(64),
+        });
+    });
+    chat.update(Update::NameConfirmed("Tester".to_owned()));
+    // a late answer about another account changes nothing
+    chat.update(Update::NameConfirmed("Someone".to_owned()));
+    chat.window.read_with(chat.cx, |chat, _| {
+        assert_eq!(chat.accounts.current().display_name(), "Tester");
+        assert_eq!(chat.user_name, "Tester");
+    });
+}
+
+/// `DggChatServer::ensureConnected`: a chat that gave up is tried again when a split asks for it.
+#[gpui::test]
+fn another_split_retries_a_refused_chat(cx: &mut TestAppContext) {
+    let mut chat = open(cx, json!({}));
+    let window = chat.window.clone();
+    window.update(chat.cx, |chat, _| chat.update_chat_shown());
+    chat.update(Update::Connection(Connection::Refused));
+    let retried = |chat: &mut Chat| {
+        let retry = |command: &Command| matches!(command, Command::Reconnect);
+        chat.requests().iter().any(retry)
+    };
+    window.update(chat.cx, |chat, cx| chat.close_split(cx));
+    assert!(!retried(&mut chat), "a closed split asks for nothing");
+    window.update(chat.cx, |chat, cx| chat.reopen_split(cx));
+    assert!(retried(&mut chat));
+}
+
+fn running_poll() -> dgg::DggPoll {
+    let now = jiff::Timestamp::now().as_millisecond();
+    dgg::DggPoll {
+        id: "poll".to_owned(),
+        question: "Which?".to_owned(),
+        options: vec!["one\ntwo".to_owned(), "three".to_owned()],
+        totals: vec![0, 0],
+        started_at_ms: now,
+        ends_at_ms: now + 60_000,
+        duration_ms: 60_000,
+        ..Default::default()
+    }
+}
+
+/// A click is sent even after voting, as the chat answers "You have already voted!".
+#[gpui::test]
+fn a_poll_option_votes_and_copies(cx: &mut TestAppContext) {
+    let mut chat = open(cx, json!({}));
+    chat.update(Update::Poll(Some(running_poll())));
+    let option = chat.bounds("poll-option-0").center();
+    chat.cx.simulate_click(option, Modifiers::default());
+    let voted = |command: &Command| matches!(command, Command::Vote(1));
+    assert!(chat.requests().iter().any(voted));
+
+    chat.window
+        .update(chat.cx, |chat, _| chat.menu_native_ok = false);
+    chat.cx
+        .simulate_mouse_down(option, gpui::MouseButton::Right, Modifiers::default());
+    chat.cx.run_until_parked();
+    chat.window.read_with(chat.cx, |chat, _| {
+        assert_eq!(chat.poll_option, "one two");
+        let Some(chrome::Menu::List { kind, .. }) = chat.menu else {
+            panic!("the menu is open");
+        };
+        assert_eq!(kind, menus::MenuKind::PollOption);
+    });
+}
