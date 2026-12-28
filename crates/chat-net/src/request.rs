@@ -98,7 +98,7 @@ impl NetworkClient {
     fn builder() -> reqwest::ClientBuilder {
         // `system-proxy` is not enabled for reqwest, so only an explicitly
         // configured CHATTERINO2_PROXY_URL is used.
-        reqwest::Client::builder().user_agent("chatterino-rust/0.0.0")
+        reqwest::Client::builder().user_agent("dggerino/0.0.0")
     }
 
     fn build(

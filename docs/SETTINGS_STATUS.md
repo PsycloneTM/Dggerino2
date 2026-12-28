@@ -59,7 +59,7 @@ Counts are for Windows.
 
 - Enable emote images
 - Animate
-- Animate only when Chatterino is focused
+- Animate only when Dggerino is focused
 - Enable emote completion by typing :
 - Use experimental smarter emote completion.
 - Size (emotes)

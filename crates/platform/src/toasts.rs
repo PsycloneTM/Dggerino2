@@ -76,7 +76,7 @@ pub fn show(toast: Toast, on_click: impl FnOnce() + Send + 'static) {
 fn send(toast: &Toast, on_click: impl FnOnce()) {
     let mut notification = Notification::new();
     notification
-        .appname("Chatterino DGG")
+        .appname("Dggerino")
         .summary(&format!("{} is live!", toast.channel_name))
         .body(&toast.title);
     if let Some(avatar) = toast.avatar.as_ref().and_then(|path| path.to_str()) {

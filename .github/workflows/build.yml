@@ -30,40 +30,20 @@ on:
       - ".github/workflows/**"
   workflow_dispatch:
   merge_group:
+  # No path filter: every commit to main gets a nightly build.
   push:
     branches:
       - master
       - main
       - dgg
-    paths:
-      - "crates/**"
-      - "apps/**"
-      - "benchmarks/**"
-      - "tools/**"
-      - "fixtures/**"
-      - "docs/**"
-      - "resources/**"
-      - "LICENSES/**"
-      - "LICENSE"
-      - ".gitignore"
-      - "Cargo.toml"
-      - "Cargo.lock"
-      - "rust-toolchain.toml"
-      - "rustfmt.toml"
-      - "clippy.toml"
-      - "deny.toml"
-      - "about.toml"
-      - "about.hbs"
-      - "README.md"
-      - "REUSE.toml"
-      - ".github/workflows/**"
 
 permissions:
   contents: read
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
+  # A build of main finishes, so that its nightly is not cut off half way.
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
   CARGO_TERM_COLOR: always
@@ -126,6 +106,16 @@ jobs:
             throw 'Inno Setup did not create the beta installer'
           }
 
+      - name: Build Windows portable zip
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Path portable\Dggerino | Out-Null
+          Copy-Item dist\app.exe portable\Dggerino\dggerino.exe
+          Copy-Item dist\LICENSE, dist\THIRD-PARTY-LICENSES.txt portable\Dggerino\
+          Set-Content portable\Dggerino\modes 'portable'
+          Compress-Archive portable\Dggerino beta\Dggerino.Nightly.Portable.zip
+
       - name: Build macOS beta installer
         if: runner.os == 'macOS'
         run: bash tools/beta/macos.sh "0.0.${{ github.run_number }}"
@@ -157,3 +147,37 @@ jobs:
           name: dggerino-${{ matrix.name }}
           path: dist/
           if-no-files-found: error
+
+  nightly:
+    name: Publish nightly build
+    needs: build
+    # One system failing to build doesn't hold back the others.
+    if: ${{ !cancelled() && github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch') }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Download the installers
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: dggerino-beta-*
+          path: downloads
+          merge-multiple: true
+
+      - name: Replace the nightly release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          shopt -s nullglob
+          mkdir out
+          for f in downloads/*.exe; do cp "$f" out/Dggerino.Nightly.Installer.exe; done
+          for f in downloads/*.zip; do cp "$f" out/; done
+          for f in downloads/*.pkg; do cp "$f" "out/Dggerino.Nightly.macOS-${f##*-}"; done
+          for f in downloads/*.deb; do cp "$f" "out/Dggerino.Nightly.Ubuntu-${f##*_}"; done
+          # Without the Windows installer, keep the previous nightly.
+          test -f out/Dggerino.Nightly.Installer.exe
+          gh release delete nightly-build --cleanup-tag --yes || true
+          gh release create nightly-build out/* --target "$GITHUB_SHA" --prerelease \
+            --title "Nightly Release" \
+            --notes "Built from $GITHUB_SHA (run $GITHUB_RUN_NUMBER). Unsigned builds."

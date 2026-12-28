@@ -136,7 +136,7 @@ pub(super) const GENERAL: &[Row] = &[
     Title("Emotes"),
     Check("Enable", true, false),
     Check("Animate", true, false),
-    Check("Animate only when Chatterino is focused", false, false),
+    Check("Animate only when Dggerino is focused", false, false),
     Check("Enable zero-width emotes", true, true),
     Check("Enable emote completion by typing :", true, true),
     Check("Use experimental smarter emote completion.", false, false),
@@ -160,7 +160,7 @@ pub(super) const GENERAL: &[Row] = &[
     Check("Enable 7TV live emote updates (requires restart)", true, true),
     Check("Send activity to 7TV", true, true),
     Title("Streamer Mode"),
-    Note("Chatterino can automatically change behavior if it detects that any streaming software \
+    Note("Dggerino can automatically change behavior if it detects that any streaming software \
           is running.\nSelect which things you want to change while streaming"),
     Pick("Enable Streamer Mode", "Automatic (Detect streaming software)", false),
     Check("Hide usercard avatars", true, true),
@@ -197,10 +197,10 @@ pub(super) const GENERAL: &[Row] = &[
     Check("Receive beta updates", false, false),
     Title("Browser Integration"),
     #[cfg(windows)]
-    Note("The browser extension replaces the default Twitch.tv chat with Chatterino, and updates \
-          the /watching split on Chatterino when Twitch.tv is open."),
+    Note("The browser extension replaces the default Twitch.tv chat with Dggerino, and updates \
+          the /watching split on Dggerino when Twitch.tv is open."),
     #[cfg(not(windows))]
-    Note("The browser extension updates the /watching split on Chatterino when Twitch.tv is open."),
+    Note("The browser extension updates the /watching split on Dggerino when Twitch.tv is open."),
     Rich(
         "Download for Google Chrome and similar browsers.",
         &[(
@@ -216,18 +216,18 @@ pub(super) const GENERAL: &[Row] = &[
         )],
     ),
     #[cfg(windows)]
-    Note("Portable Chatterino does not register browser integration automatically. Registration \
+    Note("Portable Dggerino does not register browser integration automatically. Registration \
           writes to your Windows user registry to point your browser extension to this copy of \
           Chatterino. You may manually register it below."),
     #[cfg(windows)]
     Button("Register browser integration"),
     #[cfg(windows)]
-    Note("Chatterino only attaches to known browsers to avoid attaching to other windows by \
+    Note("Dggerino only attaches to known browsers to avoid attaching to other windows by \
           accident."),
     #[cfg(windows)]
     Check("Attach to any browser (may cause issues)", false, true),
     Note("A semicolon-separated list of Chrome or Firefox extension IDs allowed to interact with \
-          Chatterino's browser integration (requires restart).\nUsing multiple extension IDs from \
+          Dggerino's browser integration (requires restart).\nUsing multiple extension IDs from \
           different browsers may cause issues."),
     Input("Extra extension IDs", "Extension;IDs;separated;by;semicolons", false),
     #[cfg(not(windows))]

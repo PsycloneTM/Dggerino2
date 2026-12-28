@@ -10,12 +10,12 @@ The application binary.
 
 ## Beta builds
 
-In GitHub Actions, open a successful Build run on main and download the
-`dggerino-beta` artifact for your OS and CPU. Extract the zip and run the
-Windows installer or macOS package, or install the Ubuntu package with
-`sudo apt install ./dggerino-beta_*.deb` from a folder containing just that version.
-These builds are unsigned for distribution. Each Build run uses its run number
-as the last version component. Install a newer package to upgrade manually.
+Every commit to `main` replaces the
+[nightly release](https://github.com/PsycloneTM/Dggerino2/releases/tag/nightly-build) with a Windows
+installer and portable zip, a macOS package and an Ubuntu package. Install the Ubuntu package with
+`sudo apt install ./Dggerino.Nightly.Ubuntu-amd64.deb`. The builds are unsigned. Each Build run uses
+its run number as the last version component. Install a newer package to upgrade manually.
 
-The beta shares settings with the C++ app. Close it and back up your settings
-before first launch. The separate archive artifact also includes the CLI.
+The installed beta shares settings with the C++ app. Close it and back up your settings before first
+launch. The portable zip keeps its settings beside the program. The separate `dggerino-<system>`
+artifact of a Build run also includes the CLI.
