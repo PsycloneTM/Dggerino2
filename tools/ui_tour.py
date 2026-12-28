@@ -5,10 +5,12 @@
 
 usage: py tools/ui_tour.py --cpp DIR --rust DIR [--only NAME ...] [--pointer]
 
-Each DIR is a portable test copy holding DggCompareCpp.exe or DggCompareRust.exe. Clicks and
-keys are posted to the copies' own windows and each window draws itself into a picture, so
-the mouse stays free and other windows may cover them. Scenes marked "pointer" move the real
-mouse and only run with --pointer. The report is target/ui-tour/index.html.
+Each DIR is a portable test copy holding DggCompareCpp.exe or DggCompareRust.exe. The two are
+put side by side on the main screen (C++ left, Rust right), photographed there together and
+compared pixel by pixel. Clicks and keys are posted to the copies' own windows, so the mouse
+stays free; keep it off the two windows, which would light up under it. The windows come to the
+front for the photograph. Scenes marked "pointer" move the real mouse and only run with
+--pointer. The report is target/ui-tour/index.html.
 """
 import argparse
 import ctypes
@@ -20,7 +22,7 @@ import sys
 import time
 from ctypes import wintypes
 
-from PIL import Image
+from PIL import Image, ImageGrab
 
 import capture_pixels
 import compare_pixels
@@ -79,7 +81,7 @@ class Copy:
             sys.exit(f"{folder} is not a portable copy; refusing to touch a real profile")
         (folder / "Settings").mkdir(exist_ok=True)
         (folder / "Settings" / "window-layout.json").write_text(layout_file(tabs), "utf-8")
-        self.user, _, self.enum_proc, self.gdi = api
+        self.user, _, self.enum_proc = api
         quiet = subprocess.STARTUPINFO()
         quiet.dwFlags, quiet.wShowWindow = subprocess.STARTF_USESHOWWINDOW, 4  # no activation
         self.process = subprocess.Popen([str(folder / program)], cwd=folder, startupinfo=quiet)
@@ -142,27 +144,6 @@ class Copy:
             self.post(window, up, 0, at)
         time.sleep(0.6)
 
-    def picture(self, window):
-        """What the window draws, even if another covers it."""
-        width, height = capture_pixels.client_size(self.user, window)
-        user, gdi = self.user, self.gdi
-        screen = user.GetDC(None)
-        memory = gdi.CreateCompatibleDC(screen)
-        bitmap = gdi.CreateCompatibleBitmap(screen, width, height)
-        old = gdi.SelectObject(memory, bitmap)
-        try:
-            if not user.PrintWindow(window, memory, 3):  # client area, composed content
-                raise RuntimeError("the window would not draw itself")
-            header = (ctypes.c_uint32 * 10)(40, width, ctypes.c_uint32(-height), 0x200001)
-            bits = ctypes.create_string_buffer(width * height * 4)
-            gdi.GetDIBits(memory, bitmap, 0, height, bits, header, 0)
-            return Image.frombuffer("RGB", (width, height), bits, "raw", "BGRX", 0, 1).copy()
-        finally:
-            gdi.SelectObject(memory, old)
-            gdi.DeleteObject(bitmap)
-            gdi.DeleteDC(memory)
-            user.ReleaseDC(None, screen)
-
     def close(self):
         for window in self.windows():
             self.post(window, 0x10, 0, 0)  # WM_CLOSE
@@ -175,28 +156,67 @@ class Copy:
 def prepare_api():
     api = capture_pixels.windows_api()
     user = api[0]
-    handle, pointer = wintypes.HANDLE, ctypes.c_void_p
     user.PostMessageW.argtypes = [wintypes.HWND, wintypes.UINT, wintypes.WPARAM, wintypes.LPARAM]
-    user.PrintWindow.argtypes = [wintypes.HWND, handle, wintypes.UINT]
-    user.GetDC.argtypes, user.GetDC.restype = [wintypes.HWND], handle
-    user.ReleaseDC.argtypes = [wintypes.HWND, handle]
-    gdi = ctypes.WinDLL("gdi32")
-    for name, arguments, result in (
-        ("CreateCompatibleDC", [handle], handle),
-        ("CreateCompatibleBitmap", [handle, ctypes.c_int, ctypes.c_int], handle),
-        ("SelectObject", [handle, handle], handle),
-        ("DeleteObject", [handle], wintypes.BOOL),
-        ("DeleteDC", [handle], wintypes.BOOL),
-        ("GetDIBits", [handle, handle, wintypes.UINT, wintypes.UINT, pointer, pointer,
-                       wintypes.UINT], ctypes.c_int),
-    ):
-        function = getattr(gdi, name)
-        function.argtypes, function.restype = arguments, result
-    return (*api, gdi)
+    return api
+
+
+def beside(user, windows):
+    """Puts the two windows next to each other on the main screen, without activating them."""
+    try:
+        capture_pixels.arrange(user, windows)
+    except SystemExit as error:
+        raise RuntimeError(str(error)) from error
+
+
+# Windows rounds a window's corners, and what is behind shows through them.
+CORNER = 8
+
+
+def cover_corners(picture):
+    width, height = picture.size
+    for y in range(min(CORNER, height)):
+        for x in range(min(CORNER, width)):
+            if (CORNER - x - 0.5) ** 2 + (CORNER - y - 0.5) ** 2 > (CORNER - 1) ** 2:
+                for at in ((x, y), (width - 1 - x, y), (x, height - 1 - y),
+                           (width - 1 - x, height - 1 - y)):
+                    picture.putpixel(at, (90, 0, 90))
+
+
+def composed(screen, boxes):
+    """The windows as they stand on the screen, with nothing else that is on it."""
+    left, top = min(box[0] for box in boxes), min(box[1] for box in boxes)
+    right, bottom = max(box[2] for box in boxes), max(box[3] for box in boxes)
+    photo = Image.new("RGB", (right - left, bottom - top), (90, 0, 90))
+    crops = []
+    for box in boxes:
+        crop = screen.crop(box)
+        cover_corners(crop)
+        photo.paste(crop, (box[0] - left, box[1] - top))
+        crops.append(crop)
+    return crops, photo
+
+
+def shoot(user, windows):
+    """One screenshot of the windows where they are: each one's picture, and both together."""
+    try:
+        for window in windows:
+            capture_pixels.stack(user, window, True)
+        time.sleep(0.4)
+        for window in windows:
+            capture_pixels.check_uncovered(user, window)
+        boxes = [capture_pixels.box_of(user, window) for window in windows]
+        # only the main screen, where `beside` put them
+        screen = ImageGrab.grab()
+        return composed(screen, boxes)
+    except SystemExit as error:
+        raise RuntimeError(str(error)) from error
+    finally:
+        for window in windows:
+            capture_pixels.stack(user, window, False)
 
 
 def run_scene(api, folders, scene):
-    """The C++ and Rust pictures of one scene."""
+    """The C++ and Rust pictures of one scene, and the two side by side on the screen."""
     user = api[0]
     copies = []
     try:
@@ -205,11 +225,12 @@ def run_scene(api, folders, scene):
         mains = [copy.main_window() for copy in copies]
         for window in mains:
             capture_pixels.resize(user, window, *SIZE)
+        beside(user, mains)
         # Both load the same live history; give emotes time to arrive.
         time.sleep(scene.get("settle", 6))
         cursor = wintypes.POINT()
         user.GetCursorPos(ctypes.byref(cursor))
-        targets = []
+        targets, pictures = [], []
         try:
             for copy, main in zip(copies, mains):
                 window = main
@@ -221,18 +242,19 @@ def run_scene(api, folders, scene):
                         capture_pixels.stack(user, window, True)
                     copy.step(window, step)
                 popup = scene.get("capture", "main") == "popup"
-                target = copy.newest_popup(main) if popup else main
-                targets.append(target)
+                targets.append(copy.newest_popup(main) if popup else main)
                 if scene.get("pointer"):
                     # the pointer can only be over one of them at a time
-                    targets[-1] = copy.picture(target)
-                    capture_pixels.stack(user, main, False)
+                    pictures += shoot(user, targets[-1:])[0]
         finally:
             if scene.get("pointer"):
                 user.SetCursorPos(cursor.x, cursor.y)
         if scene.get("pointer"):
-            return targets
-        return [copy.picture(target) for copy, target in zip(copies, targets)]
+            return (*pictures, None)
+        # menus and dialogs open over one another, so they are set side by side too
+        beside(user, targets)
+        pictures, photo = shoot(user, targets)
+        return (*pictures, photo)
     finally:
         for copy in copies:
             copy.close()
@@ -260,11 +282,14 @@ def report(rows):
         if row.get("error"):
             parts.append(f"<h2>{name}: not captured</h2><p>{html.escape(row['error'])}</p>")
             continue
+        photo = row.get("photo")
         same = not row["exact"] and not row["resized"]
         verdict = "identical" if same else (
             f"{row['solid']} pixels differ ({row['exact']} with text edges)"
             + (f", sizes {row['sizes']}" if row["resized"] else ""))
         parts.append(f"<h2>{name}: {html.escape(verdict)}</h2>")
+        if photo:
+            parts.append(f"<p>On the screen</p><img src=\"{html.escape(row['name'])}.screen.png\">")
         if not same:
             parts.append(f"<img src=\"{html.escape(row['name'])}.png\">")
     return "\n".join(parts)
@@ -290,7 +315,7 @@ def main(argv=None):
         if scene.get("pointer") and not args.pointer:
             continue
         try:
-            cpp, rust = run_scene(api, {"cpp": args.cpp, "rust": args.rust}, scene)
+            cpp, rust, photo = run_scene(api, {"cpp": args.cpp, "rust": args.rust}, scene)
         except (RuntimeError, OSError) as error:
             rows.append({"name": name, "error": str(error)})
             print(f"FAIL {name}: {error}")
@@ -299,8 +324,10 @@ def main(argv=None):
         cpp.save(OUT / f"{name}.cpp.png")
         rust.save(OUT / f"{name}.rust.png")
         picture.save(OUT / f"{name}.png")
+        if photo:
+            photo.save(OUT / f"{name}.screen.png")
         rows.append({"name": name, "exact": exact, "solid": solid, "resized": resized,
-                     "sizes": f"C++ {cpp.size}, Rust {rust.size}"})
+                     "sizes": f"C++ {cpp.size}, Rust {rust.size}", "photo": bool(photo)})
         print(f"{'ok  ' if not exact and not resized else 'DIFF'} {name}: {solid} ({exact})")
     (OUT / "index.html").write_text(report(rows), "utf-8")
     print(f"report: {OUT / 'index.html'}")

@@ -17,7 +17,7 @@ use gpui::prelude::*;
 use gpui::{
     AnyWindowHandle, App, Bounds, Context, DispatchPhase, Div, FocusHandle, KeyDownEvent,
     MouseButton, MouseDownEvent, Pixels, Point, Size, WeakEntity, Window, WindowBounds, WindowKind,
-    WindowOptions, canvas, div, point, px, rgb, size,
+    WindowOptions, canvas, div, fill, point, px, rgb, rgba, size,
 };
 use tokio::sync::oneshot;
 use url::Url;
@@ -907,15 +907,7 @@ impl ChatWindow {
                 .children(item.check.map(check_box))
                 .child(div().flex_1().child(item.label))
                 .children(item.keys)
-                .when(arrow, |row| {
-                    row.child(
-                        div()
-                            .absolute()
-                            .right(px(4.0))
-                            .text_size(px(9.0))
-                            .child("▶"),
-                    )
-                });
+                .when(arrow, |row| row.child(submenu_arrow(enabled)));
             // Resting on an entry opens its submenu and closes another's.
             if open.is_some() {
                 row = row.on_hover(cx.listener(move |this, hovered: &bool, _, cx| {
@@ -998,22 +990,107 @@ fn menu_width(kind: MenuKind) -> f32 {
     }
 }
 
+/// The C++ check mark, pixel for pixel: the rows of its box, and the grey of each pixel.
+const CHECK_MARK: [(u8, &[(u8, u8)]); 10] = [
+    (2, &[(9, 0x50), (10, 0x3e)]),
+    (3, &[(9, 0xba), (10, 0xc5), (11, 0x38)]),
+    (4, &[(8, 0x6a), (9, 0xd4), (10, 0x8b)]),
+    (5, &[(8, 0xba), (9, 0xcf), (10, 0x41)]),
+    (
+        6,
+        &[
+            (2, 0x41),
+            (3, 0xa1),
+            (4, 0x7c),
+            (7, 0x6a),
+            (8, 0xd4),
+            (9, 0x8b),
+        ],
+    ),
+    (
+        7,
+        &[
+            (2, 0x3a),
+            (3, 0xc4),
+            (4, 0xcb),
+            (5, 0x40),
+            (7, 0xba),
+            (8, 0xcf),
+            (9, 0x41),
+        ],
+    ),
+    (
+        8,
+        &[
+            (3, 0x70),
+            (4, 0xd4),
+            (5, 0x92),
+            (6, 0x6a),
+            (7, 0xd4),
+            (8, 0x8b),
+        ],
+    ),
+    (9, &[(4, 0xb4), (5, 0xd4), (6, 0xd4), (7, 0xcf), (8, 0x41)]),
+    (10, &[(4, 0x5a), (5, 0xd4), (6, 0xd4), (7, 0x8b)]),
+    (11, &[(5, 0x92), (6, 0xbb), (7, 0x41)]),
+];
+
 fn check_box(on: bool) -> Div {
+    let mark = canvas(
+        |_, _, _| (),
+        |bounds, (), window, _| {
+            for (y, row) in CHECK_MARK {
+                for &(x, grey) in row {
+                    let at = bounds.origin + point(px(f32::from(x)), px(f32::from(y)));
+                    let grey = u32::from(grey) * 0x0001_0101;
+                    window.paint_quad(fill(Bounds::new(at, size(px(1.0), px(1.0))), rgb(grey)));
+                }
+            }
+        },
+    );
     div()
         .absolute()
         .left(px(8.0))
         .top(px(5.0))
         .size(px(14.0))
-        .flex()
-        .items_center()
-        .justify_center()
         .bg(rgb(0x33_33_33))
         .border_1()
         .border_color(rgb(0x26_26_26))
-        .text_size(px(11.0))
-        .line_height(px(12.0))
-        .text_color(rgb(0xd4_d4_d4))
-        .when(on, |mark| mark.child("✓"))
+        .when(on, |it| {
+            // from the outer corner, not from inside the border
+            it.child(mark.absolute().left(px(-1.0)).top(px(-1.0)).size(px(14.0)))
+        })
+}
+
+/// The arrow of an entry with a submenu, as the C++ style draws it: four pixels wide, its
+/// slanted edge half covered.
+fn submenu_arrow(enabled: bool) -> Div {
+    let grey: u32 = if enabled { 0x00b4_b4b4 } else { 0x0064_6464 };
+    let mark = canvas(
+        |_, _, _| (),
+        move |bounds, (), window, _| {
+            let mut pixels = |x: f32, y: f32, width: f32, alpha: u32| {
+                let at = bounds.origin + point(px(x), px(y));
+                let area = Bounds::new(at, size(px(width), px(1.0)));
+                window.paint_quad(fill(area, rgba((grey << 8) | alpha)));
+            };
+            for (y, solid) in [0.0, 1.0, 2.0, 3.0, 3.0, 2.0, 1.0, 0.0]
+                .into_iter()
+                .enumerate()
+            {
+                let y = y as f32;
+                pixels(0.0, y, solid, 0xff);
+                pixels(solid, y, 1.0, 0x80);
+            }
+        },
+    );
+    div()
+        .absolute()
+        .right(px(6.0))
+        .top(px(7.0))
+        .w(px(4.0))
+        .h(px(8.0))
+        .child(mark.size_full())
 }
 
 fn stream_target(label: String, link: StreamLink, url: Url) -> Item {

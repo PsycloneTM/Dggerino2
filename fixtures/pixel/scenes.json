@@ -2,6 +2,14 @@
   "scenes": [
     { "name": "empty-window", "tabs": 0, "settle": 3 },
     { "name": "one-split", "tabs": 1 },
-    { "name": "two-tabs", "tabs": 2 }
+    { "name": "two-tabs", "tabs": 2 },
+    { "name": "tab-menu", "steps": [["right", 45, 45]], "capture": "popup" },
+    { "name": "close-tab-question", "steps": [["middle", 45, 45], ["wait", 1]], "capture": "popup" },
+    { "name": "header-menu", "steps": [["click", 769, 75]], "capture": "popup" },
+    { "name": "viewer-list", "steps": [["click", 741, 75], ["wait", 2]], "capture": "popup" },
+    { "name": "input-menu", "steps": [["right", 300, 576]], "capture": "popup" },
+    { "name": "emote-popup", "steps": [["click", 786, 588], ["wait", 3]], "capture": "popup" },
+    { "name": "account-switcher", "steps": [["click", 594, 15], ["wait", 1]], "capture": "popup" },
+    { "name": "settings-general", "steps": [["click", 647, 15], ["wait", 2]], "capture": "popup" }
   ]
 }

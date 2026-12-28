@@ -29,6 +29,14 @@ class UiTourTest(unittest.TestCase):
         exact, solid, resized, _ = ui_tour.judge(a, b)
         self.assertEqual((exact, solid, resized), (1, 1, False))
 
+    def test_the_screen_picture_holds_only_the_two_windows(self):
+        screen = Image.new("RGB", (40, 20), (255, 0, 0))
+        crops, photo = ui_tour.composed(screen, [(0, 0, 18, 18), (22, 0, 40, 18)])
+        self.assertEqual([crop.size for crop in crops], [(18, 18), (18, 18)])
+        self.assertEqual(photo.getpixel((20, 9)), (90, 0, 90))
+        # the desktop behind a rounded corner is left out
+        self.assertEqual(crops[0].getpixel((0, 0)), (90, 0, 90))
+        self.assertEqual(crops[0].getpixel((9, 9)), (255, 0, 0))
     def test_the_report_puts_the_worst_first(self):
         rows = [{"name": "small", "exact": 1, "solid": 1, "resized": False},
                 {"name": "big", "exact": 9, "solid": 9, "resized": False},
