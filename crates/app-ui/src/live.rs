@@ -1723,7 +1723,7 @@ impl ChatWindow {
         let hover = if self.appearance.theme.is_light() {
             gpui::rgba(0x00_00_00_24)
         } else {
-            gpui::rgba(0xff_ff_ff_24)
+            gpui::rgba(0xff_ff_ff_28)
         };
         div()
             .group(group)
@@ -1735,8 +1735,9 @@ impl ChatWindow {
             .child(
                 div()
                     .absolute()
-                    .top(-self.scaled(2.0))
-                    .bottom(-self.scaled(1.0))
+                    // over the header's borders, the whole of its height
+                    .top(-(self.scaled(2.0) + px(1.0)))
+                    .bottom(-(self.scaled(1.0) + px(2.0)))
                     .left(-self.scaled(reach))
                     .right(-self.scaled(reach))
                     .group_hover(group, move |style| style.bg(hover)),
@@ -1814,23 +1815,29 @@ impl ChatWindow {
                 this.open_menu(MenuKind::Split, event.position(), window, cx);
             }));
         // `SplitHeader::paintEvent` borders the whole header, but the `+` covers the right end, so
-        // there is no right edge. The padding on that side makes up for the missing pixel.
+        // there is no right edge. The padding on that side makes up for the missing pixel. The
+        // edges are lines under the buttons, whose highlight covers them as in C++.
+        let edge = || {
+            div()
+                .absolute()
+                .bg(self.color(header_color(selected, "border")))
+        };
         let bar = div()
+            .relative()
             .flex_1()
             .min_w_0()
             .flex()
             .items_center()
             .gap(self.scaled(4.0))
-            .pl(self.scaled(6.0))
+            .pl(self.scaled(6.0) + px(1.0))
             .pr(self.scaled(6.0) + px(1.0))
-            .pt(self.scaled(2.0))
-            .pb(self.scaled(1.0))
+            .pt(self.scaled(2.0) + px(1.0))
+            .pb(self.scaled(1.0) + px(1.0))
             // a row of the background shows under the border
             .mb(self.scaled(1.0))
-            .border_t_1()
-            .border_b_1()
-            .border_l_1()
-            .border_color(self.color(header_color(selected, "border")))
+            .child(edge().top_0().left_0().right_0().h(px(1.0)))
+            .child(edge().bottom_0().left_0().right_0().h(px(1.0)))
+            .child(edge().top_0().bottom_0().left_0().w(px(1.0)))
             // `SplitHeader::mousePressEvent` opens the split's menu with the right button too
             .on_mouse_down(
                 MouseButton::Right,
