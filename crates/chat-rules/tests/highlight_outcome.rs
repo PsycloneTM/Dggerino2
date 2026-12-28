@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 //! The message highlight cases of `tests/src/HighlightOutcome.cpp`, through what a matching line
 //! is told to play. Its four `SubscribedThread` cases are Twitch's (WP-404).
+#![allow(clippy::unwrap_used)]
 
 use chat_rules::highlights::{Highlights, Line, SavedHighlight};
 

@@ -2,6 +2,7 @@
 //! `tests/src/HighlightController.cpp`: the C++ test's version 0 settings are upgraded, and the
 //! highlights made from them are asked about its lines. The cases that need Twitch badges are
 //! WP-404's.
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
 use app_core::settings::SettingsStore;
 use chat_model::color::Rgba;
