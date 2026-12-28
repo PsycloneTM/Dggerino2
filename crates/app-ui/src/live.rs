@@ -1718,30 +1718,52 @@ impl ChatWindow {
         self.open_popup(PopupKind::List(kind), cx);
     }
 
-    /// The highlight behind a header button under the pointer, `reach` beyond it on each side.
-    fn header_button(&self, group: &'static str, button: impl IntoElement, reach: f32) -> Div {
-        let hover = if self.appearance.theme.is_light() {
+    /// What lights up a header button under the pointer.
+    fn hover_fill(&self) -> gpui::Rgba {
+        if self.appearance.theme.is_light() {
             gpui::rgba(0x00_00_00_24)
         } else {
             gpui::rgba(0xff_ff_ff_28)
-        };
+        }
+    }
+
+    /// What its drawn icon turns to.
+    fn hover_ink(&self) -> gpui::Rgba {
+        if self.appearance.theme.is_light() {
+            rgb(0x00_00_00)
+        } else {
+            rgb(0xff_ff_ff)
+        }
+    }
+
+    /// A header button's whole area, which lights up under the pointer and takes its clicks:
+    /// `before` and `after` beyond the icon on each side and over the header's borders. `gap`
+    /// is left after the icon.
+    fn header_button(
+        &self,
+        group: &'static str,
+        button: impl IntoElement,
+        (before, after): (f32, f32),
+        gap: f32,
+    ) -> Stateful<Div> {
+        let hover = self.hover_fill();
         div()
+            .id(group)
             .group(group)
-            .relative()
             .flex_none()
             .self_stretch()
             .flex()
             .items_center()
-            .child(
-                div()
-                    .absolute()
-                    // over the header's borders, the whole of its height
-                    .top(-(self.scaled(2.0) + px(1.0)))
-                    .bottom(-(self.scaled(1.0) + px(2.0)))
-                    .left(-self.scaled(reach))
-                    .right(-self.scaled(reach))
-                    .group_hover(group, move |style| style.bg(hover)),
-            )
+            .cursor_pointer()
+            .ml(-self.scaled(before))
+            .pl(self.scaled(before))
+            .pr(self.scaled(after))
+            .mr(self.scaled(gap - after))
+            .mt(-(self.scaled(2.0) + px(1.0)))
+            .pt(self.scaled(2.0) + px(1.0))
+            .mb(-(self.scaled(1.0) + px(2.0)))
+            .pb(self.scaled(1.0) + px(2.0))
+            .hover(move |style| style.bg(hover))
             .child(button)
     }
 
@@ -1782,7 +1804,6 @@ impl ChatWindow {
                 18.0,
             )
             .p(self.scaled(2.0))
-            .on_click(cx.listener(Self::toggle_pin))
         });
         let viewers = self
             .sized_icon_button(
@@ -1796,10 +1817,7 @@ impl ChatWindow {
                 tint,
                 20.0,
             )
-            .p(self.scaled(1.0))
-            .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
-                this.open_list(PanelKind::Viewers, cx);
-            }));
+            .p(self.scaled(1.0));
         let menu = div()
             .id("split-menu")
             .flex_none()
@@ -1810,9 +1828,12 @@ impl ChatWindow {
             .flex_col()
             .items_center()
             .gap(self.scaled(2.0))
-            .children((0..3).map(|_| div().size(self.scaled(2.0)).bg(tint)))
-            .on_click(cx.listener(|this, event: &ClickEvent, window, cx| {
-                this.open_menu(MenuKind::Split, event.position(), window, cx);
+            .children((0..3).map(|_| {
+                let white = self.hover_ink();
+                div()
+                    .size(self.scaled(2.0))
+                    .bg(tint)
+                    .group_hover("header-menu", move |style| style.bg(white))
             }));
         // `SplitHeader::paintEvent` borders the whole header, but the `+` covers the right end, so
         // there is no right edge. The padding on that side makes up for the missing pixel. The
@@ -1862,14 +1883,22 @@ impl ChatWindow {
                     })),
             )
             .children(pin.map(|pin| {
-                self.header_button("header-pin", pin, 2.0)
-                    .mr(self.scaled(2.0))
+                self.header_button("header-pin", pin, (2.0, 2.0), 2.0)
+                    .on_click(cx.listener(Self::toggle_pin))
             }))
             .child(
-                self.header_button("header-viewers", viewers, 3.0)
-                    .mr(self.scaled(4.0)),
+                self.header_button("header-viewers", viewers, (3.0, 3.0), 4.0)
+                    .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
+                        this.open_list(PanelKind::Viewers, cx);
+                    })),
             )
-            .child(self.header_button("header-menu", menu, 6.0));
+            // more to the right, which centres it on the dots
+            .child(
+                self.header_button("header-menu", menu, (5.0, 7.0), 0.0)
+                    .on_click(cx.listener(|this, event: &ClickEvent, window, cx| {
+                        this.open_menu(MenuKind::Split, event.position(), window, cx);
+                    })),
+            );
         let add = div()
             .id("split-add")
             .flex()
@@ -1881,10 +1910,38 @@ impl ChatWindow {
             .cursor_pointer()
             // `themeChangedEvent`: the `+` keeps the unfocused background in a focused split
             .bg(self.color("splits.header.background"))
-            .child(plus(
-                self.scaled(9.0),
-                self.color("messages.textColors.system"),
-            ))
+            .relative()
+            .group("header-add")
+            // lit and brightened under the pointer, as the buttons beside it
+            .child(
+                div()
+                    .absolute()
+                    .top_0()
+                    .bottom_0()
+                    .left_0()
+                    .right_0()
+                    .group_hover("header-add", {
+                        let hover = self.hover_fill();
+                        move |style| style.bg(hover)
+                    }),
+            )
+            .child(
+                div()
+                    .relative()
+                    .child(plus(
+                        self.scaled(9.0),
+                        self.color("messages.textColors.system"),
+                    ))
+                    .child(
+                        div()
+                            .absolute()
+                            .top_0()
+                            .left_0()
+                            .invisible()
+                            .group_hover("header-add", |style| style.visible())
+                            .child(plus(self.scaled(9.0), self.hover_ink())),
+                    ),
+            )
             .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
                 this.add_split(window, cx);
             }));
