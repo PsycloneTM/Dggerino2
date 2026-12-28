@@ -5,9 +5,9 @@
 - Changelog entries indexed: **1396**.
 - DGG README claims indexed: **9**.
 - Total traceability rows: **1405**.
-- Review status totals: {'REVIEWED': 1362, 'OUT-OF-SCOPE': 40, 'DUPLICATE': 3}.
+- Review status totals: {'REVIEWED': 1362, 'AGENT-REVIEWED': 40, 'DUPLICATE': 3}.
 - Candidate owners are triage suggestions, not an assertion of completed Rust parity.
-- Plugin/Lua changelog entries are marked `OUT-OF-SCOPE` in accordance with plan section 1.2.
+- Plugin/Lua changelog entries belong to `WP-701`, the last work package of the plan.
 
 ## Candidate mapping totals
 
@@ -24,7 +24,7 @@
 | `WP-302` | 61 |
 | `WP-305` | 55 |
 | `WP-407` | 52 |
-| `OUT-OF-SCOPE` | 40 |
+| `WP-701` | 40 |
 | `WP-202` | 38 |
 | `WP-507` | 33 |
 | `WP-201` | 24 |

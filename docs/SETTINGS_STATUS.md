@@ -142,7 +142,7 @@ Counts are for Windows.
 - [ ] Live Notifications: values are saved, but no live alerts are sent. This depends on provider live events and belongs to WP-411.
 - [ ] External tools: custom player URI scheme and stream-link launching are saved but unused (WP-506).
 - [ ] External tools: image uploader settings are saved but unused (WP-504).
-- [ ] Plugins: not part of this version; WP-303 explicitly excludes the Plugins page (OUT).
+- [ ] Plugins: the page only says that plugins aren't part of this version. Running Lua plugins and the real page come last (WP-701).
 
 ## General page: not complete (97)
 

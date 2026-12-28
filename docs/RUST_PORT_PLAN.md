@@ -16,13 +16,13 @@
 - [10. Risks](#10-risks-and-mitigations) · [11. Open decisions](#11-open-decisions-and-assumptions) · [12. Reference](#12-reference)
 - [13. Coverage map and parity inventory](#13-coverage-map-and-parity-inventory-nothing-missed) · Appendices: [A files](#appendix-a--file-ownership-rules-complete) · [B settings](#appendix-b--settings-inventory-249) · [C commands](#appendix-c--built-in-command-inventory-96-registrations) · [D hotkeys](#appendix-d--hotkey-action-inventory-76) · [E DGG](#appendix-e--dgg-protocol-inventory-wp-106--wp-107) · [F tests](#appendix-f--test-inventory-549-cases-and-where-each-is-ported) · [G checker](#appendix-g--coverage-checker)
 
-**Decisions at a glance:** scope = everything except Lua plugins · order = DGG → Twitch → Kick/long tail · UI and text = GPUI 0.3.0 (ADR-014, supersedes 001/002), **no hybrid** (ADR-013) · licence = MIT (ADR-010) · WP-004 signed off 2026-12-21 · M0 still has WP-003 open · other open decisions: Twitch PubSub (ADR-007), credential storage (ADR-008), `chatterino-embed` (ADR-009, assumed dropped).
+**Decisions at a glance:** scope = everything, Lua plugins last (M7) · order = DGG → Twitch → Kick/long tail · UI and text = GPUI 0.3.0 (ADR-014, supersedes 001/002), **no hybrid** (ADR-013) · licence = MIT (ADR-010) · WP-004 signed off 2026-12-21 · M0 still has WP-003 open · other open decisions: Twitch PubSub (ADR-007), credential storage (ADR-008), `chatterino-embed` (ADR-009, assumed dropped).
 
 ---
 
 ## 0. TL;DR for agents
 
-1. **Goal:** replace the C++/Qt 6 application with a Rust application, with **full feature parity and pixel parity** (§8.5) — *except* the Lua plugin system, which is out of scope.
+1. **Goal:** replace the C++/Qt 6 application with a Rust application, with **full feature parity and pixel parity** (§8.5). The Lua plugin system comes last, after everything else (WP-701).
 2. **The C++ code is the specification.** When unsure what something should do, read the C++ and its tests. Do not invent behaviour.
 3. **Work in vertical slices called Work Packages (WPs)** from §7. Pick a WP whose dependencies are `DONE`, set it to `IN PROGRESS`, finish it, set it to `DONE`.
 4. **Port tests with the code.** A WP is not done until the C++ tests that cover its code have Rust equivalents that pass (§8, §9).
@@ -49,17 +49,16 @@
 | App shell | Windows, tabs (notebook), splits, split container, dialogs, settings pages, themes, fonts, popups, overlay/attached windows. |
 | Platform | Single-instance/IPC, native messaging (browser extension), crash handler, updater, toasts/notifications, clipboard, stream-link launching, incognito browser, XDG integration, macOS/Windows helpers. |
 | Build/release | Packaging for Windows, macOS, Linux (AppImage, deb, Flatpak, installer, DMG), CI. |
+| Lua plugins | Running existing Lua plugins, as the C++ does. Last on the roadmap, after everything else (owner, 2026-12-28; WP-701). |
 
 ### 1.2 Out of scope
 
 | Item | Why |
 |---|---|
-| Lua plugin system | Explicit decision. Excludes `src/controllers/plugins/` (~8.5k lines), `src/widgets/PluginRepl.*`, `src/widgets/settingspages/PluginsPage.*`, `tests/lua/`, `tests/src/Plugins.cpp`, `tests/snapshots/PluginMessageCtor/`, `docs/lua-meta/`, `docs/wip-plugins.md`, `docs/chatterino.d.ts`, `docs/plugin-info.schema.json`, and the `lib/lua`, `lib/sol2` submodules. |
 | `tools/chatterino-embed` | *Assumption, not confirmed.* A ~470-line Qt library for embedding a split in other Qt apps. See ADR-009. |
-| Every `#ifdef CHATTERINO_HAVE_PLUGINS` branch | ~80 sites in ~73 files. Port the non-plugin path only. |
 | Upstream Chatterino merges | After cutover the C++ tree is retired; upstream fixes must be re-implemented by hand. |
 
-> **Do not build plugin hooks.** Keep the command registry and message-construction pipeline as plain traits (cheap, and leaves room for future scripting), but do not design for Lua.
+> **Do not build plugin hooks before WP-701.** Until then, port only the non-plugin path of each `#ifdef CHATTERINO_HAVE_PLUGINS` branch (~80 sites in ~73 files), and keep the command registry and message-construction pipeline as plain traits, which leaves room for it.
 
 ### 1.3 Non-goals
 
@@ -237,7 +236,7 @@ Legend: **DECIDED** (by the project owner), **PROPOSED** (default; deviate only 
 | **Text shaping & rendering** | GPUI's own, behind `TextMeasurer` | **DECIDED** (ADR-014) |
 | State/concurrency model | see §6.3 | PROPOSED (ADR-005) |
 | Credential storage | mirror C++ first; OS keychain later | **OPEN** (ADR-008) |
-| Scope | everything except Lua plugins | **DECIDED** |
+| Scope | everything, with the Lua plugin system last (M7) | **DECIDED** (owner, 2026-12-28) |
 | Order | DGG first, then Twitch, then Kick/long tail | **DECIDED** |
 
 ### 5.1 UI toolkit decision — ADR-014 / ADR-013
@@ -320,14 +319,15 @@ that day's settings compiles. Test code and behaviour on screen are not covered 
 | **M4** | Twitch parity | All Twitch + 7TV/BTTV/FFZ features working; Twitch tests ported. |
 | **M5** | Kick + long tail | Kick, spellcheck, native messaging, uploader, updater, crash handler, platform extras, packaging on all OSes. |
 | **M6** | Cutover | Parity audit passed, release-candidate channel, docs, C++ tree retired. |
+| **M7** | Lua plugins | Existing Lua plugins run as in the C++; plugin tests ported and green. |
 
 ### M0 — Foundations
 
 | WP | Title | Size | Deps | Output / exit criteria | Status |
 |---|---|---|---|---|---|
 | WP-001 | Workspace bootstrap + CI | S | — | Cargo workspace with empty crates from §4.1; `rust-toolchain.toml`, `rustfmt.toml`, `clippy` config, `deny.toml` (licences/advisories); CI matrix (Linux/macOS/Windows) running fmt, clippy, test. SPDX/REUSE headers consistent with the repo's `REUSE.toml`. Also: commit the Appendix G checker as `tools/check_port_coverage.py` and run it in CI against the frozen C++ tree. | DONE (all workflows passed on Linux/macOS/Windows at `77e74a3`) |
-| WP-002 | Parity checklist | S | — | **Largely done — see §13 and Appendices A–F** (file ownership, 249 settings, 96 commands, 76 hotkey actions, DGG events, 549 test cases, other inventories). `PARITY.md` is split from Appendices B–F. Changelog/README traceability index and Appendix G checker must be regenerated and checked in CI. Exclude plugin features. | DONE (all 1,405 traceability rows reviewed by Claude; owner delegated sign-off, see `M0-STATUS.md`) |
-| WP-003 | Fixture extraction | M | WP-001 | Script + `fixtures/` containing: all in-scope snapshot dirs (`tests/snapshots/{EventSub(82),IrcMessageHandler(120),Settings(26),ImageUploader(16)}` = 244 files; **exclude** `PluginMessageCtor`), plus the current inline vectors (APNG, DGG frame, link parser). Document how fixtures were produced and how to regenerate. Any other inline vector belongs to the WP that ports its C++ test. | DONE (owner approved this scope, 2026-12-24: 244 snapshots, 8 APNG byte arrays, 5 DGG frame inputs and 70 link-parser cases with a SHA-256 manifest; CI regenerates and byte-compares them) |
+| WP-002 | Parity checklist | S | — | **Largely done — see §13 and Appendices A–F** (file ownership, 249 settings, 96 commands, 76 hotkey actions, DGG events, 549 test cases, other inventories). `PARITY.md` is split from Appendices B–F. Changelog/README traceability index and Appendix G checker must be regenerated and checked in CI. Plugin features are listed under WP-701. | DONE (all 1,405 traceability rows reviewed by Claude; owner delegated sign-off, see `M0-STATUS.md`) |
+| WP-003 | Fixture extraction | M | WP-001 | Script + `fixtures/` containing: all in-scope snapshot dirs (`tests/snapshots/{EventSub(82),IrcMessageHandler(120),Settings(26),ImageUploader(16)}` = 244 files; `PluginMessageCtor` is left to WP-701), plus the current inline vectors (APNG, DGG frame, link parser). Document how fixtures were produced and how to regenerate. Any other inline vector belongs to the WP that ports its C++ test. | DONE (owner approved this scope, 2026-12-24: 244 snapshots, 8 APNG byte arrays, 5 DGG frame inputs and 70 link-parser cases with a SHA-256 manifest; CI regenerates and byte-compares them) |
 | WP-004 | UI validation spike (egui plan, run on GPUI) | M | WP-001 | Time-boxed (~1–2 weeks) prototype of a `ChannelView` slice (written for egui; passed with GPUI, ADR-014; the spike code has since been removed). **Pass/fail gates** (all must pass, else open an ADR proposing iced as fallback and stop): (1) scrolls smoothly with a 500-message backlog and ≥200 animated emotes at 60 fps on a mid-range laptop, repainting only when needed; (2) cross-element mouse text selection and copy that matches the C++ rules; (3) text input incl. IME composition on Windows, macOS and Linux (X11 + Wayland) in the input box; (4) AccessKit screen-reader support for the non-chat widgets, or a credible plan; (5) multi-window, always-on-top and frameless/embedded window behaviours from `AttachedWindow`/`OverlayWindow` feasible via the winit/eframe layer; (6) editable-table and colour-picker widgets for settings pages achievable with `egui_extras` + small custom widgets; (7) licences pass `cargo deny`. Output: ADR-001/002 validation note. **Core crates must not wait on this.** | DONE (GPUI gates, owner sign-off 2026-12-21) |
 | WP-005 | Settings compatibility spec | S | WP-003 | ADR-003: how the existing settings JSON (paths like `/x-dggerino/...`) is read, migrated, written; unknown-key preservation; backup behaviour (`util/Backup`, `RestoreBackupsDialog`). | DONE (ADR-003 and `SETTINGS_COMPATIBILITY.md` specify paths, unknown-key preservation, migration versioning, nine-slot backups, account secret handling and conformance tests; implementation is WP-108/WP-308) |
 | WP-006 | C++ freeze + baseline | S | — | Freeze policy documented (security + DGG protocol breakage only). A reproducible C++ build recipe (for differential testing, §8.3) checked in or documented. | DONE (pinned commit builds and passes CTest 970/970 in the `C++ baseline` workflow; recorded in `BASELINE.md`) |
@@ -362,7 +362,7 @@ that day's settings compiles. Test code and behaviour on screen are not covered 
 |---|---|---|---|---|---|---|
 | WP-301 | Notebook, tabs, splits, windows | XL | WP-204 | `Notebook`, `NotebookTab`, `SplitContainer`, `Split`, `SplitHeader`, `DraggedSplit`, `ClosedSplits`, multi-window, drag-and-drop, `WindowDescriptors` persistence, tab history. `SearchPopup` (from WP-203). | `NotebookTab, TabHistory` | IN PROGRESS (reading and writing `window-layout.json`; tab history is in `chat-util` (17 focused Rust regression tests now cover navigation, forward-branch truncation, removal, stack trimming and the 50-entry cap; exact C++ case mapping still awaits the original test source); the split tree and the tab list are in `app-core`; the `Notebook` model now has 13 unit tests covering add/defaults, selection, history branches, close cleanup, stable sorting and reordering (written; not run here). The separate UI-level `NotebookTab` tests remain unported. All compile. The main window's saved tabs show in a strip and can be clicked (compiles); they can be added, closed and renamed by double-click, which saves `window-layout.json`. Selecting a tab saves at once (compiles). The selected tab's splits are laid out as saved, and each destiny.gg split has its own chat view, input box and input history (compiles). New tabs are empty; a click or Ctrl+T adds a destiny.gg split, and Ctrl+W closes the chat split (compiles). Window hotkeys work from any focus: new split, close split, reopen the closed split (Ctrl+G), new tab, close tab, and switching tabs by number, last, next and previous (compiles). A split is selected by a click or Alt+arrows, and Ctrl+W closes that one (compiles). With Ctrl held, the dividers between splits can be dragged, and a right or double click evens them out (compiles). The main window's position, size and maximized state are restored and saved (compiles). A window saved off every screen asks before it is moved (compiles; not checked on screen). A tab's × and a middle click ask before closing it (compiles). With Ctrl+Alt held, each split has four arrows that add a destiny.gg split beside it (written 2026-12-24, compiles). A split can be moved by dragging it, and tabs can be reordered by dragging; tabs have highlight and live marks (compiles). Search on a split opens `SearchPopup`, where text and the C++ filters (`from:`, `has:link`, `is:`, `regex:`, `badge:`, `subtier:`, `in:`, negated with `-` or `!`) pick from the recent messages (filters written 2026-12-26, compiles). The split menu has Add Split, Popup, Search, Set filters, Viewer List, DGG Embeds, Open in Browser, the bigscreen, stream page and Streamlink links, Reconnect, Clear Messages and Close Split. DGG Embeds is a separate popup backed by the live socket's current embed list; a click opens the destiny.gg bigscreen player. It is a searchable table, most watched first, with offline embeds greyed, a right-click menu to open or copy the links, a tooltip with the thumbnail, sorting by a clicked column, keyboard row selection and a connection status line (compiles; not checked on screen). The tab menu has Rename, Close, Close Multiple Tabs, Duplicate, Popup Tab, highlights, Show tab while offline, Lock Tab Layout, Top most window (every window), Sort Tabs Alphabetically and Tab visibility (all, only live, or none, also on Ctrl+U); empty tab-strip space has its last four (compiles; not checked on screen). Popup windows are whole chat windows with their own tabs, saved in `window-layout.json`. Ctrl+K opens the quick switcher inside the window, which scrolls past ten rows and can open destiny.gg in a new tab or popup (compiles; not checked on screen). Split filters: "Set filters" (and the `pickFilters` hotkey) picks saved filters for a split; they apply to new messages, so to its search and its tab's marks too, add " - filtered" to the header, and `excludeUserMessagesFromFilter` has its checkbox on the Filters page (written 2026-12-27, compiles). Streamlink reads `/external/streamlink` from `settings.json`; its quality popup is missing, so `Choose` plays the best quality. Missing: the channel dialog; in the split menu, Change channel, Popup overlay, How to and moderation mode; the UI-level `NotebookTab` tests) |
 | WP-302 | Input + completion | L | WP-301 | `SplitInput`, `InputCompletionPopup/Item`, `InputHighlighter`, tab-completion sources/strategies. | `SplitInput, InputCompletion, InputHighlighter` | IN PROGRESS (Tab and Shift+Tab complete emotes and users who are online, in `app-core` and the chat input; compiles. Up and Down recall sent messages. `:` and `@` at the start of a word open a list of emotes or users, picked with Up, Down, Enter, Tab or a click (written 2026-12-22, compiles). Shift+Enter starts a new line, and line breaks are sent as spaces; long lines don't wrap, and Up, Down, Home and End don't move by line (compiles; not checked on screen). History search (`incremental-search-history`) is ported (written 2026-12-24, compiles), without the highlight of the match in the input box. Input highlighting (spellcheck, needs WP-502) and the rest of the listed tests are missing. The C++ does not keep the history across restarts) |
-| WP-303 | Settings UI | XL | WP-301, WP-108 | `SettingsDialog` + pages (General, Accounts, Commands, Filters, Highlighting, Ignores, Keyboard, Moderation, Nicknames, Notification, External tools, About…) and the editable-table infrastructure. **Skip the Plugins page.** Make every setting that applies to common application behaviour or DGG chat reachable and functional for the DGG beta. Provider-specific, Twitch/Kick, browser-integration, overlay, updater and upload settings are deferred to their owning post-M3 packages; see `docs/SETTINGS_STATUS.md` for the exhaustive item-by-item triage. Applying changes to open windows (from WP-202). Settings pages and list models for sounds, notifications and logging (from WP-306). | — | — | DONE (compiles; owner sign-off 2026-12-27. Pages and M3 settings are written; `docs/SETTINGS_STATUS.md` lists what later packages own. Last gaps, the Highlighting page checkboxes, the two tab-bar button settings on macOS and Linux and a wrong right-click key, are fixed, not tried on screen) |
+| WP-303 | Settings UI | XL | WP-301, WP-108 | `SettingsDialog` + pages (General, Accounts, Commands, Filters, Highlighting, Ignores, Keyboard, Moderation, Nicknames, Notification, External tools, About…) and the editable-table infrastructure. The Plugins page is WP-701. Make every setting that applies to common application behaviour or DGG chat reachable and functional for the DGG beta. Provider-specific, Twitch/Kick, browser-integration, overlay, updater and upload settings are deferred to their owning post-M3 packages; see `docs/SETTINGS_STATUS.md` for the exhaustive item-by-item triage. Applying changes to open windows (from WP-202). Settings pages and list models for sounds, notifications and logging (from WP-306). | — | — | DONE (compiles; owner sign-off 2026-12-27. Pages and M3 settings are written; `docs/SETTINGS_STATUS.md` lists what later packages own. Last gaps, the Highlighting page checkboxes, the two tab-bar button settings on macOS and Linux and a wrong right-click key, are fixed, not tried on screen) |
 | WP-304 | `chat-rules` I | L | WP-103 | Highlights (all types incl. DGG event highlights), ignores, nicknames, user data, **filter expression language** (`controllers/filters/lang`) as its own module with exhaustive tests. Playing highlight sounds and flashing the taskbar (from WP-306). | `Filters, Highlight*, IgnoreController` | IN PROGRESS (nicknames and ignored phrases, blocking and replacing, are in `chat-rules` with PCRE2; they compile. The chat shows nicknames, read from `/nicknames` when the window opens (written 2026-12-22, compiles). Ignored phrases are not connected: the C++ does not apply them to destiny.gg chat, so that belongs to WP-404. Highlights for the username, phrases, senders, whispers, own messages and the seven destiny.gg events (colour, mentions flag, blacklist, sound, window alert, muted channel) are connected (written 2026-12-22, compiles). Filter highlights, the filter language (with filter records and sets), the user data model and streamer mode muting are written (compiles; only the filter language has ported tests). `cargo deny` passes. The `Filters` `Validity`, `TypeSynthesis` and `Evaluation` cases are ported and pass. The DGG cases of the `HighlightCommon`, `HighlightController`, `HighlightOutcome` and `IgnoreController` tests are ported. Long alerts work on Windows; elsewhere GPUI decides how long an alert lasts. Moved on: blocked users and badge highlights are Twitch only (WP-404); user data and filter sets have no UI yet (WP-303)) |
 | WP-305 | `chat-rules` II | L | WP-304 | Hotkeys (model + dispatch), command framework + `Misc` builtins, moderation actions, completion models. | `Hotkeys, Commands, ModerationAction, InputCompletion` | IN PROGRESS (the user's own commands, with their variables, are in `chat-rules` (compiles); `commands.json` is read at start and the chat input runs them. Hotkeys are dispatched: `/hotkeys` and the C++ defaults, in the chat window and its popups (written 2026-12-23, compiles). Not handled, as the application lacks the feature or it is not wired: see `live/hotkeys.rs`. Built-in commands of `Misc` that act in a destiny.gg chat are in `chat-rules` (`builtins`) and connected (written 2026-12-24, compiles); `/usercard` by name is now wired to the DGG user-card window; `/popup` is connected too (written 2026-12-27, compiles); `/streamlink <target>` and the debug commands are not. Moderation actions, message search predicates and channel action parsing are in `chat-rules` and nothing calls them. The completion strategies and the Tab model are in `chat-rules` (`completion`), and destiny.gg completion in `app-core` uses them (written 2026-12-24, compiles). Command completion has no caller until Twitch chat, and no emoji data is fed to it yet. Missing: connecting those, the rest of the built-ins, the `EmoteController`, and the rest of the tests. The `parse…Actions` and `ModerationAction` tests are ported (2026-12-23) and pass; 6 of 16 `InputCompletion` cases too; the others need emoji data or the popup. `Commands` E2E needs Helix (WP-409), its extra-context case is not ported) |
 | WP-306 | Sound, notifications, logging | M | WP-108 | `platform` sound (rodio), toasts, `NotificationController` logic, channel logging to disk. | `HighlightSounds, NotificationController` | DONE (compiles; owner sign-off. `platform`: sound (rodio) and notifications (notify-rust). `chat-rules`: notification logic, built-in sounds, muted channels. `app-core`: chat logs. The application now plays highlight sounds; desktop notifications and chat logging are still not called. C++ does not log destiny.gg chat (`Channel.cpp` sets no platform name for it), so logging is not needed for M3. Connecting them moved to WP-303, WP-304, WP-402, WP-404 and WP-411) |
@@ -443,7 +443,7 @@ beta work:
 | WP-407 / WP-408 / WP-410 | BTTV/FFZ/7TV emotes and badges, 7TV paints/animated profile pictures, AVIF provider preference, pronouns, link previews and unshortened links |
 | WP-501 | Kick connection preference and Kick-only history/transport behaviour |
 | WP-503 / WP-504 / WP-505 / WP-506 | Overlay configuration, native browser integration, image uploader, beta updater/crash restart, custom player URI and private/incognito browser launching |
-| OUT | Lua/plugin enablement and plugin-defined settings; WP-303 explicitly skips the Plugins page |
+| WP-701 | Plugin enablement, the Plugins page and the REPL font |
 
 The exact setting labels and their NOT DONE status are maintained in `docs/SETTINGS_STATUS.md`.
 The four settings with no effect on DGG (message-height collapse, comma mentions, `@`-only
@@ -455,9 +455,17 @@ seven similarity settings: the C++ flags similar messages only in Twitch and Kic
 | WP | Title | Size | Deps | Scope | Status |
 |---|---|---|---|---|---|
 | WP-205 | Pixel parity harness and audit | L | WP-006, WP-203 | §8.5: capture reference images from the C++ build, render the same scenes in Rust, compare them in CI, and audit the UI that already exists (title bar, header, chat, banners, input, lists, menus). | IN PROGRESS (`tools/compare_pixels.py` compares captures and has tests; see `fixtures/pixel/README.md`. From a source audit, tab geometry and colours and the scrollbar's background, hover width and pressed colour were changed to match the C++ (written 2026-12-24, compiles). Missing: captures, a Rust capture runner, a way to replay one chat scene to both applications (needs owner approval for a C++ hook), the CI comparison, and the audit of the title bar, header, chat, banners, input, lists and menus) |
-| WP-601 | Parity audit | M | all | Appendix G checker is green against the frozen C++ tree, **and** every row in §13/Appendices B–F is `DONE` or has an accepted deviation, **and** the pixel comparisons of §8.5 pass. | TODO |
-| WP-602 | RC channel + docs | M | WP-601 | Release candidate, migration guide (call out that plugins no longer work), updated README/BUILDING docs. | TODO |
+| WP-601 | Parity audit | M | all but WP-701 | Appendix G checker is green against the frozen C++ tree, **and** every row in §13/Appendices B–F except WP-701's is `DONE` or has an accepted deviation, **and** the pixel comparisons of §8.5 pass. | TODO |
+| WP-602 | RC channel + docs | M | WP-601 | Release candidate, migration guide (call out that plugins don't work until WP-701), updated README/BUILDING docs. | TODO |
 | WP-603 | Retire C++ | S | WP-602 | Archive or remove the C++ tree; keep a tag for reference. | TODO |
+
+### M7 — Lua plugins (last)
+
+The owner decided on 2026-12-28 that the application should run existing Lua plugins, as the very last item. Nothing beyond what the C++ does (§8.6).
+
+| WP | Title | Size | Deps | Scope | Status |
+|---|---|---|---|---|---|
+| WP-701 | Lua plugin host | XL | all others | `src/controllers/plugins/**`: the loader (`init.lua` and `info.json` in each folder of `Plugins`), the sandbox and permissions (`FilesystemRead`, `FilesystemWrite`, `Network`), and the Lua API as documented in `docs/wip-plugins.md` and `docs/lua-meta`. Plugin commands and completions. `PluginsPage` in place of the notice that is there now, `PluginRepl`, the `/plugins/*` settings, and the plugin part of `--safe-mode`. The `CHATTERINO_HAVE_PLUGINS` branches left out elsewhere. Tests: `Plugins` (36 cases), `LuaUtilitiesTest` (6), `tests/lua`, and the `PluginMessageCtor` snapshots. Choose the crate and the Lua binding first, in an ADR. The specification is the tagged C++ tree that WP-603 keeps. | TODO |
 
 ### 7.1 Open findings from the code review (2026-12-24)
 
@@ -495,7 +503,7 @@ Checked and found sound: settings are written through a synced temporary file wi
 ### 8.2 Fixture rules
 - Fixtures are **data**, committed under `fixtures/<area>/…` with a `README` explaining the C++ origin and how to regenerate.
 - Never edit a fixture to make a test pass. If a fixture seems wrong, record it in `DEVIATIONS.md` and raise it.
-- Exclude `tests/snapshots/PluginMessageCtor` and anything under `tests/lua`.
+- `tests/snapshots/PluginMessageCtor` and `tests/lua` are left out until WP-701.
 
 ### 8.3 C++ baseline for differential testing
 The C++ build needs Qt 6, Boost, OpenSSL, etc. (see `BUILDING_ON_*.md`, `conanfile.py`, `vcpkg.json`). Because the `lib/` submodules are empty in the archive, a real checkout with submodules is required (`git submodule update --init --recursive`). Keep the baseline build reproducible (container or CI job).
@@ -644,8 +652,8 @@ Patch file: <name>.patch
 
 1. **Every file has exactly one owner.** Appendix A is an ordered rule table (first match wins; `**` = any depth, `{a,b}` = alternatives). The checker walks the tree and fails if any file matches no rule, if a rule references a WP or crate that does not exist in §4/§7, or if a rule matches nothing (stale).
 2. **Every feature row has an owner.** Appendices B–F are extracted mechanically from the C++ (settings, commands, hotkey actions, DGG protocol events, tests). The checker re-extracts them from the tree and fails if the C++ has an item that is missing from the table — so a new setting/command/hotkey/test added to C++ during the freeze cannot be forgotten.
-3. **Out-of-scope is explicit.** Plugin/Lua files and `tools/chatterino-embed` are rows with disposition `OUT`, not silently absent.
-4. **WP-601 (parity audit)** passes only when the checker is green *and* every row below is `DONE` or has an accepted deviation.
+3. **Out-of-scope is explicit.** `tools/chatterino-embed` is a row with disposition `OUT`, not silently absent.
+4. **WP-601 (parity audit)** passes only when the checker is green *and* every row below except WP-701's is `DONE` or has an accepted deviation.
 
 ### 13.2 Dispositions
 
@@ -664,26 +672,26 @@ Patch file: <name>.patch
 
 ### 13.3 Coverage summary
 
-Total files: **2000**. In scope or accounted for: **1894**. Out of scope (`OUT`): **106**. Unmapped: **0**.
+Total files: **2000**. In scope or accounted for: **1989**. Out of scope (`OUT`): **11**. Unmapped: **0**.
 
 | Disposition | Files |
 |---|---|
-| `PORT` | 1021 |
-| `TEST` | 117 |
-| `FIXTURE` | 253 |
-| `ASSET` | 282 |
+| `PORT` | 1081 |
+| `TEST` | 132 |
+| `FIXTURE` | 262 |
+| `ASSET` | 284 |
 | `REPLACED` | 110 |
-| `BUILD` | 42 |
+| `BUILD` | 44 |
 | `CI` | 38 |
-| `DOCS` | 25 |
-| `VENDOR` | 6 |
-| `OUT` | 106 |
+| `DOCS` | 31 |
+| `VENDOR` | 7 |
+| `OUT` | 11 |
 
 Files and C++ lines (`.cpp/.hpp/.mm/.inc`) owned per work package (`-` = out of scope):
 
 | WP | Files | C++ lines | Breakdown |
 |---|---|---|---|
-| - | 129 | 14,926 | OUT 106, REPLACED 23 |
+| - | 34 | 2,806 | OUT 11, REPLACED 23 |
 | WP-001 | 91 | 2,829 | BUILD 35, CI 21, DOCS 6, REPLACED 18, TEST 10, VENDOR 1 |
 | WP-002 | 3 | 0 | DOCS 3 |
 | WP-003 | 255 | 407 | FIXTURE 252, PORT 3 |
@@ -725,6 +733,7 @@ Files and C++ lines (`.cpp/.hpp/.mm/.inc`) owned per work package (`-` = out of 
 | WP-506 | 30 | 2,119 | PORT 26, TEST 4 |
 | WP-507 | 50 | 0 | ASSET 30, BUILD 1, CI 17, DOCS 2 |
 | WP-602 | 12 | 0 | DOCS 12 |
+| WP-701 | 95 | 12,120 | ASSET 2, BUILD 2, DOCS 6, FIXTURE 9, PORT 60, TEST 15, VENDOR 1 |
 
 WPs in §7 with **no** file rows (work that is not tied to a C++ file): WP-004, WP-005, WP-006, WP-007, WP-109, WP-204, WP-205, WP-309, WP-601, WP-603.
 
@@ -750,7 +759,7 @@ The coverage pass found C++ areas that §4.3 did not name. They are owned as fol
 
 ### 13.5 Other inventories (hand-verified against the code)
 
-**Command-line arguments** (`src/common/Args.cpp`, WP-108): `-h/--help`, `-V/--version`, `-v/--verbose`, `-c/--channels`, `-a/--activate`, `--login <user>`, `--safe-mode`, `--use-old-scaling`, `--portable`, `--portable-dir <dir>`, `--use-local-eventsub`; hidden: `--crash-recovery`, `--cr-exception-code`, `--cr-exception-message`, `--parent-window`, `--x-attach-split-to-window`. (`--safe-mode` also disables plugins in C++; keep the flag, drop the plugin meaning.)
+**Command-line arguments** (`src/common/Args.cpp`, WP-108): `-h/--help`, `-V/--version`, `-v/--verbose`, `-c/--channels`, `-a/--activate`, `--login <user>`, `--safe-mode`, `--use-old-scaling`, `--portable`, `--portable-dir <dir>`, `--use-local-eventsub`; hidden: `--crash-recovery`, `--cr-exception-code`, `--cr-exception-message`, `--parent-window`, `--x-attach-split-to-window`. (`--safe-mode` also disables plugins in C++; that part is WP-701.)
 
 **Environment variables** (WP-108 unless noted): `CHATTERINO2_RECENT_MESSAGES_URL`, `CHATTERINO2_LINK_RESOLVER_URL`, `CHATTERINO2_TWITCH_SERVER_HOST`, `CHATTERINO2_TWITCH_SERVER_PORT`, `CHATTERINO2_TWITCH_SERVER_SECURE`, `CHATTERINO2_PROXY_URL`, `CHATTERINO_LOG_TO_FILE`, `CHATTERINO_HTTP_ALWAYS_SHOW_REQUEST_BODY` (WP-102), `CHATTERINO_DGG_SITE` and `CHATTERINO_DGG_LOGS` (WP-107), `XDG_CONFIG_HOME/XDG_CONFIG_DIRS/XDG_DATA_HOME/XDG_DATA_DIRS/XDG_CURRENT_DESKTOP` (WP-506), `QT_LOGGING_RULES`/`QT_WIN_DEBUG_CONSOLE` (Qt-only; map to `RUST_LOG`/console attach).
 
@@ -758,7 +767,7 @@ The coverage pass found C++ areas that §4.3 did not name. They are owned as fol
 
 **Highlight types** (`controllers/highlights/types/`, WP-304): AnnouncementsHighlight, AnyHighlight, AutomodCaughtHighlight, BadgeHighlight, ChannelPointsHighlight, DggEventHighlight, FilterHighlight, FirstMessageHighlight, InvalidHighlight, LowTrustUserHighlight, MessageHighlight, SubscribedThreadHighlight, SubscriptionsHighlight, UncategorizedNotificationHighlight, UserHighlight, WatchStreakHighlight, WhispersHighlight, YourMessagesHighlight, YourUsernameHighlight.
 
-**Settings pages** (WP-303; `PluginsPage` excluded): AboutPage, AccountsPage, CommandPage, ExternalToolsPage, FiltersPage, GeneralPage, HighlightingPage, IgnoresPage, ModerationPage, NicknamesPage, NotificationPage.
+**Settings pages** (WP-303; `PluginsPage` is WP-701): AboutPage, AccountsPage, CommandPage, ExternalToolsPage, FiltersPage, GeneralPage, HighlightingPage, IgnoresPage, ModerationPage, NicknamesPage, NotificationPage.
 
 **Dialogs/popups** (`src/widgets/dialogs/`, owner per Appendix A): BadgePickerDialog, ChannelFilterEditorDialog, ColorPickerDialog, DggLoginPage, EditHotkeyDialog, EditUserNotesDialog, EmotePopup, KickLoginPage, LastRunCrashDialog, LoginDialog, QualityPopup, ReplyThreadPopup, RestoreBackupsDialog, SelectChannelDialog, SelectChannelFiltersDialog, SettingsDialog, StreamLinkErrorPopup, UpdateDialog, UserInfoPopup, WelcomeDialog; plus font dialog widgets (`dialogs/font/*`) and the quick switcher (`dialogs/switcher/*`).
 
@@ -796,23 +805,23 @@ Ordered; first matching row wins. Parsed by the checker between the markers. `Fi
 <!-- coverage-rules:start -->
 | Glob | Crate | WP | Disp | Files | Note |
 |---|---|---|---|---|---|
-| `src/controllers/plugins/**` | - | - | OUT | 56 | Lua plugin system (ADR: decided out of scope) |
-| `src/widgets/PluginRepl.*` | - | - | OUT | 2 | Lua plugin REPL |
-| `src/widgets/settingspages/PluginsPage.*` | - | - | OUT | 2 | Lua plugin settings page |
-| `tests/lua/**` | - | - | OUT | 10 | Lua plugin tests |
-| `tests/src/Plugins.cpp` | - | - | OUT | 1 | Lua plugin tests |
-| `tests/src/controllers/plugins/**` | - | - | OUT | 4 | Lua plugin test helpers |
-| `tests/snapshots/PluginMessageCtor/**` | - | - | OUT | 9 | Lua plugin snapshots |
-| `docs/lua-meta/**` | - | - | OUT | 2 | Lua plugin docs |
-| `docs/wip-plugins.md` | - | - | OUT | 1 | Lua plugin docs |
-| `docs/chatterino.d.ts` | - | - | OUT | 1 | Lua plugin typings |
-| `docs/plugin-info.schema.json` | - | - | OUT | 1 | Lua plugin schema |
-| `docs/resources/window-graph.lua` | - | - | OUT | 1 | Lua plugin doc helper |
-| `scripts/make_luals_meta.py` | - | - | OUT | 1 | Generates Lua meta files |
-| `lib/lua/**` | - | - | OUT | 1 | Lua submodule dir |
-| `cmake/FindSol2.cmake` | - | - | OUT | 1 | Lua binding lib |
-| `resources/settings/plugins.svg` | - | - | OUT | 1 | Plugins settings page icon |
-| `resources/licenses/lua.txt` | - | - | OUT | 1 | Lua licence (plugins only) |
+| `src/controllers/plugins/**` | - | WP-701 | PORT | 56 | Lua plugin system; crate chosen in WP-701 |
+| `src/widgets/PluginRepl.*` | app-ui | WP-701 | PORT | 2 | Lua plugin REPL |
+| `src/widgets/settingspages/PluginsPage.*` | app-ui | WP-701 | PORT | 2 | Lua plugin settings page |
+| `tests/lua/**` | - | WP-701 | TEST | 10 | Lua plugin tests |
+| `tests/src/Plugins.cpp` | - | WP-701 | TEST | 1 | Lua plugin tests |
+| `tests/src/controllers/plugins/**` | - | WP-701 | TEST | 4 | Lua plugin test helpers |
+| `tests/snapshots/PluginMessageCtor/**` | fixtures | WP-701 | FIXTURE | 9 | Lua plugin snapshots |
+| `docs/lua-meta/**` | - | WP-701 | DOCS | 2 | Lua plugin docs |
+| `docs/wip-plugins.md` | - | WP-701 | DOCS | 1 | Lua plugin docs |
+| `docs/chatterino.d.ts` | - | WP-701 | DOCS | 1 | Lua plugin typings |
+| `docs/plugin-info.schema.json` | - | WP-701 | DOCS | 1 | Lua plugin schema |
+| `docs/resources/window-graph.lua` | - | WP-701 | DOCS | 1 | Lua plugin doc helper |
+| `scripts/make_luals_meta.py` | - | WP-701 | BUILD | 1 | Generates Lua meta files |
+| `lib/lua/**` | - | WP-701 | VENDOR | 1 | Lua submodule dir |
+| `cmake/FindSol2.cmake` | - | WP-701 | BUILD | 1 | Lua binding lib |
+| `resources/settings/plugins.svg` | app-ui | WP-701 | ASSET | 1 | Plugins settings page icon |
+| `resources/licenses/lua.txt` | app-ui | WP-701 | ASSET | 1 | Lua licence |
 | `tools/chatterino-embed/**` | - | - | OUT | 11 | ADR-009 (assumed dropped, needs confirmation) |
 | `src/main.cpp` | app-core | WP-108 | PORT | 1 |  |
 | `src/RunGui.*` | app-core | WP-108 | PORT | 2 |  |
@@ -1075,7 +1084,7 @@ Ordered; first matching row wins. Parsed by the checker between the markers. `Fi
 
 ## Appendix B — Settings inventory (249)
 
-Extracted from `src/singletons/Settings.hpp`. **Path** is the on-disk JSON path and must be preserved (ADR-003). **Used by** = work packages owning C++ files that read the setting (computed from the source; WP-303 additionally owns the UI control). `OUT` = plugin setting, not ported. Platform: *non-Win* = only declared when `Q_OS_WIN` is not defined.
+Extracted from `src/singletons/Settings.hpp`. **Path** is the on-disk JSON path and must be preserved (ADR-003). **Used by** = work packages owning C++ files that read the setting (computed from the source; WP-303 additionally owns the UI control). `WP-701` = plugin setting. Platform: *non-Win* = only declared when `Q_OS_WIN` is not defined.
 
 <!-- settings:start -->
 | # | Name | Path | Type | Default | Used by | Status |
@@ -1298,10 +1307,10 @@ Extracted from `src/singletons/Settings.hpp`. **Path** is the on-disk JSON path 
 | 216 | `showPronouns` | `/misc/showPronouns` | `BoolSetting` | `false` | WP-410 (+UI: GeneralPage) | TODO |
 | 217 | `showTitleInLiveMessage` | `/extraChannels/live/showTitle` | `BoolSetting` | `false` | WP-404 (+UI: GeneralPage) | TODO |
 | 218 | `showSendButton` | `/ui/showSendButton` | `BoolSetting` | `false` | WP-302 (+UI: GeneralPage) | TODO |
-| 219 | `enabled` | `/plugins/repl/enabled` | `BoolSetting` | `false` | OUT | OUT |
-| 220 | `fontFamily` | `/plugins/repl/fontFamily` | `QStringSetting` | `{}` | OUT | OUT |
-| 221 | `fontStyle` | `/plugins/repl/fontStyle` | `QStringSetting` | `"Regular"` | OUT | OUT |
-| 222 | `fontSize` | `/plugins/repl/fontSize` | `IntSetting` | `10` | OUT | OUT |
+| 219 | `enabled` | `/plugins/repl/enabled` | `BoolSetting` | `false` | WP-701 | TODO |
+| 220 | `fontFamily` | `/plugins/repl/fontFamily` | `QStringSetting` | `{}` | WP-701 | TODO |
+| 221 | `fontStyle` | `/plugins/repl/fontStyle` | `QStringSetting` | `"Regular"` | WP-701 | TODO |
+| 222 | `fontSize` | `/plugins/repl/fontSize` | `IntSetting` | `10` | WP-701 | TODO |
 | 223 | `similarityEnabled` | `/similarity/similarityEnabled` | `BoolSetting` | `false` | WP-103 (+UI: GeneralPage) | TODO |
 | 224 | `colorSimilarDisabled` | `/similarity/colorSimilarDisabled` | `BoolSetting` | `true` | WP-103 (+UI: GeneralPage) | TODO |
 | 225 | `hideSimilar` | `/similarity/hideSimilar` | `BoolSetting` | `false` | WP-201, WP-501, WP-401, WP-202 (+UI: GeneralPage) | TODO |
@@ -1312,8 +1321,8 @@ Extracted from `src/singletons/Settings.hpp`. **Path** is the on-disk JSON path 
 | 230 | `hideSimilarMaxDelay` | `/similarity/hideSimilarMaxDelay` | `IntSetting` | `5` | WP-103 (+UI: GeneralPage) | TODO |
 | 231 | `hideSimilarMaxMessagesToCheck` | `/similarity/hideSimilarMaxMessagesToCheck` | `IntSetting` | `3` | WP-103 (+UI: GeneralPage) | TODO |
 | 232 | `timeoutButtons` | `/timeouts/timeoutButtons` | `ChatterinoSetting<std::vector<TimeoutButton>>` | `{{"s", 1}, {"s", 30}, {"m", 1}, {"m…` | WP-410 (+UI: ModerationPage) | TODO |
-| 233 | `pluginsEnabled` | `/plugins/supportEnabled` | `BoolSetting` | `false` | OUT | OUT |
-| 234 | `enabledPlugins` | `/plugins/enabledPlugins` | `ChatterinoSetting<QStringList>` | `{}` | OUT | OUT |
+| 233 | `pluginsEnabled` | `/plugins/supportEnabled` | `BoolSetting` | `false` | WP-701 | TODO |
+| 234 | `enabledPlugins` | `/plugins/enabledPlugins` | `ChatterinoSetting<QStringList>` | `{}` | WP-701 | TODO |
 | 235 | `soundBackend` | `/sound/backend` | `EnumStringSetting<SoundBackend>` | `SoundBackend::Miniaudio` | WP-108 (+UI: GeneralPage) | TODO |
 | 236 | `soundMiniaudioKeepEngineAlive` | `/sound/miniaudio/keepEngineAlive` | `BoolSetting` | `false` | WP-108 (+UI: GeneralPage) | TODO |
 | 237 | `additionalExtensionIDs` | `/misc/additionalExtensionIDs` | `QStringSetting` | `""` | WP-503 (+UI: GeneralPage) | TODO |
@@ -1631,7 +1640,7 @@ Every C++ test **case** (`TEST/TEST_F/TEST_P`) is in scope for porting unless it
 | `tests/src/NotebookTab.cpp` | 9 | app-ui | WP-301 | TODO |
 | `tests/src/NotificationController.cpp` | 2 | chat-rules | WP-306 | 1 of 2 PORTED (passes) |
 | `tests/src/OnceFlag.cpp` | 4 | chat-util | WP-101 | PORTED (written 2026-12-24, not run) |
-| `tests/src/Plugins.cpp` | 36 | — | OUT | OUT |
+| `tests/src/Plugins.cpp` | 36 | — | WP-701 | TODO |
 | `tests/src/QMagicEnum.cpp` | 10 | chat-util | WP-101 | DROPPED (no Rust type: std, serde or bitflags replace it) |
 | `tests/src/RatelimitBucket.cpp` | 1 | chat-util | WP-101 | PORTED (written 2026-12-24, not run) |
 | `tests/src/Scrollbar.cpp` | 2 | app-ui | WP-203 | PORTED |
@@ -1653,10 +1662,10 @@ Every C++ test **case** (`TEST/TEST_F/TEST_P`) is in scope for porting unless it
 | `tests/src/XDGDesktopFile.cpp` | 1 | platform | WP-506 | TODO |
 | `tests/src/XDGDirectory.cpp` | 12 | platform | WP-506 | TODO |
 | `tests/src/XDGHelper.cpp` | 1 | platform | WP-506 | TODO |
-| `tests/src/controllers/plugins/LuaUtilitiesTest.cpp` | 6 | — | OUT | OUT |
+| `tests/src/controllers/plugins/LuaUtilitiesTest.cpp` | 6 | — | WP-701 | TODO |
 <!-- tests:end -->
 
-In-scope cases: **507**; out-of-scope (plugins): **42**.
+In-scope cases: **549**, of which 42 are the plugins' (WP-701).
 
 ---
 

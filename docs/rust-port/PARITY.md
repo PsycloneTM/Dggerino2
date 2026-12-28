@@ -5,7 +5,7 @@
 
 ## Appendix B — Settings inventory (249)
 
-Extracted from `src/singletons/Settings.hpp`. **Path** is the on-disk JSON path and must be preserved (ADR-003). **Used by** = work packages owning C++ files that read the setting (computed from the source; WP-303 additionally owns the UI control). `OUT` = plugin setting, not ported. Platform: *non-Win* = only declared when `Q_OS_WIN` is not defined.
+Extracted from `src/singletons/Settings.hpp`. **Path** is the on-disk JSON path and must be preserved (ADR-003). **Used by** = work packages owning C++ files that read the setting (computed from the source; WP-303 additionally owns the UI control). `WP-701` = plugin setting. Platform: *non-Win* = only declared when `Q_OS_WIN` is not defined.
 
 <!-- settings:start -->
 | # | Name | Path | Type | Default | Used by | Status |
@@ -228,10 +228,10 @@ Extracted from `src/singletons/Settings.hpp`. **Path** is the on-disk JSON path 
 | 216 | `showPronouns` | `/misc/showPronouns` | `BoolSetting` | `false` | WP-410 (+UI: GeneralPage) | TODO |
 | 217 | `showTitleInLiveMessage` | `/extraChannels/live/showTitle` | `BoolSetting` | `false` | WP-404 (+UI: GeneralPage) | TODO |
 | 218 | `showSendButton` | `/ui/showSendButton` | `BoolSetting` | `false` | WP-302 (+UI: GeneralPage) | TODO |
-| 219 | `enabled` | `/plugins/repl/enabled` | `BoolSetting` | `false` | OUT | OUT |
-| 220 | `fontFamily` | `/plugins/repl/fontFamily` | `QStringSetting` | `{}` | OUT | OUT |
-| 221 | `fontStyle` | `/plugins/repl/fontStyle` | `QStringSetting` | `"Regular"` | OUT | OUT |
-| 222 | `fontSize` | `/plugins/repl/fontSize` | `IntSetting` | `10` | OUT | OUT |
+| 219 | `enabled` | `/plugins/repl/enabled` | `BoolSetting` | `false` | WP-701 | TODO |
+| 220 | `fontFamily` | `/plugins/repl/fontFamily` | `QStringSetting` | `{}` | WP-701 | TODO |
+| 221 | `fontStyle` | `/plugins/repl/fontStyle` | `QStringSetting` | `"Regular"` | WP-701 | TODO |
+| 222 | `fontSize` | `/plugins/repl/fontSize` | `IntSetting` | `10` | WP-701 | TODO |
 | 223 | `similarityEnabled` | `/similarity/similarityEnabled` | `BoolSetting` | `false` | WP-103 (+UI: GeneralPage) | TODO |
 | 224 | `colorSimilarDisabled` | `/similarity/colorSimilarDisabled` | `BoolSetting` | `true` | WP-103 (+UI: GeneralPage) | TODO |
 | 225 | `hideSimilar` | `/similarity/hideSimilar` | `BoolSetting` | `false` | WP-201, WP-501, WP-401, WP-202 (+UI: GeneralPage) | TODO |
@@ -242,8 +242,8 @@ Extracted from `src/singletons/Settings.hpp`. **Path** is the on-disk JSON path 
 | 230 | `hideSimilarMaxDelay` | `/similarity/hideSimilarMaxDelay` | `IntSetting` | `5` | WP-103 (+UI: GeneralPage) | TODO |
 | 231 | `hideSimilarMaxMessagesToCheck` | `/similarity/hideSimilarMaxMessagesToCheck` | `IntSetting` | `3` | WP-103 (+UI: GeneralPage) | TODO |
 | 232 | `timeoutButtons` | `/timeouts/timeoutButtons` | `ChatterinoSetting<std::vector<TimeoutButton>>` | `{{"s", 1}, {"s", 30}, {"m", 1}, {"m…` | WP-410 (+UI: ModerationPage) | TODO |
-| 233 | `pluginsEnabled` | `/plugins/supportEnabled` | `BoolSetting` | `false` | OUT | OUT |
-| 234 | `enabledPlugins` | `/plugins/enabledPlugins` | `ChatterinoSetting<QStringList>` | `{}` | OUT | OUT |
+| 233 | `pluginsEnabled` | `/plugins/supportEnabled` | `BoolSetting` | `false` | WP-701 | TODO |
+| 234 | `enabledPlugins` | `/plugins/enabledPlugins` | `ChatterinoSetting<QStringList>` | `{}` | WP-701 | TODO |
 | 235 | `soundBackend` | `/sound/backend` | `EnumStringSetting<SoundBackend>` | `SoundBackend::Miniaudio` | WP-108 (+UI: GeneralPage) | TODO |
 | 236 | `soundMiniaudioKeepEngineAlive` | `/sound/miniaudio/keepEngineAlive` | `BoolSetting` | `false` | WP-108 (+UI: GeneralPage) | TODO |
 | 237 | `additionalExtensionIDs` | `/misc/additionalExtensionIDs` | `QStringSetting` | `""` | WP-503 (+UI: GeneralPage) | TODO |
@@ -561,7 +561,7 @@ Every C++ test **case** (`TEST/TEST_F/TEST_P`) is in scope for porting unless it
 | `tests/src/NotebookTab.cpp` | 9 | app-ui | WP-301 | TODO |
 | `tests/src/NotificationController.cpp` | 2 | chat-rules | WP-306 | 1 of 2 PORTED (passes) |
 | `tests/src/OnceFlag.cpp` | 4 | chat-util | WP-101 | PORTED (written 2026-12-24, not run) |
-| `tests/src/Plugins.cpp` | 36 | — | OUT | OUT |
+| `tests/src/Plugins.cpp` | 36 | — | WP-701 | TODO |
 | `tests/src/QMagicEnum.cpp` | 10 | chat-util | WP-101 | DROPPED (no Rust type: std, serde or bitflags replace it) |
 | `tests/src/RatelimitBucket.cpp` | 1 | chat-util | WP-101 | PORTED (written 2026-12-24, not run) |
 | `tests/src/Scrollbar.cpp` | 2 | app-ui | WP-203 | PORTED |
@@ -583,7 +583,7 @@ Every C++ test **case** (`TEST/TEST_F/TEST_P`) is in scope for porting unless it
 | `tests/src/XDGDesktopFile.cpp` | 1 | platform | WP-506 | TODO |
 | `tests/src/XDGDirectory.cpp` | 12 | platform | WP-506 | TODO |
 | `tests/src/XDGHelper.cpp` | 1 | platform | WP-506 | TODO |
-| `tests/src/controllers/plugins/LuaUtilitiesTest.cpp` | 6 | — | OUT | OUT |
+| `tests/src/controllers/plugins/LuaUtilitiesTest.cpp` | 6 | — | WP-701 | TODO |
 <!-- tests:end -->
 
-In-scope cases: **507**; out-of-scope (plugins): **42**.
+In-scope cases: **549**, of which 42 are the plugins' (WP-701).

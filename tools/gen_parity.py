@@ -101,7 +101,7 @@ def summary(rows):
 - Total traceability rows: **{len(rows)}**.
 - Review status totals: {statuses}.
 - Candidate owners are triage suggestions, not an assertion of completed Rust parity.
-- Plugin/Lua changelog entries are marked `OUT-OF-SCOPE` in accordance with plan section 1.2.
+- Plugin/Lua changelog entries belong to `WP-701`, the last work package of the plan.
 
 ## Candidate mapping totals
 

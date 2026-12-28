@@ -12,7 +12,7 @@ Settings, paths, accounts, app context, window descriptors, logging.
 - **Chat logs:** `chat_log` (WP-306, compiles, not connected).
 - **Not here yet:** settings migrations (WP-304/308), Twitch and Kick accounts.
 - **Deferred from the C++ classes:**
-  - `Paths`: `Plugins` (out of scope with the Lua plugins); `applicationFilePathHash`, only used by
+  - `Paths`: `Plugins` (comes with the Lua plugins, WP-701); `applicationFilePathHash`, only used by
     native messaging (`platform`, WP-505).
   - `Args`: help text and the argument list reused on restart (`currentArguments`). Parsed but
     not yet acted on: crash recovery, embedding, browser host, scaling and local EventSub.
