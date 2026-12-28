@@ -29,6 +29,7 @@ Run from `rust/` with Rust 1.97.1 (Ubuntu packages). `rust-toolchain.toml` pins 
 | `src/http_server.rs` | Loopback-only `HttpServer` for short-lived OAuth/auth callbacks |
 | `src/backoff.rs` | `fetch_with_backoff_result` and the callback variant `fetch_with_backoff`; retries HTTP 429 using `chat_util::backoff::ExponentialBackoff` |
 | `src/websocket.rs` | `WebSocketPool`, `WebSocketHandle`, `WebSocketListener` using `tokio-tungstenite` |
+| `src/stream.rs` | `StreamConnector`: a plain or TLS TCP stream, directly (balanced DNS) or through the proxy; used by Twitch IRC |
 | `src/test_tls.rs` | Test-only: in-memory CA and `localhost` server certificate (`rcgen`), rustls acceptor and client connector |
 | `src/pubsub.rs` | `Subscription`, `PubSubManager` (port of `BasicPubSubManager`/`BasicPubSubClient`) |
 

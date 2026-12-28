@@ -6713,6 +6713,7 @@ dependencies = [
  "chat-net",
  "chat-util",
  "serde_json",
+ "tokio",
  "tracing",
 ]
 

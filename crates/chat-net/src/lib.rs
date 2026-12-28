@@ -16,6 +16,7 @@ pub mod pubsub;
 pub mod request;
 pub mod resolver;
 pub mod result;
+pub mod stream;
 pub mod types;
 pub mod websocket;
 
@@ -28,6 +29,7 @@ pub use http_server::{HttpResponse, HttpServer};
 pub use pubsub::{PubSubManager, Subscription};
 pub use request::{NetworkClient, parse_header_list};
 pub use result::NetworkResult;
+pub use stream::{NetworkStream, StreamConnector};
 pub use types::NetworkRequestType;
 pub use websocket::{
     DEFAULT_CONNECT_TIMEOUT, DEFAULT_SEND_QUEUE_CAPACITY, HeartbeatPolicy, SendError,
