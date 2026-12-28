@@ -745,7 +745,10 @@ fn an_update_shows_a_button_that_asks(cx: &mut TestAppContext) {
         .simulate_click(button.center(), Modifiers::default());
     let yes = chat.bounds("update-yes");
     let dismiss = chat.bounds("update-dismiss");
-    let left = button.left() - px(100.0);
+    // Drawn in the window it stays inside it: without buttons of its own for the window, as on
+    // Linux, the button is too far right for the box.
+    let room = chat.cx.update(|window, _| window.viewport_size());
+    let left = (button.left() - px(100.0)).min(room.width - px(250.0));
     assert_eq!(
         yes.origin,
         point(left + px(73.0), button.bottom() + px(115.0))
