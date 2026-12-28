@@ -244,6 +244,8 @@ fn percent_encoded(text: &str) -> String {
 /// What the view asks of its owner.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ViewEvent {
+    /// The chat was clicked: C++ gives the split's input box the keys.
+    Pressed,
     /// Put this text into the input box.
     Insert(String),
     /// Connect again.
@@ -1280,6 +1282,7 @@ impl<Img: Clone + PaintImage + 'static, Set: ImageLinks + 'static> ChannelView<I
             cx.notify();
             return;
         }
+        cx.emit(ViewEvent::Pressed);
         if self.over_jump(event.position) {
             self.scrollbar.jump_to_bottom();
             cx.notify();
@@ -1332,6 +1335,14 @@ impl<Img: Clone + PaintImage + 'static, Set: ImageLinks + 'static> ChannelView<I
             SelectionItem::new(index, from),
             SelectionItem::new(index, to),
         ))
+    }
+
+    /// Copies the selected chat, for a Ctrl+C that the input box had no selection for.
+    pub(crate) fn copy_selection(&mut self, window: &Window, cx: &mut Context<Self>) {
+        if !self.selection.is_empty() {
+            let text = self.selected_text(window);
+            cx.write_to_clipboard(ClipboardItem::new_string(text));
+        }
     }
 
     /// Closes the context menu.
