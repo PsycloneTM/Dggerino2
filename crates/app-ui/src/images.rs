@@ -25,6 +25,11 @@ impl ImageSource<ImagePtr, ImageSet> for ImageSetSource {
         (!image.is_empty()).then(|| image.clone())
     }
 
+    fn exact(&self, set: &ImageSet, scale: f32) -> Option<ImagePtr> {
+        let image = set.get_image(scale);
+        (!image.is_empty()).then(|| image.clone())
+    }
+
     fn size(&self, image: &ImagePtr) -> (f64, f64) {
         // A sprite's canvas can reach beyond the room the emote takes in the line.
         let (width, height) = image.size();
@@ -49,6 +54,11 @@ pub trait PaintImage {
     /// The layout size, without the margins.
     fn layout_size(&self) -> (f64, f64) {
         (0.0, 0.0)
+    }
+
+    /// The layout size in the picture's own pixels.
+    fn pixel_size(&self) -> (f64, f64) {
+        self.layout_size()
     }
 
     /// How far the picture reaches beyond its layout size.
@@ -83,6 +93,16 @@ impl PaintImage for ImagePtr {
 
     fn layout_size(&self) -> (f64, f64) {
         ImageSetSource.size(self)
+    }
+
+    fn pixel_size(&self) -> (f64, f64) {
+        let (width, height) = self.layout_size();
+        let scale = self.scale();
+        if scale > 0.0 {
+            (width / scale, height / scale)
+        } else {
+            (width, height)
+        }
     }
 
     fn margins(&self) -> MarginsF {

@@ -52,7 +52,8 @@ fn is_foreground(_window: isize) -> bool {
 #[allow(unsafe_code)]
 pub(crate) fn give_to(owned: isize, owner: isize) {
     use windows_sys::Win32::UI::WindowsAndMessaging::{
-        GWL_EXSTYLE, GWLP_HWNDPARENT, GetWindowLongPtrW, SetWindowLongPtrW, WS_EX_APPWINDOW,
+        GWL_EXSTYLE, GWLP_HWNDPARENT, GetWindowLongPtrW, HWND_TOPMOST, SWP_NOACTIVATE, SWP_NOMOVE,
+        SWP_NOSIZE, SetWindowLongPtrW, SetWindowPos, WS_EX_APPWINDOW, WS_EX_TOPMOST,
     };
 
     // SAFETY: the calls take no pointers, and fail for a window that is gone.
@@ -62,6 +63,12 @@ pub(crate) fn give_to(owned: isize, owner: isize) {
         SetWindowLongPtrW(owned as _, GWL_EXSTYLE, style & !(WS_EX_APPWINDOW as isize));
         // On a top-level window this sets the owner, not a parent.
         SetWindowLongPtrW(owned as _, GWLP_HWNDPARENT, owner);
+        // Asked of the window, not of the setting: other programs can keep a window on top too,
+        // and what it owns would open under it.
+        if GetWindowLongPtrW(owner as _, GWL_EXSTYLE) & WS_EX_TOPMOST as isize != 0 {
+            let flags = SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE;
+            SetWindowPos(owned as _, HWND_TOPMOST, 0, 0, 0, 0, flags);
+        }
     }
 }
 
@@ -130,3 +137,202 @@ pub(crate) fn as_menu(window: isize) {
 
 #[cfg(not(windows))]
 pub(crate) fn as_menu(_window: isize) {}
+
+/// Lets the mouse through `window`, to what is behind it. As [`give_to`], not to be called
+/// during a GPUI update.
+#[cfg(windows)]
+#[allow(unsafe_code)]
+pub(crate) fn let_clicks_through(window: isize) {
+    use windows_sys::Win32::UI::WindowsAndMessaging::{
+        GWL_EXSTYLE, GetWindowLongPtrW, LWA_ALPHA, SetLayeredWindowAttributes, SetWindowLongPtrW,
+        WS_EX_LAYERED, WS_EX_TRANSPARENT,
+    };
+
+    // SAFETY: the calls take no pointers, and fail for a window that is gone.
+    unsafe {
+        let style = GetWindowLongPtrW(window as _, GWL_EXSTYLE);
+        let through = (WS_EX_LAYERED | WS_EX_TRANSPARENT) as isize;
+        SetWindowLongPtrW(window as _, GWL_EXSTYLE, style | through);
+        // a layered window is not shown before this
+        SetLayeredWindowAttributes(window as _, 0, 255, LWA_ALPHA);
+    }
+}
+
+#[cfg(not(windows))]
+pub(crate) fn let_clicks_through(_window: isize) {}
+
+/// Shows `window` with this size beside the pointer, inside the screen the pointer is on, and
+/// leaves the keyboard where it is. All in pixels of the screen. As [`give_to`], not to be
+/// called during a GPUI update.
+#[cfg(windows)]
+#[allow(unsafe_code)]
+pub(crate) fn show_at_pointer(window: isize, size: gpui::Size<f32>, distance: f32) {
+    use windows_sys::Win32::Foundation::POINT;
+    use windows_sys::Win32::Graphics::Gdi::{
+        GetMonitorInfoW, MONITOR_DEFAULTTONEAREST, MONITORINFO, MonitorFromPoint,
+    };
+    use windows_sys::Win32::UI::WindowsAndMessaging::GetCursorPos;
+
+    let mut pointer = POINT { x: 0, y: 0 };
+    let mut screen = MONITORINFO {
+        cbSize: size_of::<MONITORINFO>() as u32,
+        ..Default::default()
+    };
+    // SAFETY: the pointers are to locals of the types asked for, with the size set.
+    let known = unsafe {
+        GetCursorPos(&raw mut pointer) != 0
+            && GetMonitorInfoW(
+                MonitorFromPoint(pointer, MONITOR_DEFAULTTONEAREST),
+                &raw mut screen,
+            ) != 0
+    };
+    if !known {
+        return;
+    }
+    let work = screen.rcWork;
+    let area = gpui::Bounds::new(
+        gpui::point(work.left as f32, work.top as f32),
+        gpui::size(
+            (work.right - work.left) as f32,
+            (work.bottom - work.top) as f32,
+        ),
+    );
+    let pointer = gpui::point(pointer.x as f32, pointer.y as f32);
+    let at = crate::tooltip::beside(pointer, size, area, distance);
+    let (x, y) = (at.x.round() as i32, at.y.round() as i32);
+    let (width, height) = (size.width.ceil() as i32, size.height.ceil() as i32);
+    // Twice if needed: coming from a screen with another zoom, the window resizes itself.
+    for _ in 0..2 {
+        place_content(window, (x, y), (width, height));
+        if content_of(window).is_some_and(|content| content.size == (width, height)) {
+            break;
+        }
+    }
+}
+
+/// The part of a window that the application draws, on the screen, and the room its frame
+/// takes. Windows keeps such a frame, which can't be seen, also around a window without a title.
+#[cfg(windows)]
+struct Content {
+    size: (i32, i32),
+    /// From the window's corner to the content's.
+    offset: (i32, i32),
+    /// What the window is wider and higher.
+    frame: (i32, i32),
+}
+
+#[cfg(windows)]
+#[allow(unsafe_code)]
+fn content_of(window: isize) -> Option<Content> {
+    use windows_sys::Win32::Foundation::{POINT, RECT};
+    use windows_sys::Win32::Graphics::Gdi::ClientToScreen;
+    use windows_sys::Win32::UI::WindowsAndMessaging::{GetClientRect, GetWindowRect};
+
+    let (mut outer, mut inner) = (RECT::default(), RECT::default());
+    let mut corner = POINT { x: 0, y: 0 };
+    // SAFETY: the pointers are to locals, and the calls fail for a window that is gone.
+    let known = unsafe {
+        GetWindowRect(window as _, &raw mut outer) != 0
+            && GetClientRect(window as _, &raw mut inner) != 0
+            && ClientToScreen(window as _, &raw mut corner) != 0
+    };
+    known.then(|| Content {
+        size: (inner.right, inner.bottom),
+        offset: (corner.x - outer.left, corner.y - outer.top),
+        frame: (
+            outer.right - outer.left - inner.right,
+            outer.bottom - outer.top - inner.bottom,
+        ),
+    })
+}
+
+/// Shows `window` above the others so that its content is at `at` with this size.
+#[cfg(windows)]
+#[allow(unsafe_code)]
+pub(crate) fn place_content(window: isize, at: (i32, i32), size: (i32, i32)) {
+    use windows_sys::Win32::UI::WindowsAndMessaging::{
+        HWND_TOPMOST, SWP_NOACTIVATE, SWP_SHOWWINDOW, SetWindowPos,
+    };
+
+    let Some(content) = content_of(window) else {
+        return;
+    };
+    // SAFETY: the call takes no pointers, and fails for a window that is gone.
+    unsafe {
+        SetWindowPos(
+            window as _,
+            HWND_TOPMOST,
+            at.0 - content.offset.0,
+            at.1 - content.offset.1,
+            size.0 + content.frame.0,
+            size.1 + content.frame.1,
+            SWP_NOACTIVATE | SWP_SHOWWINDOW,
+        );
+    }
+}
+
+#[cfg(not(windows))]
+pub(crate) fn show_at_pointer(_window: isize, _size: gpui::Size<f32>, _distance: f32) {}
+
+/// Hides `window`. As [`give_to`], not to be called during a GPUI update.
+#[cfg(windows)]
+#[allow(unsafe_code)]
+pub(crate) fn hide(window: isize) {
+    use windows_sys::Win32::UI::WindowsAndMessaging::{SW_HIDE, ShowWindow};
+
+    // SAFETY: the call takes no pointers, and fails for a window that is gone.
+    unsafe { ShowWindow(window as _, SW_HIDE) };
+}
+
+#[cfg(not(windows))]
+pub(crate) fn hide(_window: isize) {}
+
+#[cfg(all(test, windows))]
+#[allow(unsafe_code)]
+mod tests {
+    use super::give_to;
+    use windows_sys::Win32::UI::WindowsAndMessaging::{
+        CreateWindowExW, DestroyWindow, GW_OWNER, GWL_EXSTYLE, GetWindow, GetWindowLongPtrW,
+        WS_EX_TOPMOST, WS_POPUP,
+    };
+
+    /// A window that is never shown.
+    fn hidden(style: u32) -> isize {
+        let class: Vec<u16> = "STATIC\0".encode_utf16().collect();
+        // SAFETY: the class name ends in a zero and outlives the call; the rest may be null.
+        let window = unsafe {
+            CreateWindowExW(
+                style,
+                class.as_ptr(),
+                std::ptr::null(),
+                WS_POPUP,
+                0,
+                0,
+                10,
+                10,
+                std::ptr::null_mut(),
+                std::ptr::null_mut(),
+                std::ptr::null_mut(),
+                std::ptr::null(),
+            )
+        };
+        assert!(!window.is_null());
+        window as isize
+    }
+
+    #[test]
+    fn what_a_window_kept_on_top_owns_is_kept_on_top_too() {
+        for (style, on_top) in [(0, false), (WS_EX_TOPMOST, true)] {
+            let (owner, dialog) = (hidden(style), hidden(0));
+            give_to(dialog, owner);
+            // SAFETY: the windows are this test's own.
+            unsafe {
+                assert_eq!(GetWindow(dialog as _, GW_OWNER) as isize, owner);
+                let style = GetWindowLongPtrW(dialog as _, GWL_EXSTYLE);
+                assert_eq!(style & WS_EX_TOPMOST as isize != 0, on_top);
+                DestroyWindow(dialog as _);
+                DestroyWindow(owner as _);
+            }
+        }
+    }
+}

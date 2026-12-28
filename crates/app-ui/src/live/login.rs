@@ -1,11 +1,13 @@
 // SPDX-License-Identifier: MIT
-//! "Add new account": the Dgg tab of `LoginDialog.cpp` (`DggLoginPage.cpp`), in a window of its
-//! own. The other tabs come with their sites (WP-403, WP-501).
+//! "Add new account": `LoginDialog.cpp`, whose Dgg tab is `DggLoginPage.cpp`. The other tabs
+//! look as they do there, but can't add accounts before their sites are ported (WP-403,
+//! WP-501), so their controls are greyed.
 
 use dgg::{DggAccountData, is_plausible_login_key};
 use gpui::prelude::*;
 use gpui::{
-    ClickEvent, Context, Div, Entity, Window, div, linear_color_stop, linear_gradient, rgb,
+    ClickEvent, Context, Div, Entity, HighlightStyle, InteractiveText, Stateful, StyledText,
+    UnderlineStyle, Window, div, px, rgb,
 };
 
 use super::{ChatWindow, Command, popup::PopupKind, settings_input_style};
@@ -19,6 +21,27 @@ const ERROR: u32 = 0xd9_53_4f;
 /// `QPalette::Link` on the tab.
 const LINK: u32 = 0x2a_82_da;
 
+/// `QPalette::Disabled` text.
+const GREYED: u32 = 0x7f_7f_7f;
+const NOT_YET: &str = "Only destiny.gg accounts can be added yet.";
+/// The public proxy that `KickLoginPage.cpp` offers.
+const KICK_PROXY: &str = "c7-auth.nerixyz.de";
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Tab {
+    Basic,
+    Advanced,
+    Kick,
+    Dgg,
+}
+
+const TABS: [(&str, Tab); 4] = [
+    ("Basic", Tab::Basic),
+    ("Advanced", Tab::Advanced),
+    ("Kick", Tab::Kick),
+    ("Dgg", Tab::Dgg),
+];
+
 /// The line below the button.
 enum Status {
     Checking,
@@ -27,6 +50,7 @@ enum Status {
 
 /// The state of the window.
 pub(super) struct Login {
+    tab: Tab,
     key: Entity<TextInput>,
     status: Option<Status>,
     /// Counts the checks, so that only the answer to the running one is taken.
@@ -35,11 +59,16 @@ pub(super) struct Login {
 
 impl Login {
     pub(super) fn new(cx: &mut Context<ChatWindow>) -> Self {
-        let key = input::new("", "Login key", "Login key", settings_input_style(), cx);
+        let style = input::InputStyle {
+            placeholder: rgb(GREYED),
+            ..settings_input_style()
+        };
+        let key = input::new("", "Login key", "Login key", style, cx);
         key.update(cx, |key, _| key.set_masked());
         // the button depends on the text
         cx.observe(&key, |_, _, cx| cx.notify()).detach();
         Self {
+            tab: Tab::Dgg,
             key,
             status: None,
             attempt: 0,
@@ -48,6 +77,17 @@ impl Login {
 
     pub(super) fn key_input(&self) -> Entity<TextInput> {
         self.key.clone()
+    }
+
+    #[cfg(test)]
+    pub(super) fn has_status(&self) -> bool {
+        self.status.is_some()
+    }
+
+    /// Before the window opens. The C++ starts at "Basic"; this is the tab that works.
+    pub(super) fn open(&mut self) {
+        self.forget();
+        self.tab = Tab::Dgg;
     }
 
     fn checking(&self) -> bool {
@@ -72,7 +112,8 @@ impl Login {
 impl ChatWindow {
     /// Checks the typed key with the site (`DggLoginPage::verify`).
     pub(super) fn verify_login(&mut self, cx: &mut Context<Self>) {
-        if self.login.checking() {
+        // Enter reaches this from every tab
+        if self.login.checking() || self.login.tab != Tab::Dgg {
             return;
         }
         let key = self.login.key.read(cx).content.trim().to_owned();
@@ -117,8 +158,171 @@ impl ChatWindow {
     }
 
     pub(super) fn login_body(&self, cx: &mut Context<Self>) -> Div {
+        let open = self.login.tab;
+        let page = match open {
+            Tab::Basic => self.basic_page(),
+            Tab::Advanced => self.advanced_page(),
+            Tab::Kick => self.kick_page(),
+            Tab::Dgg => self.dgg_page(cx),
+        };
+        let tabs = TABS.into_iter().enumerate().map(|(index, (name, tab))| {
+            self.fusion_tab(name, index == 0, tab == open)
+                .debug_selector(|| format!("login-{name}"))
+                .cursor_pointer()
+                .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                    this.login.tab = tab;
+                    cx.notify();
+                }))
+        });
+        div()
+            .size_full()
+            .flex()
+            .flex_col()
+            .p(self.scaled(12.0))
+            .bg(rgb(0x0016_1616))
+            .text_color(rgb(0xff_ff_ff))
+            .line_height(self.scaled(19.0))
+            .child(self.tab_frame(tabs, page))
+            .child(
+                div()
+                    .flex()
+                    .flex_none()
+                    .items_center()
+                    .justify_between()
+                    .pt(self.scaled(8.0))
+                    .child(
+                        div()
+                            .text_color(rgb(GREYED))
+                            .children((open != Tab::Dgg).then_some(NOT_YET)),
+                    )
+                    .child(
+                        self.settings_button("login-close", "Close", true)
+                            .h(self.scaled(25.0))
+                            .on_click(|_, window, _| window.remove_window()),
+                    ),
+            )
+    }
+
+    /// A page with the margins and spacing of a Qt layout.
+    fn login_page(&self) -> Div {
+        div()
+            .p(self.scaled(9.0))
+            .gap(self.scaled(6.0))
+            .bg(rgb(0x56_56_56))
+    }
+
+    /// A button that fills its place in a layout. The dark line round it is part of its size.
+    fn wide_button(&self, id: &'static str, label: &'static str, enabled: bool) -> Stateful<Div> {
+        self.settings_button(id, label, enabled)
+            .m(self.scaled(1.0))
+            .h(self.scaled(25.0))
+    }
+
+    /// `BasicLoginWidget`, for Twitch.
+    fn basic_page(&self) -> Div {
+        self.login_page().justify_center().child(
+            div()
+                .flex()
+                .gap(self.scaled(6.0))
+                .child(
+                    self.wide_button("twitch-browser", "Log in (Opens in browser)", false)
+                        .w(self.scaled(171.0))
+                        .px_0(),
+                )
+                .child(
+                    self.wide_button("twitch-paste", "Paste login info", false)
+                        .flex_1(),
+                ),
+        )
+    }
+
+    /// `AdvancedLoginWidget`, for Twitch. The fields take no text, as nothing can be done with
+    /// a token yet.
+    fn advanced_page(&self) -> Div {
+        let steps = [
+            "1. Fill in your username",
+            "2. Fill in your user ID",
+            "3. Fill in your client ID",
+            "4. Fill in your OAuth token",
+            "5. Press Add user",
+        ];
+        let fields = ["Username", "User ID", "Client ID", "OAuth token"].map(|name| {
+            div()
+                .flex()
+                .items_center()
+                .child(div().flex_none().w(self.scaled(83.0)).child(name))
+                .child(
+                    self.input_frame(div())
+                        .flex_1()
+                        .m(self.scaled(1.0))
+                        .opacity(0.5),
+                )
+        });
+        self.login_page()
+            .child(div().flex_1().children(steps.map(|step| div().child(step))))
+            .children(fields)
+            .child(
+                div()
+                    .flex()
+                    .gap(self.scaled(6.0))
+                    .child(self.wide_button("twitch-add", "Add user", false).flex_1())
+                    .child(
+                        self.wide_button("twitch-clear", "Clear fields", false)
+                            .flex_1(),
+                    ),
+            )
+    }
+
+    /// `KickLoginPage`, with the public proxy chosen.
+    fn kick_page(&self) -> Div {
+        let before = "Authentication will be done through ";
+        let text = format!(
+            "{before}{KICK_PROXY}. This proxy will not save your data.\nIt is required, because \
+             Kick does not provide a suitable OAuth flow for local chat clients like Dggerino."
+        );
+        let link = before.len()..before.len() + KICK_PROXY.len();
+        let look = HighlightStyle {
+            color: Some(rgb(LINK).into()),
+            underline: Some(UnderlineStyle {
+                thickness: px(1.0),
+                ..Default::default()
+            }),
+            ..Default::default()
+        };
+        let styled = StyledText::new(text).with_highlights([(link.clone(), look)]);
+        self.login_page()
+            // the C++ page is dark too, for the link
+            .bg(rgb(0x11_11_11))
+            .child(
+                self.combo_box(format!("Public proxy ({KICK_PROXY})"), true)
+                    .flex_none()
+                    .m(self.scaled(1.0)),
+            )
+            .child(
+                InteractiveText::new("kick-proxy", styled).on_click(vec![link], |_, _, cx| {
+                    cx.open_url(&format!("https://{KICK_PROXY}"));
+                }),
+            )
+            .child(
+                self.wide_button("kick-start", "Start", false)
+                    .mt(self.scaled(11.0)),
+            )
+    }
+
+    /// `DggLoginPage`.
+    fn dgg_page(&self, cx: &Context<Self>) -> Div {
         let login = &self.login;
         let enabled = !login.checking() && !login.key.read(cx).content.trim().is_empty();
+        // the text of a `QLineEdit` is closer to its edge than in the other boxes
+        let inset = |div: Div| div.mx(-self.scaled(3.0));
+        // DggLoginPage::setBusy disables editing, including paste and IME input.
+        let key_box = if login.checking() {
+            let mask = "●".repeat(login.key.read(cx).content.chars().count());
+            self.input_frame(inset(div().truncate().child(mask)))
+                .opacity(0.5)
+        } else {
+            self.input_frame(inset(div().child(login.key.clone())))
+        };
         let link = div()
             .id("developer-page")
             .text_color(rgb(LINK))
@@ -130,20 +334,9 @@ impl ChatWindow {
             Status::Checking => div().child("Checking the key..."),
             Status::Failed(error) => div().text_color(rgb(ERROR)).child(error.clone()),
         });
-        let page = div()
-            .flex()
-            .flex_col()
-            .flex_1()
-            .min_h_0()
-            .p(self.scaled(9.0))
-            .bg(linear_gradient(
-                180.0,
-                linear_color_stop(rgb(0x59_59_59), 0.0),
-                linear_color_stop(rgb(0x56_56_56), 1.0),
-            ))
-            .border_1()
-            .border_color(rgb(0x6a_6a_6a))
-            .line_height(self.scaled(19.0))
+        let steps = div()
+            // lines may end a little further right, so that they break where Qt's do
+            .mr(-self.scaled(8.0))
             .child(
                 div()
                     .flex()
@@ -158,49 +351,14 @@ impl ChatWindow {
                 "The key is saved in Dggerino's settings file, like the tokens of other \
                  accounts. Anyone who has it can chat as you; if it leaks, remove it on the \
                  developer page.",
-            ))
+            ));
+        self.login_page()
+            .child(steps)
+            .child(key_box.flex_none().m(self.scaled(1.0)))
             .child(
-                self.input_box(&login.key)
-                    .flex_none()
-                    .mt(self.scaled(7.0))
-                    .when(login.checking(), |key| key.opacity(0.5)),
-            )
-            .child(
-                self.settings_button("login-add", "Add user", enabled)
-                    .mt(self.scaled(8.0))
+                self.wide_button("login-add", "Add user", enabled)
                     .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.verify_login(cx))),
             )
-            .child(div().pt(self.scaled(6.0)).children(status));
-        // the C++ dialog's tabs; only destiny.gg's accounts are ported
-        let tabs = ["Basic", "Advanced", "Kick", "Dgg"]
-            .into_iter()
-            .enumerate()
-            .map(|(index, name)| {
-                let open = name == "Dgg";
-                self.fusion_tab(name, index == 0, open)
-                    .when(!open, |tab| tab.text_color(rgb(0x7f_7f_7f)))
-            });
-        div()
-            .size_full()
-            .flex()
-            .flex_col()
-            .p(self.scaled(12.0))
-            .bg(rgb(0x11_11_11))
-            .text_color(rgb(0xff_ff_ff))
-            .child(
-                div()
-                    .flex()
-                    .flex_col_reverse()
-                    .flex_1()
-                    .min_h_0()
-                    .child(page)
-                    .child(div().flex().flex_none().items_end().children(tabs)),
-            )
-            .child(
-                div().flex().justify_end().pt(self.scaled(9.0)).child(
-                    self.settings_button("login-close", "Close", true)
-                        .on_click(|_, window, _| window.remove_window()),
-                ),
-            )
+            .children(status)
     }
 }

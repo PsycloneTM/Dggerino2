@@ -64,6 +64,7 @@ surface! {
     resizing: Option<resize::Drag>,
     cells: resize::Cells,
     marks: HashMap<TabId, tabs::TabMark>,
+    tab_wheel_delta: f32,
     selections: HashMap<TabId, SplitSelection>,
     panes: HashMap<TabId, Vec<Option<panes::Pane>>>,
     focus: FocusHandle,
@@ -333,7 +334,7 @@ impl ChatWindow {
             chat_input_style(&self.appearance),
             cx,
         );
-        input.update(cx, |input, _| input.set_multiline());
+        input.update(cx, |input, _| input.set_chat_draft());
         // stands in until the first split has its own
         let (view, _) = chat_view(&self.appearance, window, cx);
         let focus = cx.focus_handle();
@@ -347,6 +348,7 @@ impl ChatWindow {
             resizing: None,
             cells: resize::Cells::default(),
             marks: HashMap::new(),
+            tab_wheel_delta: 0.0,
             selections: HashMap::new(),
             panes: HashMap::new(),
             focus,

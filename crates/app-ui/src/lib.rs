@@ -23,6 +23,7 @@ mod restore;
 mod saved;
 pub mod scrollbar;
 pub mod theme;
+mod tooltip;
 mod topmost;
 
 pub use appearance::Saved;

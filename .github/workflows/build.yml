@@ -114,6 +114,36 @@ jobs:
           if [[ "$RUNNER_OS" == "Windows" ]]; then ext=".exe"; fi
           cp "target/release/app$ext" "target/release/dgg-cli$ext" LICENSE dist/
           cargo about generate --locked --fail -o dist/THIRD-PARTY-LICENSES.txt about.hbs
+
+      - name: Build Windows beta installer
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $compiler = Join-Path ${env:ProgramFiles(x86)} 'Inno Setup 6\ISCC.exe'
+          & $compiler "/DBetaVersion=0.0.${{ github.run_number }}" tools/beta/windows.iss
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          if (-not (Test-Path "beta\dggerino-beta-0.0.${{ github.run_number }}-x64.exe")) {
+            throw 'Inno Setup did not create the beta installer'
+          }
+
+      - name: Build macOS beta installer
+        if: runner.os == 'macOS'
+        run: bash tools/beta/macos.sh "0.0.${{ github.run_number }}"
+
+      - name: Build Linux beta installer
+        if: runner.os == 'Linux'
+        run: bash tools/beta/linux.sh "0.0.${{ github.run_number }}"
+
+      - name: Upload beta installer
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: dggerino-beta-${{ matrix.name }}-${{ runner.arch }}
+          path: beta/
+          if-no-files-found: error
+
+      - name: Prepare archive
+        shell: bash
+        run: |
           # A tar keeps the executable bit, which the artifact zip would drop.
           if [[ "$RUNNER_OS" != "Windows" ]]; then
             tar -C dist -cf dggerino.tar .

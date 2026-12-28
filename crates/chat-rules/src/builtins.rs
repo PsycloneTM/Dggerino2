@@ -84,6 +84,9 @@ pub fn run(words: &[&str]) -> Option<Builtin> {
         "/clip" => notice("The /clip command only works in Twitch Channels."),
         "/marker" => notice("The /marker command only works in Twitch channels."),
         "/fakemsg" => notice("The /fakemsg command only works in Twitch channels."),
+        "/debug-update-to-no-stream" => {
+            notice("The /debug-update-to-no-stream command only works in Twitch channels")
+        }
         "/unstable-set-user-color" => {
             notice("The /unstable-set-user-color command only works in Twitch channels.")
         }
@@ -236,5 +239,15 @@ mod tests {
         assert_eq!(run(&["/me", "waves"]), None);
         assert_eq!(run(&["/Copy", "a"]), None);
         assert_eq!(run(&[]), None);
+    }
+
+    #[test]
+    fn dgg_reports_the_twitch_only_stream_debug_command() {
+        assert_eq!(
+            run(&["/debug-update-to-no-stream"]),
+            Some(Builtin::Notice(
+                "The /debug-update-to-no-stream command only works in Twitch channels".to_owned()
+            ))
+        );
     }
 }

@@ -71,6 +71,9 @@ pub struct Variables<'a> {
     pub message_text: Option<&'a str>,
     /// `{input.text}`: what is in the input box, for a command run by a hotkey.
     pub input_text: Option<&'a str>,
+    /// Values supplied by the caller, checked before built-in variables as in
+    /// `CommandController::execCustomCommand`.
+    pub context: &'a [(&'a str, &'a str)],
 }
 
 impl<'a> Variables<'a> {
@@ -79,6 +82,9 @@ impl<'a> Variables<'a> {
     where
         'a: 's,
     {
+        if let Some(&(_, value)) = self.context.iter().find(|(key, _)| *key == name) {
+            return Some(if value.is_empty() { alternative } else { value });
+        }
         let value = match name {
             // `{channel}` is deprecated
             "channel.name" | "channel" => return Some(self.channel),
@@ -92,7 +98,7 @@ impl<'a> Variables<'a> {
             "msg.id" | "msg-id" => self.message_id,
             "msg.text" | "message" => self.message_text,
             "input.text" => self.input_text,
-            // for moderation buttons; empty in commands
+            // Only populated by callers that have a message element.
             "element.copytext" => None,
             _ => return None,
         };
@@ -339,7 +345,7 @@ mod tests {
         assert_eq!(command_trigger_len("/😀", &["/😀".to_owned()]), 3);
     }
 
-    /// `TEST(Commands, customCommands)`, without the case that passes extra context.
+    /// `TEST(Commands, customCommands)` in tests/src/Commands.cpp.
     #[test]
     fn custom_commands_expand_like_cpp() {
         let cases: &[(&str, &[&str], &str)] = &[
@@ -355,6 +361,11 @@ mod tests {
             ),
             ("msg id: {msg.id}", &[], "msg id: "),
             ("msg id2: {msg.id;lol xd}", &[], "msg id2: lol xd"),
+            (
+                "context: {ctx;123} and {second-ctx;alt}",
+                &[],
+                "context: test and alt",
+            ),
             (
                 "fallback: {non-existing-var;alt} {0}",
                 &["/cmd", "ignored"],
@@ -385,6 +396,7 @@ mod tests {
         let commands = UserCommands::default();
         let variables = Variables {
             channel: "forsen",
+            context: &[("ctx", "test"), ("second-ctx", "")],
             ..Default::default()
         };
         for (func, words, expected) in cases {
@@ -394,5 +406,22 @@ mod tests {
                 "{func}"
             );
         }
+    }
+
+    #[test]
+    fn message_context_takes_precedence_and_keeps_selection_separate() {
+        let variables = Variables {
+            channel: "destiny.gg",
+            context: &[("channel.name", "override"), ("element.copytext", "PEPE")],
+            ..Default::default()
+        };
+        assert_eq!(
+            UserCommands::default().expand(
+                &["/cmd", "selected", "text"],
+                "{channel.name} {element.copytext;none} {1+}",
+                &variables,
+            ),
+            "override PEPE selected text"
+        );
     }
 }

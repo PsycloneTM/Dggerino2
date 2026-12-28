@@ -573,7 +573,7 @@ impl ChatWindow {
     }
 
     /// A closed `QComboBox`.
-    fn combo_box(&self, value: String, greyed: bool) -> Div {
+    pub(super) fn combo_box(&self, value: String, greyed: bool) -> Div {
         div()
             .flex()
             .justify_between()

@@ -100,7 +100,7 @@ impl PopupKind {
             Self::List(PanelKind::Viewers) => (400.0, 480.0),
             Self::Settings => (915.0, 600.0),
             Self::Search => (500.0, 600.0),
-            Self::UserCard => (420.0, 530.0),
+            Self::UserCard => (418.0, 530.0),
             Self::Embeds => (700.0, 400.0),
             Self::Filters => (360.0, 340.0),
             Self::FontPicker => (450.0, 450.0),
@@ -266,7 +266,7 @@ impl Render for Popup {
                         window.request_animation_frame();
                     }
                 }
-                chat.popup_body(kind, cx)
+                chat.popup_body(kind, window, cx)
             })
         });
         div()
@@ -321,7 +321,7 @@ pub(super) fn window_popup(
 
 impl ChatWindow {
     /// What a popup shows, in the theme's colours and fonts.
-    fn popup_body(&mut self, kind: PopupKind, cx: &mut Context<Self>) -> Div {
+    fn popup_body(&mut self, kind: PopupKind, window: &Window, cx: &mut Context<Self>) -> Div {
         let body = div()
             .size_full()
             .overflow_hidden()
@@ -343,7 +343,7 @@ impl ChatWindow {
             }
             PopupKind::Search => body.child(self.search_body()),
             PopupKind::UserCard => body.child(self.user_card_body(cx)),
-            PopupKind::Embeds => body.child(self.embeds_body(cx)),
+            PopupKind::Embeds => body.child(self.embeds_body(window, cx)),
             PopupKind::Filters => body.child(self.filters_body(cx)),
             PopupKind::FontPicker
             | PopupKind::ColorPicker
@@ -457,7 +457,7 @@ impl ChatWindow {
             }
             PopupKind::FontPicker => Some(self.dialogs.search_input()),
             PopupKind::Login => {
-                self.login.forget();
+                self.login.open();
                 Some(self.login.key_input())
             }
             PopupKind::Highlight => Some(self.highlight_editor.name_input()),

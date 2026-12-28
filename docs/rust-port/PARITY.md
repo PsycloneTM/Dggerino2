@@ -280,7 +280,7 @@ From `CommandController.cpp` (`registerCommand`). Plus: `/w` and `.w` (the `TWIT
 | 8 | `/block` | `blockUser` | `builtin/twitch/Block.cpp` | WP-409 |  | TODO |
 | 9 | `/unblock` | `unblockUser` | `builtin/twitch/Block.cpp` | WP-409 |  | TODO |
 | 10 | `/user` | `user` | `builtin/Misc.cpp` | WP-305 |  | PORTED |
-| 11 | `/usercard` | `openUsercard` | `builtin/Misc.cpp` | WP-305 |  | TODO |
+| 11 | `/usercard` | `openUsercard` | `builtin/Misc.cpp` | WP-305 |  | PORTED |
 | 12 | `/requests` | `requests` | `builtin/Misc.cpp` | WP-305 |  | PORTED |
 | 13 | `/lowtrust` | `lowtrust` | `builtin/Misc.cpp` | WP-305 |  | PORTED |
 | 14 | `/chatters` | `chatters` | `builtin/twitch/Chatters.cpp` | WP-409 |  | TODO |
@@ -288,7 +288,7 @@ From `CommandController.cpp` (`registerCommand`). Plus: `/w` and `.w` (the `TWIT
 | 16 | `/mods` | `getModerators` | `builtin/twitch/GetModerators.cpp` | WP-409 |  | TODO |
 | 17 | `/clip` | `clip` | `builtin/Misc.cpp` | WP-305 |  | PORTED |
 | 18 | `/marker` | `marker` | `builtin/Misc.cpp` | WP-305 |  | PORTED |
-| 19 | `/streamlink` | `streamlink` | `builtin/Misc.cpp` | WP-305 |  | TODO |
+| 19 | `/streamlink` | `streamlink` | `builtin/Misc.cpp` | WP-506 |  | TODO |
 | 20 | `/popout` | `popout` | `builtin/Misc.cpp` | WP-305 |  | PORTED |
 | 21 | `/popup` | `popup` | `builtin/Misc.cpp` | WP-305 |  | PORTED |
 | 22 | `/clearmessages` | `clearmessages` | `builtin/Misc.cpp` | WP-305 |  | PORTED |
@@ -298,7 +298,7 @@ From `CommandController.cpp` (`registerCommand`). Plus: `/w` and `.w` (the `TWIT
 | 26 | `/raw` | `sendRawMessage` | `builtin/Misc.cpp` | WP-305 |  | TODO |
 | 27 | `/reply` | `sendReply` | `builtin/twitch/SendReply.cpp` | WP-409 |  | TODO |
 | 28 | `/fakemsg` | `injectFakeMessage` | `builtin/Misc.cpp` | WP-305 | yes | PORTED |
-| 29 | `/debug-update-to-no-stream` | `injectStreamUpdateNoStream` | `builtin/Misc.cpp` | WP-305 | yes | TODO |
+| 29 | `/debug-update-to-no-stream` | `injectStreamUpdateNoStream` | `builtin/Misc.cpp` | WP-305 | yes | PORTED |
 | 30 | `/copy` | `copyToClipboard` | `builtin/Misc.cpp` | WP-305 |  | PORTED |
 | 31 | `/color` | `updateUserColor` | `builtin/twitch/UpdateColor.cpp` | WP-409 |  | TODO |
 | 32 | `/clear` | `deleteAllMessages` | `builtin/twitch/DeleteMessages.cpp` | WP-409 |  | TODO |
@@ -515,7 +515,7 @@ Every C++ test **case** (`TEST/TEST_F/TEST_P`) is in scope for porting unless it
 | `tests/src/ChannelHelpers.cpp` | 2 | chat-model | WP-103 | DONE |
 | `tests/src/ChatterSet.cpp` | 3 | chat-model | WP-103 | DONE |
 | `tests/src/ColorInput.cpp` | 1 | app-ui | WP-303 | TODO |
-| `tests/src/Commands.cpp` | 5 | chat-rules | WP-305 | TODO (3/5 matched by name) |
+| `tests/src/Commands.cpp` | 5 | chat-rules | WP-305 | 4 of 5 PORTED (ban, timeout, unban and custom commands pass. Helix E2E remains in WP-409) |
 | `tests/src/Contributors.cpp` | 1 | app-ui | WP-303 | TODO |
 | `tests/src/DggAccount.cpp` | 2 | dgg | WP-106 | DONE |
 | `tests/src/DggEmoteCss.cpp` | 51 | emote-css | WP-104 | DONE |
@@ -538,12 +538,12 @@ Every C++ test **case** (`TEST/TEST_F/TEST_P`) is in scope for porting unless it
 | `tests/src/HighlightController.cpp` | 3 | chat-rules | WP-304 | TODO |
 | `tests/src/HighlightOutcome.cpp` | 6 | chat-rules | WP-304 | TODO |
 | `tests/src/HighlightSounds.cpp` | 1 | chat-rules | WP-306 | PORTED (passes) |
-| `tests/src/Hotkeys.cpp` | 1 | chat-rules | WP-305 | TODO |
+| `tests/src/Hotkeys.cpp` | 1 | chat-rules | WP-305 | PORTED (all 12 argument examples pass) |
 | `tests/src/IgnoreController.cpp` | 1 | chat-rules | WP-304 | TODO |
 | `tests/src/Image.cpp` | 4 | chat-images | WP-105 | PORTED (written 2026-12-24, not run) |
 | `tests/src/ImageUploader.cpp` | 9 | platform | WP-504 | TODO |
 | `tests/src/IncognitoBrowser.cpp` | 1 | platform | WP-506 | TODO |
-| `tests/src/InputCompletion.cpp` | 16 | chat-rules | WP-302 | 6 of 16 PORTED (passes) |
+| `tests/src/InputCompletion.cpp` | 16 | chat-rules | WP-302 | 15 strategy cases covered by chat-rules and app-ui tests. EmptyPopupDoesNotConsumeEnter is covered through GPUI key delivery in app-ui |
 | `tests/src/InputHighlighter.cpp` | 3 | app-ui | WP-302 | TODO |
 | `tests/src/IrcHelpers.cpp` | 1 | chat-util | WP-101 | PORTED (written 2026-12-24, not run) |
 | `tests/src/IrcMessageHandler.cpp` | 4 | twitch-irc | WP-401 | TODO |
@@ -553,12 +553,12 @@ Every C++ test **case** (`TEST/TEST_F/TEST_P`) is in scope for porting unless it
 | `tests/src/MessageLayout.cpp` | 1 | chat-layout | WP-201 | PORTED |
 | `tests/src/MessageLayoutContainer.cpp` | 4 | chat-layout | WP-201 | TODO (3/4 matched by name) |
 | `tests/src/MessageSimilarity.cpp` | 1 | chat-model | WP-103 | DONE |
-| `tests/src/ModerationAction.cpp` | 1 | chat-rules | WP-305 | TODO |
+| `tests/src/ModerationAction.cpp` | 1 | chat-rules | WP-305 | PORTED (six parsing examples pass. Checks the custom icon URL only, without image comparison) |
 | `tests/src/NativeMessaging.cpp` | 4 | platform | WP-503 | TODO |
 | `tests/src/NetworkCommon.cpp` | 4 | chat-net | WP-102 | PORTED (written 2026-12-24, not run) |
 | `tests/src/NetworkRequest.cpp` | 11 | chat-net | WP-102 | PORTED (with `src/request.rs` tests; no `finally` or multipart cases; written 2026-12-24, not run) |
 | `tests/src/NetworkResult.cpp` | 3 | chat-net | WP-102 | DROPPED (no Qt error codes; `format_error` differs, see `DEVIATIONS.md`) |
-| `tests/src/NotebookTab.cpp` | 9 | app-ui | WP-301 | TODO |
+| `tests/src/NotebookTab.cpp` | 9 | app-ui | WP-301 | PORTED (five tab-mark cases as unit tests, four scroll cases as GPUI interaction tests) |
 | `tests/src/NotificationController.cpp` | 2 | chat-rules | WP-306 | 1 of 2 PORTED (passes) |
 | `tests/src/OnceFlag.cpp` | 4 | chat-util | WP-101 | PORTED (written 2026-12-24, not run) |
 | `tests/src/Plugins.cpp` | 36 | — | WP-701 | TODO |
@@ -569,9 +569,9 @@ Every C++ test **case** (`TEST/TEST_F/TEST_P`) is in scope for porting unless it
 | `tests/src/Settings.cpp` | 5 | app-core | WP-308 | PORTED (passes) |
 | `tests/src/SeventvEventAPI.cpp` | 2 | emote-providers | WP-407 | TODO |
 | `tests/src/SignalVector.cpp` | 3 | chat-model | WP-103 | DONE |
-| `tests/src/SplitInput.cpp` | 26 | app-ui | WP-302 | TODO |
+| `tests/src/SplitInput.cpp` | 26 | app-ui | WP-302 | PARTIAL (unit tests cover whisper targets, selection and undo, completion undo, popup key routing, multiline and Unicode cycling, and duplicate choices; the popup, send and undo cases also pass through GPUI key delivery. The 11 reply cases moved to WP-410) |
 | `tests/src/SpriteSheet.cpp` | 14 | chat-images | WP-105 | PORTED (written 2026-12-24, not run) |
-| `tests/src/TabHistory.cpp` | 15 | chat-util | WP-301 | PARTIAL (17 Rust regression tests cover navigation, branching, removal, stack trimming and the 50-entry cap; not asserted as a one-to-one C++ port without the original test source) |
+| `tests/src/TabHistory.cpp` | 15 | chat-util | WP-301 | PORTED (all 15 pass in `tests/tab_history_parity.rs`) |
 | `tests/src/TwitchChannel.cpp` | 3 | twitch-chat | WP-404 | TODO |
 | `tests/src/TwitchIrc.cpp` | 3 | twitch-irc | WP-401 | TODO |
 | `tests/src/TwitchPubSubClient.cpp` | 4 | twitch-pubsub | WP-406 | TODO |

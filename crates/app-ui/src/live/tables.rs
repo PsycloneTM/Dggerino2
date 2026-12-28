@@ -14,7 +14,8 @@ use chat_rules::keymap::Keymap;
 use gpui::prelude::*;
 use gpui::{
     ClickEvent, Context, Div, HighlightStyle, InteractiveText, KeyDownEvent, PathPromptOptions,
-    Stateful, StyledText, UnderlineStyle, div, linear_color_stop, linear_gradient, point, px, rgb,
+    Pixels, Stateful, StyledText, UnderlineStyle, div, linear_color_stop, linear_gradient, point,
+    px, rgb,
 };
 use serde_json::{Map, Value, json};
 
@@ -279,6 +280,48 @@ fn format_size(bytes: u64) -> String {
         size /= 1024.0;
     }
     format!("{size:.2} {unit}")
+}
+
+/// The strip of a table's headings: a shade that falls, as Fusion draws a header.
+pub(super) fn header_strip(height: Pixels) -> Div {
+    div()
+        .flex()
+        .flex_none()
+        .h(height)
+        .bg(linear_gradient(
+            180.0,
+            linear_color_stop(rgb(0x56_56_56), 0.0),
+            linear_color_stop(rgb(0x4f_4f_4f), 1.0),
+        ))
+        .relative()
+        .border_b_1()
+}
+
+/// The light line at the top of the strip, drawn over the headings.
+pub(super) fn header_shine() -> Div {
+    div()
+        .absolute()
+        .top_0()
+        .left_0()
+        .right_0()
+        .h(px(1.0))
+        .bg(rgb(0x6a_6a_6a))
+}
+
+/// The edge between a heading and the next one.
+pub(super) fn header_edge<E: Styled + ParentElement>(cell: E) -> E {
+    cell.relative()
+        .border_r_1()
+        .border_color(rgb(0x48_48_48))
+        .child(
+            div()
+                .absolute()
+                .top_0()
+                .bottom_0()
+                .right_0()
+                .w(px(1.0))
+                .bg(rgb(0x69_69_69)),
+        )
 }
 
 impl ChatWindow {
@@ -861,18 +904,7 @@ impl ChatWindow {
             HEADER_HEIGHT
         };
         let last = columns.len() - 1;
-        let header = div()
-            .flex()
-            .flex_none()
-            // a shade that falls, under a light line, as Fusion draws a header
-            .h(self.scaled(tall + 1.0))
-            .bg(linear_gradient(
-                180.0,
-                linear_color_stop(rgb(0x56_56_56), 0.0),
-                linear_color_stop(rgb(0x4f_4f_4f), 1.0),
-            ))
-            .relative()
-            .border_b_1()
+        let header = header_strip(self.scaled(tall + 1.0))
             .border_color(rgb(0x10_10_10))
             .children(columns.into_iter().enumerate().map(|(index, column)| {
                 self.column_box(column)
@@ -881,31 +913,10 @@ impl ChatWindow {
                     .items_center()
                     .justify_center()
                     .overflow_hidden()
-                    .when(index != last, |cell| {
-                        cell.relative()
-                            .border_r_1()
-                            .border_color(rgb(0x48_48_48))
-                            .child(
-                                div()
-                                    .absolute()
-                                    .top_0()
-                                    .bottom_0()
-                                    .right_0()
-                                    .w(px(1.0))
-                                    .bg(rgb(0x69_69_69)),
-                            )
-                    })
+                    .when(index != last, header_edge)
                     .children(column.title.lines().map(|line| div().child(line)))
             }))
-            .child(
-                div()
-                    .absolute()
-                    .top_0()
-                    .left_0()
-                    .right_0()
-                    .h(px(1.0))
-                    .bg(rgb(0x6a_6a_6a)),
-            );
+            .child(header_shine());
         let shown: Vec<(usize, Value)> = self
             .rows(path)
             .iter()
@@ -1021,7 +1032,6 @@ impl ChatWindow {
         content: Div,
         cx: &mut Context<Self>,
     ) -> Div {
-        let dark = rgb(0x10_10_10);
         let tabs = names.iter().enumerate().map(|(index, &name)| {
             let open = self.settings_tab == index;
             self.fusion_tab(name, index == 0, open)
@@ -1035,6 +1045,21 @@ impl ChatWindow {
                     cx.notify();
                 }))
         });
+        let content = content.p(self.scaled(9.0)).bg(linear_gradient(
+            180.0,
+            linear_color_stop(rgb(0x59_59_59), 0.0),
+            linear_color_stop(rgb(0x56_56_56), 1.0),
+        ));
+        self.tab_frame(tabs, content)
+    }
+
+    /// The tabs and the frame of a `QTabWidget`; `content` fills the frame.
+    pub(super) fn tab_frame(
+        &self,
+        tabs: impl IntoIterator<Item = Stateful<Div>>,
+        content: Div,
+    ) -> Div {
+        let dark = rgb(0x10_10_10);
         div()
             .flex()
             // the tabs are above, and drawn after the pane
@@ -1057,14 +1082,8 @@ impl ChatWindow {
                             .flex_col()
                             .flex_1()
                             .min_h_0()
-                            .p(self.scaled(9.0))
                             .border_1()
-                            .border_color(rgb(0x6a_6a_6a))
-                            .bg(linear_gradient(
-                                180.0,
-                                linear_color_stop(rgb(0x59_59_59), 0.0),
-                                linear_color_stop(rgb(0x56_56_56), 1.0),
-                            )),
+                            .border_color(rgb(0x6a_6a_6a)),
                     ),
             )
             .child(div().flex().flex_none().items_end().children(tabs))

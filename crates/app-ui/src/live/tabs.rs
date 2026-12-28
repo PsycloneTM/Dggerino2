@@ -20,8 +20,8 @@ use chat_model::{flags::MessageFlags, font_style::FontStyle};
 use dgg::channel::DggChannel;
 use gpui::prelude::*;
 use gpui::{
-    ClickEvent, Context, Div, Entity, Focusable, PathBuilder, SharedString, TextRun, Window,
-    canvas, div, px, rgb,
+    ClickEvent, Context, Div, Entity, Focusable, PathBuilder, ScrollDelta, ScrollEvent,
+    SharedString, TextRun, Window, canvas, div, px, rgb,
 };
 
 use super::menus::MenuKind;
@@ -373,6 +373,31 @@ pub(super) enum TabMark {
     Highlighted,
 }
 
+fn tab_wheel_choice(accumulated: &mut f32, delta: f32) -> Option<TabChoice> {
+    if delta.abs() >= 120.0 {
+        return Some(if delta > 0.0 {
+            TabChoice::Previous
+        } else {
+            TabChoice::Next
+        });
+    }
+    *accumulated += delta;
+    if accumulated.abs() < 120.0 {
+        return None;
+    }
+    let direction = *accumulated;
+    *accumulated = 0.0;
+    Some(if direction > 0.0 {
+        TabChoice::Previous
+    } else {
+        TabChoice::Next
+    })
+}
+
+fn mark_should_replace(previous: Option<TabMark>, incoming: TabMark) -> bool {
+    previous.is_none_or(|old| old < incoming)
+}
+
 /// The tab being dragged.
 struct TabDrag(TabId);
 
@@ -399,6 +424,23 @@ impl Rename {
 }
 
 impl ChatWindow {
+    fn scroll_tab_strip(
+        &mut self,
+        event: &ScrollEvent,
+        _window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        // GPUI reports discrete Windows wheel notches in lines and precise trackpad motion in
+        // pixels. Match Qt's 120-unit wheel notch and retain sub-notch pixel movement.
+        let delta = match event.delta {
+            ScrollDelta::Pixels(point) => f32::from(point.y),
+            ScrollDelta::Lines(point) => point.y * 120.0,
+        };
+        if let Some(choice) = tab_wheel_choice(&mut self.tab_wheel_delta, delta) {
+            self.open_shown_tab(choice, cx);
+        }
+    }
+
     /// Opens the dialog that renames a tab, with its own title as the hint.
     pub(super) fn start_rename(&mut self, id: TabId, cx: &mut Context<Self>) {
         let Some(tab) = self.tabs.tabs().iter().find(|tab| tab.id == id) else {
@@ -509,7 +551,7 @@ impl ChatWindow {
             {
                 continue;
             }
-            if self.marks.get(&tab.id).is_some_and(|&old| old >= mark) {
+            if !mark_should_replace(self.marks.get(&tab.id).copied(), mark) {
                 continue;
             }
             // a message that every split of the tab filters out doesn't mark it
@@ -998,6 +1040,7 @@ impl ChatWindow {
                 };
                 let element = div()
                     .id(("tab", index))
+                    .debug_selector(|| format!("tab-{index}"))
                     .group("tab")
                     .relative()
                     .flex_none()
@@ -1158,6 +1201,7 @@ impl ChatWindow {
                     }))
             })
             .collect();
+        let surface = self.current;
         let add = div()
             .id("add-tab")
             .flex()
@@ -1173,6 +1217,7 @@ impl ChatWindow {
             .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.add_tab(cx)));
         div()
             .id("tab-strip")
+            .debug_selector(|| "tab-strip".to_owned())
             .flex()
             .flex_none()
             .gap(self.scaled(1.0))
@@ -1191,6 +1236,9 @@ impl ChatWindow {
                 TabPosition::Left => strip.border_r_1(),
                 TabPosition::Right => strip.border_l_1(),
             })
+            .on_scroll(cx.listener(move |this, event, window, cx| {
+                this.in_window(surface, |chat| chat.scroll_tab_strip(event, window, cx));
+            }))
             .on_aux_click(cx.listener(|this, event: &ClickEvent, window, cx| {
                 if event.is_right_click() {
                     this.open_menu(MenuKind::Strip, event.position(), window, cx);
@@ -1235,6 +1283,48 @@ fn grow_wrapped(widths: &[f32], start: f32, right: f32, gap: f32, add: f32) -> V
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn tab_marks_upgrade_without_downgrading_or_repeating() {
+        assert!(mark_should_replace(None, TabMark::NewMessage));
+        assert!(mark_should_replace(None, TabMark::Highlighted));
+        assert!(mark_should_replace(
+            Some(TabMark::NewMessage),
+            TabMark::Highlighted
+        ));
+        assert!(!mark_should_replace(
+            Some(TabMark::NewMessage),
+            TabMark::NewMessage
+        ));
+        assert!(!mark_should_replace(
+            Some(TabMark::Highlighted),
+            TabMark::NewMessage
+        ));
+        assert!(!mark_should_replace(
+            Some(TabMark::Highlighted),
+            TabMark::Highlighted
+        ));
+    }
+
+    #[test]
+    fn tab_wheel_notches_switch_and_precise_deltas_accumulate() {
+        let mut accumulated = 0.0;
+        assert_eq!(
+            tab_wheel_choice(&mut accumulated, 120.0),
+            Some(TabChoice::Previous)
+        );
+        assert_eq!(
+            tab_wheel_choice(&mut accumulated, -120.0),
+            Some(TabChoice::Next)
+        );
+        assert_eq!(tab_wheel_choice(&mut accumulated, 60.0), None);
+        assert_eq!(accumulated, 60.0);
+        assert_eq!(
+            tab_wheel_choice(&mut accumulated, 60.0),
+            Some(TabChoice::Previous)
+        );
+        assert_eq!(accumulated, 0.0);
+    }
 
     #[test]
     fn wrapped_rows_fill_the_width() {
