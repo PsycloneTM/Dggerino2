@@ -1781,6 +1781,13 @@ impl ChatWindow {
             .border_b_1()
             .border_l_1()
             .border_color(self.color(header_color(selected, "border")))
+            // `SplitHeader::mousePressEvent` opens the split's menu with the right button too
+            .on_mouse_down(
+                MouseButton::Right,
+                cx.listener(|this, event: &MouseDownEvent, window, cx| {
+                    this.open_menu(MenuKind::Split, event.position, window, cx);
+                }),
+            )
             .child(
                 div()
                     .flex_1()
