@@ -560,7 +560,10 @@ fn the_account_menu_opens_below_the_name(cx: &mut TestAppContext) {
     let manage = chat.bounds("manage-accounts");
     assert!(chat.cx.debug_bounds("accounts-Dgg").is_none());
     // inside the border and the margin of the window
-    assert_eq!(line.left() - px(12.0), name.left() + px(4.0 - 30.0));
+    // Drawn in the window it stays inside it; fonts decide how far right the name is.
+    let room = chat.cx.update(|window, _| window.viewport_size());
+    let left = (name.left() + px(4.0 - 30.0)).min(room.width - px(200.0));
+    assert_eq!(line.left() - px(12.0), left);
     let bar = chat.window.read_with(chat.cx, |chat, _| chat.bar_height());
     assert_eq!(manage.bottom() + px(12.0), bar + px(200.0));
 
