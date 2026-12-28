@@ -239,6 +239,12 @@ jobs:
         run: |
           # Without the Windows installer, keep the previous nightly.
           test -f downloads/Dggerino.Nightly.Installer.exe
+          # GitHub refuses this token a release of an older commit when the workflows have changed
+          # since, so leave it to the newer build. This must be known before the old nightly goes.
+          if [ "$(gh api "repos/$GH_REPO/commits/$GITHUB_REF_NAME" -q .sha)" != "$GITHUB_SHA" ]; then
+            echo "::notice::$GITHUB_REF_NAME has moved on; its own build publishes the nightly"
+            exit 0
+          fi
           gh release delete nightly-build --cleanup-tag --yes || true
           gh release create nightly-build downloads/* --target "$GITHUB_SHA" --prerelease \
             --title "Nightly Release" \
