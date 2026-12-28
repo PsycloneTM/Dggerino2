@@ -29,7 +29,7 @@ use crate::builder::{
     make_vestaboard_message, make_xpost_message,
 };
 use crate::channel::{DggChannel, DggChannelBackend};
-use crate::combo::strip_slash_command;
+use crate::combo::{combo_step, strip_slash_command};
 use crate::frame::DggFrame;
 use crate::links::{convert_to_hash_link, hash_link_url};
 use crate::live::{DggLiveSocket, default_live_url};
@@ -51,6 +51,8 @@ const MAX_MESSAGE_LENGTH: usize = 512;
 const SITE_TIMEOUT_MS: u64 = 10_000;
 /// How long the page and its stylesheets may take together. Chat waits for them.
 const SITE_DEADLINE: Duration = Duration::from_secs(15);
+/// How long the splatter behind a completed x10+ combo stays red.
+const COMBO_GREY_AFTER: Duration = Duration::from_secs(3);
 /// Which links `/embed` and `/postembed` take.
 const EMBED_LINKS: &str = "(Valid links: Twitch streams, VODs, clips, Youtube, Rumble, Kick \
     streams, AngelThump streams, Linkers streams)";
@@ -187,6 +189,8 @@ pub struct DggChatServer<Img: 'static + Send + Sync, Set: 'static + Send + Sync>
     my_nick: Mutex<Option<String>>,
     /// The current repeated-message combo, if any.
     combo: Mutex<Option<ComboState<Img, Set>>>,
+    /// This server, for work that runs later.
+    this: Weak<Self>,
 }
 
 impl<Img: 'static + Send + Sync, Set: 'static + Send + Sync> DggChatServer<Img, Set> {
@@ -201,7 +205,7 @@ impl<Img: 'static + Send + Sync, Set: 'static + Send + Sync> DggChatServer<Img, 
         renderer: Arc<dyn DggRenderFactory<Img, Set>>,
         host: Arc<dyn DggChatHost<Img, Set>>,
     ) -> Arc<Self> {
-        let server = Arc::new(Self {
+        let server = Arc::new_cyclic(|this| Self {
             channel: OnceLock::new(),
             account,
             network,
@@ -215,6 +219,7 @@ impl<Img: 'static + Send + Sync, Set: 'static + Send + Sync> DggChatServer<Img, 
             socket_control: Mutex::new(None),
             my_nick: Mutex::new(None),
             combo: Mutex::new(None),
+            this: this.clone(),
         });
 
         let backend: Arc<dyn DggChannelBackend> = Arc::new(DggServerBackend {
@@ -684,8 +689,7 @@ impl<Img: 'static + Send + Sync, Set: 'static + Send + Sync> DggChatServer<Img, 
         );
     }
 
-    fn make_combo_line(&self, state: &ComboState<Img, Set>, complete: bool) -> Message<Img, Set> {
-        let site = self.site_images.lock().unwrap_or_else(|e| e.into_inner());
+    fn combo_line(&self, state: &ComboState<Img, Set>, complete: bool) -> DggComboLine<Set> {
         self.with_chat_context(|ctx| {
             let attribute_count = if state.count >= 3 || complete {
                 state.count
@@ -697,7 +701,7 @@ impl<Img: 'static + Send + Sync, Set: 'static + Send + Sync> DggChatServer<Img, 
                 .assets
                 .combo_emote_for(&state.text, attribute_count)
                 .map(|asset| self.renderer.emote(&asset));
-            let line = DggComboLine {
+            DggComboLine {
                 emote_name: state.text.clone(),
                 emote,
                 count: state.count,
@@ -706,23 +710,25 @@ impl<Img: 'static + Send + Sync, Set: 'static + Send + Sync> DggChatServer<Img, 
                 id: state.first_id.clone(),
                 backlog: state.backlog,
                 splat_grey: if complete && state.backlog { 100 } else { 0 },
-            };
-            make_combo_message(
-                &line,
-                self.host.time_of_day(state.first_timestamp_ms),
-                &site,
-                self.renderer.as_ref(),
-            )
+            }
         })
+    }
+
+    fn make_combo_line(&self, line: &DggComboLine<Set>) -> Message<Img, Set> {
+        let site = self.site_images.lock().unwrap_or_else(|e| e.into_inner());
+        make_combo_message(
+            line,
+            self.host.time_of_day(line.timestamp_ms),
+            &site,
+            self.renderer.as_ref(),
+        )
     }
 
     fn end_combo(&self) {
         let state = self.combo.lock().unwrap_or_else(|e| e.into_inner()).take();
-        let Some(state) = state.filter(|state| state.is_combo) else {
-            return;
-        };
-        let replacement = Arc::new(self.make_combo_line(&state, true));
-        self.channel().replace_message(&state.shown, &replacement);
+        if let Some(state) = state {
+            self.finish_combo_state(state);
+        }
     }
 
     fn handle_chat_message(&self, obj: &Value, now: i64, backlog: bool) {
@@ -748,7 +754,8 @@ impl<Img: 'static + Send + Sync, Set: 'static + Send + Sync> DggChatServer<Img, 
                 state.count = state.count.saturating_add(1);
                 state.backlog = backlog;
                 state.is_combo = true;
-                let replacement = Arc::new(self.make_combo_line(&state, false));
+                let line = self.combo_line(&state, false);
+                let replacement = Arc::new(self.make_combo_line(&line));
                 self.channel().replace_message(&state.shown, &replacement);
                 state.shown = replacement;
                 *self.combo.lock().unwrap_or_else(|e| e.into_inner()) = Some(state);
@@ -780,9 +787,32 @@ impl<Img: 'static + Send + Sync, Set: 'static + Send + Sync> DggChatServer<Img, 
 
     fn finish_combo_state(&self, state: ComboState<Img, Set>) {
         if state.is_combo {
-            let replacement = Arc::new(self.make_combo_line(&state, true));
+            let line = self.combo_line(&state, true);
+            let replacement = Arc::new(self.make_combo_line(&line));
             self.channel().replace_message(&state.shown, &replacement);
+            if !line.backlog && combo_step(line.count) >= 10 {
+                self.fade_combo_splat(line, replacement);
+            }
         }
+    }
+
+    /// The splatter of a combo that ended just now is red, and grey a few seconds later
+    /// (`emote-greyout`). The line is rebuilt once: the fade in between is left out, as the C++
+    /// app leaves it out.
+    fn fade_combo_splat(&self, mut line: DggComboLine<Set>, shown: Arc<Message<Img, Set>>) {
+        let Ok(runtime) = tokio::runtime::Handle::try_current() else {
+            return;
+        };
+        let server = self.this.clone();
+        runtime.spawn(async move {
+            tokio::time::sleep(COMBO_GREY_AFTER).await;
+            let Some(server) = server.upgrade() else {
+                return;
+            };
+            line.splat_grey = 100;
+            let replacement = Arc::new(server.make_combo_line(&line));
+            server.channel().replace_message(&shown, &replacement);
+        });
     }
 
     fn handle_whisper(&self, obj: &Value, now: i64, backlog: bool) {
@@ -1566,6 +1596,41 @@ mod tests {
             payload,
             backlog: false,
         }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_big_combo_that_ends_turns_grey_after_three_seconds() {
+        let server = test_server();
+        server
+            .site_images
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .learn(
+                b"url(/assets/emote-splat.0123abcd.png)",
+                &Url::parse("https://www.destiny.gg/embed/chat").expect("test address"),
+            );
+        server.add_system_line(0, "the running combo", false, false);
+        let shown = server.channel().message_snapshot()[0].clone();
+        server.finish_combo_state(ComboState {
+            text: "Kappa".to_owned(),
+            count: 10,
+            is_combo: true,
+            first_timestamp_ms: 0,
+            first_id: "first".to_owned(),
+            backlog: false,
+            shown,
+        });
+        let splats = || {
+            server.channel().message_snapshot()[0]
+                .elements
+                .iter()
+                .filter(|e| e.flags.contains(chat_model::element_flags::MessageElementFlags::DGG_COMBO_SPLAT))
+                .count()
+        };
+        assert_eq!(splats(), 2, "grey under red");
+
+        tokio::time::sleep(COMBO_GREY_AFTER + Duration::from_millis(1)).await;
+        assert_eq!(splats(), 1, "grey alone");
     }
 
     #[test]
