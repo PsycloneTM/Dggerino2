@@ -99,34 +99,21 @@ pub(crate) fn close_button_only(window: isize) {
 #[cfg(not(windows))]
 pub(crate) fn close_button_only(_window: isize) {}
 
-/// Makes `window` behave as a menu does: clicking it leaves the keyboard where it is, and its
-/// corners are square, where Windows 11 rounds them. As [`give_to`], not to be called during
-/// a GPUI update.
+/// Stops `window` from taking the keyboard when it is clicked, as a menu does not. As
+/// [`give_to`], not to be called during a GPUI update.
 #[cfg(windows)]
 #[allow(unsafe_code)]
-pub(crate) fn as_menu(window: isize) {
-    use windows_sys::Win32::Graphics::Dwm::{
-        DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_DONOTROUND, DwmSetWindowAttribute,
-    };
+pub(crate) fn no_activate(window: isize) {
     use windows_sys::Win32::UI::WindowsAndMessaging::{
         GWL_EXSTYLE, GetWindowLongPtrW, SetWindowLongPtrW, WS_EX_NOACTIVATE,
     };
 
-    let corners = DWMWCP_DONOTROUND;
-    // SAFETY: the only pointer is to `corners`, whose size is given with it, and the calls
-    // fail for a window that is gone.
+    // SAFETY: the calls take no pointers, and fail for a window that is gone.
     unsafe {
         let style = GetWindowLongPtrW(window as _, GWL_EXSTYLE);
         SetWindowLongPtrW(window as _, GWL_EXSTYLE, style | WS_EX_NOACTIVATE as isize);
-        // fails before Windows 11, which rounds nothing
-        DwmSetWindowAttribute(
-            window as _,
-            DWMWA_WINDOW_CORNER_PREFERENCE as u32,
-            (&raw const corners).cast(),
-            size_of_val(&corners) as u32,
-        );
     }
 }
 
 #[cfg(not(windows))]
-pub(crate) fn as_menu(_window: isize) {}
+pub(crate) fn no_activate(_window: isize) {}
