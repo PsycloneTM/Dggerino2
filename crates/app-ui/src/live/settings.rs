@@ -79,10 +79,10 @@ const COMBO_ARROW: [&str; 5] = [
     "   +#+   ",
     "    .    ",
 ];
-const SCROLL_UP: [&str; 4] = ["   ++   ", "  +##+  ", " +####+ ", "+######+"];
-const SCROLL_DOWN: [&str; 4] = ["+######+", " +####+ ", "  +##+  ", "   ++   "];
+pub(super) const SCROLL_UP: [&str; 4] = ["   ++   ", "  +##+  ", " +####+ ", "+######+"];
+pub(super) const SCROLL_DOWN: [&str; 4] = ["+######+", " +####+ ", "  +##+  ", "   ++   "];
 
-fn paint_glyph(
+pub(super) fn paint_glyph(
     window: &mut Window,
     origin: Point<Pixels>,
     pixel: Pixels,
@@ -521,7 +521,7 @@ impl ChatWindow {
     }
 
     /// A sunken box: a dark ring, and a shade under its top edge.
-    fn sunken(&self, ring_color: u32) -> Div {
+    pub(super) fn sunken(&self, ring_color: u32) -> Div {
         div()
             .relative()
             .flex()

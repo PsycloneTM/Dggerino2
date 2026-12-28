@@ -169,6 +169,21 @@ const DEFAULT_NAMES: [(&str, &str); 10] = [
 ];
 
 impl SavedHighlight {
+    /// The colour it paints a line with while it is on, saved or its default
+    /// (`ColorProvider::recentColors`).
+    #[must_use]
+    pub fn shown_color(&self) -> Option<Rgba> {
+        let built_in = BUILT_IN.iter().find(|(id, ..)| *id == self.id);
+        let defaults = built_in.map_or(USER_DEFINED, |&(.., defaults)| defaults);
+        if !self.enabled.unwrap_or(defaults.enabled) {
+            return None;
+        }
+        match &self.background_color {
+            Some(text) => parse_color(text),
+            None => Some(defaults.color),
+        }
+    }
+
     /// The name it has unless the user gave it one (`getDefaultName`): a built-in highlight's
     /// own, or what one of the user's looks for.
     #[must_use]
