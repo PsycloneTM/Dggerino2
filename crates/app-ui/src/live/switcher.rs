@@ -99,7 +99,7 @@ impl ChatWindow {
     pub(super) fn open_switcher(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.menu = None;
         self.end_history_search(window, cx);
-        let hint = "Jump to a channel";
+        let hint = "Jump to a channel or open a new one";
         let input = input::new("", hint, hint, input_style(&self.appearance), cx);
         // The box also notifies to blink, so compare the text.
         let events = cx.observe(&input, |this: &mut Self, input, cx| {

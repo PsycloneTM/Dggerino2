@@ -6,6 +6,8 @@
 // No console window beside the app in Windows release builds, as in the C++ application.
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 
+use std::io::Write as _;
+
 use app_core::{Args, Env, Modes, Paths, SettingsStore, logging, paths};
 use app_ui::{Recovery, Saved, Start};
 
@@ -56,6 +58,13 @@ fn main() {
             .skip(1)
             .map(|arg| arg.to_string_lossy().into_owned()),
     );
+    // as in the C++, the version is printed and nothing opens; a release build on Windows
+    // has no console, so there it shows only when the output is piped or redirected
+    if args.print_version {
+        let version = app_core::version::full_version();
+        let _ = writeln!(std::io::stdout(), "{version}");
+        return;
+    }
     let log_file = Env::from_process().log_to_file;
     if logging::init(args.verbose, log_file.as_deref()).is_err() {
         // The log file can't be opened: log without it. Fails only if logging is set up.
