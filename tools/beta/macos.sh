@@ -24,5 +24,10 @@ EOF
 plutil -lint "$contents/Info.plist"
 codesign --force --sign - "$root/Dggerino Beta.app"
 ln -s /Applications "$root/Applications"
-hdiutil create -volname "Dggerino Beta" -srcfolder "$root" -ov -format UDZO \
-    beta/Dggerino-macOS-13.0-universal.dmg
+# Left to size the image by itself, hdiutil now and then makes it too small for what it holds
+# ("No space left on device"). The room to spare is compressed away.
+size=$(($(du -sm "$root" | cut -f1) * 2 + 50))
+df -h "$root" beta
+hdiutil create -volname "Dggerino Beta" -srcfolder "$root" -size "${size}m" -fs HFS+ -ov \
+    -format UDZO beta/Dggerino-macOS-13.0-universal.dmg
+ls -l beta/Dggerino-macOS-13.0-universal.dmg
