@@ -16,7 +16,9 @@ use gpui::{
 };
 
 use super::{
-    ChatWindow, display,
+    ChatWindow,
+    dialogs::{ColorTarget, color_face},
+    display,
     general_rows::{GENERAL, Row, whole_section},
     is_dark,
     pages::{CACHE_PATH, SOUND_BACKEND},
@@ -509,7 +511,7 @@ impl ChatWindow {
         sharp_svg("settings/hint.svg", self.scaled(side))
     }
 
-    fn label(&self, text: &'static str, hint: bool) -> Div {
+    pub(super) fn label(&self, text: &'static str, hint: bool) -> Div {
         div()
             .flex()
             .items_center()
@@ -896,7 +898,7 @@ impl ChatWindow {
         .with_priority(1)
     }
 
-    fn row(&self) -> Div {
+    pub(super) fn row(&self) -> Div {
         div()
             .flex()
             .justify_between()
@@ -906,7 +908,7 @@ impl ChatWindow {
 
     /// A scrollbar as Fusion draws it. It reads the scroll position while painting, after
     /// what it scrolls has been laid out.
-    fn scrollbar(
+    pub(super) fn scrollbar(
         &self,
         handle: &ScrollHandle,
         drag: &Rc<std::cell::Cell<Option<Pixels>>>,
@@ -1290,30 +1292,25 @@ impl ChatWindow {
                         .child(placeholder),
                 ),
             Row::Color(label @ "Line color", _) => {
+                let saved = self.tables.get(crate::appearance::LINE_COLOR);
+                let saved = saved
+                    .and_then(|v| v.as_str())
+                    .unwrap_or_default()
+                    .to_owned();
                 let shown = self.appearance.look.line_color;
+                let color = shown.map_or([0, 0, 0, 0xff], |color| {
+                    [color.r, color.g, color.b, color.a]
+                });
                 self.row().child(self.label(label, false)).child(
                     div()
-                        .flex()
-                        .items_center()
-                        .gap(self.scaled(8.0))
-                        .child(div().flex().w(self.scaled(110.0)).child(self.text_field(
-                            crate::appearance::LINE_COLOR,
-                            "#RRGGBB",
-                            true,
-                            cx,
-                        )))
-                        .child(
-                            div()
-                                .w(self.scaled(50.0))
-                                .h(self.scaled(23.0))
-                                .border_1()
-                                .border_color(rgb(0x76_76_76))
-                                .when_some(shown, |swatch, color| {
-                                    swatch.bg(rgba(u32::from_be_bytes([
-                                        color.r, color.g, color.b, color.a,
-                                    ])))
-                                }),
-                        ),
+                        .id("line-color")
+                        .w(self.scaled(50.0))
+                        .h(self.scaled(30.0))
+                        .cursor_pointer()
+                        .child(color_face(color))
+                        .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                            this.open_color_dialog(ColorTarget::Line, &saved, cx);
+                        })),
                 )
             }
             Row::Color(label, color) => self.row().child(self.label(label, false)).child(
@@ -1324,29 +1321,35 @@ impl ChatWindow {
                     .border_color(rgb(0x76_76_76))
                     .bg(rgb(color)),
             ),
-            // the family typed in, then size and weight, where C++ opens a font dialog
-            Row::Field(label @ "Font", _, hint) => div()
-                .flex()
-                .flex_col()
-                .child(
+            // the font and a button for the dialog, as `FontSettingWidget`
+            Row::Field(label @ "Font", _, hint) => {
+                let fonts = &self.appearance.fonts;
+                let value = format!("{}, {}pt", fonts.family, fonts.size);
+                self.row().child(self.label(label, hint)).child(
                     div()
                         .flex()
                         .items_center()
-                        .gap(self.scaled(6.0))
-                        .py(self.scaled(4.0))
-                        .child(self.label(label, hint).flex_none())
-                        .child(div().flex().flex_1().min_w_0().child(self.text_field(
-                            crate::appearance::FONT_FAMILY,
-                            crate::fonts::DEFAULT_FAMILY,
-                            true,
-                            cx,
-                        ))),
+                        .gap(self.scaled(8.0))
+                        .child(value)
+                        .child(
+                            div()
+                                .id("pick-font")
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .size(self.scaled(22.0))
+                                .bg(face())
+                                .border_1()
+                                .rounded(self.scaled(3.0))
+                                .border_color(bevel())
+                                .cursor_pointer()
+                                .child(sharp_svg("buttons/edit.svg", self.scaled(14.0)))
+                                .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
+                                    this.open_font_dialog(cx);
+                                })),
+                        ),
                 )
-                .children(
-                    ["Font size", "Font weight"]
-                        .into_iter()
-                        .filter_map(|name| self.display_pick(name, false, cx)),
-                ),
+            }
             Row::Field(label, value, hint)
                 if label.ends_with("scrollback limit (requires restart)") =>
             {
@@ -1831,8 +1834,9 @@ impl ChatWindow {
                         self.settings_button("ok", "Ok", true)
                             .w(self.scaled(78.0))
                             .h(self.scaled(26.0))
-                            .on_click(cx.listener(|this, _: &ClickEvent, window, _| {
+                            .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
                                 this.before = None;
+                                this.close_dialogs(cx);
                                 window.remove_window();
                             })),
                     )
@@ -1841,6 +1845,7 @@ impl ChatWindow {
                             .w(self.scaled(78.0))
                             .h(self.scaled(26.0))
                             .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
+                                this.close_dialogs(cx);
                                 this.revert(cx);
                                 window.remove_window();
                             })),

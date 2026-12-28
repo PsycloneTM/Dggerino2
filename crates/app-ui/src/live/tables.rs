@@ -15,6 +15,7 @@ use gpui::{ClickEvent, Context, Div, KeyDownEvent, PathPromptOptions, Stateful, 
 use serde_json::{Map, Value, json};
 
 use super::ChatWindow;
+use super::dialogs::ColorTarget;
 use super::pages::{self, CACHE_PATH, CHANNELS};
 use super::settings::Page;
 use crate::appearance::{FONT_FAMILY, LINE_COLOR, SEARCH_NAME, SEARCH_URL};
@@ -24,7 +25,7 @@ use crate::saved::{self, ALWAYS_PLAY_SOUND, EXCLUDE_OWN, FILTERS, LONG_ALERTS, s
 
 const NICKNAMES: &str = saved::NICKNAMES;
 const COMMANDS: &str = "/commands";
-const HIGHLIGHTS: &str = "/highlighting/highlights2";
+pub(super) const HIGHLIGHTS: &str = "/highlighting/highlights2";
 const BLACKLIST: &str = "/highlighting/blacklist";
 const IGNORES: &str = "/ignore/phrases";
 const HOTKEYS: &str = "/hotkeys";
@@ -327,7 +328,7 @@ impl ChatWindow {
         self.table_row = None;
     }
 
-    fn rows(&self, path: &str) -> &[Value] {
+    pub(super) fn rows(&self, path: &str) -> &[Value] {
         self.tables
             .get(path)
             .and_then(Value::as_array)
@@ -391,6 +392,22 @@ impl ChatWindow {
             self.refresh_filters(cx);
         }
         cx.notify();
+    }
+
+    /// Puts `value` under `key` in row `row` of a table.
+    pub(super) fn set_cell(
+        &mut self,
+        path: &'static str,
+        row: usize,
+        key: &'static str,
+        value: Value,
+        cx: &mut Context<Self>,
+    ) {
+        self.edit_rows(path, cx, |rows| {
+            if let Some(Value::Object(row)) = rows.get_mut(row) {
+                row.insert(key.to_owned(), value);
+            }
+        });
     }
 
     fn edit_rows(
@@ -627,13 +644,26 @@ impl ChatWindow {
                 },
             ));
         }
-        let color = (column.key == "backgroundColor")
-            .then(|| swatch(&text))
-            .flatten();
-        cell.cursor_text()
-            .when_some(color, |cell, color| cell.bg(rgba(color)))
-            .child(text.clone())
-            .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
+        // a colour is picked, as C++ does, rather than typed into the cell
+        if column.key == "backgroundColor" {
+            let color = swatch(&text);
+            return cell
+                .cursor_pointer()
+                .when_some(color, |cell, color| cell.bg(rgba(color)))
+                .child(text.clone())
+                .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                    this.table_row = Some(index);
+                    this.cell = None;
+                    let target = ColorTarget::Cell {
+                        path,
+                        row: index,
+                        key,
+                    };
+                    this.open_color_dialog(target, &text, cx);
+                }));
+        }
+        cell.cursor_text().child(text.clone()).on_click(cx.listener(
+            move |this, _: &ClickEvent, window, cx| {
                 this.table_row = Some(index);
                 this.cell = Some(Cell {
                     path,
@@ -646,7 +676,8 @@ impl ChatWindow {
                 let focus = this.cell_input.read(cx).focus_handle.clone();
                 window.focus(&focus, cx);
                 cx.notify();
-            }))
+            },
+        ))
     }
 
     /// The buttons over a table, which act on the selected row.

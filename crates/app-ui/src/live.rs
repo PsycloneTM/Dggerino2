@@ -32,6 +32,7 @@ mod alerts;
 mod chrome;
 mod complete;
 mod confirm;
+mod dialogs;
 mod display;
 mod embeds;
 mod filters;
@@ -1013,6 +1014,8 @@ struct ChatWindow {
     unscaled: std::cell::Cell<bool>,
     /// The settings as they were when their window opened, for Cancel.
     before: Option<Snapshot>,
+    /// The font and colour dialogs of the settings.
+    dialogs: dialogs::Dialogs,
     /// Which window the fields below belong to for now (see `surfaces`).
     current: u64,
     /// The state of the other chat windows.
@@ -2905,6 +2908,7 @@ pub(crate) fn open_chat(saved: Option<Saved>, replaced: Option<AnyWindowHandle>,
                     zoom_arrow: Default::default(),
                     unscaled: Default::default(),
                     before: None,
+                    dialogs: dialogs::Dialogs::new(cx),
                     current: surfaces::MAIN,
                     parked: Vec::new(),
                     unopened: popups,

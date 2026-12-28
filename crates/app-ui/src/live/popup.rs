@@ -24,6 +24,10 @@ pub(super) enum PopupKind {
     Embeds,
     /// Picks the filters of a split (see `filters`).
     Filters,
+    /// "Pick Font" (see `dialogs`).
+    FontPicker,
+    /// The colour picker (see `dialogs`).
+    ColorPicker,
     /// "How to... move split" (`Split::explainMoving`).
     Moving,
     /// "How to... add/split" (`Split::explainSplitting`).
@@ -42,6 +46,8 @@ impl PopupKind {
             Self::UserCard => "destiny.gg Usercard",
             Self::Embeds => "DGG Embeds",
             Self::Filters => "Select filters",
+            Self::FontPicker => "Pick Font",
+            Self::ColorPicker => "Dggerino - Color picker",
             Self::Moving => "Moving",
             Self::Splitting => "Splitting",
             Self::Window(_) => "Dggerino",
@@ -57,6 +63,8 @@ impl PopupKind {
             Self::UserCard => (420.0, 530.0),
             Self::Embeds => (700.0, 400.0),
             Self::Filters => (360.0, 340.0),
+            Self::FontPicker => (450.0, 470.0),
+            Self::ColorPicker => (533.0, 570.0),
             Self::Moving | Self::Splitting => (470.0, 420.0),
             Self::Window(_) => (300.0, 500.0),
         }
@@ -119,7 +127,11 @@ impl Popup {
             ),
             PopupKind::UserCard => (Some(chat.card_view.clone()), None),
             PopupKind::Embeds => (None, Some(chat.embeds_search.clone())),
-            PopupKind::Filters | PopupKind::Moving | PopupKind::Splitting => (None, None),
+            PopupKind::FontPicker => (None, Some(chat.dialogs.search_input())),
+            PopupKind::ColorPicker
+            | PopupKind::Filters
+            | PopupKind::Moving
+            | PopupKind::Splitting => (None, None),
             // handled by the chat window's own keys
             PopupKind::Window(_) => return,
         };
@@ -157,6 +169,7 @@ impl Render for Popup {
         }
         let body = self.chat.upgrade().map(|chat| {
             chat.update(cx, |chat, cx| {
+                chat.show_dialog_values(kind, false, window, cx);
                 if kind == PopupKind::Settings {
                     let typing = &chat.zoom_input.read(cx).focus_handle;
                     chat.zoom_focused = typing.is_focused(window);
@@ -246,6 +259,19 @@ impl ChatWindow {
             PopupKind::UserCard => body.child(self.user_card_body(cx)),
             PopupKind::Embeds => body.child(self.embeds_body(cx)),
             PopupKind::Filters => body.child(self.filters_body(cx)),
+            PopupKind::FontPicker | PopupKind::ColorPicker => {
+                self.unscaled.set(true);
+                let dialog = if kind == PopupKind::FontPicker {
+                    self.font_dialog_body(cx)
+                } else {
+                    self.color_dialog_body(cx)
+                };
+                self.unscaled.set(false);
+                body.font_family(crate::fonts::DEFAULT_FAMILY)
+                    .text_size(px(14.0))
+                    .line_height(px(18.0))
+                    .child(dialog)
+            }
             PopupKind::Moving => {
                 body.child(self.how_to("Hold <Ctrl+Alt> to move splits.", "examples/moving.gif"))
             }
@@ -321,7 +347,9 @@ impl ChatWindow {
                 self.load_thumbnails();
                 Some(self.embeds_search.clone())
             }
-            PopupKind::Filters
+            PopupKind::FontPicker => Some(self.dialogs.search_input()),
+            PopupKind::ColorPicker
+            | PopupKind::Filters
             | PopupKind::Moving
             | PopupKind::Splitting
             | PopupKind::Window(_) => None,
@@ -397,6 +425,15 @@ impl ChatWindow {
                     })
                     .detach();
                 }
+                if kind == PopupKind::FontPicker {
+                    cx.on_release(|popup: &mut Popup, cx| {
+                        // fails only once the application is going
+                        let _ = popup
+                            .chat
+                            .update(cx, |chat, cx| chat.font_dialog_released(cx));
+                    })
+                    .detach();
+                }
                 Popup {
                     chat: chat.downgrade(),
                     kind,
@@ -416,7 +453,10 @@ impl ChatWindow {
                 if let (Ok(Some(window)), Some(owner)) = (native.await, owner) {
                     owned::give_to(window, owner);
                     // the C++ settings dialog has a close button only
-                    if kind == PopupKind::Settings {
+                    if matches!(
+                        kind,
+                        PopupKind::Settings | PopupKind::FontPicker | PopupKind::ColorPicker
+                    ) {
                         owned::close_button_only(window);
                     }
                 }
@@ -434,6 +474,23 @@ impl ChatWindow {
             });
         })
         .detach();
+    }
+
+    /// Whether the window of `kind` is there.
+    pub(super) fn popup_open(&self, kind: PopupKind, cx: &mut Context<Self>) -> bool {
+        self.popups.iter().any(|(open, handle)| {
+            *open == kind && handle.is_none_or(|handle| handle.update(cx, |_, _, _| ()).is_ok())
+        })
+    }
+
+    /// Closes the window of `kind`, if it is open.
+    pub(super) fn close_popup(&mut self, kind: PopupKind, cx: &mut Context<Self>) {
+        for (open, handle) in &self.popups {
+            if let Some(handle) = handle.filter(|_| *open == kind) {
+                // fails if the user closed it already
+                let _ = handle.update(cx, |_, window, _| window.remove_window());
+            }
+        }
     }
 
     /// Closes the lists, which belong to the connection that is being dropped.

@@ -546,27 +546,6 @@ impl ChatWindow {
                 let value = appearance.emoji_set.clone();
                 self.dropdown(label, hint, value, choices, choose, cx)
             }
-            "Font size" => {
-                let choices: Vec<(String, i32)> =
-                    [8, 9, 10, 11, 12, 13, 14, 16, 18, 20, 24, 28, 32]
-                        .map(|size| (size.to_string(), size))
-                        .to_vec();
-                let choose = |this: &mut Self, size: i32, cx: &mut Context<Self>| {
-                    this.set_display_option(keys::FONT_SIZE, size.into(), cx);
-                };
-                let value = appearance.fonts.size.to_string();
-                self.dropdown(label, hint, value, choices, choose, cx)
-            }
-            "Font weight" => {
-                let choices: Vec<(String, i32)> = [100, 200, 300, 400, 500, 600, 700, 800, 900]
-                    .map(|weight| (weight.to_string(), weight))
-                    .to_vec();
-                let choose = |this: &mut Self, weight: i32, cx: &mut Context<Self>| {
-                    this.set_display_option(keys::FONT_WEIGHT, weight.into(), cx);
-                };
-                let value = appearance.fonts.weight.to_string();
-                self.dropdown(label, hint, value, choices, choose, cx)
-            }
             "Username font weight" => {
                 let choices = [("50", 50_u64), ("Default", 63), ("75", 75), ("100", 100)]
                     .map(|(name, weight)| (name.to_owned(), weight))
