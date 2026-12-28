@@ -1736,17 +1736,14 @@ impl ChatWindow {
             .px(self.scaled(9.0));
         content = match shown {
             // a panel a shade lighter than the window, its text clear of the scrollbar
-            Page::General | Page::ExternalTools => content
+            Page::General => content
                 .h_full()
                 .bg(rgb(0x161616))
                 .pl(self.scaled(9.0))
                 .pr(self.scaled(11.0))
                 .py(self.scaled(9.0))
                 .track_scroll(&self.settings_scroll)
-                .map(|content| match shown {
-                    Page::General => content.children(self.general_sections(cx)),
-                    _ => content.child(self.external_tools_page(cx)),
-                }),
+                .children(self.general_sections(cx)),
             Page::Accounts => content.child(self.accounts_page(cx)),
             Page::Nicknames
             | Page::Commands
@@ -1756,12 +1753,11 @@ impl ChatWindow {
             | Page::Hotkeys
             | Page::Moderation => content.h_full().child(self.table_page(shown, cx)),
             Page::LiveNotifications => content.h_full().child(self.notifications_page(cx)),
+            Page::ExternalTools => content.child(self.external_tools_page(cx)),
             Page::Plugins => content.child(self.plugins_page()),
             Page::About => content.child(self.about_page()),
         };
-        // both scroll in a panel with a scrollbar of its own
-        let panel = general || shown == Page::ExternalTools;
-        let content = if panel {
+        let content = if general {
             div()
                 .flex_1()
                 .min_w_0()
