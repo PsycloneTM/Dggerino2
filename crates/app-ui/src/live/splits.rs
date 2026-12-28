@@ -153,8 +153,15 @@ impl ChatWindow {
             .flex_1()
             .items_center()
             .justify_center()
+            .flex_col()
             .text_color(self.color("splits.header.text"))
             .child("Click to add a split")
+            // as in the C++ once there is another tab to move to; a line apart
+            .children((self.tabs.tabs().len() > 1).then(|| {
+                div()
+                    .mt_4()
+                    .child("After adding hold <Ctrl+Alt> to move or split it.")
+            }))
             .on_click(cx.listener(|this, _: &ClickEvent, window, cx| this.add_split(window, cx)))
             .into_any_element()
     }

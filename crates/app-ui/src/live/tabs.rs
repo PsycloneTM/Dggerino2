@@ -1192,11 +1192,22 @@ impl ChatWindow {
                         .rounded_full()
                         .bg(self.color("tabs.liveIndicator"))
                 });
+                // the light under the pointer (`Button::fancyPaint`), on a tab that isn't open
+                let light = (!is_selected).then(|| {
+                    let hover = self.hover_fill();
+                    div()
+                        .absolute()
+                        .size_full()
+                        .invisible()
+                        .bg(hover)
+                        .group_hover("tab", |style| style.visible())
+                });
                 element
                     .child(indicator)
                     .children(labels)
                     .children(close)
                     .children(dot)
+                    .children(light)
                     .on_drag(TabDrag(id), move |_, _, _, cx| {
                         cx.new(|_| DragLabel {
                             text: drag_name.clone(),
