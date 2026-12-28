@@ -172,8 +172,10 @@ jobs:
           mkdir out
           for f in downloads/*.exe; do cp "$f" out/Dggerino.Nightly.Installer.exe; done
           for f in downloads/*.zip; do cp "$f" out/; done
-          for f in downloads/*.pkg; do cp "$f" "out/Dggerino.Nightly.macOS-${f##*-}"; done
-          for f in downloads/*.deb; do cp "$f" "out/Dggerino.Nightly.Ubuntu-${f##*_}"; done
+          for f in downloads/*.pkg; do f_arch=${f##*-}; cp "$f" "out/Dggerino-macOS-$f_arch"; done
+          # this job runs on the same Ubuntu as the build
+          . /etc/os-release
+          for f in downloads/*.deb; do cp "$f" "out/Dggerino-ubuntu-$VERSION_ID-x86_64.deb"; done
           # Without the Windows installer, keep the previous nightly.
           test -f out/Dggerino.Nightly.Installer.exe
           gh release delete nightly-build --cleanup-tag --yes || true
