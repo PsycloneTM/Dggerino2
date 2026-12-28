@@ -1,10 +1,11 @@
 // SPDX-License-Identifier: MIT
 //! Port of `tests/src/IrcMessageHandler.cpp` for the snapshots of chat messages. The
-//! others need parts that are not ported yet, see `NOT_PORTED`.
+//! other kinds of lines are not ported yet.
 #![allow(clippy::unwrap_used)]
 
+use std::cell::RefCell;
 use std::collections::HashMap;
-use std::sync::Arc;
+use std::sync::{Arc, LazyLock};
 
 use chat_images::emoji::{EmojiPart, Emojis};
 use chat_images::image::{Image, ImagePtr};
@@ -16,26 +17,23 @@ use chat_model::element_flags::MessageElementFlags;
 use chat_model::emote::{Emote, EmotePtr};
 use chat_model::enums::UsernameDisplayMode;
 use chat_model::link::Link;
-use chat_model::message::TwitchBadge;
+use chat_model::message::{ChannelPointReward, TwitchBadge};
 use chat_rules::highlights::{Highlights, SavedHighlight};
 use chat_rules::ignores::{IgnorePhrase, ShowBlockedUsers};
 use chat_util::aliases::{EmoteName, Url};
 use serde_json::{Map, Value, json};
+use twitch_chat::cheermotes::{CheerEmotes, CheermoteSet};
+use twitch_chat::images::ImageUrl;
 use twitch_chat::message_builder::{
-    MessageChannel, MessageSettings, ProviderBadge, TwitchMessageHost, WordPart, make_chat_message,
+    MessageChannel, MessageSettings, ProviderBadge, Room, TwitchMessageHost, TwitchUser, WordPart,
+    make_chat_message,
 };
+use twitch_chat::replies::ReplyThreads;
+use twitch_chat::rewards::parse_redemption;
 use twitch_irc::IrcMessage;
 
 type Message = chat_model::message::Message<ImagePtr, ImageSet>;
 type Element = chat_model::element::MessageElement<ImagePtr, ImageSet>;
-
-/// `PRIVMSG` snapshots that need something else first.
-const NOT_PORTED: &[(&str, &[&str])] = &[
-    ("replies", &["reply-"]),
-    ("cheermotes", &["cheer"]),
-    ("channel point rewards", &["reward-"]),
-    ("shared chat", &["shared-chat-"]),
-];
 
 fn url(text: impl Into<String>) -> Url {
     Url(text.into())
@@ -60,8 +58,19 @@ fn triple(base: &str, suffix: &str) -> ImageSet {
     ImageSet::from_urls(&image(1), &image(2), &image(3))
 }
 
+fn image_set(images: [ImageUrl; 3]) -> ImageSet {
+    let [x1, x2, x3] =
+        images.map(|image| Image::from_url(&url(image.url), image.scale, image.expected_size));
+    ImageSet::new(x1, x2, x3)
+}
+
 struct Host {
-    emojis: Emojis,
+    chatters: ChannelChatters,
+    cheer_emotes: CheerEmotes<ImageSet>,
+    rewards: Vec<Value>,
+    /// The other open channel, `twitchdev`.
+    other: Option<Box<Host>>,
+    emojis: &'static Emojis,
     global_badges: Value,
     /// In lookup order.
     emotes: HashMap<String, EmotePtr<ImageSet>>,
@@ -73,11 +82,69 @@ struct Host {
     account_emote: EmotePtr<ImageSet>,
 }
 
+static EMOJIS: LazyLock<Emojis> = LazyLock::new(|| Emojis::embedded().unwrap());
+
 /// The name of the anonymous user.
 const USER_NAME: &str = "justinfan64537";
 
+fn cheermote() -> CheermoteSet {
+    let images = |kind| {
+        let url = |n| format!("https://chatterino.com/bits/{n}.{kind}");
+        json!({ "1": url(1), "2": url(2), "4": url(4) })
+    };
+    let images = json!({ "dark": { "animated": images("gif"), "static": images("png") } });
+    serde_json::from_value(json!({
+        "prefix": "Cheer",
+        "tiers": [
+            { "min_bits": 1, "id": "1", "color": "#979797", "images": images },
+            { "min_bits": 100, "id": "100", "color": "#9c3ee8", "images": images },
+        ],
+    }))
+    .unwrap()
+}
+
+fn rewards() -> Vec<Value> {
+    let image = json!({
+        "url_1x": "https://chatterino.com/reward1x.png",
+        "url_2x": "https://chatterino.com/reward2x.png",
+        "url_4x": "https://chatterino.com/reward4x.png",
+    });
+    vec![
+        json!({ "reward": {
+            "id": "31a2344e-0fce-4229-9453-fb2e8b6dd02c", "channel_id": "11148817",
+            "title": "my reward", "cost": 1, "is_user_input_required": true, "image": image,
+        }}),
+        json!({ "reward": {
+            "id": "dc8d1dac-256e-42b9-b7ba-40b32e5294e2", "channel_id": "11148817",
+            "title": "test", "cost": 1, "is_user_input_required": false, "image": image,
+        }}),
+        json!({
+            "reward": {
+                "reward_type": "CELEBRATION", "channel_id": "11148817", "title": "BitReward",
+                "cost": 1, "default_bits_cost": 2, "bits_cost": 0, "pricing_type": "BITS",
+                "is_user_input_required": false, "image": image,
+            },
+            "redemption_metadata": { "celebration_emote_metadata": {
+                "emote": { "id": "42", "token": "MyBitsEmote" },
+            }},
+        }),
+    ]
+}
+
 /// The highlights of the snapshot's settings, which are those of the first settings version.
 fn highlights(settings: &Value) -> Highlights {
+    let badges = settings["badges"].as_array().into_iter().flatten();
+    let badges = badges.map(|badge| {
+        serde_json::from_value(json!({
+            "type": "badge",
+            "badgeName": badge["name"],
+            "name": badge["displayName"],
+            "showInMentions": badge["showInMentions"],
+            "alert": badge["alert"],
+            "backgroundColor": badge["color"],
+        }))
+        .unwrap()
+    });
     let phrases = settings["highlights"].as_array().into_iter().flatten();
     let saved: Vec<SavedHighlight> = phrases
         .map(|phrase| {
@@ -92,6 +159,7 @@ fn highlights(settings: &Value) -> Highlights {
             }))
             .unwrap()
         })
+        .chain(badges)
         .collect();
     let blacklist = settings["blacklist"].as_array().into_iter().flatten();
     let blacklist = blacklist.map(|user| serde_json::from_value(user.clone()).unwrap());
@@ -110,19 +178,51 @@ fn mock_emote(name: &str, id: &str) -> Emote<ImageSet> {
 
 impl Host {
     fn new(params: &Value, settings: &Value) -> Self {
-        let mut emotes = HashMap::new();
-        for (name, id, base) in [
-            ("FFZEmote", "", None),
-            ("Keepo", "", None),
-            ("BTTVEmote", "", None),
-            ("Kappa", "", None),
-            ("7TVEmote", "1", None),
-            ("7TVEmote0w", "2", Some("ZeroWidth")),
-            ("PogChamp", "3", None),
+        let mut host = Self::with_emotes(
+            params,
+            settings,
+            &[
+                ("FFZEmote", "", None),
+                ("Keepo", "", None),
+                ("BTTVEmote", "", None),
+                ("Kappa", "", None),
+                ("7TVEmote", "1", None),
+                ("7TVEmote0w", "2", Some("ZeroWidth")),
+                ("PogChamp", "3", None),
+            ],
+        );
+        host.chatters
+            .set_user_color("UserColor", Rgba::new(1, 2, 3, 255));
+        host.chatters
+            .set_user_color("UserColor2", Rgba::new(5, 6, 7, 255));
+        host.chatters.add_recent_chatter("UserChatter");
+        host.chatters.add_recent_chatter("UserColor");
+        host.cheer_emotes = CheerEmotes::new(&[cheermote()], &image_set);
+        host.rewards = rewards();
+        host.other = Some(Box::new(Self::with_emotes(
+            &Value::Null,
+            &Value::Null,
+            &[
+                ("FFZTwitchDev", "", None),
+                ("BTTVTwitchDev", "", None),
+                ("7TVTwitchDev", "t5", None),
+            ],
+        )));
+        host
+    }
+
+    fn with_emotes(
+        params: &Value,
+        settings: &Value,
+        channel_emotes: &[(&str, &str, Option<&str>)],
+    ) -> Self {
+        let global_emotes = [
             ("FFZGlobal", "", None),
             ("BTTVGlobal", "", None),
             ("7TVGlobal", "G1", None),
-        ] {
+        ];
+        let mut emotes = HashMap::new();
+        for &(name, id, base) in channel_emotes.iter().chain(&global_emotes) {
             let mut emote = mock_emote(name, id);
             emote.zero_width = base.is_some();
             emote.base_name = base.map(EmoteName::from);
@@ -131,7 +231,11 @@ impl Host {
         let global_badges = include_str!("../../../resources/twitch-badges.json");
         let nicknames = settings["nicknames"].as_array().into_iter().flatten();
         Self {
-            emojis: Emojis::embedded().unwrap(),
+            chatters: ChannelChatters::new(),
+            cheer_emotes: CheerEmotes::default(),
+            rewards: Vec::new(),
+            other: None,
+            emojis: &EMOJIS,
             global_badges: serde_json::from_str(global_badges).unwrap(),
             emotes,
             custom_mod_badge: params["ffzCustomModBadge"] == true,
@@ -322,6 +426,51 @@ impl TwitchMessageHost<ImagePtr, ImageSet> for Host {
     fn reply_button(&self) -> ImagePtr {
         Image::empty()
     }
+
+    fn reply_thread_button(&self) -> ImagePtr {
+        Image::empty()
+    }
+
+    fn cheer_emotes(&self) -> &CheerEmotes<ImageSet> {
+        &self.cheer_emotes
+    }
+
+    fn channel_point_reward(&self, id: &str) -> Option<ChannelPointReward<ImageSet>> {
+        let mut rewards = self.rewards.iter();
+        rewards.find_map(|r| Some(parse_redemption(r, &image_set)).filter(|r| r.id == id))
+    }
+
+    fn open_channel(&self, room_id: &str) -> Option<Room<'_, ImagePtr, ImageSet>> {
+        let (name, host) = match room_id {
+            "11148817" => ("pajlada", self),
+            "141981764" => ("twitchdev", &**self.other.as_ref()?),
+            _ => return None,
+        };
+        Some(Room {
+            name,
+            host,
+            chatters: &host.chatters,
+        })
+    }
+
+    fn twitch_user(&self, _id: &str) -> TwitchUser {
+        let picture = "forsen-profile_image-48b43e1e4f54b5c8-300x300.png";
+        TwitchUser {
+            name: "forsen".to_owned(),
+            display_name: "forsen".to_owned(),
+            profile_picture_url: format!(
+                "https://static-cdn.jtvnw.net/jtv_user_pictures/{picture}"
+            ),
+        }
+    }
+
+    fn image_set(&self, images: [ImageUrl; 3]) -> ImageSet {
+        image_set(images)
+    }
+
+    fn shared_chat_icon(&self) -> ImageSet {
+        ImageSet::default()
+    }
 }
 
 // `Message::toJson` and `MessageElement::toJson`
@@ -483,6 +632,15 @@ fn element_json(element: &Element) -> Value {
             json.insert("element".into(), text);
             "TimestampElement"
         }
+        ElementKind::SingleLineText(text) => {
+            text_json(&mut json, text);
+            "SingleLineTextElement"
+        }
+        ElementKind::ReplyCurve => "ReplyCurveElement",
+        ElementKind::ScalingImage { images, .. } => {
+            json.insert("image".into(), images.image1().url().as_str().into());
+            "ScalingImageElement"
+        }
         ElementKind::TwitchModeration => "TwitchModerationElement",
         ElementKind::Linebreak => "LinebreakElement",
         ElementKind::TwitchGif { images, .. } => {
@@ -517,6 +675,40 @@ fn message_json(message: &Message) -> Value {
         "userID": message.user_id,
         "usernameColor": color.to_hex_argb(),
     });
+    if message.bits != 0 {
+        json["bits"] = message.bits.into();
+    }
+    if let Some(reward) = &message.reward {
+        json["reward"] = json!({
+            "id": reward.id,
+            "channelId": reward.channel_id,
+            "title": reward.title,
+            "cost": reward.cost,
+            "image": reward.image.to_json(),
+            "isBits": reward.is_bits,
+            "isUserInputRequired": reward.is_user_input_required,
+            "emoteId": reward.emote_id,
+            "emoteName": reward.emote_name,
+            "user": {
+                "id": reward.user.id,
+                "login": reward.user.login,
+                "displayName": reward.user.display_name,
+            },
+        });
+    }
+    if let Some(thread) = &message.reply_thread {
+        assert!(!thread.subscribed() && !thread.unsubscribed());
+        let replies = thread.replies();
+        let replies: Vec<_> = replies
+            .iter()
+            .map(|m| m.upgrade().unwrap().id.clone())
+            .collect();
+        json["replyThread"] =
+            json!({ "rootId": thread.root_id(), "replies": replies, "subscription": "None" });
+    }
+    if let Some(parent) = &message.reply_parent {
+        json["replyParent"] = parent.id.clone().into();
+    }
     if let Some(color) = message.highlight_color {
         json["highlightColor"] = color.to_hex_argb().into();
     }
@@ -537,6 +729,10 @@ fn message_settings(settings: &Value) -> MessageSettings {
         find_all_usernames: messages["findAllUsernames"] == true,
         wrap_ascii_art: messages["wrapAsciiArt"] == true,
         show_twitch_gifs: messages["showTwitchGifs"] == true,
+        strip_reply_mention: true,
+        hide_reply_context: false,
+        stack_bits: settings["emotes"]["stackBits"] == true,
+        shared_chat_always_show_badge: true,
         hide_blocked_users: true,
         show_blocked_users: ShowBlockedUsers::Never,
     }
@@ -573,7 +769,7 @@ fn chat_message_snapshots() {
         env!("CARGO_MANIFEST_DIR"),
         "/../../fixtures/snapshots/IrcMessageHandler"
     );
-    let (mut passed, mut skipped, mut failures) = (0, 0, Vec::new());
+    let (mut passed, mut failures) = (0, Vec::new());
     for entry in std::fs::read_dir(dir).unwrap() {
         let path = entry.unwrap().path();
         let name = path.file_stem().unwrap().to_str().unwrap();
@@ -582,42 +778,50 @@ fn chat_message_snapshots() {
         if irc.command != "PRIVMSG" {
             continue;
         }
-        let mut prefixes = NOT_PORTED.iter().flat_map(|(_, prefixes)| *prefixes);
-        if prefixes.any(|prefix| name.starts_with(prefix)) {
-            skipped += 1;
-            continue;
-        }
 
-        let chatters = ChannelChatters::new();
-        chatters.set_user_color("UserColor", Rgba::new(1, 2, 3, 255));
-        chatters.set_user_color("UserColor2", Rgba::new(5, 6, 7, 255));
-        chatters.add_recent_chatter("UserChatter");
-        chatters.add_recent_chatter("UserColor");
+        let host = Host::new(&snapshot["params"], &snapshot["settings"]);
+        let settings = message_settings(&snapshot["settings"]);
         let channel = MessageChannel {
             name: "pajlada",
+            room_id: "11148817",
+            in_shared_chat: false,
             is_broadcaster: false,
             is_mod: false,
             user_name: USER_NAME,
             is_live: false,
             is_watching: false,
-            chatters: &chatters,
+            chatters: &host.chatters,
         };
-        let host = Host::new(&snapshot["params"], &snapshot["settings"]);
-        let settings = message_settings(&snapshot["settings"]);
-        let message = make_chat_message(&irc, &channel, &settings, &host, 0);
+        let messages: RefCell<Vec<Arc<Message>>> = RefCell::default();
+        let mut threads = ReplyThreads::default();
+        let mut add_line = |irc: &IrcMessage| {
+            let find = |id: &str| messages.borrow().iter().find(|m| m.id == id).cloned();
+            let reply = threads.context(irc, USER_NAME, true, find);
+            let built = make_chat_message(irc, &channel, &settings, &host, &reply, 0)?;
+            let message = Arc::new(built.message);
+            if let Some(thread) = &reply.thread {
+                thread.add_to_thread(&message);
+            }
+            messages.borrow_mut().push(message.clone());
+            Some(message)
+        };
+        let previous = snapshot["params"]["prevMessages"].as_array();
+        for line in previous.into_iter().flatten() {
+            add_line(&IrcMessage::parse(line.as_str().unwrap()).unwrap());
+        }
+        let message = add_line(&irc);
 
         let mut expected = snapshot["output"].clone();
         for message in expected.as_array_mut().unwrap() {
             // Compared as the time of day in the timestamp element.
             message.as_object_mut().unwrap().remove("timestamp");
         }
-        let got: Vec<_> = message.iter().map(|m| message_json(&m.message)).collect();
+        let got: Vec<_> = message.iter().map(|m| message_json(m)).collect();
         match difference("", &expected, &got.into()) {
             None => passed += 1,
             Some(difference) => failures.push(format!("{name}: {difference}")),
         }
     }
     assert!(failures.is_empty(), "{}", failures.join("\n"));
-    // Every PRIVMSG snapshot is either checked or listed above.
-    assert_eq!((passed, passed + skipped), (52, 79));
+    assert_eq!(passed, 79);
 }

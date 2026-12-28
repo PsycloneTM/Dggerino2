@@ -2,25 +2,26 @@
 //! Builds the message of a Twitch chat line. Ported from `MessageBuilder::makeIrcMessage` and its
 //! helpers in `src/messages/MessageBuilder.cpp`.
 //!
-//! Not ported yet: replies, cheermotes, channel point rewards, shared chat, announcements and
-//! subscriptions.
+//! Not ported yet: announcements and subscriptions.
 
 use std::collections::HashMap;
+use std::sync::Arc;
 
 use chat_model::channel_chatters::ChannelChatters;
 use chat_model::color::{MessageColor, Rgba};
 use chat_model::element::{BadgeVariant, ElementKind, LayeredEmote, MessageElement, TimeOfDay};
 use chat_model::element_flags::MessageElementFlags;
-use chat_model::emote::EmotePtr;
+use chat_model::emote::{Emote, EmotePtr};
 use chat_model::enums::UsernameDisplayMode;
 use chat_model::flags::MessageFlags;
 use chat_model::font_style::FontStyle;
 use chat_model::link::{Link, LinkType};
-use chat_model::message::{Message, TwitchBadge};
+use chat_model::message::{ChannelPointReward, Message, TwitchBadge};
 use chat_model::message_builder::{LinkResolver, MessageBuilder};
 use chat_rules::filters::Subject;
 use chat_rules::highlights::{Highlights, Line};
 use chat_rules::ignores::{IgnorePhrase, ShowBlockedUsers, is_blocked};
+use chat_util::aliases::Url;
 use chat_util::ascii_art::is_ascii_art;
 use chat_util::helpers::unescape_zero_width_joiner;
 use chat_util::irc_helpers::parse_tag_string;
@@ -29,8 +30,12 @@ use twitch_irc::{
     parse_badge_tag, parse_twitch_occurrences,
 };
 
+use crate::cheermotes::CheerEmotes;
 use crate::ignores::process_ignore_phrases;
-use crate::user_color::random_color;
+use crate::images::ImageUrl;
+use crate::replies::ReplyContext;
+use crate::rewards::reward_id;
+use crate::user_color::{parse_color, random_color};
 
 /// The username colour if the user has none.
 const NO_COLOR: Rgba = Rgba::new(153, 153, 153, 255);
@@ -55,6 +60,27 @@ pub enum WordPart<Set> {
     Text(String),
     /// An emoji.
     Emoji(EmotePtr<Set>),
+}
+
+/// What is known about a Twitch user. Empty until it is loaded.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct TwitchUser {
+    /// The login name.
+    pub name: String,
+    /// The displayed name.
+    pub display_name: String,
+    /// The address of the profile picture, which has `300x300` in it.
+    pub profile_picture_url: String,
+}
+
+/// A channel whose badges, emotes and rewards apply to a message.
+pub struct Room<'a, Img, Set> {
+    /// The channel's login name.
+    pub name: &'a str,
+    /// Its images, emotes and badges.
+    pub host: &'a dyn TwitchMessageHost<Img, Set>,
+    /// The users seen in it.
+    pub chatters: &'a ChannelChatters,
 }
 
 /// What a message needs from the application: images, emotes, badges and the user's own data.
@@ -90,6 +116,25 @@ pub trait TwitchMessageHost<Img, Set> {
     /// Splits a word into text and emoji.
     fn parse_emoji(&self, word: &str) -> Vec<WordPart<Set>>;
 
+    /// The channel's cheermotes.
+    fn cheer_emotes(&self) -> &CheerEmotes<Set>;
+
+    /// A reward of the channel, if Twitch has reported it already.
+    fn channel_point_reward(&self, id: &str) -> Option<ChannelPointReward<Set>>;
+
+    /// The channel with this ID, if it is open. Messages that shared chat brings from there use its
+    /// badges and emotes.
+    fn open_channel(&self, room_id: &str) -> Option<Room<'_, Img, Set>>;
+
+    /// What is known about a user (`TwitchUsers::resolveID`).
+    fn twitch_user(&self, id: &str) -> TwitchUser;
+
+    /// Makes an image set.
+    fn image_set(&self, images: [ImageUrl; 3]) -> Set;
+
+    /// The image for shared chat, for a channel without a known profile picture.
+    fn shared_chat_icon(&self) -> Set;
+
     /// The images of a Giphy GIF.
     fn gif(&self, id: &str) -> Set;
 
@@ -108,6 +153,9 @@ pub trait TwitchMessageHost<Img, Set> {
 
     /// The image of the reply button.
     fn reply_button(&self) -> Img;
+
+    /// The image of the reply button of messages in a thread.
+    fn reply_thread_button(&self) -> Img;
 
     /// Told about the links in the message, if link metadata is wanted.
     fn link_resolver(&self) -> Option<LinkResolver> {
@@ -135,6 +183,14 @@ pub struct MessageSettings {
     pub wrap_ascii_art: bool,
     /// `showTwitchGifs`
     pub show_twitch_gifs: bool,
+    /// `stripReplyMention`
+    pub strip_reply_mention: bool,
+    /// `hideReplyContext`
+    pub hide_reply_context: bool,
+    /// `stackBits`
+    pub stack_bits: bool,
+    /// `sharedChatAlwaysShowBadge`
+    pub shared_chat_always_show_badge: bool,
     /// `enableTwitchBlockedUsers`
     pub hide_blocked_users: bool,
     /// `showBlockedUsersMessages`
@@ -146,6 +202,10 @@ pub struct MessageSettings {
 pub struct MessageChannel<'a> {
     /// The channel's login name.
     pub name: &'a str,
+    /// The channel's ID. Empty if it isn't known yet; then the message tells it.
+    pub room_id: &'a str,
+    /// Whether the channel shares its chat with others now.
+    pub in_shared_chat: bool,
     /// Whether the channel belongs to the logged-in user.
     pub is_broadcaster: bool,
     /// Whether the logged-in user is a moderator there.
@@ -178,40 +238,45 @@ pub struct BuiltMessage<Img, Set> {
     pub alert: HighlightAlert,
 }
 
-/// Builds the message of a `PRIVMSG`, or `None` if the user ignores it. `now_ms` is its time if
-/// the server didn't send one.
-pub fn make_chat_message<Img, Set>(
+/// Builds the message of a `PRIVMSG`, or `None` if the user ignores it. `reply` is what it
+/// replies to. `now_ms` is its time if the server didn't send one.
+pub fn make_chat_message<Img, Set: Clone>(
     irc: &IrcMessage,
     channel: &MessageChannel<'_>,
     settings: &MessageSettings,
     host: &dyn TwitchMessageHost<Img, Set>,
+    reply: &ReplyContext<Img, Set>,
     now_ms: i64,
 ) -> Option<BuiltMessage<Img, Set>> {
-    let content = unescape_zero_width_joiner(irc.content());
-    let user_id = irc.tags.get_or_empty("user-id");
-    let is_blocked_user = settings.hide_blocked_users
-        && !user_id.is_empty()
-        && host.is_blocked_user(user_id)
-        && !settings
-            .show_blocked_users
-            .shows(channel.is_mod, channel.is_broadcaster);
-    if is_blocked_user || is_blocked(host.ignored_phrases(), &content) {
-        return None;
-    }
+    let mut content = unescape_zero_width_joiner(irc.content());
+    let message_offset = strip_reply_mention(&irc.tags, settings, &mut content);
 
     let mut builder = MessageBuilder::new();
     if let Some(resolver) = host.link_resolver() {
         builder = builder.with_link_resolver(resolver);
     }
-    let built = ChatMessage {
+    let message = ChatMessage {
         builder,
         tags: &irc.tags,
         channel,
         settings,
         host,
+        room: Room {
+            name: channel.name,
+            host,
+            chatters: channel.chatters,
+        },
+        reply,
+        message_offset,
+        bits_left: 0,
+        bits_stacked: false,
+    };
+    if message.is_blocked_user(irc.tags.get_or_empty("user-id"))
+        || is_blocked(host.ignored_phrases(), &content)
+    {
+        return None;
     }
-    .build(irc, content, now_ms);
-    Some(built)
+    Some(message.build(irc, content, now_ms))
 }
 
 struct ChatMessage<'a, Img, Set> {
@@ -219,10 +284,21 @@ struct ChatMessage<'a, Img, Set> {
     tags: &'a Tags,
     channel: &'a MessageChannel<'a>,
     settings: &'a MessageSettings,
+    /// The application, for what belongs to the user.
     host: &'a dyn TwitchMessageHost<Img, Set>,
+    /// The channel the message is from, for its badges, emotes and rewards. Another one than
+    /// `channel` for a message that shared chat brings from an open channel.
+    room: Room<'a, Img, Set>,
+    reply: &'a ReplyContext<Img, Set>,
+    /// The characters of the reply mention that were removed.
+    message_offset: usize,
+    /// The bits that no cheermote has spent.
+    bits_left: i32,
+    /// With `stack_bits`, whether the one cheermote was added.
+    bits_stacked: bool,
 }
 
-impl<Img, Set> ChatMessage<'_, Img, Set> {
+impl<Img, Set: Clone> ChatMessage<'_, Img, Set> {
     fn build(
         mut self,
         irc: &IrcMessage,
@@ -258,6 +334,15 @@ impl<Img, Set> ChatMessage<'_, Img, Set> {
         message.channel_name = self.channel.name.to_owned();
         message.id = tags.get_or_empty("id").to_owned();
 
+        flags |= self.enter_source_room();
+        if let Some(id) = reward_id(tags) {
+            flags |= MessageFlags::REDEEMED_CHANNEL_POINT_REWARD;
+            if let Some(reward) = self.room.host.channel_point_reward(id)
+                && !self.is_blocked_user(&reward.user.id)
+            {
+                self.append_reward(reward, now_ms);
+            }
+        }
         self.append_channel_name();
         if !content.is_empty() {
             if tags.get_or_empty("first-msg") == "1" {
@@ -265,8 +350,11 @@ impl<Img, Set> ChatMessage<'_, Img, Set> {
             }
             if let Some(bits) = tags.get("bits") {
                 flags |= MessageFlags::CHEER_MESSAGE;
-                self.builder.message_mut().bits = bits.parse().unwrap_or_default();
+                let bits = bits.parse().unwrap_or_default();
+                self.builder.message_mut().bits = bits;
+                self.bits_left = i32::try_from(bits).unwrap_or(i32::MAX);
             }
+            flags |= self.append_reply_context();
             self.append_content(&mut content, irc.is_action(), color.unwrap_or(NO_COLOR));
             // Phrases may have changed the text.
             if self.settings.wrap_ascii_art && is_ascii_art(&content) {
@@ -287,7 +375,7 @@ impl<Img, Set> ChatMessage<'_, Img, Set> {
 
     /// Runs the highlights over the finished message (`parseHighlights`).
     fn highlight(&mut self, content: &str) -> HighlightAlert {
-        let badges = parse_badge_tag(self.tags, "badges");
+        let badges = self.author_badges();
         let message = self.builder.message();
         let found = self.host.highlights().check(&Line {
             sender: &message.login_name,
@@ -318,20 +406,23 @@ impl<Img, Set> ChatMessage<'_, Img, Set> {
         }
     }
 
-    /// The flags of the `msg-id`, `custom-reward-id` and `rm-deleted` tags.
+    fn is_blocked_user(&self, user_id: &str) -> bool {
+        self.settings.hide_blocked_users
+            && !user_id.is_empty()
+            && self.host.is_blocked_user(user_id)
+            && !self
+                .settings
+                .show_blocked_users
+                .shows(self.channel.is_mod, self.channel.is_broadcaster)
+    }
+
+    /// The flags of the `msg-id` and `rm-deleted` tags.
     fn tag_flags(&self) -> MessageFlags {
-        let kind = self.tags.get_or_empty("msg-id");
-        let mut flags = match kind {
+        let mut flags = match self.tags.get_or_empty("msg-id") {
             "" => MessageFlags::empty(),
             "highlighted-message" => MessageFlags::REDEEMED_HIGHLIGHT,
             _ => MessageFlags::UNCATEGORIZED_NOTIFICATION,
         };
-        // Power-ups count as channel point rewards.
-        if !self.tags.get_or_empty("custom-reward-id").is_empty()
-            || matches!(kind, "animated-message" | "gigantified-emote-message")
-        {
-            flags |= MessageFlags::REDEEMED_CHANNEL_POINT_REWARD;
-        }
         if self.tags.get("rm-deleted").is_some() {
             flags |= MessageFlags::DISABLED;
         }
@@ -348,6 +439,164 @@ impl<Img, Set> ChatMessage<'_, Img, Set> {
                     .filter(|_| self.settings.colorize_nicknames)
                     .map(random_color)
             })
+    }
+
+    /// The ID of the channel, which the first message tells (`parseRoomID`).
+    fn room_id(&self) -> &str {
+        if self.channel.room_id.is_empty() {
+            self.tags.get_or_empty("room-id")
+        } else {
+            self.channel.room_id
+        }
+    }
+
+    /// Whether shared chat brought the message from another channel.
+    fn is_shared(&self) -> bool {
+        self.tags
+            .get("source-room-id")
+            .is_some_and(|source| source != self.room_id())
+    }
+
+    /// Goes to the channel that a shared message is from, if it is open (`parseSharedChatInfo`).
+    fn enter_source_room(&mut self) -> MessageFlags {
+        if !self.is_shared() {
+            return MessageFlags::empty();
+        }
+        let source_id = self.tags.get_or_empty("source-room-id");
+        let Some(room) = self.host.open_channel(source_id) else {
+            return MessageFlags::SHARED_MESSAGE;
+        };
+        self.room = room;
+        // The message is in the other channel too, and would notify twice.
+        MessageFlags::SHARED_MESSAGE | MessageFlags::DO_NOT_TRIGGER_NOTIFICATION
+    }
+
+    /// The line above a message that redeemed `reward` (`appendChannelPointRewardMessage`).
+    fn append_reward(&mut self, reward: ChannelPointReward<Set>, now_ms: i64) {
+        let flag = MessageElementFlags::CHANNEL_POINT_REWARD;
+        let text = |text: &str, style| MessageElement::text(text, flag, MessageColor::Text, style);
+        let bold = |value: &str| text(value, FontStyle::ChatMediumBold);
+
+        // As in C++, this is when the line is made, not when the reward was redeemed.
+        self.builder.append(MessageElement::timestamp(
+            self.host.time_of_day(now_ms),
+            MessageElementFlags::empty(),
+        ));
+        let mut summary = Vec::new();
+        let redeemed = if reward.is_user_input_required {
+            "Redeemed"
+        } else {
+            let login = &reward.user.login;
+            self.builder
+                .append(bold(login))
+                .set_link(Link::new(LinkType::UserInfo, login.clone()));
+            summary.push(login.clone());
+            "redeemed"
+        };
+        self.builder.append(text(redeemed, FontStyle::ChatMedium));
+        if reward.id == "CELEBRATION"
+            && let Some(emote) = self.host.twitch_emote(&reward.emote_id, &reward.emote_name)
+        {
+            self.builder
+                .append(MessageElement::emote(emote, flag, MessageColor::Text));
+        }
+        self.builder.append(bold(&reward.title));
+        self.builder.append(MessageElement::scaling_image(
+            reward.image.clone(),
+            MessageElementFlags::CHANNEL_POINT_REWARD_IMAGE,
+            String::new(),
+        ));
+        let cost = reward.cost.to_string();
+        self.builder.append(bold(&cost));
+        if reward.is_bits {
+            self.builder.append(bold("bits"));
+        }
+        if reward.is_user_input_required {
+            self.builder.append(MessageElement::linebreak(flag));
+        }
+
+        summary.extend([redeemed.to_owned(), reward.title.clone(), cost]);
+        let summary = summary.join(" ");
+        let message = self.builder.message_mut();
+        message.message_text.clone_from(&summary);
+        message.search_text = summary;
+        if !reward.user.login.is_empty() {
+            message.login_name.clone_from(&reward.user.login);
+        }
+        message.reward = Some(Arc::new(reward));
+    }
+
+    /// The line that shows what the message replies to (`parseThread`).
+    fn append_reply_context(&mut self) -> MessageFlags {
+        let replied = |text: &str, color| {
+            MessageElement::text(
+                text,
+                MessageElementFlags::REPLIED_MESSAGE,
+                color,
+                FontStyle::ChatMediumSmall,
+            )
+        };
+        let body = |text: &str, color| {
+            MessageElement::single_line_text(
+                text,
+                MessageElementFlags::REPLIED_MESSAGE | MessageElementFlags::TEXT,
+                color,
+                FontStyle::ChatMediumSmall,
+            )
+        };
+
+        if let Some(thread) = &self.reply.thread {
+            let message = self.builder.message_mut();
+            message.reply_thread = Some(thread.clone());
+            message.reply_parent.clone_from(&self.reply.parent);
+            let mut flags = MessageFlags::REPLY_MESSAGE;
+            if thread.subscribed() {
+                flags |= MessageFlags::SUBSCRIBED_THREAD;
+            }
+            let Some(parent) = self.reply.parent.as_ref().or_else(|| thread.root()) else {
+                return flags;
+            };
+
+            let view_thread = Link::new(LinkType::ViewThread, thread.root_id());
+            let name = self.stylize_username(&parent.login_name, &parent.localized_name);
+            let name_color = MessageColor::Custom(parent.username_color.unwrap_or(NO_COLOR));
+            let (colon, text_color) = if parent.flags.get().contains(MessageFlags::ACTION) {
+                ("", name_color)
+            } else {
+                (":", MessageColor::Text)
+            };
+            self.builder.append(MessageElement::reply_curve());
+            self.builder
+                .append(replied("Replying to", MessageColor::System))
+                .set_link(view_thread.clone());
+            self.builder
+                .append(replied(&format!("@{name}{colon}"), name_color))
+                .set_link(Link::new(LinkType::UserInfo, parent.display_name.clone()));
+            self.builder
+                .append(body(&parent.message_text, text_color))
+                .set_link(view_thread);
+            return flags;
+        }
+
+        // Without the original message, the tags tell the most important.
+        if self.tags.get("reply-parent-msg-id").is_some()
+            && let Some(name) = self.tags.get("reply-parent-display-name")
+            && let Some(text) = self.tags.get("reply-parent-msg-body")
+        {
+            let color = self.builder.text_color();
+            self.builder.append(MessageElement::reply_curve());
+            self.builder
+                .append(replied("Replying to", MessageColor::System));
+            if self.is_blocked_user(self.tags.get_or_empty("reply-parent-user-id")) {
+                self.builder.append(body("[Blocked user]", color));
+            } else {
+                self.builder
+                    .append(replied(&format!("@{name}:"), color))
+                    .set_link(Link::new(LinkType::UserInfo, name));
+                self.builder.append(body(&parse_tag_string(text), color));
+            }
+        }
+        MessageFlags::empty()
     }
 
     fn append_channel_name(&mut self) {
@@ -387,31 +636,107 @@ impl<Img, Set> ChatMessage<'_, Img, Set> {
             "{displayed} {} {}: {content} {}",
             message.localized_name, message.login_name, message.search_text
         );
-        let reply = Link::new(LinkType::ReplyToMessage, message.id.clone());
+        let (button, link) = match &self.reply.thread {
+            Some(thread) => (
+                self.host.reply_thread_button(),
+                Link::new(LinkType::ViewThread, thread.root_id()),
+            ),
+            None => (
+                self.host.reply_button(),
+                Link::new(LinkType::ReplyToMessage, message.id.clone()),
+            ),
+        };
         let message = self.builder.message_mut();
         message.message_text.clone_from(content);
         message.search_text = search_text;
 
         self.builder
             .append(MessageElement::circular_image(
-                self.host.reply_button(),
+                button,
                 2,
                 REPLY_BACKGROUND,
                 MessageElementFlags::REPLY_BUTTON,
             ))
-            .set_link(reply);
+            .set_link(link);
+    }
+
+    /// The badges of the author. For shared messages, these are first the moderator and VIP
+    /// badges from the source channel (`parseAuthorBadges`).
+    fn author_badges(&self) -> Vec<TwitchBadge> {
+        let badges = parse_badge_tag(self.tags, "badges");
+        if !self.is_shared() {
+            return badges;
+        }
+        let mut all = self.source_badges();
+        for badge in badges {
+            if !all.iter().any(|other| same_badge(other, &badge)) {
+                all.push(badge);
+            }
+        }
+        all
+    }
+
+    /// The moderator and VIP badges from the source channel (`parseSharedChatBadges`).
+    fn source_badges(&self) -> Vec<TwitchBadge> {
+        let mut badges = parse_badge_tag(self.tags, "source-badges");
+        badges.retain(|badge| matches!(&*badge.key, "moderator" | "vip" | "lead_moderator"));
+        badges
+    }
+
+    /// Adds the badge of the source channel and the author's badges there, which are taken out
+    /// of `badges`.
+    fn append_shared_chat_badges(&mut self, badges: &mut Vec<TwitchBadge>) {
+        let source_id = self.tags.get_or_empty("source-room-id");
+        let user = if source_id.is_empty() {
+            TwitchUser::default()
+        } else {
+            self.host.twitch_user(source_id)
+        };
+        let source = self.host.open_channel(source_id);
+        let name = source.map_or(&*user.display_name, |source| source.name);
+        self.builder.append(MessageElement::badge(
+            shared_chat_badge(self.host, &user, name),
+            MessageElementFlags::BADGE_SHARED_CHANNEL,
+            BadgeVariant::Plain,
+        ));
+
+        for badge in self.source_badges() {
+            let Some(emote) = self.room.host.twitch_badge(&badge) else {
+                continue;
+            };
+            let mut tooltip = emote.tooltip.as_str().to_owned();
+            if !name.is_empty() {
+                tooltip = format!("{tooltip} ({name})");
+            }
+            self.builder
+                .append(MessageElement::badge(
+                    emote,
+                    badge.flag,
+                    BadgeVariant::Plain,
+                ))
+                .set_tooltip(tooltip);
+            if let Some(index) = badges.iter().position(|other| same_badge(other, &badge)) {
+                badges.remove(index);
+            }
+        }
     }
 
     fn append_twitch_badges(&mut self) {
-        let badges = parse_badge_tag(self.tags, "badges");
+        let mut badges = parse_badge_tag(self.tags, "badges");
+        if self.is_shared()
+            || (self.settings.shared_chat_always_show_badge && self.channel.in_shared_chat)
+        {
+            self.append_shared_chat_badges(&mut badges);
+        }
         let infos = parse_badge_info_tag(self.tags);
         for badge in &badges {
             if let Some(element) = self.badge_element(badge, &infos) {
                 self.builder.append(element);
             }
         }
+        let author_badges = self.author_badges();
         let message = self.builder.message_mut();
-        message.twitch_badges = badges;
+        message.twitch_badges = author_badges;
         message.twitch_badge_infos = infos;
     }
 
@@ -420,13 +745,15 @@ impl<Img, Set> ChatMessage<'_, Img, Set> {
         badge: &TwitchBadge,
         infos: &HashMap<String, String>,
     ) -> Option<MessageElement<Img, Set>> {
-        let emote = self.host.twitch_badge(badge)?;
+        let emote = self.room.host.twitch_badge(badge)?;
         let custom = match badge.key.as_str() {
             "moderator" if self.settings.ffz_moderator_badges => self
+                .room
                 .host
                 .ffz_moderator_badge()
                 .map(|emote| (emote, BadgeVariant::Mod)),
             "vip" if self.settings.ffz_vip_badges => self
+                .room
                 .host
                 .ffz_vip_badge()
                 .map(|emote| (emote, BadgeVariant::Vip)),
@@ -462,7 +789,11 @@ impl<Img, Set> ChatMessage<'_, Img, Set> {
     }
 
     fn append_provider_badges(&mut self) {
-        for badge in self.host.provider_badges(self.tags.get_or_empty("user-id")) {
+        for badge in self
+            .room
+            .host
+            .provider_badges(self.tags.get_or_empty("user-id"))
+        {
             let name = badge.emote.name.as_str().to_owned();
             self.builder.message_mut().external_badges.push(name);
             self.builder.append(MessageElement::badge(
@@ -515,7 +846,7 @@ impl<Img, Set> ChatMessage<'_, Img, Set> {
     }
 
     fn append_words(&mut self, content: &mut String) {
-        let mut occurrences = parse_twitch_occurrences(self.tags, content, 0);
+        let mut occurrences = parse_twitch_occurrences(self.tags, content, self.message_offset);
         process_ignore_phrases(
             self.host.ignored_phrases(),
             content,
@@ -574,16 +905,60 @@ impl<Img, Set> ChatMessage<'_, Img, Set> {
     }
 
     fn append_text_or_emote(&mut self, text: &str) {
+        if self.append_cheermote(text) {
+            return;
+        }
         let user_id = self.tags.get_or_empty("user-id");
-        if let Some(emote) = self.host.emote(text, user_id) {
+        if let Some(emote) = self.room.host.emote(text, user_id) {
             self.append_emote(emote);
         } else {
             self.builder.add_word_with_chatters(
                 text,
-                self.channel.chatters,
+                self.room.chatters,
                 self.settings.find_all_usernames,
             );
         }
+    }
+
+    /// Adds `word` if it is a cheermote that the message has bits for (`tryAppendCheermote`).
+    fn append_cheermote(&mut self, word: &str) -> bool {
+        if self.bits_left == 0 {
+            return false;
+        }
+        let cheermotes = self.room.host.cheer_emotes();
+        let found = if self.settings.stack_bits {
+            // One cheermote stands for all of them.
+            let found = cheermotes.find(word);
+            if found.is_some() && std::mem::replace(&mut self.bits_stacked, true) {
+                return true;
+            }
+            found.map(|(cheermote, _)| (cheermote, self.bits_left))
+        } else {
+            cheermotes
+                .find_within(word, self.bits_left)
+                .inspect(|(_, amount)| self.bits_left -= amount)
+        };
+        let Some((cheermote, amount)) = found else {
+            return false;
+        };
+
+        let color = self.builder.text_color();
+        for (emote, flag) in [
+            (&cheermote.still, MessageElementFlags::BITS_STATIC),
+            (&cheermote.animated, MessageElementFlags::BITS_ANIMATED),
+        ] {
+            self.builder
+                .append(MessageElement::emote(emote.clone(), flag, color));
+        }
+        if let Some(color) = cheermote.color {
+            self.builder.append(MessageElement::text(
+                &amount.to_string(),
+                MessageElementFlags::BITS_AMOUNT,
+                MessageColor::Custom(color),
+                FontStyle::ChatMedium,
+            ));
+        }
+        true
     }
 
     /// Adds an emote, or puts a zero-width emote on top of the emote before it.
@@ -645,6 +1020,62 @@ impl<Img, Set> ChatMessage<'_, Img, Set> {
     }
 }
 
+/// Removes the `@name ` that Twitch puts before a reply (`stripLeadingReplyMention`). Returns how
+/// many characters it had.
+fn strip_reply_mention(tags: &Tags, settings: &MessageSettings, content: &mut String) -> usize {
+    // Without the line above the message, the mention is needed.
+    if !settings.strip_reply_mention || settings.hide_reply_context {
+        return 0;
+    }
+    let Some(name) = tags.get("reply-parent-display-name") else {
+        return 0;
+    };
+    let mention = format!("@{} ", parse_tag_string(name));
+    if !content.starts_with(&mention) {
+        return 0;
+    }
+    content.drain(..mention.len());
+    mention.chars().count()
+}
+
+/// The badge for a message from another channel (`makeSharedChatBadge`).
+fn shared_chat_badge<Img, Set>(
+    host: &dyn TwitchMessageHost<Img, Set>,
+    user: &TwitchUser,
+    name: &str,
+) -> EmotePtr<Set> {
+    let picture = &user.profile_picture_url;
+    let images = if picture.is_empty() {
+        host.shared_chat_icon()
+    } else {
+        // Shown like an image of 18 by 18.
+        let (begin, end) = picture.split_once("300x300").unwrap_or((picture, ""));
+        host.image_set([28_u8, 70, 150].map(|size| ImageUrl {
+            url: format!("{begin}{size}x{size}{end}"),
+            scale: 18.0 / f64::from(size),
+            expected_size: None,
+        }))
+    };
+    let home_page = if picture.is_empty() || user.name.is_empty() {
+        "https://link.twitch.tv/SharedChatViewer".to_owned()
+    } else {
+        format!("https://www.twitch.tv/{}", user.name)
+    };
+    let mut badge = Emote::new("", images);
+    badge.home_page = Url(home_page);
+    badge.tooltip = if name.is_empty() {
+        "Shared Message".into()
+    } else {
+        format!("Shared Message from {name}").into()
+    };
+    Arc::new(badge)
+}
+
+/// Whether two badges are the same, whatever slot they take up.
+fn same_badge(a: &TwitchBadge, b: &TwitchBadge) -> bool {
+    a.key == b.key && a.value == b.value
+}
+
 /// When a message was sent (`calculateMessageTime`), in milliseconds since the Unix epoch. The
 /// `time` tag of other IRC servers is not read, since Twitch always sends `tmi-sent-ts`.
 fn message_time_ms(tags: &Tags, now_ms: i64) -> i64 {
@@ -657,13 +1088,6 @@ fn message_time_ms(tags: &Tags, now_ms: i64) -> i64 {
         return received.or(sent).unwrap_or_default();
     }
     sent.unwrap_or(now_ms)
-}
-
-/// Parses `#RRGGBB`.
-fn parse_color(text: &str) -> Option<Rgba> {
-    let digits = text.strip_prefix('#').filter(|digits| digits.len() == 6)?;
-    let [_, r, g, b] = u32::from_str_radix(digits, 16).ok()?.to_be_bytes();
-    Some(Rgba::new(r, g, b, 255))
 }
 
 /// A subscriber badge has 4 digits on higher tiers, the tier and then the months: 3054 is tier 3.
@@ -776,14 +1200,6 @@ mod tests {
             [special(0, "ab", true), Token::Word("cd")]
         );
         assert!(tokenize("   ", &[]).is_empty());
-    }
-
-    #[test]
-    fn colors() {
-        assert_eq!(parse_color("#0A141E"), Some(Rgba::new(10, 20, 30, 255)));
-        for invalid in ["", "#", "#12345", "red", "#12345é"] {
-            assert_eq!(parse_color(invalid), None);
-        }
     }
 
     #[test]

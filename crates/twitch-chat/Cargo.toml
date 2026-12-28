@@ -16,8 +16,9 @@ chat-net = { path = "../chat-net" }
 chat-rules = { path = "../chat-rules" }
 chat-util = { path = "../chat-util" }
 pcre2 = "0.2"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
 twitch-irc = { path = "../twitch-irc" }
 
 [dev-dependencies]
 chat-images = { path = "../chat-images" }
-serde_json = "1"
