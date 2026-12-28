@@ -30,11 +30,10 @@ on:
       - ".github/workflows/**"
   workflow_dispatch:
   merge_group:
-  # No path filter: every commit to main gets a nightly build.
+  # No path filter: every commit to dgg gets a nightly build.
   push:
     branches:
       - master
-      - main
       - dgg
 
 permissions:
@@ -42,7 +41,7 @@ permissions:
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
-  # A build of main finishes, so that its nightly is not cut off half way.
+  # A build of dgg finishes, so that its nightly is not cut off half way.
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
@@ -152,7 +151,7 @@ jobs:
     name: Publish nightly build
     needs: build
     # One system failing to build doesn't hold back the others.
-    if: ${{ !cancelled() && github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch') }}
+    if: ${{ !cancelled() && github.ref == 'refs/heads/dgg' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch') }}
     runs-on: ubuntu-latest
     permissions:
       contents: write
