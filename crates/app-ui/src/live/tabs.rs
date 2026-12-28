@@ -1202,18 +1202,37 @@ impl ChatWindow {
             })
             .collect();
         let surface = self.current;
+        // the C++ button lights up and its plus brightens (`Button::fancyPaint`, `DrawnButton`)
+        let hover = self.hover_fill();
         let add = div()
             .id("add-tab")
+            .group("add-tab")
+            .relative()
             .flex()
             .items_center()
             .justify_center()
             .w(self.scaled(28.0))
             .h(self.scaled(28.0))
             .cursor_pointer()
+            .hover(move |style| style.bg(hover))
             .child(super::plus(
                 self.scaled(13.0),
                 self.color("messages.textColors.system"),
             ))
+            .child(
+                div()
+                    .absolute()
+                    .inset_0()
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .invisible()
+                    .group_hover("add-tab", |style| style.visible())
+                    .child(super::plus(
+                        self.scaled(13.0),
+                        self.color("messages.textColors.regular"),
+                    )),
+            )
             .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.add_tab(cx)));
         div()
             .id("tab-strip")

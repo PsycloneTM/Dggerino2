@@ -139,6 +139,7 @@ impl ChatWindow {
         let label = place.clone();
         // the label of the C++ has less room at its left
         let more = self.scaled(4.0);
+        let hover = self.hover_fill();
         let user = div()
             .id("user")
             .debug_selector(|| "user".to_owned())
@@ -146,6 +147,7 @@ impl ChatWindow {
             .occlude()
             .flex_none()
             .cursor_pointer()
+            .hover(move |style| style.bg(hover))
             .pl(self.scaled(10.0))
             .pr(self.scaled(6.0))
             .child(self.user_name.clone())
@@ -177,6 +179,7 @@ impl ChatWindow {
             )
             .p(self.scaled(4.0))
             .occlude()
+            .hover(move |style| style.bg(hover))
             .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
                 this.menu = None;
                 this.open_popup(PopupKind::Settings, cx);
