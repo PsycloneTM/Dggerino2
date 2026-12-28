@@ -29,6 +29,7 @@ use std::{
 };
 
 mod alerts;
+mod change_channel;
 mod chrome;
 mod complete;
 mod confirm;
@@ -294,6 +295,27 @@ enum Update {
 
 /// `PIN_EMOTE_HEIGHT`
 const PIN_EMOTE_HEIGHT: f32 = 32.0;
+
+/// A thin `✕`, `size` wide and high.
+fn cross(size: gpui::Pixels, color: gpui::Rgba) -> impl IntoElement {
+    gpui::canvas(
+        |_, _, _| {},
+        move |bounds, (), window, _| {
+            for (from, to) in [
+                (bounds.origin, bounds.bottom_right()),
+                (bounds.top_right(), bounds.bottom_left()),
+            ] {
+                let mut path = gpui::PathBuilder::stroke(px(1.0));
+                path.move_to(from);
+                path.line_to(to);
+                if let Ok(path) = path.build() {
+                    window.paint_path(path, color);
+                }
+            }
+        },
+    )
+    .size(size)
+}
 
 /// A `+` of two lines one pixel thick, `size` wide and high.
 fn plus(size: gpui::Pixels, color: gpui::Rgba) -> Div {
@@ -1071,6 +1093,10 @@ struct ChatWindow {
     hotkey_editor: editors::HotkeyEditor,
     filter_creator: editors::FilterCreator,
     rename: tabs::Rename,
+    /// The split "Change channel" was opened for.
+    channel_target: Option<change_channel::Target>,
+    /// The split header under the pointer, which shows the stream's tooltip.
+    header_hovered: Option<gpui::EntityId>,
     timeouts: editors::TimeoutButtons,
     /// Which window the fields below belong to for now (see `surfaces`).
     current: u64,
@@ -1670,13 +1696,15 @@ impl ChatWindow {
             .cursor_pointer()
             .p(self.scaled(3.0))
             .child(svg().path(path).size(self.scaled(size)).text_color(tint))
-            .tooltip(move |_, cx| {
-                cx.new(|_| Tip {
-                    text: tip,
-                    background,
-                    foreground,
+            .when(!tip.is_empty(), |button| {
+                button.tooltip(move |_, cx| {
+                    cx.new(|_| Tip {
+                        text: tip,
+                        background,
+                        foreground,
+                    })
+                    .into()
                 })
-                .into()
             })
     }
 
@@ -1690,24 +1718,39 @@ impl ChatWindow {
         self.open_popup(PopupKind::List(kind), cx);
     }
 
+    /// The highlight behind a header button under the pointer, `reach` beyond it on each side.
+    fn header_button(&self, group: &'static str, button: impl IntoElement, reach: f32) -> Div {
+        let hover = if self.appearance.theme.is_light() {
+            gpui::rgba(0x00_00_00_24)
+        } else {
+            gpui::rgba(0xff_ff_ff_24)
+        };
+        div()
+            .group(group)
+            .relative()
+            .flex_none()
+            .self_stretch()
+            .flex()
+            .items_center()
+            .child(
+                div()
+                    .absolute()
+                    .top(-self.scaled(2.0))
+                    .bottom(-self.scaled(1.0))
+                    .left(-self.scaled(reach))
+                    .right(-self.scaled(reach))
+                    .group_hover(group, move |style| style.bg(hover)),
+            )
+            .child(button)
+    }
+
     /// Makes the tooltip of a split's title.
-    fn stream_tip(&self) -> impl Fn(&mut Window, &mut App) -> gpui::AnyView + use<> {
-        let stream = self.stream.clone();
-        let size = self.appearance.stream_thumbnails;
-        let picture = self.header_thumbnail.image();
-        let hide_counts = self.streaming && self.appearance.streamer.hide_viewers;
-        let background = self.color("splits.header.background");
-        let foreground = self.color("messages.textColors.regular");
-        move |_, cx| {
-            let tip = stream_tip::StreamTip {
-                stream: stream.clone(),
-                size,
-                picture: picture.clone(),
-                hide_counts,
-                background,
-                foreground,
-            };
-            cx.new(|_| tip).into()
+    fn stream_tip(&self) -> stream_tip::StreamTip {
+        stream_tip::StreamTip {
+            stream: self.stream.clone(),
+            size: self.appearance.stream_thumbnails,
+            picture: self.header_thumbnail.image(),
+            hide_counts: self.streaming && self.appearance.streamer.hide_viewers,
         }
     }
 
@@ -1747,7 +1790,8 @@ impl ChatWindow {
                     "buttons/chatters-darkMode.svg",
                     "buttons/chatters-lightMode.svg",
                 ),
-                "Viewer list",
+                // the header's tooltip shows over its buttons too
+                "",
                 tint,
                 20.0,
             )
@@ -1803,11 +1847,22 @@ impl ChatWindow {
                     .text_center()
                     .child(title)
                     .id(("split-title", key))
-                    .tooltip(self.stream_tip()),
+                    // `SplitHeader::mouseDoubleClickEvent`
+                    .on_click(cx.listener(|this, event: &ClickEvent, _, cx| {
+                        if event.click_count() == 2 {
+                            this.change_channel(cx);
+                        }
+                    })),
             )
-            .children(pin.map(|pin| div().mr(self.scaled(2.0)).child(pin)))
-            .child(div().mr(self.scaled(4.0)).child(viewers))
-            .child(menu);
+            .children(pin.map(|pin| {
+                self.header_button("header-pin", pin, 2.0)
+                    .mr(self.scaled(2.0))
+            }))
+            .child(
+                self.header_button("header-viewers", viewers, 3.0)
+                    .mr(self.scaled(4.0)),
+            )
+            .child(self.header_button("header-menu", menu, 6.0));
         let add = div()
             .id("split-add")
             .flex()
@@ -1826,7 +1881,33 @@ impl ChatWindow {
             .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
                 this.add_split(window, cx);
             }));
+        // centred under the header, as `SplitHeader::enterEvent` places it
+        let tip = (self.header_hovered == Some(key)).then(|| {
+            let tip = self.stream_tip();
+            gpui::deferred(
+                div()
+                    .absolute()
+                    .top_full()
+                    .left_0()
+                    .right_0()
+                    .mt(px(1.0))
+                    .flex()
+                    .justify_center()
+                    .child(cx.new(|_| tip)),
+            )
+        });
         div()
+            .id(("split-header", key))
+            .relative()
+            .on_hover(cx.listener(move |this, hovered: &bool, _, cx| {
+                if *hovered {
+                    this.header_hovered = Some(key);
+                } else if this.header_hovered == Some(key) {
+                    this.header_hovered = None;
+                }
+                cx.notify();
+            }))
+            .children(tip)
             .on_mouse_down(
                 MouseButton::Right,
                 cx.listener(|this, event: &MouseDownEvent, window, cx| {
@@ -1987,9 +2068,12 @@ impl ChatWindow {
                             .items_center()
                             .justify_center()
                             .size(self.scaled(28.0))
-                            .text_size(self.scaled(12.0))
                             .cursor_pointer()
-                            .child("✕")
+                            // drawn, as text would get coloured fringes
+                            .child(cross(
+                                self.scaled(9.0),
+                                self.color("messages.textColors.regular"),
+                            ))
                             .on_click(cx.listener(Self::dismiss_pin)),
                     ),
             )
@@ -2993,6 +3077,8 @@ pub(crate) fn open_chat(saved: Option<Saved>, replaced: Option<AnyWindowHandle>,
                     hotkey_editor: editors::HotkeyEditor::new(cx),
                     filter_creator: editors::FilterCreator::new(cx),
                     rename: tabs::Rename::new(cx),
+                    channel_target: None,
+                    header_hovered: None,
                     timeouts: editors::TimeoutButtons::new(cx),
                     current: surfaces::MAIN,
                     parked: Vec::new(),
