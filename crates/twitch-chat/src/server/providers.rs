@@ -278,7 +278,7 @@ impl<Img: Send + Sync + Clone, Set: Send + Sync + Clone + PartialEq> TwitchServe
         self.spawn(|server| async move {
             let platform = Platform::Twitch;
             let sent = (server.providers).send_seventv_activity(platform, &room_id, &seventv_id);
-            if sent.await {
+            if sent.await.is_ok() {
                 channel.set_next_activity(
                     |next| &mut next.seventv,
                     Instant::now() + ACTIVITY_INTERVAL,

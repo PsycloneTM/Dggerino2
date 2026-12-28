@@ -403,7 +403,7 @@ impl<Img: Send + Sync + Clone, Set: Send + Sync + Clone + PartialEq> TwitchServe
         });
     }
 
-    fn update_stream(&self, channel: &TwitchChannel<Img, Set>, stream: Option<&Stream>) {
+    pub(super) fn update_stream(&self, channel: &TwitchChannel<Img, Set>, stream: Option<&Stream>) {
         let is_initial = channel.is_first_stream_check();
         let now = now_ms();
         if !channel.set_stream(stream, now / 1000) {

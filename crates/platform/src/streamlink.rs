@@ -7,6 +7,8 @@ use std::{
     process::{Command, Stdio},
 };
 
+use chat_util::command_line::split_command;
+
 const BINARY: &str = if cfg!(windows) {
     "streamlink.exe"
 } else {
@@ -48,40 +50,6 @@ impl Settings {
         arguments.extend(split_command(&self.options));
         arguments
     }
-}
-
-/// `QProcess::splitCommand`: split at spaces, except between double quotes. Three quotes in a
-/// row stand for one.
-fn split_command(command: &str) -> Vec<String> {
-    let mut arguments = Vec::new();
-    let mut argument = String::new();
-    let mut quotes = 0;
-    let mut quoted = false;
-    for c in command.chars() {
-        if c == '"' {
-            quotes += 1;
-            if quotes == 3 {
-                quotes = 0;
-                argument.push(c);
-            }
-            continue;
-        }
-        if quotes == 1 {
-            quoted = !quoted;
-        }
-        quotes = 0;
-        if !quoted && c.is_whitespace() {
-            if !argument.is_empty() {
-                arguments.push(std::mem::take(&mut argument));
-            }
-        } else {
-            argument.push(c);
-        }
-    }
-    if !argument.is_empty() {
-        arguments.push(argument);
-    }
-    arguments
 }
 
 /// Runs Streamlink on `url` in a thread of its own. `failed` gets a message for the user if it
@@ -149,14 +117,6 @@ mod tests {
         assert_eq!(
             arguments("Medium", ""),
             ["--stream-sorting-excludes", ">540p30", "URL", "medium,best"]
-        );
-    }
-
-    #[test]
-    fn options_split_like_a_command_line() {
-        assert_eq!(
-            split_command(r#"  --player "C:\Program Files\mpv.exe"  -a """x""" "#),
-            ["--player", r"C:\Program Files\mpv.exe", "-a", "\"x\""]
         );
     }
 }

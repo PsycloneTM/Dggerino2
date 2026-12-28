@@ -590,6 +590,7 @@ async fn loads_emotes_and_remembers_them() {
         loaded
             .send_seventv_activity(Platform::Twitch, "1", "u77")
             .await
+            .is_ok()
     );
 
     // Unknown channels only matter if the user asked.

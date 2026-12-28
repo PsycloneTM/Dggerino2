@@ -837,13 +837,29 @@ impl<Set: Clone + PartialEq + Send + Sync> EmoteProviders<Set> {
         settings.seventv_events && settings.send_seventv_activity
     }
 
-    /// Tells 7TV that the user with this 7TV ID wrote in a channel. Returns whether that worked.
+    /// The 7TV ID of a user, or what went wrong.
+    pub async fn seventv_user_id(
+        &self,
+        platform: Platform,
+        user_id: &str,
+    ) -> Result<String, String> {
+        let path = platform.as_str().to_lowercase();
+        let url = format!("{}/users/{path}/{user_id}", self.urls.seventv);
+        let result = self.get(&url).await;
+        if !result.is_success() {
+            return Err(result.format_error());
+        }
+        let answer = result.parse_json().unwrap_or_default();
+        Ok(text(&answer["user"]["id"]).to_owned())
+    }
+
+    /// Tells 7TV that the user with this 7TV ID wrote in a channel. Returns what went wrong.
     pub async fn send_seventv_activity(
         &self,
         platform: Platform,
         channel_id: &str,
         user_id: &str,
-    ) -> bool {
+    ) -> Result<(), String> {
         let url = format!("{}/users/{user_id}/presences", self.urls.seventv);
         let body = json!({
             "kind": 1,
@@ -852,12 +868,12 @@ impl<Set: Clone + PartialEq + Send + Sync> EmoteProviders<Set> {
         let request = self.network.request(NetworkRequestType::Post, &url);
         let result = request.json(&body).timeout(10_000).send().await;
         let error = match result {
-            Ok(result) if result.is_success() => return true,
+            Ok(result) if result.is_success() => return Ok(()),
             Ok(result) => result.format_error(),
             Err(error) => error.to_string(),
         };
         tracing::debug!(target: "emotes", "can't update 7TV activity: {error}");
-        false
+        Err(error)
     }
 
     // ---- changes of a channel's emotes ----

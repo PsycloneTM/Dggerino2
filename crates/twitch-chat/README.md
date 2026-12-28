@@ -4,16 +4,17 @@ Twitch channel, accounts, badges, emotes, users, colours, channel-point rewards,
 
 - **Replaces (C++):** `providers/twitch/{TwitchChannel,TwitchAccount*,TwitchBadge*,TwitchEmotes,TwitchUser*,UserColor,ChannelPointReward,TwitchHelpers,TwitchCommon,EmoteValue}`, `controllers/twitch/*`, `controllers/commands/builtin/twitch/*`, `util/Twitch.*`, `providers/twitch/{PubSub*,pubsubmessages/*}`
 - **Owning WP:** WP-403, WP-404, WP-406, WP-409, WP-411
-- **Tests to port:** `TwitchChannel`, `TwitchUserColor`, `UtilTwitch`, `TwitchPubSubClient`, `Commands` (twitch parts)
-- **Planned dependencies (plan section 4.2):** twitch-irc, twitch-helix, twitch-eventsub
+- **Tests to port:** `TwitchChannel`, `TwitchUserColor`, `UtilTwitch`, `TwitchPubSubClient`, `Commands` (twitch parts); all ported
+- **Dependencies (plan section 4.2):** twitch-irc, twitch-helix, twitch-eventsub, emote-providers, chat-model, chat-net, chat-rules, chat-util
 - **Status:** channels work without the application: joining, messages with highlights, ignores, replies, cheermotes,
-  rewards and shared chat, events, timeouts and notices, whispers, sending, message history, live status, pins, clips and
-  accounts. All 120 snapshots of `IrcMessageHandler` match. Tested against local servers, not Twitch. The application does
+  rewards and shared chat, events, timeouts and notices, whispers, sending, message history, live status, pins, clips,
+  commands and accounts. All 120 snapshots of `IrcMessageHandler` match. Tested against local servers, not Twitch. The application does
   not use this crate yet.
 
 | Module | Contents |
 |---|---|
 | `server` | the connection to Twitch, the open channels, sending, and everything that is asked of Twitch |
+| `server::commands` | the built-in commands |
 | `channel` | what is known about a channel, and its messages |
 | `host` | what the server needs from the application |
 | `accounts` | accounts, login info and permissions |

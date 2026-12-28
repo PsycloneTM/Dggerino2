@@ -201,3 +201,9 @@ fn batch_split_and_emote_ordering_are_stable() {
     assert!(compare_emote_strings("abc", "ABC"));
     assert!(!compare_emote_strings("ABC", "abc"));
 }
+
+#[test]
+fn separates_thousands() {
+    let texts = [0, 999, 1000, -1_234_567].map(chat_util::helpers::localize_number);
+    assert_eq!(texts, ["0", "999", "1,000", "-1,234,567"]);
+}

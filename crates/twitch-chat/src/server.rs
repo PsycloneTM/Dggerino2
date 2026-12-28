@@ -6,6 +6,7 @@
 //! All network work runs on the Tokio runtime that the server was started on. Methods can be called
 //! from any thread.
 
+pub mod commands;
 mod events;
 mod lines;
 mod providers;
@@ -14,7 +15,7 @@ mod sending;
 
 use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError, RwLock, Weak};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use chat_model::channel::{Channel, ChannelMessages, ChannelType};
 use chat_model::color::Rgba;
@@ -150,6 +151,9 @@ pub struct TwitchServer<Img: Send + Sync + 'static, Set: Send + Sync + 'static> 
     special: SpecialChannels<Img, Set>,
     moderated: Mutex<HashSet<String>>,
     last_whisperer: Mutex<String>,
+    whisper_users: Mutex<HashSet<String>>,
+    /// When `/debug-seventv-presence` was last used.
+    last_presence: Mutex<Option<Instant>>,
     send_limits: Mutex<SendLimits>,
     /// The IDs of channels whose stream should be checked at the next tick.
     unchecked_streams: Mutex<Vec<String>>,
@@ -258,6 +262,8 @@ impl<Img: Send + Sync + Clone, Set: Send + Sync + Clone + PartialEq> TwitchServe
             channels: Mutex::default(),
             moderated: Mutex::default(),
             last_whisperer: Mutex::default(),
+            whisper_users: Mutex::default(),
+            last_presence: Mutex::default(),
             send_limits: Mutex::default(),
             unchecked_streams: Mutex::default(),
             connections: OnceLock::new(),

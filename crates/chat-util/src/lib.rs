@@ -11,6 +11,7 @@ pub mod ascii_art;
 pub mod backoff;
 pub mod badge_registry;
 pub mod cancellation;
+pub mod command_line;
 pub mod debug_count;
 pub mod format_time;
 pub mod fuzzy;

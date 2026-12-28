@@ -164,6 +164,9 @@ pub trait TwitchHost<Img, Set>: Send + Sync {
         false
     }
 
+    /// Gives a user's name a colour that only this user sees, or takes it away if `color` is empty.
+    fn set_custom_user_color(&self, _user_id: &str, _color: &str) {}
+
     /// Saves the accounts, as one has another name.
     fn save_accounts(&self, _accounts: &AccountManager) {}
 

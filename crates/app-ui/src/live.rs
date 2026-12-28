@@ -2746,7 +2746,7 @@ impl ChatWindow {
         let own = words
             .first()
             .is_some_and(|name| self.commands().defines(name));
-        if !own && let Some(builtin) = builtins::run(&words) {
+        if !own && let Some(builtin) = builtins::run(&words, None) {
             self.run_builtin(builtin, cx);
             return None;
         }
@@ -2755,7 +2755,7 @@ impl ChatWindow {
         let line = if own { self.with_emojis(&line) } else { line };
         if own {
             let words: Vec<&str> = line.split(' ').filter(|word| !word.is_empty()).collect();
-            if let Some(builtin) = builtins::run(&words) {
+            if let Some(builtin) = builtins::run(&words, None) {
                 self.run_builtin(builtin, cx);
                 return None;
             }

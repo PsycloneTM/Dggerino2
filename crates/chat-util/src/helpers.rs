@@ -229,6 +229,22 @@ pub fn shorten_string(s: &str, max_width: usize) -> String {
     }
 }
 
+/// A number with commas between groups of three digits. C++ uses the system's separators.
+pub fn localize_number(number: i64) -> String {
+    let digits = number.unsigned_abs().to_string();
+    let mut text = String::new();
+    if number < 0 {
+        text.push('-');
+    }
+    for (index, digit) in digits.chars().enumerate() {
+        if index > 0 && (digits.len() - index) % 3 == 0 {
+            text.push(',');
+        }
+        text.push(digit);
+    }
+    text
+}
+
 /// `999` → `999`, `1500` → `1K`.
 pub fn k_format_numbers(number: i32) -> String {
     if number < 1000 {

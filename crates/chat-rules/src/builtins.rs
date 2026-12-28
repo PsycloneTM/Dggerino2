@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
-//! The built-in commands that act in a destiny.gg chat, from
-//! `src/controllers/commands/builtin/Misc.cpp`. This module decides what a command does and the
+//! The built-in commands that need no chat platform, from
+//! `src/controllers/commands/builtin/Misc.cpp`. Twitch's own come first, see
+//! `twitch_chat::server::commands`. This module decides what a command does and the
 //! application does it.
 //!
 //! Not here: `/usercard id:<id>`, `/streamlink <target>`, `/raw` (in a destiny.gg chat
@@ -38,12 +39,13 @@ pub enum Builtin {
 
 /// The built-in that the `words` of a message run, word 0 being the command. `None` if it is
 /// none of this module's, so the message goes on as typed. Names are case-sensitive, as in C++.
+/// `twitch_channel` is the name of the Twitch channel that the message was written in, if any.
 #[must_use]
-pub fn run(words: &[&str]) -> Option<Builtin> {
+pub fn run(words: &[&str], twitch_channel: Option<&str>) -> Option<Builtin> {
     let (&name, arguments) = words.split_first()?;
     Some(match name {
         "/clearmessages" => Builtin::ClearMessages,
-        "/user" => user(arguments),
+        "/user" => user(arguments, twitch_channel),
         "/usercard" => user_card(arguments),
         "/popup" => popup(arguments),
         "/copy" if arguments.is_empty() => {
@@ -53,6 +55,7 @@ pub fn run(words: &[&str]) -> Option<Builtin> {
         "/openurl" => open_url(arguments),
         "/popout" => twitch_page(
             arguments,
+            twitch_channel,
             "https://www.twitch.tv/popout/",
             "/chat?popout=",
             "Usage: /popout <channel>. You can also use the command without arguments in any \
@@ -60,6 +63,7 @@ pub fn run(words: &[&str]) -> Option<Builtin> {
         ),
         "/lowtrust" => twitch_page(
             arguments,
+            twitch_channel,
             "https://www.twitch.tv/popout/moderator/",
             "/low-trust-users",
             "Usage: /lowtrust [channel]. You can also use the command without arguments in any \
@@ -68,6 +72,7 @@ pub fn run(words: &[&str]) -> Option<Builtin> {
         ),
         "/requests" => twitch_page(
             arguments,
+            twitch_channel,
             "https://www.twitch.tv/popout/",
             "/reward-queue",
             "Usage: /requests [channel]. You can also use the command without arguments in any \
@@ -129,7 +134,7 @@ fn user_card(arguments: &[&str]) -> Builtin {
 }
 
 /// `/user`: the Twitch usercard page of a user, in this channel or the one named.
-fn user(arguments: &[&str]) -> Builtin {
+fn user(arguments: &[&str], twitch_channel: Option<&str>) -> Builtin {
     let Some(&name) = arguments.first() else {
         return notice("Usage: /user <user> [channel]");
     };
@@ -137,18 +142,27 @@ fn user(arguments: &[&str]) -> Builtin {
     let name = name.strip_prefix('@').unwrap_or(name);
     let name = name.strip_suffix(',').unwrap_or(name);
     // Without a second argument C++ uses the name of the destiny.gg channel.
-    let channel = arguments.get(1).map_or("destiny.gg", |&channel| {
-        let channel = channel.strip_prefix(['@', '#']).unwrap_or(channel);
-        channel.strip_suffix(',').unwrap_or(channel)
-    });
+    let channel = match arguments.get(1) {
+        Some(channel) => {
+            let channel = channel.strip_prefix(['@', '#']).unwrap_or(channel);
+            channel.strip_suffix(',').unwrap_or(channel)
+        }
+        None => twitch_channel.unwrap_or("destiny.gg"),
+    };
     Builtin::OpenUrl(format!(
         "https://www.twitch.tv/popout/{channel}/viewercard/{name}"
     ))
 }
 
-/// A page of the Twitch channel named by the first argument.
-fn twitch_page(arguments: &[&str], before: &str, after: &str, usage: &str) -> Builtin {
-    let Some(&target) = arguments.first() else {
+/// A page of the Twitch channel named by the first argument, else of the current one.
+fn twitch_page(
+    arguments: &[&str],
+    twitch_channel: Option<&str>,
+    before: &str,
+    after: &str,
+    usage: &str,
+) -> Builtin {
+    let Some(target) = arguments.first().copied().or(twitch_channel) else {
         return notice(usage);
     };
     // `stripChannelName`
@@ -209,42 +223,54 @@ mod tests {
     #[test]
     fn built_ins_read_their_arguments() {
         assert_eq!(
-            run(&["/copy", "a", "b"]),
+            run(&["/copy", "a", "b"], None),
             Some(Builtin::Copy("a b".to_owned()))
         );
         assert_eq!(
-            run(&["/openurl", "--incognito", "destiny.gg/bigscreen"]),
+            run(&["/openurl", "--incognito", "destiny.gg/bigscreen"], None),
             Some(Builtin::OpenAddress {
                 url: "http://destiny.gg/bigscreen".to_owned(),
                 private: Some(true),
             })
         );
         assert_eq!(
-            run(&["/popout", "#forsen,"]),
+            run(&["/popout", "#forsen,"], None),
             Some(Builtin::OpenUrl(
                 "https://www.twitch.tv/popout/forsen/chat?popout=".to_owned()
             ))
         );
         assert_eq!(
-            run(&["/user", "@forsen,", "#pajlada"]),
+            run(&["/user", "@forsen,", "#pajlada"], None),
             Some(Builtin::OpenUrl(
                 "https://www.twitch.tv/popout/pajlada/viewercard/forsen".to_owned()
             ))
         );
-        assert_eq!(run(&["/popup"]), Some(Builtin::PopupSplit));
         assert_eq!(
-            run(&["/popup", "#Destiny.gg,"]),
+            run(&["/popout"], Some("forsen")),
+            Some(Builtin::OpenUrl(
+                "https://www.twitch.tv/popout/forsen/chat?popout=".to_owned()
+            ))
+        );
+        assert_eq!(
+            run(&["/user", "a"], Some("forsen")),
+            Some(Builtin::OpenUrl(
+                "https://www.twitch.tv/popout/forsen/viewercard/a".to_owned()
+            ))
+        );
+        assert_eq!(run(&["/popup"], None), Some(Builtin::PopupSplit));
+        assert_eq!(
+            run(&["/popup", "#Destiny.gg,"], None),
             Some(Builtin::PopupChannel)
         );
-        assert_eq!(run(&["/me", "waves"]), None);
-        assert_eq!(run(&["/Copy", "a"]), None);
-        assert_eq!(run(&[]), None);
+        assert_eq!(run(&["/me", "waves"], None), None);
+        assert_eq!(run(&["/Copy", "a"], None), None);
+        assert_eq!(run(&[], None), None);
     }
 
     #[test]
     fn dgg_reports_the_twitch_only_stream_debug_command() {
         assert_eq!(
-            run(&["/debug-update-to-no-stream"]),
+            run(&["/debug-update-to-no-stream"], None),
             Some(Builtin::Notice(
                 "The /debug-update-to-no-stream command only works in Twitch channels".to_owned()
             ))

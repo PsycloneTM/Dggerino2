@@ -270,74 +270,74 @@ From `CommandController.cpp` (`registerCommand`). Plus: `/w` and `.w` (the `TWIT
 <!-- commands:start -->
 | # | Command | Handler | Defined in | Owner WP | Debug | Status |
 |---|---|---|---|---|---|---|
-| 1 | `/ignore` | `ignoreUser` | `builtin/twitch/Block.cpp` | WP-409 |  | TODO |
-| 2 | `/unignore` | `unignoreUser` | `builtin/twitch/Block.cpp` | WP-409 |  | TODO |
+| 1 | `/ignore` | `ignoreUser` | `builtin/twitch/Block.cpp` | WP-409 |  | PORTED |
+| 2 | `/unignore` | `unignoreUser` | `builtin/twitch/Block.cpp` | WP-409 |  | PORTED |
 | 3 | `/follow` | `follow` | `builtin/Misc.cpp` | WP-305 |  | PORTED |
 | 4 | `/unfollow` | `unfollow` | `builtin/Misc.cpp` | WP-305 |  | PORTED |
 | 5 | `/debug-args` | `listArgs` | `builtin/chatterino/Debugging.cpp` | WP-305 | yes | TODO |
 | 6 | `/debug-env` | `listEnvironmentVariables` | `builtin/chatterino/Debugging.cpp` | WP-305 | yes | TODO |
 | 7 | `/uptime` | `uptime` | `builtin/Misc.cpp` | WP-305 |  | PORTED |
-| 8 | `/block` | `blockUser` | `builtin/twitch/Block.cpp` | WP-409 |  | TODO |
-| 9 | `/unblock` | `unblockUser` | `builtin/twitch/Block.cpp` | WP-409 |  | TODO |
+| 8 | `/block` | `blockUser` | `builtin/twitch/Block.cpp` | WP-409 |  | PORTED |
+| 9 | `/unblock` | `unblockUser` | `builtin/twitch/Block.cpp` | WP-409 |  | PORTED |
 | 10 | `/user` | `user` | `builtin/Misc.cpp` | WP-305 |  | PORTED |
 | 11 | `/usercard` | `openUsercard` | `builtin/Misc.cpp` | WP-305 |  | PORTED |
 | 12 | `/requests` | `requests` | `builtin/Misc.cpp` | WP-305 |  | PORTED |
 | 13 | `/lowtrust` | `lowtrust` | `builtin/Misc.cpp` | WP-305 |  | PORTED |
-| 14 | `/chatters` | `chatters` | `builtin/twitch/Chatters.cpp` | WP-409 |  | TODO |
-| 15 | `/test-chatters` | `testChatters` | `builtin/twitch/Chatters.cpp` | WP-409 | yes | TODO |
-| 16 | `/mods` | `getModerators` | `builtin/twitch/GetModerators.cpp` | WP-409 |  | TODO |
+| 14 | `/chatters` | `chatters` | `builtin/twitch/Chatters.cpp` | WP-409 |  | PORTED |
+| 15 | `/test-chatters` | `testChatters` | `builtin/twitch/Chatters.cpp` | WP-409 | yes | PORTED |
+| 16 | `/mods` | `getModerators` | `builtin/twitch/GetModerators.cpp` | WP-409 |  | PORTED |
 | 17 | `/clip` | `clip` | `builtin/Misc.cpp` | WP-305 |  | PORTED |
 | 18 | `/marker` | `marker` | `builtin/Misc.cpp` | WP-305 |  | PORTED |
 | 19 | `/streamlink` | `streamlink` | `builtin/Misc.cpp` | WP-506 |  | TODO |
 | 20 | `/popout` | `popout` | `builtin/Misc.cpp` | WP-305 |  | PORTED |
 | 21 | `/popup` | `popup` | `builtin/Misc.cpp` | WP-305 |  | PORTED |
 | 22 | `/clearmessages` | `clearmessages` | `builtin/Misc.cpp` | WP-305 |  | PORTED |
-| 23 | `/settitle` | `setTitle` | `builtin/twitch/UpdateChannel.cpp` | WP-409 |  | TODO |
-| 24 | `/setgame` | `setGame` | `builtin/twitch/UpdateChannel.cpp` | WP-409 |  | TODO |
+| 23 | `/settitle` | `setTitle` | `builtin/twitch/UpdateChannel.cpp` | WP-409 |  | PORTED |
+| 24 | `/setgame` | `setGame` | `builtin/twitch/UpdateChannel.cpp` | WP-409 |  | PORTED |
 | 25 | `/openurl` | `openURL` | `builtin/Misc.cpp` | WP-305 |  | PORTED |
-| 26 | `/raw` | `sendRawMessage` | `builtin/Misc.cpp` | WP-305 |  | TODO |
-| 27 | `/reply` | `sendReply` | `builtin/twitch/SendReply.cpp` | WP-409 |  | TODO |
+| 26 | `/raw` | `sendRawMessage` | `builtin/Misc.cpp` | WP-305 |  | PORTED |
+| 27 | `/reply` | `sendReply` | `builtin/twitch/SendReply.cpp` | WP-409 |  | PORTED |
 | 28 | `/fakemsg` | `injectFakeMessage` | `builtin/Misc.cpp` | WP-305 | yes | PORTED |
 | 29 | `/debug-update-to-no-stream` | `injectStreamUpdateNoStream` | `builtin/Misc.cpp` | WP-305 | yes | PORTED |
 | 30 | `/copy` | `copyToClipboard` | `builtin/Misc.cpp` | WP-305 |  | PORTED |
-| 31 | `/color` | `updateUserColor` | `builtin/twitch/UpdateColor.cpp` | WP-409 |  | TODO |
-| 32 | `/clear` | `deleteAllMessages` | `builtin/twitch/DeleteMessages.cpp` | WP-409 |  | TODO |
-| 33 | `/delete` | `deleteOneMessage` | `builtin/twitch/DeleteMessages.cpp` | WP-409 |  | TODO |
-| 34 | `/mod` | `addModerator` | `builtin/twitch/AddModerator.cpp` | WP-409 |  | TODO |
-| 35 | `/unmod` | `removeModerator` | `builtin/twitch/RemoveModerator.cpp` | WP-409 |  | TODO |
-| 36 | `/announce` | `sendAnnouncement` | `builtin/twitch/Announce.cpp` | WP-409 |  | TODO |
-| 37 | `/announceblue` | `sendAnnouncementBlue` | `builtin/twitch/Announce.cpp` | WP-409 |  | TODO |
-| 38 | `/announcegreen` | `sendAnnouncementGreen` | `builtin/twitch/Announce.cpp` | WP-409 |  | TODO |
-| 39 | `/announceorange` | `sendAnnouncementOrange` | `builtin/twitch/Announce.cpp` | WP-409 |  | TODO |
-| 40 | `/announcepurple` | `sendAnnouncementPurple` | `builtin/twitch/Announce.cpp` | WP-409 |  | TODO |
-| 41 | `/vip` | `addVIP` | `builtin/twitch/AddVIP.cpp` | WP-409 |  | TODO |
-| 42 | `/unvip` | `removeVIP` | `builtin/twitch/RemoveVIP.cpp` | WP-409 |  | TODO |
-| 43 | `/unban` | `unbanUser` | `builtin/twitch/Unban.cpp` | WP-409 |  | TODO |
-| 44 | `/untimeout` | `unbanUser` | `builtin/twitch/Unban.cpp` | WP-409 |  | TODO |
-| 45 | `/raid` | `startRaid` | `builtin/twitch/Raid.cpp` | WP-409 |  | TODO |
-| 46 | `/unraid` | `cancelRaid` | `builtin/twitch/Raid.cpp` | WP-409 |  | TODO |
-| 47 | `/emoteonly` | `emoteOnly` | `builtin/twitch/ChatSettings.cpp` | WP-409 |  | TODO |
-| 48 | `/emoteonlyoff` | `emoteOnlyOff` | `builtin/twitch/ChatSettings.cpp` | WP-409 |  | TODO |
-| 49 | `/subscribers` | `subscribers` | `builtin/twitch/ChatSettings.cpp` | WP-409 |  | TODO |
-| 50 | `/subscribersoff` | `subscribersOff` | `builtin/twitch/ChatSettings.cpp` | WP-409 |  | TODO |
-| 51 | `/slow` | `slow` | `builtin/twitch/ChatSettings.cpp` | WP-409 |  | TODO |
-| 52 | `/slowoff` | `slowOff` | `builtin/twitch/ChatSettings.cpp` | WP-409 |  | TODO |
-| 53 | `/followers` | `followers` | `builtin/twitch/ChatSettings.cpp` | WP-409 |  | TODO |
-| 54 | `/followersoff` | `followersOff` | `builtin/twitch/ChatSettings.cpp` | WP-409 |  | TODO |
-| 55 | `/uniquechat` | `uniqueChat` | `builtin/twitch/ChatSettings.cpp` | WP-409 |  | TODO |
-| 56 | `/r9kbeta` | `uniqueChat` | `builtin/twitch/ChatSettings.cpp` | WP-409 |  | TODO |
-| 57 | `/uniquechatoff` | `uniqueChatOff` | `builtin/twitch/ChatSettings.cpp` | WP-409 |  | TODO |
-| 58 | `/r9kbetaoff` | `uniqueChatOff` | `builtin/twitch/ChatSettings.cpp` | WP-409 |  | TODO |
-| 59 | `/timeout` | `sendTimeout` | `builtin/twitch/Ban.cpp` | WP-409 |  | TODO |
-| 60 | `/ban` | `sendBan` | `builtin/twitch/Ban.cpp` | WP-409 |  | TODO |
-| 61 | `/banid` | `sendBanById` | `builtin/twitch/Ban.cpp` | WP-409 |  | TODO |
-| 62 | `/warn` | `sendWarn` | `builtin/twitch/Warn.cpp` | WP-409 |  | TODO |
-| 63 | `/monitor` | `monitorUser` | `builtin/twitch/LowTrust.cpp` | WP-409 |  | TODO |
-| 64 | `/restrict` | `restrictUser` | `builtin/twitch/LowTrust.cpp` | WP-409 |  | TODO |
-| 65 | `/unmonitor` | `unmonitorUser` | `builtin/twitch/LowTrust.cpp` | WP-409 |  | TODO |
-| 66 | `/unrestrict` | `unrestrictUser` | `builtin/twitch/LowTrust.cpp` | WP-409 |  | TODO |
-| 67 | `/vips` | `getVIPs` | `builtin/twitch/GetVIPs.cpp` | WP-409 |  | TODO |
-| 68 | `/commercial` | `startCommercial` | `builtin/twitch/StartCommercial.cpp` | WP-409 |  | TODO |
+| 31 | `/color` | `updateUserColor` | `builtin/twitch/UpdateColor.cpp` | WP-409 |  | PORTED |
+| 32 | `/clear` | `deleteAllMessages` | `builtin/twitch/DeleteMessages.cpp` | WP-409 |  | PORTED |
+| 33 | `/delete` | `deleteOneMessage` | `builtin/twitch/DeleteMessages.cpp` | WP-409 |  | PORTED |
+| 34 | `/mod` | `addModerator` | `builtin/twitch/AddModerator.cpp` | WP-409 |  | PORTED |
+| 35 | `/unmod` | `removeModerator` | `builtin/twitch/RemoveModerator.cpp` | WP-409 |  | PORTED |
+| 36 | `/announce` | `sendAnnouncement` | `builtin/twitch/Announce.cpp` | WP-409 |  | PORTED |
+| 37 | `/announceblue` | `sendAnnouncementBlue` | `builtin/twitch/Announce.cpp` | WP-409 |  | PORTED |
+| 38 | `/announcegreen` | `sendAnnouncementGreen` | `builtin/twitch/Announce.cpp` | WP-409 |  | PORTED |
+| 39 | `/announceorange` | `sendAnnouncementOrange` | `builtin/twitch/Announce.cpp` | WP-409 |  | PORTED |
+| 40 | `/announcepurple` | `sendAnnouncementPurple` | `builtin/twitch/Announce.cpp` | WP-409 |  | PORTED |
+| 41 | `/vip` | `addVIP` | `builtin/twitch/AddVIP.cpp` | WP-409 |  | PORTED |
+| 42 | `/unvip` | `removeVIP` | `builtin/twitch/RemoveVIP.cpp` | WP-409 |  | PORTED |
+| 43 | `/unban` | `unbanUser` | `builtin/twitch/Unban.cpp` | WP-409 |  | PORTED |
+| 44 | `/untimeout` | `unbanUser` | `builtin/twitch/Unban.cpp` | WP-409 |  | PORTED |
+| 45 | `/raid` | `startRaid` | `builtin/twitch/Raid.cpp` | WP-409 |  | PORTED |
+| 46 | `/unraid` | `cancelRaid` | `builtin/twitch/Raid.cpp` | WP-409 |  | PORTED |
+| 47 | `/emoteonly` | `emoteOnly` | `builtin/twitch/ChatSettings.cpp` | WP-409 |  | PORTED |
+| 48 | `/emoteonlyoff` | `emoteOnlyOff` | `builtin/twitch/ChatSettings.cpp` | WP-409 |  | PORTED |
+| 49 | `/subscribers` | `subscribers` | `builtin/twitch/ChatSettings.cpp` | WP-409 |  | PORTED |
+| 50 | `/subscribersoff` | `subscribersOff` | `builtin/twitch/ChatSettings.cpp` | WP-409 |  | PORTED |
+| 51 | `/slow` | `slow` | `builtin/twitch/ChatSettings.cpp` | WP-409 |  | PORTED |
+| 52 | `/slowoff` | `slowOff` | `builtin/twitch/ChatSettings.cpp` | WP-409 |  | PORTED |
+| 53 | `/followers` | `followers` | `builtin/twitch/ChatSettings.cpp` | WP-409 |  | PORTED |
+| 54 | `/followersoff` | `followersOff` | `builtin/twitch/ChatSettings.cpp` | WP-409 |  | PORTED |
+| 55 | `/uniquechat` | `uniqueChat` | `builtin/twitch/ChatSettings.cpp` | WP-409 |  | PORTED |
+| 56 | `/r9kbeta` | `uniqueChat` | `builtin/twitch/ChatSettings.cpp` | WP-409 |  | PORTED |
+| 57 | `/uniquechatoff` | `uniqueChatOff` | `builtin/twitch/ChatSettings.cpp` | WP-409 |  | PORTED |
+| 58 | `/r9kbetaoff` | `uniqueChatOff` | `builtin/twitch/ChatSettings.cpp` | WP-409 |  | PORTED |
+| 59 | `/timeout` | `sendTimeout` | `builtin/twitch/Ban.cpp` | WP-409 |  | PORTED |
+| 60 | `/ban` | `sendBan` | `builtin/twitch/Ban.cpp` | WP-409 |  | PORTED |
+| 61 | `/banid` | `sendBanById` | `builtin/twitch/Ban.cpp` | WP-409 |  | PORTED |
+| 62 | `/warn` | `sendWarn` | `builtin/twitch/Warn.cpp` | WP-409 |  | PORTED |
+| 63 | `/monitor` | `monitorUser` | `builtin/twitch/LowTrust.cpp` | WP-409 |  | PORTED |
+| 64 | `/restrict` | `restrictUser` | `builtin/twitch/LowTrust.cpp` | WP-409 |  | PORTED |
+| 65 | `/unmonitor` | `unmonitorUser` | `builtin/twitch/LowTrust.cpp` | WP-409 |  | PORTED |
+| 66 | `/unrestrict` | `unrestrictUser` | `builtin/twitch/LowTrust.cpp` | WP-409 |  | PORTED |
+| 67 | `/vips` | `getVIPs` | `builtin/twitch/GetVIPs.cpp` | WP-409 |  | PORTED |
+| 68 | `/commercial` | `startCommercial` | `builtin/twitch/StartCommercial.cpp` | WP-409 |  | PORTED |
 | 69 | `/unstable-set-user-color` | `unstableSetUserClientSideColor` | `builtin/Misc.cpp` | WP-305 | yes | PORTED |
 | 70 | `/debug-force-image-gc` | `forceImageGarbageCollection` | `builtin/chatterino/Debugging.cpp` | WP-305 | yes | TODO |
 | 71 | `/debug-force-image-unload` | `forceImageUnload` | `builtin/chatterino/Debugging.cpp` | WP-305 | yes | TODO |
@@ -351,19 +351,19 @@ From `CommandController.cpp` (`registerCommand`). Plus: `/w` and `.w` (the `TWIT
 | 79 | `/debug-disable-logfile` | `disableLogfile` | `builtin/chatterino/Debugging.cpp` | WP-305 | yes | TODO |
 | 80 | `/debug-enable-logfile` | `enableLogfile` | `builtin/chatterino/Debugging.cpp` | WP-305 | yes | TODO |
 | 81 | `/debug-relaunch-with-logfile` | `relaunchWithLogfile` | `builtin/chatterino/Debugging.cpp` | WP-305 | yes | TODO |
-| 82 | `/debug-seventv-presence` | `seventvPresence` | `builtin/chatterino/Debugging.cpp` | WP-305 | yes | TODO |
-| 83 | `/shield` | `shieldModeOn` | `builtin/twitch/ShieldMode.cpp` | WP-409 |  | TODO |
-| 84 | `/shieldoff` | `shieldModeOff` | `builtin/twitch/ShieldMode.cpp` | WP-409 |  | TODO |
-| 85 | `/shoutout` | `sendShoutout` | `builtin/twitch/Shoutout.cpp` | WP-409 |  | TODO |
-| 86 | `/poll` | `createPoll` | `builtin/twitch/Poll.cpp` | WP-409 |  | TODO |
-| 87 | `/cancelpoll` | `cancelPoll` | `builtin/twitch/Poll.cpp` | WP-409 |  | TODO |
-| 88 | `/endpoll` | `endPoll` | `builtin/twitch/Poll.cpp` | WP-409 |  | TODO |
-| 89 | `/prediction` | `createPrediction` | `builtin/twitch/Prediction.cpp` | WP-409 |  | TODO |
-| 90 | `/lockprediction` | `lockPrediction` | `builtin/twitch/Prediction.cpp` | WP-409 |  | TODO |
-| 91 | `/cancelprediction` | `cancelPrediction` | `builtin/twitch/Prediction.cpp` | WP-409 |  | TODO |
-| 92 | `/completeprediction` | `completePrediction` | `builtin/twitch/Prediction.cpp` | WP-409 |  | TODO |
-| 93 | `/pin` | `pin` | `builtin/twitch/Pin.cpp` | WP-409 |  | TODO |
-| 94 | `/unpin` | `unpin` | `builtin/twitch/Pin.cpp` | WP-409 |  | TODO |
+| 82 | `/debug-seventv-presence` | `seventvPresence` | `builtin/chatterino/Debugging.cpp` | WP-305 | yes | PORTED |
+| 83 | `/shield` | `shieldModeOn` | `builtin/twitch/ShieldMode.cpp` | WP-409 |  | PORTED |
+| 84 | `/shieldoff` | `shieldModeOff` | `builtin/twitch/ShieldMode.cpp` | WP-409 |  | PORTED |
+| 85 | `/shoutout` | `sendShoutout` | `builtin/twitch/Shoutout.cpp` | WP-409 |  | PORTED |
+| 86 | `/poll` | `createPoll` | `builtin/twitch/Poll.cpp` | WP-409 |  | PORTED |
+| 87 | `/cancelpoll` | `cancelPoll` | `builtin/twitch/Poll.cpp` | WP-409 |  | PORTED |
+| 88 | `/endpoll` | `endPoll` | `builtin/twitch/Poll.cpp` | WP-409 |  | PORTED |
+| 89 | `/prediction` | `createPrediction` | `builtin/twitch/Prediction.cpp` | WP-409 |  | PORTED |
+| 90 | `/lockprediction` | `lockPrediction` | `builtin/twitch/Prediction.cpp` | WP-409 |  | PORTED |
+| 91 | `/cancelprediction` | `cancelPrediction` | `builtin/twitch/Prediction.cpp` | WP-409 |  | PORTED |
+| 92 | `/completeprediction` | `completePrediction` | `builtin/twitch/Prediction.cpp` | WP-409 |  | PORTED |
+| 93 | `/pin` | `pin` | `builtin/twitch/Pin.cpp` | WP-409 |  | PORTED |
+| 94 | `/unpin` | `unpin` | `builtin/twitch/Pin.cpp` | WP-409 |  | PORTED |
 | 95 | `/c2-set-logging-rules` | `setLoggingRules` | `builtin/chatterino/Debugging.cpp` | WP-305 |  | TODO |
 | 96 | `/c2-theme-autoreload` | `toggleThemeReload` | `builtin/chatterino/Debugging.cpp` | WP-305 |  | TODO |
 <!-- commands:end -->
@@ -515,7 +515,7 @@ Every C++ test **case** (`TEST/TEST_F/TEST_P`) is in scope for porting unless it
 | `tests/src/ChannelHelpers.cpp` | 2 | chat-model | WP-103 | DONE |
 | `tests/src/ChatterSet.cpp` | 3 | chat-model | WP-103 | DONE |
 | `tests/src/ColorInput.cpp` | 1 | app-ui | WP-303 | PORTED (the case as a unit test in `live/dialogs.rs`) |
-| `tests/src/Commands.cpp` | 5 | chat-rules | WP-305 | 4 of 5 PORTED (ban, timeout, unban and custom commands pass. Helix E2E remains in WP-409) |
+| `tests/src/Commands.cpp` | 5 | chat-rules | WP-305 | PORTED (`E2E` is `commands::end_to_end` in `twitch-chat/tests/server.rs`) |
 | `tests/src/Contributors.cpp` | 1 | app-ui | WP-303 | TODO |
 | `tests/src/DggAccount.cpp` | 2 | dgg | WP-106 | DONE |
 | `tests/src/DggEmoteCss.cpp` | 51 | emote-css | WP-104 | DONE |

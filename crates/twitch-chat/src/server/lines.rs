@@ -238,15 +238,24 @@ impl<Img: Send + Sync + Clone, Set: Send + Sync + Clone + PartialEq> TwitchServe
         message.flags.insert(MessageFlags::WHISPER);
         self.alert(whispers.name(), &alert);
         lock(&self.last_whisperer).clone_from(&message.login_name);
+        self.add_whisper_user(&message.login_name);
 
         let message = Arc::new(message);
         if message.flags.contains(MessageFlags::SHOW_IN_MENTIONS) {
             self.add_mention(message.clone());
         }
+        self.add_whisper(
+            &message,
+            MessageFlags::DO_NOT_TRIGGER_NOTIFICATION | MessageFlags::DO_NOT_LOG,
+        );
+    }
+
+    /// Shows a whisper, also in channels if the user wants that, where it gets `flags` as well.
+    pub(super) fn add_whisper(&self, message: &Arc<Message<Img, Set>>, flags: MessageFlags) {
+        let whispers = &self.special.whispers;
         whispers.add_message(message.clone(), MessageContext::Original, None);
-        if settings.inline_whispers && !self.host.suppresses_inline_whispers() {
-            let quiet = MessageFlags::DO_NOT_TRIGGER_NOTIFICATION | MessageFlags::DO_NOT_LOG;
-            let flags = message.flags.get() | quiet;
+        if self.settings().inline_whispers && !self.host.suppresses_inline_whispers() {
+            let flags = message.flags.get() | flags;
             for channel in self.channels() {
                 channel.add_message(message.clone(), MessageContext::Repost, Some(flags));
             }
@@ -328,7 +337,7 @@ impl<Img: Send + Sync + Clone, Set: Send + Sync + Clone + PartialEq> TwitchServe
     }
 
     /// A line that lists users of a channel in their colours.
-    fn user_list(
+    pub(super) fn user_list(
         &self,
         channel: &TwitchChannel<Img, Set>,
         prefix: &str,

@@ -2,6 +2,8 @@
 //! The Twitch server against local IRC and HTTP servers.
 #![allow(clippy::unwrap_used)]
 
+#[path = "server/commands.rs"]
+mod commands;
 #[path = "../../twitch-irc/tests/common/mod.rs"]
 mod common;
 
@@ -185,6 +187,11 @@ struct Setup {
 }
 
 async fn setup() -> Setup {
+    setup_with_helix(None).await
+}
+
+/// `helix_url` is where requests to Twitch go, if not to the usual test server.
+async fn setup_with_helix(helix_url: Option<&str>) -> Setup {
     let irc = Server::new().await;
     let http = HttpServer::bind(0).await.unwrap();
     http.set_handler(|target| {
@@ -192,7 +199,7 @@ async fn setup() -> Setup {
     });
     let base = format!("http://{}/", http.local_addr());
     let network = NetworkClient::new_without_proxy().unwrap();
-    let helix = Helix::new(network.clone()).with_base_url(&base);
+    let helix = Helix::new(network.clone()).with_base_url(helix_url.unwrap_or(&base));
     let host = Arc::new(Host::default());
     let builder = Moderation {
         style: TimeoutStackStyle::default(),
@@ -282,10 +289,12 @@ async fn until(what: &str, check: impl Fn() -> bool) {
 }
 
 async fn until_shown(channel: &TwitchChannel<(), ()>, text: &str) {
-    until(&format!("{text:?} in {:?}", texts(channel)), || {
-        texts(channel).iter().any(|line| line.contains(text))
-    })
-    .await;
+    let deadline = tokio::time::Instant::now() + LONG;
+    while !texts(channel).iter().any(|line| line.contains(text)) {
+        let is_late = tokio::time::Instant::now() >= deadline;
+        assert!(!is_late, "no {text:?} in {:#?}", texts(channel));
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    }
 }
 
 #[tokio::test]
