@@ -96,3 +96,8 @@ jobs:
               rustc --version
               cargo test --workspace --locked
             '''
+
+      # The container runs as root, and the cache is saved as the runner's own user.
+      - name: Give the build files back
+        if: always()
+        run: sudo chown -R "$(id -u):$(id -g)" "$GITHUB_WORKSPACE" "$HOME/.cargo" "$HOME/.rustup"
