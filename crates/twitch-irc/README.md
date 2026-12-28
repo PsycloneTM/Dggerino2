@@ -21,7 +21,7 @@ Core crates must not depend on any UI toolkit (plan section 3.5).
 | `tags.rs` | `TwitchIrc` | `badge-info`, `badges`, `emotes` and `gifs` tags |
 | `connection.rs` | `IrcConnection2`, `TwitchIrcServer::initializeConnection`, libcommuni `IrcConnection` | `IrcConnection`: a task that logs in, answers and sends pings, and reconnects after 1, 2, 4, 8 and then 16 s |
 | `pool.rs` | `TwitchReadConnectionPool` | `ReadConnectionPool`: joins channels, on one connection with a join limit or on several anonymous ones |
-| `badge.rs` | `TwitchBadge` | badge name, version and slot |
+| `badge.rs` | `TwitchBadge` | the slot of a badge; `chat-model` has the type |
 
 ## Differences from C++
 

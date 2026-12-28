@@ -5,8 +5,8 @@ use std::collections::HashMap;
 
 use chat_util::irc_helpers::slash_key_value;
 use twitch_irc::{
-    IrcMessage, TwitchBadge, TwitchOccurrence, TwitchOccurrenceData, parse_badge_info_tag,
-    parse_badge_tag, parse_twitch_occurrences,
+    IrcMessage, TwitchOccurrence, TwitchOccurrenceData, parse_badge_info_tag, parse_badge_tag,
+    parse_twitch_occurrences, twitch_badge,
 };
 
 #[test]
@@ -71,10 +71,7 @@ fn badge_info_parsing() {
             .iter()
             .map(|(k, v)| ((*k).to_owned(), (*v).to_owned()))
             .collect();
-        let badges: Vec<_> = badges
-            .iter()
-            .map(|(k, v)| TwitchBadge::new(*k, *v))
-            .collect();
+        let badges: Vec<_> = badges.iter().map(|(k, v)| twitch_badge(*k, *v)).collect();
         assert_eq!(parse_badge_info_tag(&message.tags), info, "{input}");
         assert_eq!(parse_badge_tag(&message.tags, "badges"), badges, "{input}");
     }

@@ -11,4 +11,11 @@ publish.workspace = true
 workspace = true
 
 [dependencies]
+chat-model = { path = "../chat-model" }
 chat-net = { path = "../chat-net" }
+chat-util = { path = "../chat-util" }
+twitch-irc = { path = "../twitch-irc" }
+
+[dev-dependencies]
+chat-images = { path = "../chat-images" }
+serde_json = "1"

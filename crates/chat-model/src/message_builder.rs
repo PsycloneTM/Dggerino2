@@ -5,8 +5,8 @@
 //! Only the parts every provider shares are here. The platform-specific constructors (Twitch
 //! IRC, EventSub, ...) belong to the providers. Differences from the C++ (see DEVIATIONS.md):
 //!
-//! - [`MessageBuilder::add_word_from_user_message`] has no `ChannelChatters` argument and so no
-//!   `findAllUsernames` branch: DGG, the only caller so far, never passes chatters.
+//! - The `ChannelChatters` argument of `addWordFromUserMessage` is its own method,
+//!   [`MessageBuilder::add_word_with_chatters`], and `findAllUsernames` is an argument of it.
 //! - Link metadata is not resolved here ([`crate::element`] does not store `LinkInfo`); a
 //!   resolver set with [`MessageBuilder::with_link_resolver`] is told the URL of every link that
 //!   [`MessageBuilder::add_link`] adds, which is what the C++ `LinkResolver::resolve` call is for.
@@ -15,6 +15,7 @@ use std::sync::Arc;
 
 use chat_util::link_parser::{self, Parsed};
 
+use crate::channel_chatters::ChannelChatters;
 use crate::color::MessageColor;
 use crate::element::{ElementKind, MessageElement};
 use crate::element_flags::MessageElementFlags;
@@ -186,19 +187,53 @@ impl<Img, Set> MessageBuilder<Img, Set> {
     /// Adds one word of a user's message (`addWordFromUserMessage`, without chatters): a link,
     /// an `@mention` of a valid name (with the punctuation behind it as its own text), or text.
     pub fn add_word_from_user_message(&mut self, word: &str) {
+        self.add_word(word, None, false);
+    }
+
+    /// Like [`Self::add_word_from_user_message`], but mentions get the colour that `chatters`
+    /// knows. With `find_all_usernames`, names of chatters are mentions without an `@` too.
+    pub fn add_word_with_chatters(
+        &mut self,
+        word: &str,
+        chatters: &ChannelChatters,
+        find_all_usernames: bool,
+    ) {
+        self.add_word(word, Some(chatters), find_all_usernames);
+    }
+
+    fn add_word(
+        &mut self,
+        word: &str,
+        chatters: Option<&ChannelChatters>,
+        find_all_usernames: bool,
+    ) {
         if let Some(parsed) = link_parser::parse(word) {
             self.add_link(&parsed, word);
             return;
         }
 
         let text_color = self.text_color;
-        if let Some(username) = mention_name(word) {
-            let remainder = &word[1 + username.len()..];
+        let name = word
+            .strip_prefix('@')
+            .and_then(leading_name)
+            .map(|name| (1 + name.len(), name))
+            .or_else(|| {
+                let name = leading_name(word).filter(|_| find_all_usernames)?;
+                chatters?
+                    .access_chatters()
+                    .contains(name)
+                    .then_some((name.len(), name))
+            });
+        if let Some((length, username)) = name {
+            let (mention, remainder) = word.split_at(length);
+            let user_color = chatters
+                .and_then(|chatters| chatters.user_color(username))
+                .map_or(text_color, MessageColor::Custom);
             self.append(MessageElement::mention(
-                &format!("@{username}"),
+                mention,
                 username,
                 text_color,
-                text_color,
+                user_color,
                 MessageElementFlags::TEXT | MessageElementFlags::MENTION,
                 FontStyle::ChatMedium,
             ))
@@ -218,10 +253,9 @@ impl<Img, Set> MessageBuilder<Img, Set> {
     }
 }
 
-/// The name of an `@mention`: the C++ `^@(\w+)[.,!?;:]*?$`. `\w` is ASCII only there (no
-/// Unicode property option), and `$` also matches before one final newline.
-fn mention_name(word: &str) -> Option<&str> {
-    let body = word.strip_prefix('@')?;
+/// The name in a word that is only a name and punctuation: the C++ `^(\w+)[.,!?;:]*?$`. `\w` is
+/// ASCII only there (no Unicode property option), and `$` also matches before one final newline.
+fn leading_name(body: &str) -> Option<&str> {
     let length = body
         .bytes()
         .take_while(|b| b.is_ascii_alphanumeric() || *b == b'_')

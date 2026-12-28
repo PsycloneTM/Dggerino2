@@ -12,7 +12,7 @@ pub mod message;
 pub mod pool;
 pub mod tags;
 
-pub use badge::TwitchBadge;
+pub use badge::twitch_badge;
 pub use connection::{ConnectionEvent, IrcConnection};
 pub use message::{IrcMessage, ParseError, Prefix, Tags};
 pub use pool::{PoolEvent, ReadConnectionPool};

@@ -4,9 +4,10 @@
 
 use std::collections::HashMap;
 
+use chat_model::message::TwitchBadge;
 use chat_util::irc_helpers::slash_key_value;
 
-use crate::{TwitchBadge, message::Tags};
+use crate::{message::Tags, twitch_badge};
 
 /// What stands at a [`TwitchOccurrence`].
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -58,7 +59,7 @@ pub fn parse_badge_tag(tags: &Tags, tag_name: &str) -> Vec<TwitchBadge> {
     tags.get_or_empty(tag_name)
         .split(',')
         .filter_map(|badge| badge.split_once('/'))
-        .map(|(key, value)| TwitchBadge::new(key, value))
+        .map(|(key, value)| twitch_badge(key, value))
         .collect()
 }
 

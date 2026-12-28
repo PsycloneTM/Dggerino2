@@ -6688,7 +6688,12 @@ dependencies = [
 name = "twitch-chat"
 version = "0.0.0"
 dependencies = [
+ "chat-images",
+ "chat-model",
  "chat-net",
+ "chat-util",
+ "serde_json",
+ "twitch-irc",
 ]
 
 [[package]]

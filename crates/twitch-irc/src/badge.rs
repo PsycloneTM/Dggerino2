@@ -1,38 +1,23 @@
 // SPDX-License-Identifier: MIT
-//! Twitch badge name and version. Ported from `src/providers/twitch/TwitchBadge.{hpp,cpp}`.
+//! Twitch badge name, version and slot. Ported from `src/providers/twitch/TwitchBadge.{hpp,cpp}`;
+//! the type itself is in `chat-model`, since messages store it.
 
 use chat_model::element_flags::MessageElementFlags;
+use chat_model::message::TwitchBadge;
 
-/// A badge from a `badges` tag, such as `subscriber/18`.
-#[derive(Debug, Clone, PartialEq, Eq, Hash)]
-pub struct TwitchBadge {
-    /// The badge set, such as `subscriber`.
-    pub key: String,
-    /// The version in the set, such as `18`.
-    pub value: String,
-}
-
-impl TwitchBadge {
-    /// Creates a badge.
-    pub fn new(key: impl Into<String>, value: impl Into<String>) -> Self {
-        Self {
-            key: key.into(),
-            value: value.into(),
+/// A badge such as `subscriber/18`, with the slot it takes up. Unknown badges are vanity badges.
+pub fn twitch_badge(key: impl Into<String>, value: impl Into<String>) -> TwitchBadge {
+    let mut badge = TwitchBadge::new(key, value);
+    badge.flag = match badge.key.as_str() {
+        "staff" | "admin" | "global_mod" => MessageElementFlags::BADGE_GLOBAL_AUTHORITY,
+        "predictions" => MessageElementFlags::BADGE_PREDICTIONS,
+        "lead_moderator" | "moderator" | "vip" | "broadcaster" => {
+            MessageElementFlags::BADGE_CHANNEL_AUTHORITY
         }
-    }
-
-    /// The badge slot this badge takes up. Unknown badges are vanity badges.
-    pub fn flag(&self) -> MessageElementFlags {
-        match self.key.as_str() {
-            "staff" | "admin" | "global_mod" => MessageElementFlags::BADGE_GLOBAL_AUTHORITY,
-            "predictions" => MessageElementFlags::BADGE_PREDICTIONS,
-            "lead_moderator" | "moderator" | "vip" | "broadcaster" => {
-                MessageElementFlags::BADGE_CHANNEL_AUTHORITY
-            }
-            "subscriber" | "founder" => MessageElementFlags::BADGE_SUBSCRIPTION,
-            _ => MessageElementFlags::BADGE_VANITY,
-        }
-    }
+        "subscriber" | "founder" => MessageElementFlags::BADGE_SUBSCRIPTION,
+        _ => MessageElementFlags::BADGE_VANITY,
+    };
+    badge
 }
 
 #[cfg(test)]
@@ -41,7 +26,7 @@ mod tests {
 
     #[test]
     fn badge_slots() {
-        let flag = |key| TwitchBadge::new(key, "1").flag();
+        let flag = |key| twitch_badge(key, "1").flag;
         assert_eq!(flag("staff"), MessageElementFlags::BADGE_GLOBAL_AUTHORITY);
         assert_eq!(flag("predictions"), MessageElementFlags::BADGE_PREDICTIONS);
         assert_eq!(flag("vip"), MessageElementFlags::BADGE_CHANNEL_AUTHORITY);
