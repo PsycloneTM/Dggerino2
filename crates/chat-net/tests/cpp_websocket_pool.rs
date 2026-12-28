@@ -96,5 +96,5 @@ async fn sends_headers_query_and_queued_messages() {
 async fn names_itself_without_a_user_agent() {
     let (request, _) = round_trip(&[], &[b"hi".to_vec()]).await;
     let agent = request.headers()["user-agent"].to_str().unwrap();
-    assert!(agent.starts_with("chatterino"), "{agent}");
+    assert!(agent.starts_with("dggerino"), "{agent}");
 }

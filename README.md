@@ -1,9 +1,45 @@
-# Rust port workspace
+<img src="resources/icon.png" alt="Dggerino logo" width="96">
 
-Rust port of Dggerino (Chatterino DGG). See [`docs/RUST_PORT_PLAN.md`](docs/RUST_PORT_PLAN.md).
-The C++ tree is the specification; read plan sections 0 to 3 before touching anything.
+# Dggerino
 
-## Layout
+[![Build](https://github.com/PsycloneTM/Dggerino2/actions/workflows/build.yml/badge.svg?branch=main)](https://github.com/PsycloneTM/Dggerino2/actions/workflows/build.yml?query=branch%3Amain)
+
+Dggerino is a chat client for [destiny.gg](https://destiny.gg), written in Rust by Cyclone. It is a
+rewrite of [Chatterino DGG](https://github.com/PsycloneTM/Dggerino), a fork of Chatterino 7, itself
+a fork of [Chatterino 2](https://github.com/Chatterino/chatterino2).
+
+It is in beta: destiny.gg chat works, and Twitch and Kick are not ported yet.
+
+## Features
+
+- destiny.gg chat with history and reconnecting
+- DGG emotes (including animated ones), combos, flairs, nick colours and rainbow nicks
+- Pinned messages, polls and chat events such as subscriptions, gifts and donations
+- User cards, a viewer list and the list of DGG embeds
+- Sending messages with a DGG login key
+- Tabs, splits, highlights, ignores, nicknames and name and emote completion
+
+## Downloads
+
+Every commit to `main` publishes a
+[nightly build](https://github.com/PsycloneTM/Dggerino2/releases/tag/nightly-build) for Windows,
+macOS and Ubuntu. The builds are unsigned.
+
+The installed builds share their settings with Chatterino DGG, so close it and back up your settings
+before the first launch. The Windows portable zip keeps its own settings beside the program.
+
+## Issues and community
+
+Report crashes and odd behaviour in the
+[issues](https://github.com/PsycloneTM/Dggerino2/issues). Without a GitHub account, you can use the
+[DGG Discord](https://discord.com/invite/destiny).
+
+## Development
+
+The C++ application is the specification. See [`docs/RUST_PORT_PLAN.md`](docs/RUST_PORT_PLAN.md) and
+read its sections 0 to 3 before touching anything.
+
+### Layout
 
 | Path | What |
 |---|---|
@@ -18,7 +54,7 @@ The C++ tree is the specification; read plan sections 0 to 3 before touching any
 
 `twitch-pubsub` is not a crate yet: it waits for ADR-007.
 
-## Checks (what CI runs; see `.github/workflows/`)
+### Checks (what CI runs; see `.github/workflows/`)
 
 ```
 cargo fmt --all --check
@@ -36,7 +72,7 @@ Lints (`Cargo.toml`): `unsafe_code = deny`, `missing_docs`, and clippy `unwrap_u
 `panic`, `todo`, `print_stdout`/`print_stderr` (all become errors under `-D warnings`). Tests may
 use `unwrap`/`expect`. The CLI binary may `#![allow(clippy::print_stdout)]` locally.
 
-## Rules that are easy to miss
+### Rules that are easy to miss
 
 - Crates have no dependencies until their WP needs them, and `Cargo.lock` is committed; after adding
   one, run `cargo update -w` and commit the lock change with it.
@@ -49,7 +85,7 @@ use `unwrap`/`expect`. The CLI binary may `#![allow(clippy::print_stdout)]` loca
 - UI acceptance gates are recorded in `docs/rust-port/WP-004-UI-VALIDATION.md`; don't mark WP-004
   complete until the prototype has passed the platform matrix.
 
-## Fixture and benchmark commands
+### Fixture and benchmark commands
 
 From the repository root, with the C++ tree at `../Dggerino-dgg`:
 

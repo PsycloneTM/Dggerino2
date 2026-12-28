@@ -18,8 +18,8 @@ pub(super) fn of(label: &str) -> Option<&'static str> {
         "Show tab close button" => {
             "When disabled, the x to close a tab will be hidden.\nTabs can still be closed by right-clicking or pressing Ctrl+Shift+W."
         }
-        "Always on top" => "Always keep Chatterino as the top window.",
-        "Start with Windows" => "Start Chatterino when your computer starts.",
+        "Always on top" => "Always keep Dggerino as the top window.",
+        "Start with Windows" => "Start Dggerino when your computer starts.",
         "Mark tabs with live channels" => {
             "Shows a red dot in the top right corner of a tab to indicate one of the channels in the tab is live."
         }
@@ -44,7 +44,7 @@ pub(super) fn of(label: &str) -> Option<&'static str> {
             "Slightly change the background behind every other message to help better tell them apart."
         }
         "Reduce opacity of message history" => {
-            "Reduce opacity of messages that were posted before Chatterino was started or while re-connecting."
+            "Reduce opacity of messages that were posted before Dggerino was started or while re-connecting."
         }
         "Hide deleted messages" => "When enabled, messages deleted by moderators will be hidden.",
         "Correct ASCII art wrapping" => {
@@ -54,7 +54,7 @@ pub(super) fn of(label: &str) -> Option<&'static str> {
             "Twitch GIFs will be shown inline. When disabled, they're shown as links."
         }
         "Draw a line below the most recent message before switching applications." => {
-            "Adds an underline below the most recent message sent before you tabbed out of Chatterino."
+            "Adds an underline below the most recent message sent before you tabbed out of Dggerino."
         }
         "Enable zero-width emotes" => {
             "When disabled, emotes that overlap other emotes, such as BTTV's cvMask and 7TV's RainTime, will appear as normal emotes."
@@ -66,14 +66,14 @@ pub(super) fn of(label: &str) -> Option<&'static str> {
             "When enabled, adjacent emotes will no longer have an added space separating them."
         }
         "Send activity to BetterTTV" => {
-            "When enabled, Chatterino will signal an activity to BetterTTV when you send a chat message. This is used for badges,  and personal emotes. When disabled, no activity is sent and others won't see your cosmetics."
+            "When enabled, Dggerino will signal an activity to BetterTTV when you send a chat message. This is used for badges,  and personal emotes. When disabled, no activity is sent and others won't see your cosmetics."
         }
         "Show 7TV channel emotes" => "This requires '7TV live updates' to work.",
         "Enable 7TV live emote updates (requires restart)" => {
             "When enabled, channel emotes will get updated automatically (no reload required) and cosmetics (badges/paints/personal emotes) will get updated."
         }
         "Send activity to 7TV" => {
-            "When enabled, Chatterino will signal an activity to 7TV when you send a chat message. This is used for badges, paints, and personal emotes. When disabled, no activity is sent and others won't see your cosmetics."
+            "When enabled, Dggerino will signal an activity to 7TV when you send a chat message. This is used for badges, paints, and personal emotes. When disabled, no activity is sent and others won't see your cosmetics."
         }
         "Hide usercard avatars" => "Prevent potentially explicit avatars from showing.",
         "Hide link thumbnails" => {
@@ -98,7 +98,7 @@ pub(super) fn of(label: &str) -> Option<&'static str> {
             "Attempt to force the Chatterino Browser Extension to work in certain browsers that do not work automatically.\ne.g. Librewolf"
         }
         "Keep sound backend alive (requires restart)" => {
-            "This setting makes Chatterino output silence to your sound device, even if no ping is being played. Try this setting if you have issues with wireless devices not playing the first sound. Note that this can prevent your monitor or computer from sleeping."
+            "This setting makes Dggerino output silence to your sound device, even if no ping is being played. Try this setting if you have issues with wireless devices not playing the first sound. Note that this can prevent your monitor or computer from sleeping."
         }
         "Uptime" => "Show how long the channel has been live",
         "Viewer count" => "Show how many users are watching",

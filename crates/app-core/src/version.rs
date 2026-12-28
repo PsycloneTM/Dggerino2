@@ -8,5 +8,5 @@ pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 #[must_use]
 pub fn full_version() -> String {
     let debug = if cfg!(debug_assertions) { " DEBUG" } else { "" };
-    format!("Chatterino DGG {VERSION}{debug}")
+    format!("Dggerino {VERSION}{debug}")
 }

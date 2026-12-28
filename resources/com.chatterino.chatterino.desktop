@@ -1,7 +1,7 @@
 [Desktop Entry]
 Type=Application
 Version=1.0
-Name=Chatterino DGG
+Name=Dggerino
 Comment=Chat client for destiny.gg
 Exec=chatterino
 Icon=com.chatterino.chatterino

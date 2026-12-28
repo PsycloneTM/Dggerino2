@@ -344,7 +344,7 @@ impl ChatWindow {
                 (keys::SEARCH_ENABLED, appearance.search_enabled)
             }
             "Animate" => (keys::ANIMATE, appearance.animate),
-            "Animate only when Chatterino is focused" => {
+            "Animate only when Dggerino is focused" => {
                 (keys::ANIMATE_FOCUSED, appearance.animate_focused_only)
             }
             "Hide deleted messages" => (keys::HIDE_DELETED, appearance.hide_deleted),
