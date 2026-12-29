@@ -136,8 +136,12 @@ impl ChatWindow {
                 self.filter_names(cx);
             }
             _ => {
+                let command = match self.selected_twitch() {
+                    Some(channel) => Command::TwitchNames { channel, kind },
+                    None => Command::Names(kind),
+                };
                 // Fails only if the chat thread is gone.
-                let _ = self.typed.send(Command::Names(kind));
+                let _ = self.typed.send(command);
                 self.names = Some(NameList {
                     kind,
                     range,

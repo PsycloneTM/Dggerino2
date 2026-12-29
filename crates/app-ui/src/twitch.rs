@@ -17,6 +17,7 @@ use chat_model::{
     channel::{ChannelEvent, ChannelSubscription},
     color::Rgba,
     element::TimeOfDay,
+    emote::EmotePtr,
     image_url::ImageUrl,
     message_sink::TimeoutStackStyle,
 };
@@ -534,6 +535,50 @@ impl TwitchChats {
             subscription,
             events: task.abort_handle(),
         }
+    }
+
+    /// The emotes that can be typed in `name`, by name. The flag is set for the account's own
+    /// Twitch emotes, which not everybody has. A name is taken from the first that has it: the
+    /// account, the channel, then everywhere.
+    pub(crate) fn emotes(&self, name: &str) -> Vec<(String, EmotePtr<ImageSet>, bool)> {
+        let (Some(server), Some(open)) = (&self.server, self.open.get(name)) else {
+            return Vec::new();
+        };
+        let account = server.account_emotes();
+        let channel = open.channel.emotes();
+        let global = server.providers().global_emotes();
+        let sources = [
+            (&account.emotes, true),
+            (&channel.twitch, true),
+            (&channel.ffz, false),
+            (&channel.bttv, false),
+            (&channel.seventv, false),
+            (&global[0], false),
+            (&global[1], false),
+            (&global[2], false),
+        ];
+        let mut found = HashMap::new();
+        for (emotes, own) in sources {
+            for (word, emote) in &emotes.0 {
+                found
+                    .entry(word.to_string())
+                    .or_insert_with(|| (emote.clone(), own));
+            }
+        }
+        let mut found: Vec<_> = found
+            .into_iter()
+            .map(|(word, (emote, own))| (word, emote, own))
+            .collect();
+        found.sort_by_cached_key(|(word, ..)| word.to_lowercase());
+        found
+    }
+
+    /// Who was seen in the chat of `name`, the latest first.
+    pub(crate) fn nicks(&self, name: &str) -> Vec<String> {
+        self.open.get(name).map_or_else(Vec::new, |open| {
+            let chatters = open.channel.chatters().access_chatters();
+            chatters.all().into_iter().map(|(_, name)| name).collect()
+        })
     }
 
     /// A line from the input box of a split with the channel `name`.

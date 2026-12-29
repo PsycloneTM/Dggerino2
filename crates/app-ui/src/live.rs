@@ -391,6 +391,19 @@ enum Command {
         channel: String,
         line: String,
     },
+    /// Send back the emotes of a Twitch channel for the emote list.
+    TwitchEmotes(String),
+    /// [`Command::Names`] for a Twitch channel.
+    TwitchNames {
+        channel: String,
+        kind: NameKind,
+    },
+    /// [`Command::Complete`] for a Twitch channel.
+    TwitchComplete {
+        channel: String,
+        text: String,
+        cursor: usize,
+    },
     /// The Twitch accounts changed; `/accounts` as it is saved.
     TwitchAccounts(serde_json::Value),
     /// Send this to a Twitch chat, as it is.
@@ -772,6 +785,46 @@ async fn serve(
                     Some(Command::Say(line)) => server.channel().send_message(&line),
                     Some(Command::TwitchShow(names)) => twitch.show(&names),
                     Some(Command::TwitchAccounts(accounts)) => twitch.set_accounts(accounts),
+                    Some(Command::TwitchEmotes(channel)) => {
+                        let (emotes, access) = twitch
+                            .emotes(&channel)
+                            .into_iter()
+                            .map(|(name, emote, own)| {
+                                // the list's first page is for what not everybody has
+                                let access = if own {
+                                    dgg::EmoteAccess::Tier(1)
+                                } else {
+                                    dgg::EmoteAccess::Everyone
+                                };
+                                ((name, emote), access)
+                            })
+                            .unzip();
+                        let _ = updates.send(Update::Emotes(emotes, access));
+                    }
+                    Some(Command::TwitchNames { channel, kind }) => {
+                        let names: Names = match kind {
+                            NameKind::Emote => twitch
+                                .emotes(&channel)
+                                .into_iter()
+                                .map(|(name, emote, _)| (name, Some(emote)))
+                                .collect(),
+                            NameKind::User => {
+                                let mut nicks = twitch.nicks(&channel);
+                                nicks.sort_by_cached_key(|nick| nick.to_lowercase());
+                                nicks.into_iter().map(|nick| (nick, None)).collect()
+                            }
+                        };
+                        let _ = updates.send(Update::Names(kind, names));
+                    }
+                    Some(Command::TwitchComplete { channel, text, cursor }) => {
+                        let emotes = twitch.emotes(&channel).into_iter();
+                        let _ = updates.send(Update::Completion {
+                            text,
+                            cursor,
+                            emotes: emotes.map(|(name, ..)| name).collect(),
+                            nicks: twitch.nicks(&channel),
+                        });
+                    }
                     Some(Command::TwitchSay { channel, line }) => twitch.say(&channel, &line),
                     Some(Command::TwitchSend { channel, line }) => twitch.send(&channel, &line),
                     Some(Command::Vote(option)) => server.cast_poll_vote(option),
@@ -1932,8 +1985,12 @@ impl ChatWindow {
 
     /// Opens the list's window and asks for fresh rows.
     fn open_list(&mut self, kind: PanelKind, cx: &mut Context<Self>) {
+        let command = match self.selected_twitch() {
+            Some(channel) if kind == PanelKind::Emotes => Command::TwitchEmotes(channel),
+            _ => Command::List(kind),
+        };
         // Fails only if the chat thread is gone.
-        let _ = self.typed.send(Command::List(kind));
+        let _ = self.typed.send(command);
         if kind == PanelKind::Emotes && !self.popup_open(PopupKind::List(kind), cx) {
             self.reset_emotes(cx);
         }
@@ -2756,7 +2813,15 @@ impl ChatWindow {
             _ => {
                 self.cycle = None;
                 // Fails only if the chat thread is gone.
-                let _ = self.typed.send(Command::Complete { text, cursor });
+                let command = match self.selected_twitch() {
+                    Some(channel) => Command::TwitchComplete {
+                        channel,
+                        text,
+                        cursor,
+                    },
+                    None => Command::Complete { text, cursor },
+                };
+                let _ = self.typed.send(command);
             }
         }
     }
