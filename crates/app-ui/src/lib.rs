@@ -31,4 +31,5 @@ mod updates;
 pub use appearance::Saved;
 pub use crash::install as install_crash_handler;
 pub use live::run_chat;
+pub use platform::console::attach_to_parent as attach_to_parent_console;
 pub use restore::{Recovery, Start};

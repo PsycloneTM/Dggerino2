@@ -3086,8 +3086,30 @@ fn window_title() -> String {
 /// Opens the chat window, connects to destiny.gg and returns when the application quits.
 pub fn run_chat(start: Start, safe_mode: bool) {
     SAFE_MODE.store(safe_mode, std::sync::atomic::Ordering::Relaxed);
+    // src/RunGui.cpp::initSignalHandler: request normal shutdown so quit observers save.
+    // Keep the registrations alive through the event loop, including recovery windows.
+    #[cfg(unix)]
+    let (_signals, mut shutdown) = {
+        use platform::unix_signal::{SIGINT, SIGTERM, register};
+        let (send, receive) = tokio::sync::mpsc::unbounded_channel();
+        let listeners = [SIGINT, SIGTERM].map(|signal| {
+            let send = send.clone();
+            register(signal, move || {
+                let _ = send.send(signal);
+            })
+        });
+        (listeners, receive)
+    };
     let application = gpui_platform::application().with_assets(Icons);
     application.run(move |cx: &mut App| {
+        #[cfg(unix)]
+        cx.spawn(async move |cx| {
+            if let Some(signal) = shutdown.recv().await {
+                tracing::info!(signal, "received signal, requesting application quit");
+                cx.update(|cx| cx.quit());
+            }
+        })
+        .detach();
         input::bind(cx);
         match start {
             Start::Chat(saved) => restore::open_with_layout(saved, None, cx),

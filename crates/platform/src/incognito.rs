@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: MIT
 //! Opening a link in a private window of the default browser. Port of `util/IncognitoBrowser.cpp`.
 //!
-//! The default browser is asked of `reg` on Windows and `xdg-settings` elsewhere, where C++ calls
-//! the system itself. macOS isn't handled, so private windows are not offered there.
+//! Discovery uses the registry on Windows, XDG mimeapps lists on Unix, and LaunchServices
+//! metadata on macOS. See the parity notes for native-platform verification limits.
 
 use std::{
     process::{Command, Stdio},
@@ -88,7 +88,7 @@ fn private_switch(executable: &str) -> Option<&'static str> {
 }
 
 /// The program of a command line such as `"C:\a b\x.exe" -- %1` or `/usr/bin/x %u`.
-#[cfg(not(target_os = "macos"))]
+#[cfg(windows)]
 fn program(command: &str) -> Option<String> {
     let command = command.trim();
     let program = if let Some(quoted) = command.strip_prefix('"') {
@@ -146,20 +146,9 @@ fn default_browser() -> Option<String> {
 
 #[cfg(not(any(windows, target_os = "macos")))]
 fn default_browser() -> Option<String> {
-    use std::process::Command;
-
-    let output = Command::new("xdg-settings")
-        .args(["get", "default-web-browser"])
-        .stdin(Stdio::null())
-        .stderr(Stdio::null())
-        .output()
-        .ok()?;
-    let id = String::from_utf8_lossy(&output.stdout).trim().to_owned();
-    if id.is_empty() {
-        return None;
-    }
-    let file = super::xdg::find_desktop_file(&id)?;
-    program(&super::xdg::desktop_exec(&file)?)
+    let file = super::xdg::default_browser_desktop_file()?;
+    // desktop_exec already extracts the program; parsing again truncates quoted paths with spaces.
+    super::xdg::desktop_exec(&file)
 }
 
 #[cfg(target_os = "macos")]
@@ -190,7 +179,8 @@ fn default_browser() -> Option<String> {
         .output()
         .ok()
         .filter(|output| output.status.success())?;
-    let app = String::from_utf8_lossy(&app.stdout).lines().next()?.trim();
+    let app_output = String::from_utf8_lossy(&app.stdout);
+    let app = app_output.lines().next()?.trim();
     let executable = Command::new("mdls")
         .args(["-raw", "-name", "kMDItemCFBundleExecutable", app])
         .output()
@@ -205,6 +195,26 @@ fn default_browser() -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::private_switch;
+
+    /// Ported from tests/src/IncognitoBrowser.cpp::getPrivateSwitch (every assertion).
+    #[test]
+    fn get_private_switch() {
+        for (executable, expected) in [
+            ("firefox.exe", Some("-private-window")),
+            ("firefox", Some("-private-window")),
+            ("firefox-forsen-version", Some("-private-window")),
+            ("zen.exe", Some("-private-window")),
+            ("chrome.exe", Some("-incognito")),
+            ("google-chrome-stable", Some("-incognito")),
+            ("Google Chrome", Some("-incognito")),
+            ("opera.exe", Some("-incognito")),
+            ("msedge.exe", Some("-inprivate")),
+            ("Microsoft Edge", Some("-inprivate")),
+            ("unsupportedBrowser.exe", None),
+        ] {
+            assert_eq!(private_switch(executable), expected, "{executable}");
+        }
+    }
 
     #[test]
     fn knows_private_switches_by_executable_name() {

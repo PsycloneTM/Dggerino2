@@ -431,7 +431,7 @@ Checked against the code. A tick means it is written and compiles, not that it w
 | WP-503 | Native messaging + single instance | M | WP-108 | `NativeMessaging`, `BrowserExtension`, IPC queue/single-instance, `AttachedWindow`/`FramelessEmbedWindow`/`OverlayWindow` behaviours where the platform allows. | TODO |
 | WP-504 | Image uploader | S | WP-102 | `ImageUploader` + paste/drag integration. Snapshots in fixtures. Acting on the image uploader settings (from WP-303). | IN PROGRESS. Implemented and tested on Windows with 16 fixture snapshots, loopback HTTP and offline GPUI events. Native clipboard and drop checks and three-OS CI remain. See `DEVIATIONS.md` for differences. |
 | WP-505 | Updater + crash handler | M | WP-108 | Update check/apply (`Updates`), crash reporting (replaces Crashpad), `LastRunCrashDialog`. | IN PROGRESS (the update check, its button and the Windows installer are done, in `app-ui`; the crash handler covers Rust panics only: a report in `Crashes`, and a restart if "Restart on crash" is ticked, see `DEVIATIONS.md`; Crashpad minidumps and `LastRunCrashDialog` are not ported) |
-| WP-506 | Platform extras | M | WP-101 | Stream-link launching, incognito browser, XDG desktop file/directory helpers, Windows/macOS helpers, Unix signal handler, console attach. Acting on the custom player URI setting, and `/streamlink <target>` (from WP-303, WP-305). | TODO |
+| WP-506 | Platform extras | M | WP-101 | Stream-link launching, incognito browser, XDG desktop file/directory helpers, Windows/macOS helpers, Unix signal handler, console attach. Acting on the custom player URI setting, and `/streamlink <target>` (from WP-303, WP-305). | IN PROGRESS. Console attach is wired before version/verbose output; Unix SIGINT/SIGTERM request normal GUI shutdown. Windows startup uses one platform implementation. All 15 listed C++ test cases are ported; XDG MIME lookup, escaping and custom-player encoding gaps are fixed. Streamlink quality selection/Flatpak integration and native three-OS verification remain. See `crates/platform/README.md` for checks and limits. |
 | WP-507 | Packaging for all OSes | L | WP-309 | AppImage, deb, Flatpak (`.CI/com.chatterino.chatterino.yml`), Windows installer (Inno), portable bundle, macOS DMG + signing/notarisation, nightly build. Port `.CI/*` and `.github/workflows/*` equivalents. | TODO |
 
 ### Settings explicitly deferred beyond M3
@@ -1624,7 +1624,7 @@ Every C++ test **case** (`TEST/TEST_F/TEST_P`) is in scope for porting unless it
 | `tests/src/IgnoreController.cpp` | 1 | chat-rules | WP-304 | TODO |
 | `tests/src/Image.cpp` | 4 | chat-images | WP-105 | PORTED (written 2026-12-24, not run) |
 | `tests/src/ImageUploader.cpp` | 9 | platform | WP-504 | Implemented, CI pending |
-| `tests/src/IncognitoBrowser.cpp` | 1 | platform | WP-506 | TODO |
+| `tests/src/IncognitoBrowser.cpp` | 1 | platform | WP-506 | DONE (Windows unit tests, 2026-12-28) |
 | `tests/src/InputCompletion.cpp` | 16 | chat-rules | WP-302 | 15 strategy cases covered by chat-rules and app-ui tests. EmptyPopupDoesNotConsumeEnter is covered through GPUI key delivery in app-ui |
 | `tests/src/InputHighlighter.cpp` | 3 | app-ui | WP-302 | DONE |
 | `tests/src/IrcHelpers.cpp` | 1 | chat-util | WP-101 | PORTED (written 2026-12-24, not run) |
@@ -1662,9 +1662,9 @@ Every C++ test **case** (`TEST/TEST_F/TEST_P`) is in scope for porting unless it
 | `tests/src/UtilSerializeList.cpp` | 3 | chat-util | WP-101 | DROPPED (no Rust type: std, serde or bitflags replace it) |
 | `tests/src/UtilTwitch.cpp` | 6 | twitch-chat | WP-404 | TODO |
 | `tests/src/WebSocketPool.cpp` | 2 | chat-net | WP-102 | PORTED (with `src/websocket.rs` echo tests; written 2026-12-24, not run) |
-| `tests/src/XDGDesktopFile.cpp` | 1 | platform | WP-506 | TODO |
-| `tests/src/XDGDirectory.cpp` | 12 | platform | WP-506 | TODO |
-| `tests/src/XDGHelper.cpp` | 1 | platform | WP-506 | TODO |
+| `tests/src/XDGDesktopFile.cpp` | 1 | platform | WP-506 | DONE (Windows unit tests, 2026-12-28) |
+| `tests/src/XDGDirectory.cpp` | 12 | platform | WP-506 | DONE (Windows unit tests, 2026-12-28) |
+| `tests/src/XDGHelper.cpp` | 1 | platform | WP-506 | DONE (Windows unit tests, 2026-12-28) |
 | `tests/src/controllers/plugins/LuaUtilitiesTest.cpp` | 6 | — | WP-701 | TODO |
 <!-- tests:end -->
 

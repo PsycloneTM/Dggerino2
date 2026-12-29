@@ -98,8 +98,9 @@ Counts are for Windows.
 - Show thumbnails of streams, for the split header's tooltip (written 2026-12-27, compiles)
 - Enable search in right-click context menu
 - Search in incognito/private mode (written 2026-12-27, compiles)
-- Open links in incognito/private mode (written 2026-12-27, compiles). The default browser is
-  asked of `reg` or `xdg-settings`; not offered on macOS, unlike C++.
+- Open links in incognito/private mode. Windows registry discovery, Unix XDG MIME lookup with
+  `xdg-settings` fallback, and macOS metadata discovery are implemented. WP-506 private-switch
+  and XDG unit tests pass on Windows (2026-12-28); native browser launches remain unverified.
 - Search engine preset
 - Search engine URL (written 2026-12-27, compiles)
 - Search engine name (written 2026-12-27, compiles)
@@ -140,7 +141,9 @@ Counts are for Windows.
 - [ ] Ignores: replacements are saved but not applied. The C++ DGG path does not apply ignored-message replacements; defer to the Twitch chat implementation (WP-404).
 - [ ] Moderation: moderation buttons are not shown in chat. The relevant moderation UI is part of Twitch UI (WP-410); chat logging is not M3 because the C++ DGG channel does not write chat logs (WP-306 scope note).
 - [ ] Live Notifications: values are saved, but no live alerts are sent. This depends on provider live events and belongs to WP-411.
-- [ ] External tools: custom player URI scheme and stream-link launching are saved but unused (WP-506).
+- [ ] External tools: custom player URI and Streamlink settings are wired to their launchers
+  (WP-506). Custom-player URI encoding is unit-tested; Streamlink quality selection, error-popup
+  parity and Flatpak support remain incomplete. Native player launches have not been verified.
 - [x] External tools use the image uploader settings for paste, drop, confirmation, ShareX import/export and response links (WP-504).
 - [ ] Plugins: the page only says that plugins aren't part of this version. Running Lua plugins and the real page come last (WP-701).
 
