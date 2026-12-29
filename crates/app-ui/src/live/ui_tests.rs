@@ -9,8 +9,8 @@ use app_core::{
     window_layout::{LayoutNode, Node, SplitDescriptor},
 };
 use gpui::{
-    Bounds, Entity, Modifiers, Pixels, Point, ScrollDelta, ScrollEvent, TestAppContext,
-    VisualTestContext, point,
+    Bounds, Entity, Modifiers, MouseExitEvent, Pixels, Point, ScrollDelta, ScrollEvent,
+    TestAppContext, VisualTestContext, point,
 };
 use serde_json::json;
 use tokio::sync::mpsc::UnboundedReceiver;
@@ -71,6 +71,11 @@ fn open<'a>(cx: &'a mut TestAppContext, hotkeys: serde_json::Value) -> Chat<'a> 
 }
 
 impl Chat<'_> {
+    fn has_tooltip(&mut self) -> bool {
+        self.window
+            .read_with(self.cx, |chat, cx| chat.view.read(cx).has_tooltip())
+    }
+
     fn selected_tab(&mut self) -> usize {
         self.window.read_with(self.cx, |chat, _| {
             let selected = chat.tabs.selected();
@@ -498,18 +503,20 @@ fn hovering_shows_a_tooltip_at_once_but_not_for_links(cx: &mut TestAppContext) {
         while y < page.bottom() {
             let at = point(page.left() + px(60.0), y);
             chat.cx.simulate_mouse_move(at, None, Modifiers::default());
-            found |= chat
-                .window
-                .read_with(chat.cx, |chat, cx| chat.view.read(cx).has_tooltip());
+            if chat.has_tooltip() {
+                found = true;
+                // straight out of the window, without a move over something else
+                chat.cx.simulate_event(MouseExitEvent::default());
+                assert!(!chat.has_tooltip());
+                chat.cx.simulate_mouse_move(at, None, Modifiers::default());
+                assert!(chat.has_tooltip());
+            }
             y += px(6.0);
         }
         // leaving it hides the tooltip
         chat.cx
             .simulate_mouse_move(point(px(1.0), px(1.0)), None, Modifiers::default());
-        let left = chat
-            .window
-            .read_with(chat.cx, |chat, cx| chat.view.read(cx).has_tooltip());
-        assert!(!left);
+        assert!(!chat.has_tooltip());
         found
     };
     assert!(hovered(&mut chat, false));

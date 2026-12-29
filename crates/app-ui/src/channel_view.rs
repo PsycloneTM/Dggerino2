@@ -35,8 +35,9 @@ use emote_providers::seventv::paints::PaintKind;
 use gpui::prelude::*;
 use gpui::{
     App, Bounds, ClipboardItem, Context, DispatchPhase, EventEmitter, FocusHandle, KeyDownEvent,
-    Modifiers, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, PathBuilder, Pixels,
-    ScrollEvent, SharedString, TextAlign, TextRun, Window, canvas, div, fill, point, px, size,
+    Modifiers, MouseButton, MouseDownEvent, MouseExitEvent, MouseMoveEvent, MouseUpEvent,
+    PathBuilder, Pixels, ScrollEvent, SharedString, TextAlign, TextRun, Window, canvas, div, fill,
+    point, px, size,
 };
 
 use crate::{
@@ -2370,11 +2371,16 @@ impl<Img: Clone + PaintImage + 'static, Set: ImageLinks + 'static> ChannelView<I
     /// The pointer left the view, maybe out of the window.
     fn hover_changed(&mut self, inside: &bool, _: &mut Window, cx: &mut Context<Self>) {
         if !*inside {
-            self.pointer = None;
-            self.over_bar = self.dragging_bar;
-            self.unpause(PauseReason::Mouse, cx);
-            cx.notify();
+            self.pointer_left(cx);
         }
+    }
+
+    fn pointer_left(&mut self, cx: &mut Context<Self>) {
+        self.pointer = None;
+        self.over_bar = self.dragging_bar;
+        tooltip::hide(cx.entity_id(), cx);
+        self.unpause(PauseReason::Mouse, cx);
+        cx.notify();
     }
 
     fn paint(&mut self, bounds: Bounds<Pixels>, window: &mut Window, cx: &mut Context<Self>) {
@@ -2923,6 +2929,14 @@ impl<Img: Clone + PaintImage + 'static, Set: ImageLinks + 'static> Render
                 window.on_mouse_event(move |event: &MouseMoveEvent, phase, window, cx| {
                     if phase == DispatchPhase::Bubble {
                         moved.update(cx, |this, cx| this.mouse_moved(event, window, cx));
+                    }
+                });
+                // The view can have the pointer without being hovered for GPUI, as while a button is
+                // down.
+                let left = view.clone();
+                window.on_mouse_event(move |_: &MouseExitEvent, phase, _, cx| {
+                    if phase == DispatchPhase::Bubble {
+                        left.update(cx, |this, cx| this.pointer_left(cx));
                     }
                 });
                 // The view itself hears only of clicks in it.

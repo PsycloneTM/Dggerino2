@@ -8,3 +8,6 @@ Windows bindings. The data object is available during synchronous drop dispatch
 on the UI thread. The image is copied before releasing its storage medium.
 In `clipboard.rs`, `read_files` passes the clipboard-owned HDROP directly to
 DragQueryFileW while the clipboard guard is live.
+
+In `events.rs`, `handle_mouse_leave_msg` also sends `MouseExited`, as the other platforms
+do. Without it the tooltip of the chat stayed when the pointer left the window.
