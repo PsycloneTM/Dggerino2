@@ -204,7 +204,7 @@ Extracted from `src/singletons/Settings.hpp`. **Path** is the on-disk JSON path 
 | 192 | `imageUploaderHeaders` | `/external/imageUploader/headers` | `QStringSetting` | `""` | WP-504 (+UI: ExternalToolsPage) | Implemented, CI pending |
 | 193 | `imageUploaderLink` | `/external/imageUploader/link` | `QStringSetting` | `""` | WP-504 (+UI: ExternalToolsPage) | Implemented, CI pending |
 | 194 | `imageUploaderDeletionLink` | `/external/imageUploader/deletionLink` | `QStringSetting` | `""` | WP-504 (+UI: ExternalToolsPage) | Implemented, CI pending |
-| 195 | `betaUpdates` | `/misc/beta` | `BoolSetting` | `false` | WP-505 (+UI: GeneralPage) | TODO |
+| 195 | `betaUpdates` | `/misc/beta` | `BoolSetting` | `false` | WP-505 (+UI: GeneralPage) | DONE |
 | 196 | `startUpNotification` | `/misc/startUpNotification` | `IntSetting` | `0` | WP-108 (no direct reader found; verify when porting) | TODO |
 | 197 | `currentVersion` | `/misc/currentVersion` | `QStringSetting` | `""` | WP-108 | TODO |
 | 198 | `overlayKnowledgeLevel` | `/misc/overlayKnowledgeLevel` | `IntSetting` | `0` | WP-503 | TODO |
@@ -576,7 +576,7 @@ Every C++ test **case** (`TEST/TEST_F/TEST_P`) is in scope for porting unless it
 | `tests/src/TwitchIrc.cpp` | 3 | twitch-irc | WP-401 | TODO |
 | `tests/src/TwitchPubSubClient.cpp` | 4 | twitch-pubsub | WP-406 | TODO |
 | `tests/src/TwitchUserColor.cpp` | 5 | twitch-chat | WP-404 | TODO |
-| `tests/src/Updates.cpp` | 3 | platform | WP-505 | TODO |
+| `tests/src/Updates.cpp` | 3 | platform | WP-505 | DONE (in `app-core`, Windows unit tests, 2026-12-28) |
 | `tests/src/UtilSerializeList.cpp` | 3 | chat-util | WP-101 | DROPPED (no Rust type: std, serde or bitflags replace it) |
 | `tests/src/UtilTwitch.cpp` | 6 | twitch-chat | WP-404 | TODO |
 | `tests/src/WebSocketPool.cpp` | 2 | chat-net | WP-102 | PORTED (with `src/websocket.rs` echo tests; written 2026-12-24, not run) |

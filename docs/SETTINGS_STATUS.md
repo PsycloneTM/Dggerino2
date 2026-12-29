@@ -246,7 +246,7 @@ subsection so the item has a future home rather than disappearing from the plan.
 - [ ] Shadow offset x (overlay) (WP-503)
 - [ ] Shadow offset y (overlay) (WP-503)
 - [x] Restart on crash (requires restart) (WP-505, Rust panics only)
-- [ ] Receive beta updates (WP-505)
+- [x] Receive beta updates (WP-505)
 - [ ] Register browser integration (WP-503)
 - [ ] Attach to any browser (may cause issues) (WP-503)
 - [ ] Extra extension IDs (WP-503)

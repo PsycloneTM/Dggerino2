@@ -707,11 +707,6 @@ async fn serve(
             if let Some(text) = &greeting {
                 notice(&updates, text);
             }
-            if crate::crash::take_recovered() {
-                let text = "Dggerino unexpectedly crashed and restarted. You can disable \
-                            automatic restarts in the settings.";
-                notice(&updates, text);
-            }
             sockets = Some(server.start());
         } else if !chat_shown && let Some((socket, live_socket)) = sockets.take() {
             socket.stop();
@@ -3114,6 +3109,10 @@ pub fn run_chat(start: Start, safe_mode: bool) {
         match start {
             Start::Chat(saved) => restore::open_with_layout(saved, None, cx),
             Start::Recover(recovery) => restore::open(recovery, cx),
+        }
+        // `showLastCrashDialog` in src/RunGui.cpp
+        if crate::crash::take_recovered() {
+            crate::crash_dialog::open(cx);
         }
         cx.activate(true);
     });

@@ -108,6 +108,11 @@ fn save_choice(directory: &Path, on: bool) -> std::io::Result<()> {
     std::fs::write(directory.join(RECOVERY_FILE), text)
 }
 
+/// Where the reports are, once watching.
+pub(crate) fn directory() -> Option<&'static Path> {
+    DIRECTORY.get().map(PathBuf::as_path)
+}
+
 /// Writes `report`, and removes all but the newest reports.
 fn write_report(directory: &Path, report: &str) -> std::io::Result<()> {
     let now = SystemTime::now()

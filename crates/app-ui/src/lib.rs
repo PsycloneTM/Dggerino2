@@ -8,6 +8,7 @@ mod attention;
 mod autostart;
 pub mod channel_view;
 mod crash;
+mod crash_dialog;
 mod emotes;
 pub mod fonts;
 mod icons;
