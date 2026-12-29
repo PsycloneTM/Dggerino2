@@ -1532,6 +1532,7 @@ fn moderators_have_their_menus_and_buttons(cx: &mut TestAppContext) {
             "Open stream in browser",
             "Open player in browser",
             "Open in streamlink",
+            "Followed channels",
             "-",
             "Reconnect",
             "Reload channel emotes",
@@ -1654,4 +1655,106 @@ fn a_pinned_message_shows_for_a_while(cx: &mut TestAppContext) {
     });
     pin(&mut chat, "third");
     assert!(shown(&mut chat));
+}
+
+#[gpui::test]
+fn followed_channels_open_in_tabs(cx: &mut TestAppContext) {
+    use crate::twitch::Followed;
+    use twitch_helix::{FollowedChannel, Stream};
+
+    let mut chat = open(cx, json!([]));
+    chat.window
+        .update(chat.cx, |chat, cx| chat.open_followed(cx));
+    chat.cx.run_until_parked();
+    let handle = chat.cx.windows()[1];
+    let mut popup = VisualTestContext::from_window(handle, chat.cx);
+    popup.run_until_parked();
+    // no one is logged in, so nothing was asked for
+    assert!(popup.debug_bounds("followed-0").is_none());
+
+    let channel = |name: &str| FollowedChannel {
+        broadcaster_id: name.to_owned(),
+        broadcaster_login: name.to_lowercase(),
+        broadcaster_name: name.to_owned(),
+        ..Default::default()
+    };
+    let stream = |name: &str, viewer_count| Stream {
+        user_id: name.to_owned(),
+        user_login: name.to_lowercase(),
+        user_name: name.to_owned(),
+        viewer_count,
+        ..Default::default()
+    };
+    chat.window.update(chat.cx, |chat, cx| {
+        chat.followed.expect_answers();
+        let all = ["Beta", "Alpha", "Few", "Many"].map(channel).to_vec();
+        chat.followed_arrived(1, Followed::Channels(Ok(all)), cx);
+        let live = vec![stream("Few", 5), stream("Many", 1000)];
+        chat.followed_arrived(2, Followed::Streams(Ok(live)), cx);
+        assert_eq!(chat.followed.logins(), ["many", "few", "alpha", "beta"]);
+        // an answer to an older question
+        chat.followed_arrived(1, Followed::Channels(Ok(Vec::new())), cx);
+        assert_eq!(chat.followed.logins().len(), 4);
+    });
+    chat.cx.run_until_parked();
+    let mut popup = VisualTestContext::from_window(handle, chat.cx);
+    popup.simulate_input("F");
+    popup.run_until_parked();
+    // only that one has it
+    assert!(popup.debug_bounds("followed-1").is_none());
+    popup.simulate_keystrokes("backspace");
+    popup.run_until_parked();
+    assert!(popup.debug_bounds("followed-3").is_some());
+    let offline = popup.debug_bounds("followed-offline").unwrap();
+    popup.simulate_click(
+        offline.origin + point(px(5.0), px(5.0)),
+        Modifiers::default(),
+    );
+    popup.run_until_parked();
+    assert!(popup.debug_bounds("followed-2").is_none());
+    popup.simulate_keystrokes("down down enter");
+    popup.run_until_parked();
+    let shown = |chat: &mut Chat<'_>| {
+        chat.window.read_with(chat.cx, |chat, _| {
+            let open = chat
+                .active_twitch()
+                .map(|open| open.channel().name().to_owned());
+            (chat.tabs.tabs().len(), open)
+        })
+    };
+    let (tabs, name) = shown(&mut chat);
+    assert_eq!(name.as_deref(), Some("few"));
+    assert!(tabs > 1);
+
+    let mut popup = VisualTestContext::from_window(handle, chat.cx);
+    let row = popup.debug_bounds("followed-0").unwrap().center();
+    popup.simulate_mouse_down(row, MouseButton::Right, Modifiers::default());
+    popup.run_until_parked();
+    let split = popup.debug_bounds("Open in new split").unwrap().center();
+    popup.simulate_click(split, Modifiers::default());
+    popup.run_until_parked();
+    assert!(popup.debug_bounds("Open in new split").is_none());
+    assert_eq!(shown(&mut chat).0, tabs);
+}
+
+#[gpui::test]
+fn streamlink_asks_for_the_quality_and_tells_of_errors(cx: &mut TestAppContext) {
+    use platform::streamlink::Failure;
+
+    let chat = open(cx, json!([]));
+    let url = || "twitch.tv/forsen".to_owned();
+    chat.window.update(chat.cx, |chat, cx| {
+        chat.ask_quality(url(), vec!["1080p60".to_owned(), "720p".to_owned()], cx);
+        let output = "[cli][info] Found it\n\nerror: no".to_owned();
+        chat.streamlink_failed(url(), Failure::Output(output), cx);
+    });
+    chat.cx.run_until_parked();
+    assert_eq!(chat.cx.windows().len(), 3);
+    for handle in chat.cx.windows().split_off(1) {
+        let mut popup = VisualTestContext::from_window(handle, chat.cx);
+        popup.run_until_parked();
+        popup.simulate_keystrokes("escape");
+        popup.run_until_parked();
+    }
+    assert_eq!(chat.cx.windows().len(), 1);
 }

@@ -203,6 +203,7 @@ impl ChatWindow {
         match hotkey.action.as_str() {
             "openSettings" => self.open_popup(PopupKind::Settings, cx),
             "newSplit" => self.ask_new_split(cx),
+            "openFollowedChannels" => self.open_followed(cx),
             "toggleLocalR9K" => {
                 let hidden = self.appearance.more.is_on(HIDE_SIMILAR);
                 self.set_display_option(HIDE_SIMILAR, (!hidden).into(), cx);

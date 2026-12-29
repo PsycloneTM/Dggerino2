@@ -4,6 +4,7 @@
 //! as [`TwitchUpdate`]s.
 
 mod cards;
+mod followed;
 mod settings;
 
 use std::collections::{HashMap, HashSet};
@@ -48,6 +49,7 @@ use twitch_irc::connection::IrcServerAddress;
 use crate::appearance::Saved;
 use crate::saved::{self, Rules};
 pub(crate) use cards::{CardFact, CardRequest};
+pub(crate) use followed::Followed;
 use settings::Values;
 
 pub(crate) type ChatLine = chat_model::message::Message<ImagePtr, ImageSet>;
@@ -84,6 +86,8 @@ pub(crate) enum TwitchUpdate {
     Card(u64, CardFact),
     /// The answer for the chatter list with this number.
     Chatters(u64, Vec<ChatterLine>),
+    /// The answer with this number for the followed channels window.
+    Followed(u64, Followed),
     /// Another message is pinned in the channel of the split with this view, or the user got other
     /// rights there.
     Pin(EntityId),

@@ -4,16 +4,11 @@
 //! Windows draws nothing of its frame, so the bar has the minimize, maximize and close buttons.
 //! macOS keeps its traffic lights. Linux keeps the frame of the desktop above this bar.
 
-use app_core::settings::SettingsStore;
 use dgg::{DggAccountData, DggLiveStream};
 use gpui::prelude::*;
 use gpui::{
     ClickEvent, Context, Div, Pixels, SharedString, Stateful, Window, WindowControlArea, div, px,
 };
-
-use platform::streamlink;
-use tokio::sync::oneshot;
-use url::Url;
 
 use super::{
     ChatWindow,
@@ -82,47 +77,6 @@ impl ChatWindow {
         } else {
             &[]
         }
-    }
-
-    /// Starts Streamlink on a Twitch channel or an address, as `/external/streamlink` says, read now so that edits to the file
-    /// count. A failure is told in the chat.
-    pub(super) fn open_streamlink(&mut self, channel_or_url: &str, cx: &mut Context<Self>) {
-        let url = if Url::parse(channel_or_url).is_ok() {
-            channel_or_url.to_owned()
-        } else {
-            format!("twitch.tv/{channel_or_url}")
-        };
-        let store = self
-            .settings_file
-            .as_ref()
-            .and_then(|file| SettingsStore::load(file).ok());
-        let value = |path: &str| store.as_ref().and_then(|store| store.value(path));
-        let text = |path: &str| {
-            let value = value(path);
-            value.and_then(|value| value.as_str().map(str::to_owned))
-        };
-        let custom = value("/external/streamlink/useCustomPath")
-            .and_then(|value| value.as_bool())
-            .unwrap_or(false);
-        let settings = streamlink::Settings {
-            custom_directory: custom
-                .then(|| text("/external/streamlink/customPath").unwrap_or_default()),
-            quality: text("/external/streamlink/quality").unwrap_or_default(),
-            options: text("/external/streamlink/options").unwrap_or_default(),
-        };
-        self.notice(&format!("Opening {channel_or_url} in Streamlink ..."), cx);
-        let (failed, failure) = oneshot::channel();
-        streamlink::open(&settings, &url, move |message| {
-            // fails only once the window is gone
-            let _ = failed.send(message);
-        });
-        cx.spawn(async move |this, cx| {
-            // an error means Streamlink ended well
-            if let Ok(message) = failure.await {
-                let _ = this.update(cx, |this: &mut Self, cx| this.notice(&message, cx));
-            }
-        })
-        .detach();
     }
 
     /// The height of the window's own title bar, which popups don't have.

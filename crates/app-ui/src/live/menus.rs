@@ -822,6 +822,9 @@ impl ChatWindow {
             entries.push(embeds.into());
         } else {
             entries.extend(self.open_entries());
+            let keys = self.keys_of(HotkeyCategory::Window, "openFollowedChannels", None);
+            let followed = item("Followed channels", |this, _, cx| this.open_followed(cx));
+            entries.push(followed.keys(keys).into());
         }
         entries.push(Entry::Line);
         entries.extend(self.channel_entries());

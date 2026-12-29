@@ -98,6 +98,10 @@ impl ChatWindow {
         more.chosen_name(CUSTOM_PLAYER).unwrap_or_default()
     }
 
+    pub(super) fn has_custom_player(&self) -> bool {
+        !self.custom_player().is_empty()
+    }
+
     /// The first key that is bound to `action` with this argument, or else without any.
     fn keys_with(&self, action: &str, argument: &str) -> Option<String> {
         let split = chat_rules::hotkeys::HotkeyCategory::Split;
@@ -127,7 +131,7 @@ impl ChatWindow {
             .keys(self.split_keys("openInStreamlink"))
             .into(),
         ];
-        if !self.custom_player().is_empty() {
+        if self.has_custom_player() {
             let open = item("Open in custom player", |this, _, cx| {
                 this.open_in_custom_player(cx);
             });
@@ -332,10 +336,13 @@ impl ChatWindow {
 
     pub(super) fn open_player_in_browser(&self, cx: &mut Context<Self>) {
         if let Some(channel) = self.split_channel() {
-            let name = channel.name();
-            let url = format!("https://player.twitch.tv/?channel={name}&parent=twitch.tv");
-            self.open_stream(&url, cx);
+            self.open_player_of(channel.name(), cx);
         }
+    }
+
+    pub(super) fn open_player_of(&self, name: &str, cx: &mut Context<Self>) {
+        let url = format!("https://player.twitch.tv/?channel={name}&parent=twitch.tv");
+        self.open_stream(&url, cx);
     }
 
     pub(super) fn open_in_streamlink(&mut self, cx: &mut Context<Self>) {
@@ -345,11 +352,14 @@ impl ChatWindow {
     }
 
     pub(super) fn open_in_custom_player(&self, cx: &mut Context<Self>) {
-        let scheme = self.custom_player();
-        if let Some(channel) = self.split_channel()
-            && !scheme.is_empty()
-        {
-            cx.open_url(&player_address(scheme, channel.name()));
+        if let Some(channel) = self.split_channel() {
+            self.open_custom_player_of(channel.name(), cx);
+        }
+    }
+
+    pub(super) fn open_custom_player_of(&self, name: &str, cx: &mut Context<Self>) {
+        if self.has_custom_player() {
+            cx.open_url(&player_address(self.custom_player(), name));
         }
     }
 

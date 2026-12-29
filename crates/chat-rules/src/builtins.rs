@@ -4,7 +4,7 @@
 //! `twitch_chat::server::commands`. This module decides what a command does and the
 //! application does it.
 //!
-//! Not here: `/usercard id:<id>`, `/streamlink <target>`, `/raw` (in a destiny.gg chat
+//! Not here: `/usercard id:<id>`, `/raw` (in a destiny.gg chat
 //! it goes to the server as typed, as in C++) and the debug commands other than `/fakemsg`.
 
 use url::Url;
@@ -36,6 +36,8 @@ pub enum Builtin {
     PopupSplit,
     /// Open this channel in a popup window: `destiny.gg`, or one of Twitch.
     PopupChannel(String),
+    /// Open this channel or address in Streamlink.
+    Streamlink(String),
     /// Empty the chat.
     ClearMessages,
     /// The command is swallowed.
@@ -84,10 +86,13 @@ pub fn run(words: &[&str], twitch_channel: Option<&str>) -> Option<Builtin> {
              Twitch channel to open its channel points requests queue. Only the broadcaster and \
              moderators have permission to view the queue.",
         ),
-        "/streamlink" if arguments.is_empty() => notice(
-            "/streamlink [channel/URL]. Open specified Twitch channel or URL in streamlink. If \
-             no argument is specified, open the current Twitch channel instead.",
-        ),
+        "/streamlink" => match arguments.first().copied().or(twitch_channel) {
+            Some(target) => Builtin::Streamlink(stripped(target).to_owned()),
+            None => notice(
+                "/streamlink [channel/URL]. Open specified Twitch channel or URL in streamlink. \
+                 If no argument is specified, open the current Twitch channel instead.",
+            ),
+        },
         // C++ says nothing outside a Twitch channel.
         "/follow" | "/unfollow" => Builtin::Nothing,
         "/uptime" => notice("The /uptime command only works in Twitch Channels."),
@@ -180,10 +185,13 @@ fn twitch_page(
     let Some(target) = arguments.first().copied().or(twitch_channel) else {
         return notice(usage);
     };
-    // `stripChannelName`
-    let target = target.strip_prefix(['@', '#']).unwrap_or(target);
-    let target = target.strip_suffix(',').unwrap_or(target);
-    Builtin::OpenUrl(format!("{before}{target}{after}"))
+    Builtin::OpenUrl(format!("{before}{}{after}", stripped(target)))
+}
+
+/// A channel's name without what one writes around it (`stripChannelName`).
+fn stripped(name: &str) -> &str {
+    let name = name.strip_prefix(['@', '#']).unwrap_or(name);
+    name.strip_suffix(',').unwrap_or(name)
 }
 
 /// `/openurl`.

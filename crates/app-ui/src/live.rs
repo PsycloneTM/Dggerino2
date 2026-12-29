@@ -39,6 +39,7 @@ mod display;
 mod editors;
 mod embeds;
 mod filters;
+mod followed;
 mod general_rows;
 mod general_tips;
 mod geometry;
@@ -59,6 +60,7 @@ mod search;
 mod settings;
 mod splits;
 mod stream_tip;
+mod streamlink;
 mod stress;
 mod surfaces;
 mod switcher;
@@ -1135,6 +1137,8 @@ struct ChatWindow {
     embeds_search: Entity<input::TextInput>,
     embeds_query: String,
     embed_menu: Option<EmbedMenu>,
+    followed: followed::FollowedView,
+    streamlink: streamlink::StreamlinkDialogs,
     /// Sorting, selection, pictures and connection state of the embeds window.
     embeds_view: EmbedsView,
     header_thumbnail: stream_tip::HeaderThumbnail,
@@ -1307,6 +1311,9 @@ impl ChatWindow {
             input.update(cx, |input, cx| input.set_style(style, cx));
         }
         self.embeds_search.update(cx, |input, cx| {
+            input.set_style(embeds_input_style(&self.appearance), cx);
+        });
+        self.followed.search().update(cx, |input, cx| {
             input.set_style(embeds_input_style(&self.appearance), cx);
         });
         // each window has its own history search box
@@ -2936,6 +2943,7 @@ impl ChatWindow {
                 None => crate::links::open(&url, cx),
             },
             Builtin::Copy(text) => cx.write_to_clipboard(ClipboardItem::new_string(text)),
+            Builtin::Streamlink(target) => self.open_streamlink(&target, cx),
             Builtin::PopupSplit => self.popup_split(cx),
             Builtin::PopupChannel(name) => {
                 let split = change_channel::named_split(&name);
@@ -3465,6 +3473,7 @@ pub(crate) fn open_chat(saved: Option<Saved>, replaced: Option<AnyWindowHandle>,
                 embeds_search.update(cx, |input, cx| {
                     input.set_style(embeds_input_style(&appearance), cx);
                 });
+                let followed = followed::FollowedView::new(&appearance, cx);
                 let own = list_input_styles(&appearance);
                 for (input, style) in [&emote_search, &user_search].into_iter().zip(own) {
                     input.update(cx, |input, cx| input.set_style(style, cx));
@@ -3572,6 +3581,8 @@ pub(crate) fn open_chat(saved: Option<Saved>, replaced: Option<AnyWindowHandle>,
                     embeds_search,
                     embeds_query: String::new(),
                     embed_menu: None,
+                    followed,
+                    streamlink: streamlink::StreamlinkDialogs::default(),
                     embeds_view: EmbedsView::default(),
                     header_thumbnail: stream_tip::HeaderThumbnail::default(),
                     main: window.window_handle(),

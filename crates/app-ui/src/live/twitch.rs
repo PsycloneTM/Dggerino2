@@ -278,6 +278,7 @@ impl ChatWindow {
                 }
             }
             TwitchUpdate::Chatters(number, lines) => self.chatters_arrived(number, lines, cx),
+            TwitchUpdate::Followed(number, answer) => self.followed_arrived(number, answer, cx),
             TwitchUpdate::Card(card, fact) => self.card_fact(card, fact, cx),
         }
     }
@@ -361,6 +362,7 @@ impl ChatWindow {
         if let Some(twitch) = &self.twitch {
             twitch.set_username(if name == "anonymous" { "" } else { &name });
         }
+        self.followed_user_changed(cx);
         let hint = panes::placeholder(&name);
         for input in self.inputs_of(|pane| !pane.is_dgg() && pane.thread.is_none()) {
             input.update(cx, |input, cx| input.set_placeholder(hint.clone(), cx));

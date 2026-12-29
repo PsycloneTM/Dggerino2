@@ -23,6 +23,12 @@ pub(super) enum PopupKind {
     Search,
     UserCard,
     Embeds,
+    /// The Twitch channels that the user follows.
+    Followed,
+    /// Asks for the quality of a stream for Streamlink.
+    StreamQuality,
+    /// What Streamlink said when it failed.
+    StreamlinkError,
     /// Picks the filters of a split (see `filters`).
     Filters,
     /// "Pick Font" (see `dialogs`).
@@ -83,6 +89,9 @@ impl PopupKind {
             // followed by its user
             Self::UserCard => "Usercard",
             Self::Embeds => "DGG Embeds",
+            Self::Followed => "Followed Channels",
+            Self::StreamQuality => "Dggerino - select stream quality",
+            Self::StreamlinkError => "Dggerino - streamlink error",
             Self::Filters => "Select filters",
             Self::FontPicker => "Pick Font",
             Self::ColorPicker => "Dggerino - Color picker",
@@ -111,6 +120,9 @@ impl PopupKind {
             Self::Search => (500.0, 600.0),
             Self::UserCard => (418.0, 530.0),
             Self::Embeds => (700.0, 400.0),
+            Self::Followed => (750.0, 450.0),
+            Self::StreamQuality => (300.0, 90.0),
+            Self::StreamlinkError => (500.0, 270.0),
             Self::Filters => (360.0, 340.0),
             Self::FontPicker => (450.0, 450.0),
             Self::ColorPicker => (533.0, 550.0),
@@ -145,6 +157,7 @@ impl Popup {
             && chat.update(cx, |chat, cx| match self.kind {
                 PopupKind::UserCard => chat.close_card_menu(cx),
                 PopupKind::Embeds => chat.close_embed_menu(cx),
+                PopupKind::Followed => chat.close_followed_menu(cx),
                 PopupKind::Highlight => chat.close_highlight_menu(cx),
                 _ => false,
             })
@@ -164,7 +177,11 @@ impl Popup {
         let plain = !event.keystroke.modifiers.modified();
         let asks = matches!(
             self.kind,
-            PopupKind::RenameTab | PopupKind::ChangeChannel | PopupKind::ModeQuestion
+            PopupKind::RenameTab
+                | PopupKind::ChangeChannel
+                | PopupKind::ModeQuestion
+                | PopupKind::StreamQuality
+                | PopupKind::StreamlinkError
         );
         if asks && plain {
             // as a `QDialog`, whatever the hotkeys are
@@ -173,6 +190,8 @@ impl Popup {
                     chat.update(cx, |chat, cx| match self.kind {
                         PopupKind::RenameTab => chat.confirm_rename(cx),
                         PopupKind::ModeQuestion => chat.confirm_mode(cx),
+                        PopupKind::StreamQuality => chat.confirm_quality(cx),
+                        PopupKind::StreamlinkError => {}
                         _ => chat.confirm_channel(cx),
                     });
                     window.remove_window();
@@ -190,9 +209,12 @@ impl Popup {
             cx.stop_propagation();
             return;
         }
-        if self.kind == PopupKind::Embeds
-            && plain
-            && chat.update(cx, |chat, cx| chat.embeds_key(&event.keystroke.key, cx))
+        if plain
+            && chat.update(cx, |chat, cx| match self.kind {
+                PopupKind::Embeds => chat.embeds_key(&event.keystroke.key, cx),
+                PopupKind::Followed => chat.followed_key(&event.keystroke.key, cx),
+                _ => false,
+            })
         {
             cx.stop_propagation();
             return;
@@ -225,6 +247,7 @@ impl Popup {
             PopupKind::UserCard => (Some(chat.card_view.clone()), None),
             PopupKind::Thread(id) => (chat.thread_pane(id).map(|pane| pane.view.clone()), None),
             PopupKind::Embeds => (None, Some(chat.embeds_search.clone())),
+            PopupKind::Followed => (None, Some(chat.followed.search())),
             PopupKind::FontPicker => (None, Some(chat.dialogs.search_input())),
             PopupKind::Login => (None, Some(chat.login.key_input())),
             PopupKind::ColorPicker
@@ -236,6 +259,8 @@ impl Popup {
             | PopupKind::Splitting
             | PopupKind::RenameTab
             | PopupKind::ModeQuestion
+            | PopupKind::StreamQuality
+            | PopupKind::StreamlinkError
             | PopupKind::ChangeChannel => (None, None),
             // handled by the chat window's own keys
             PopupKind::Window(_) => return,
@@ -406,6 +431,7 @@ impl ChatWindow {
             PopupKind::UserCard => body.child(self.user_card_body(cx)),
             PopupKind::Thread(id) => body.child(self.thread_body(id, window, cx)),
             PopupKind::Embeds => body.child(self.embeds_body(window, cx)),
+            PopupKind::Followed => body.child(self.followed_body(window, cx)),
             PopupKind::Filters => body.child(self.filters_body(cx)),
             PopupKind::FontPicker
             | PopupKind::ColorPicker
@@ -415,10 +441,14 @@ impl ChatWindow {
             | PopupKind::FilterCreator
             | PopupKind::RenameTab
             | PopupKind::ModeQuestion
+            | PopupKind::StreamQuality
+            | PopupKind::StreamlinkError
             | PopupKind::ChangeChannel => {
                 self.unscaled.set(true);
                 let dialog = match kind {
                     PopupKind::FontPicker => self.font_dialog_body(cx),
+                    PopupKind::StreamQuality => self.quality_body(cx),
+                    PopupKind::StreamlinkError => self.streamlink_error_body(),
                     PopupKind::Login => self.login_body(cx),
                     PopupKind::Highlight => self.highlight_body(cx),
                     PopupKind::Hotkey => self.hotkey_body(cx),
@@ -523,6 +553,14 @@ impl ChatWindow {
                 self.load_thumbnails();
                 Some(self.embeds_search.clone())
             }
+            PopupKind::Followed => {
+                self.followed_opened(cx);
+                Some(self.followed.search())
+            }
+            PopupKind::StreamQuality => {
+                self.dropdown = None;
+                None
+            }
             PopupKind::FontPicker => Some(self.dialogs.search_input()),
             PopupKind::Login => {
                 self.login.open();
@@ -535,6 +573,7 @@ impl ChatWindow {
             PopupKind::ModeQuestion => Some(self.mode_question.input()),
             PopupKind::ChangeChannel => self.channel_dialog.typed_in(),
             PopupKind::ColorPicker
+            | PopupKind::StreamlinkError
             | PopupKind::Filters
             | PopupKind::Moving
             | PopupKind::Splitting
@@ -593,6 +632,9 @@ impl ChatWindow {
                 PopupKind::RenameTab,
                 PopupKind::ModeQuestion,
                 PopupKind::ChangeChannel,
+                PopupKind::Followed,
+                PopupKind::StreamQuality,
+                PopupKind::StreamlinkError,
             ]
             .contains(&kind);
             let around = parent.map(|(bounds, _)| bounds);
@@ -764,6 +806,8 @@ impl ChatWindow {
                             | PopupKind::FilterCreator
                             | PopupKind::RenameTab
                             | PopupKind::ModeQuestion
+                            | PopupKind::StreamQuality
+                            | PopupKind::StreamlinkError
                     ) {
                         owned::close_button_only(window);
                     }
@@ -792,6 +836,10 @@ impl ChatWindow {
             PopupKind::UserCard => &self.card_view,
             PopupKind::Embeds => {
                 self.close_embed_menu(cx);
+                return;
+            }
+            PopupKind::Followed => {
+                self.close_followed_menu(cx);
                 return;
             }
             PopupKind::Highlight => {
