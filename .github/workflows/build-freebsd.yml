@@ -90,7 +90,9 @@ jobs:
             export PATH="$HOME/.cargo/bin:$PATH"
             rustup toolchain install
             rustc --version
-            cargo build --workspace --all-targets --locked
+            # Without debug information: linking several test programs with it at once can use up the
+            # memory of the virtual machine, and FreeBSD then kills the linker.
+            CARGO_PROFILE_DEV_DEBUG=false cargo build --workspace --all-targets --locked
             cargo build --release --locked -p app -p dgg-cli
             cargo install cargo-about --version 0.9.3 --locked --features cli
             mkdir -p dist
