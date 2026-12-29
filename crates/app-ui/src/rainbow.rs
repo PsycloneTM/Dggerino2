@@ -8,8 +8,8 @@
 use std::{sync::LazyLock, time::Instant};
 
 use gpui::{
-    App, Bounds, ContentMask, Font, Pixels, ShapedLine, SharedString, TextAlign, TextRun, Window,
-    point, px, size,
+    App, Bounds, ContentMask, Font, GLYPH_TAGS, Pixels, ShapedLine, SharedString, TextAlign,
+    TextRun, Window, point, px, size,
 };
 
 /// `animation: move 3s linear infinite` of the site.
@@ -50,6 +50,22 @@ fn color_at(t: f32) -> gpui::Rgba {
     }
 }
 
+/// Where along the rainbow a strip is, as the tag of its glyphs.
+fn tag(along: f32) -> u32 {
+    (along.rem_euclid(1.0) * GLYPH_TAGS as f32) as u32
+}
+
+/// How far the rainbow has scrolled, in periods.
+fn phase() -> f32 {
+    (START.elapsed().as_secs_f64() % CYCLE_SECONDS / CYCLE_SECONDS) as f32
+}
+
+/// The colour now of the glyphs [`paint`] painted with a tag.
+pub(crate) fn recolor() -> impl Fn(u32) -> gpui::Hsla {
+    let phase = phase();
+    move |tag| color_at(tag as f32 / GLYPH_TAGS as f32 - phase).into()
+}
+
 fn shape(
     text: SharedString,
     font: &Font,
@@ -86,7 +102,7 @@ pub(crate) fn paint(
         _ => text.clone(),
     };
     let period = f32::from(shape(name, font, font_size, color_at(0.0), window).width()).max(1.0);
-    let phase = (START.elapsed().as_secs_f64() % CYCLE_SECONDS / CYCLE_SECONDS) as f32;
+    let phase = phase();
 
     // Strips begin on device pixels, so that there is no seam between two of them. One more at
     // each side takes the antialiasing that reaches beyond the text.
@@ -99,21 +115,24 @@ pub(crate) fn paint(
 
     for strip in 0..strips {
         let x = start + strip as f32 * step;
-        let color = color_at((x + step / 2.0 - left) / period - phase);
+        let along = (x + step / 2.0 - left) / period;
+        let color = color_at(along - phase);
         let line = shape(text.clone(), font, font_size, color, window);
         let bounds = Bounds::new(
             point(px(x), area.origin.y),
             size(px(step), area.size.height),
         );
         let painted = window.with_content_mask(Some(ContentMask { bounds }), |window| {
-            line.paint(
-                area.origin,
-                area.size.height,
-                TextAlign::Left,
-                None,
-                window,
-                cx,
-            )
+            window.with_glyph_tag(tag(along), |window| {
+                line.paint(
+                    area.origin,
+                    area.size.height,
+                    TextAlign::Left,
+                    None,
+                    window,
+                    cx,
+                )
+            })
         });
         if let Err(error) = painted {
             tracing::warn!(%error, "could not paint a rainbow nick");

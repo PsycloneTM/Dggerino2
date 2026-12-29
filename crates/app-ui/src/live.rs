@@ -16,7 +16,8 @@
 //!
 //! For the performance check, `DGG_PERF=1` shows paint times in that bar, and `DGG_STRESS=200`
 //! also repeats recent messages 200 times a second. With `DGG_STRESS_TEXT` as well, the load is
-//! that text in made-up messages instead (see `live/stress.rs`). The figures are logged too.
+//! that text in made-up messages instead (see `live/stress.rs`). The bar also counts what the
+//! window was drawn for, by name or by the line of code that asked. The figures are logged too.
 
 use std::{
     collections::{HashMap, VecDeque},
@@ -50,6 +51,7 @@ mod login;
 mod menus;
 mod pages;
 mod panes;
+mod parts;
 mod popup;
 mod resize;
 mod ripple;
@@ -173,6 +175,9 @@ enum Connection {
     Refused,
 }
 
+/// How long without a frame means that the window has none for now.
+const FRAMES_STOPPED: Duration = Duration::from_millis(100);
+
 /// The performance check, on if `DGG_PERF` or `DGG_STRESS` is set.
 struct Perf {
     /// Messages repeated a second.
@@ -196,6 +201,7 @@ impl Perf {
         if stress.is_none() && std::env::var_os("DGG_PERF").is_none() {
             return None;
         }
+        gpui::record_draw_reasons();
         Some(Self {
             // A made-up load comes from the chat thread, so nothing is repeated here.
             stress: match stress::Load::from_env() {
@@ -1211,6 +1217,13 @@ struct ChatWindow {
     timeouts: editors::TimeoutButtons,
     /// Which window the fields below belong to for now (see `surfaces`).
     current: u64,
+    /// Raised by every change the parts around the messages could show.
+    revision: u64,
+    /// What the parts of each window were built for.
+    built: HashMap<u64, parts::Built>,
+    /// The window being drawn keeps its parts.
+    parts_kept: bool,
+    parts: std::cell::RefCell<HashMap<parts::Key, Entity<parts::PartView>>>,
     /// The state of the other chat windows.
     parked: Vec<surfaces::Surface>,
     /// Popup chat windows that have not been drawn yet.
@@ -1228,6 +1241,8 @@ struct ChatWindow {
     /// Set by the image runtime when an image arrived.
     dirty: Arc<AtomicBool>,
     cleaned: Instant,
+    /// When a frame last took a step of the clock, if the next one will too.
+    framed: Option<Instant>,
     connection: Connection,
     perf: Option<Perf>,
     pin: Option<PinnedBanner>,
@@ -1574,6 +1589,40 @@ impl ChatWindow {
         }
     }
 
+    /// The timer's step of the animation clock. Returns how long to wait for the next one.
+    ///
+    /// While no window of ours is active, GPUI shows fewer frames than the timer has steps. So
+    /// then the frames themselves take the steps, and the timer only looks whether they still do:
+    /// a minimized window has none.
+    fn timer_tick(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Duration {
+        if cx.active_window().is_none() {
+            match self.framed {
+                Some(at) if at.elapsed() < FRAMES_STOPPED => return FRAMES_STOPPED,
+                Some(_) => {}
+                None => {
+                    self.framed = Some(Instant::now());
+                    cx.on_next_frame(window, Self::frame_tick);
+                }
+            }
+        }
+        // The views need the window to themselves.
+        let chat = cx.entity();
+        cx.defer(move |cx| chat.update(cx, Self::tick));
+        Duration::from_millis(FRAME_LENGTH_MS)
+    }
+
+    /// The step of the animation clock right before a frame, which then shows it.
+    fn frame_tick(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if cx.active_window().is_some() {
+            self.framed = None;
+            return;
+        }
+        self.framed = Some(Instant::now());
+        cx.on_next_frame(window, Self::frame_tick);
+        let chat = cx.entity();
+        cx.defer(move |cx| chat.update(cx, Self::tick));
+    }
+
     /// One step of the animation clock.
     fn tick(&mut self, cx: &mut Context<Self>) {
         let now = Instant::now();
@@ -1602,8 +1651,8 @@ impl ChatWindow {
             view.update(cx, |view, cx| {
                 if dirty {
                     view.relayout(cx);
-                } else if view.needs_paint(animate) {
-                    cx.notify();
+                } else {
+                    view.step(animate, cx);
                 }
             });
         }
@@ -1618,9 +1667,7 @@ impl ChatWindow {
         } else {
             let banners = std::iter::once(&self.pin_view).chain(&self.poll_views);
             for view in chats.iter().chain(banners) {
-                if view.read(cx).needs_paint(animate) {
-                    view.update(cx, |_, cx| cx.notify());
-                }
+                view.update(cx, |view, cx| view.step(animate, cx));
             }
         }
         for view in std::iter::once(&self.pin_view).chain(&self.poll_views) {
@@ -1658,18 +1705,34 @@ impl ChatWindow {
         let stats = self.view.update(cx, |view, _| view.take_paint_stats());
         let average = stats.total.as_secs_f64() * 1000.0 / f64::from(stats.frames.max(1));
         perf.report = format!(
-            "{:.0} msg/s · {:.0} paints/s · {average:.1} ms average · {:.1} ms slowest · \
+            "{:.0} msg/s · {:.0} paints/s · {:.0} touch-ups/s · {average:.1} ms average · {:.1} ms slowest · \
              {} over 16.7 ms · {} animated",
             f64::from(perf.received) / seconds,
             f64::from(stats.frames) / seconds,
+            f64::from(stats.touch_ups) / seconds,
             stats.slowest.as_secs_f64() * 1000.0,
             stats.slow,
             stats.animated,
         );
+        let mut reasons = gpui::take_draw_reasons();
+        reasons.sort_by_key(|(_, draws)| std::cmp::Reverse(*draws));
+        for (index, (why, draws)) in reasons.iter().enumerate() {
+            let why: Vec<_> = why.iter().map(ToString::to_string).collect();
+            let why = match &why[..] {
+                [] => "system".to_owned(),
+                why => why.join(" + "),
+            };
+            let start = if index == 0 {
+                "\nWindow drawn for: "
+            } else {
+                ", "
+            };
+            perf.report.push_str(&format!("{start}{draws} {why}"));
+        }
         tracing::info!(target: "perf", "{}", perf.report);
         perf.received = 0;
         perf.since = now;
-        cx.notify();
+        gpui::with_draw_reason("this line", || cx.notify());
     }
 
     fn view_event(&mut self, event: &ViewEvent, window: &mut Window, cx: &mut Context<Self>) {
@@ -2936,7 +2999,7 @@ fn session(
 
 impl ChatWindow {
     /// The tabs, at the chosen edge, and what the selected one holds.
-    fn notebook(&self, handles: bool, window: &Window, cx: &mut Context<Self>) -> Div {
+    fn notebook(&self, handles: bool, cx: &mut Context<Self>) -> Div {
         let position = self.appearance.tabs.position;
         let page = div()
             .debug_selector(|| "page".to_owned())
@@ -2946,7 +3009,7 @@ impl ChatWindow {
             .min_w_0()
             .min_h_0()
             .child(self.split_area(handles, cx));
-        let tabs = self.tab_strip(window, cx);
+        let tabs = self.part(parts::Part::Tabs, cx);
         let notebook = div().flex().flex_1().min_h_0();
         match position {
             TabPosition::Top => notebook.flex_col().child(tabs).child(page),
@@ -2963,8 +3026,7 @@ impl Render for ChatWindow {
         self.main_bounds = Some(window.bounds());
         let before = self.current;
         self.enter(surfaces::MAIN);
-        let title_bar = self.title_bar(window, cx).into_any_element();
-        let content = self.window_content(Some(title_bar), window, cx);
+        let content = self.window_content(true, window, cx);
         self.enter(before);
         content
     }
@@ -2974,13 +3036,15 @@ impl ChatWindow {
     /// The current window below its title bar: tabs, splits and what is over them.
     fn window_content(
         &mut self,
-        title_bar: Option<gpui::AnyElement>,
+        title_bar: bool,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Div {
         let id = self.current;
         self.window_active = owned::is_active(window);
-        crate::tooltip::window_drawn(window, cx);
+        if !self.keep_parts(window) {
+            crate::tooltip::window_drawn(window, cx);
+        }
         self.clear_marks();
         self.sync_panes(window, cx);
         self.mark_left_tab(cx);
@@ -3018,8 +3082,8 @@ impl ChatWindow {
                 .1))
             .line_height(px(18.0 * self.appearance.scale))
             .on_modifiers_changed(cx.listener(Self::modifiers_changed))
-            .children(title_bar)
-            .child(self.notebook(handles, window, cx))
+            .children(title_bar.then(|| self.part(parts::Part::TitleBar, cx)))
+            .child(self.notebook(handles, cx))
             .children(self.menu_layer(window, cx))
             .children(self.switcher_layer(cx))
             .children(self.resize_tracker(cx))
@@ -3186,6 +3250,8 @@ pub(crate) fn open_chat(saved: Option<Saved>, replaced: Option<AnyWindowHandle>,
                     }
                 })
                 .detach();
+                cx.observe_self(|this: &mut ChatWindow, _| this.parts_changed())
+                    .detach();
                 // stands in until the first split has its own
                 let (view, _) = chat_view(&appearance, window, cx);
                 let pin_view = cx.new(|_| {
@@ -3209,15 +3275,15 @@ pub(crate) fn open_chat(saved: Option<Saved>, replaced: Option<AnyWindowHandle>,
                     window,
                     cx,
                 );
-                cx.spawn(async move |this, cx| {
+                cx.spawn_in(window, async move |this, cx| {
+                    let mut wait = Duration::from_millis(FRAME_LENGTH_MS);
                     loop {
-                        cx.background_executor()
-                            .timer(Duration::from_millis(FRAME_LENGTH_MS))
-                            .await;
-                        let ticked = this.update(cx, |this: &mut ChatWindow, cx| this.tick(cx));
-                        if ticked.is_err() {
+                        cx.background_executor().timer(wait).await;
+                        let next = this.update_in(cx, ChatWindow::timer_tick);
+                        let Ok(next) = next else {
                             break;
-                        }
+                        };
+                        wait = next;
                     }
                 })
                 .detach();
@@ -3428,6 +3494,10 @@ pub(crate) fn open_chat(saved: Option<Saved>, replaced: Option<AnyWindowHandle>,
                     header_hovered: None,
                     timeouts: editors::TimeoutButtons::new(cx),
                     current: surfaces::MAIN,
+                    revision: 0,
+                    built: HashMap::new(),
+                    parts_kept: false,
+                    parts: Default::default(),
                     parked: Vec::new(),
                     unopened: popups,
                     popups: Vec::new(),
@@ -3439,6 +3509,7 @@ pub(crate) fn open_chat(saved: Option<Saved>, replaced: Option<AnyWindowHandle>,
                     clock,
                     dirty,
                     cleaned: Instant::now(),
+                    framed: None,
                     connection: Connection::Connecting,
                     perf: Perf::from_env(),
                     pin: None,

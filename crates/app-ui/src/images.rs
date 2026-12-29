@@ -9,7 +9,7 @@ use std::{
 
 use chat_images::{Bitmap, ImagePtr, ImageSet, image::MarginsF};
 use chat_layout::ImageSource;
-use gpui::{RenderImage, Window};
+use gpui::{Bounds, Pixels, RenderImage, Window};
 
 /// How often unused GPUI copies are looked for, and how long one may stay unused.
 const SWEEP_INTERVAL: Duration = Duration::from_secs(5);
@@ -127,11 +127,14 @@ impl PaintImage for () {
     }
 }
 
+/// A place in the chat, the picture that is there and the one to show instead.
+type Changed = (Option<Bounds<Pixels>>, Arc<Bitmap>, Arc<Bitmap>);
+
 /// What moves in the last painted picture of a view, to paint it again only once that has changed.
 #[derive(Debug)]
 pub(crate) struct Moving<Img> {
     /// The animated images, each with the frame that was painted.
-    images: Vec<(Img, Arc<Bitmap>)>,
+    images: Vec<(Img, Arc<Bitmap>, Option<Bounds<Pixels>>)>,
     /// Something without frames, a rainbow nick, which is different at every tick.
     always: bool,
 }
@@ -152,10 +155,16 @@ impl<Img: Clone + PaintImage> Moving<Img> {
         self.always = false;
     }
 
-    /// `image` was painted, showing `frame`. Still images are not kept.
-    pub(crate) fn painted(&mut self, image: &Img, frame: &Arc<Bitmap>) {
+    /// `image` was painted into `area`, if that is known yet, showing `frame`. Still images are not
+    /// kept.
+    pub(crate) fn painted(
+        &mut self,
+        image: &Img,
+        frame: &Arc<Bitmap>,
+        area: Option<Bounds<Pixels>>,
+    ) {
         if image.animated() {
-            self.images.push((image.clone(), frame.clone()));
+            self.images.push((image.clone(), frame.clone(), area));
         }
     }
 
@@ -169,10 +178,33 @@ impl<Img: Clone + PaintImage> Moving<Img> {
         u32::try_from(self.images.len()).unwrap_or(u32::MAX)
     }
 
+    /// The animated images whose picture has changed: where they are, what is on screen there and what
+    /// replaces it. Copies of an emote can share pictures without being in step, so each is listed.
+    /// Notes the new pictures as painted, so the caller has to show them.
+    pub(crate) fn take_changed(&mut self) -> Vec<Changed> {
+        let mut changed = Vec::new();
+        for (image, painted, area) in &mut self.images {
+            let Some(now) = image.loaded_bitmap() else {
+                continue;
+            };
+            if Arc::ptr_eq(&now, painted) {
+                continue;
+            }
+            let shown = std::mem::replace(painted, now.clone());
+            changed.push((*area, shown, now));
+        }
+        changed
+    }
+
+    /// Whether a rainbow nick was painted.
+    pub(crate) fn rainbow(&self) -> bool {
+        self.always
+    }
+
     /// Whether painting now would show something else.
     pub(crate) fn outdated(&self) -> bool {
         self.always
-            || self.images.iter().any(|(image, painted)| {
+            || self.images.iter().any(|(image, painted, _)| {
                 // unused frames can have been freed: that alone is nothing new to show
                 image
                     .loaded_bitmap()
@@ -227,6 +259,12 @@ impl RenderCache {
         Some(image)
     }
 
+    /// The copy of `bitmap`, if it was painted.
+    pub(crate) fn painted(&self, bitmap: &Arc<Bitmap>) -> Option<Arc<RenderImage>> {
+        let cached = self.images.get(&(Arc::as_ptr(bitmap) as usize))?;
+        Some(cached.image.clone())
+    }
+
     /// Frees the copies that have not been painted for a while, also on the GPU.
     pub(crate) fn sweep(&mut self, window: &mut Window) {
         let now = Instant::now();
@@ -266,6 +304,10 @@ mod tests {
     use std::{cell::RefCell, rc::Rc, sync::Arc};
 
     use chat_images::Bitmap;
+    use gpui::{
+        AnyView, App, Bounds, Context, Entity, IntoElement, Render, RenderImage, StyleRefinement,
+        TestAppContext, VisualTestContext, Window, canvas, div, point, prelude::*, px,
+    };
 
     use super::{Moving, PaintImage, straight_bgra};
 
@@ -301,8 +343,8 @@ mod tests {
         let (moving, still) = (image(true), image(false));
         let mut painted = Moving::default();
         assert!(!painted.outdated());
-        painted.painted(&moving, &first);
-        painted.painted(&still, &first);
+        painted.painted(&moving, &first, None);
+        painted.painted(&still, &first, None);
         assert_eq!(painted.images(), 1);
         assert!(!painted.outdated(), "the same frame is still showing");
 
@@ -315,6 +357,155 @@ mod tests {
         assert!(!painted.outdated());
         painted.painted_text();
         assert!(painted.outdated(), "a rainbow nick never rests");
+    }
+
+    #[test]
+    fn changed_frames_are_taken_once() {
+        let frame = || Arc::new(Bitmap::new(1, 1, vec![0; 4]).unwrap());
+        let (first, second) = (frame(), frame());
+        let image = Fake {
+            frame: Rc::new(RefCell::new(Some(first.clone()))),
+            animated: true,
+        };
+        let mut painted = Moving::default();
+        // twice in the chat, and a copy that started later
+        let later = Fake {
+            frame: Rc::new(RefCell::new(Some(first.clone()))),
+            animated: true,
+        };
+        let area = |y| {
+            Some(Bounds::new(
+                point(px(0.0), px(y)),
+                gpui::size(px(28.0), px(28.0)),
+            ))
+        };
+        painted.painted(&image, &first, area(0.0));
+        painted.painted(&image, &first, area(30.0));
+        painted.painted(&later, &first, area(60.0));
+        assert!(painted.take_changed().is_empty());
+
+        image.frame.replace(Some(second.clone()));
+        let changed = painted.take_changed();
+        assert_eq!(
+            changed.iter().map(|(area, ..)| *area).collect::<Vec<_>>(),
+            [area(0.0), area(30.0)]
+        );
+        for (_, shown, next) in &changed {
+            assert!(Arc::ptr_eq(shown, &first) && Arc::ptr_eq(next, &second));
+        }
+        assert!(!painted.outdated());
+        assert!(painted.take_changed().is_empty());
+    }
+
+    /// Paints one image, as a chat paints an emote.
+    struct Drawn(Arc<RenderImage>);
+
+    impl Render for Drawn {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            let image = self.0.clone();
+            let paint = move |bounds, (), window: &mut Window, _: &mut App| {
+                window
+                    .paint_image(bounds, bounds, Default::default(), image, 0, false)
+                    .unwrap();
+            };
+            canvas(|_, _, _| (), paint).size(px(28.0))
+        }
+    }
+
+    struct Holder(Entity<Drawn>);
+
+    impl Render for Holder {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            let kept = StyleRefinement::default().size(px(28.0));
+            div()
+                .size_full()
+                .child(AnyView::from(self.0.clone()).cached(kept))
+        }
+    }
+
+    #[gpui::test]
+    fn a_swapped_picture_stays_when_the_frame_is_replayed(cx: &mut TestAppContext) {
+        let [first, second, other] = [1, 2, 3].map(|shade| {
+            let buffer = image::RgbaImage::from_pixel(4, 4, image::Rgba([shade; 4]));
+            Arc::new(RenderImage::new(vec![image::Frame::new(buffer)]))
+        });
+        let shown = first.clone();
+        let (holder, cx) = cx.add_window_view(move |_, cx| Holder(cx.new(|_| Drawn(shown))));
+        cx.run_until_parked();
+        let tile = |cx: &mut VisualTestContext| {
+            cx.update(|window, _| {
+                let sprites = &window.rendered_scene().polychrome_sprites;
+                assert_eq!(sprites.len(), 1);
+                sprites[0].tile
+            })
+        };
+        let swap = |cx: &mut VisualTestContext, from: &Arc<RenderImage>, to: &Arc<_>| {
+            let swaps = [(None, from.clone(), Arc::clone(to))];
+            cx.update(|window, _| window.touch_up(&swaps, None).unwrap())
+        };
+        let before = tile(cx);
+        assert!(!swap(cx, &other, &second), "that one is not on screen");
+        assert_eq!(tile(cx), before);
+        assert!(swap(cx, &first, &second));
+        let after = tile(cx);
+        assert_ne!(after, before);
+
+        // the picture's view is kept, so its part of the frame is replayed
+        holder.update(cx, |_, cx| cx.notify());
+        cx.run_until_parked();
+        assert_eq!(tile(cx), after);
+        assert!(swap(cx, &second, &first));
+        assert_eq!(tile(cx), before);
+    }
+
+    /// Paints one picture twice, as two messages with the same emote do.
+    struct Twice(Arc<RenderImage>);
+
+    impl Render for Twice {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            div().flex().flex_col().children((0..2).map(|_| {
+                let image = self.0.clone();
+                let paint = move |bounds, (), window: &mut Window, _: &mut App| {
+                    window
+                        .paint_image(bounds, bounds, Default::default(), image, 0, false)
+                        .unwrap();
+                };
+                canvas(|_, _, _| (), paint).size(px(28.0))
+            }))
+        }
+    }
+
+    #[gpui::test]
+    fn copies_of_a_picture_change_on_their_own(cx: &mut TestAppContext) {
+        let [first, second] = [1, 2].map(|shade| {
+            let buffer = image::RgbaImage::from_pixel(4, 4, image::Rgba([shade; 4]));
+            Arc::new(RenderImage::new(vec![image::Frame::new(buffer)]))
+        });
+        let shown = first.clone();
+        let (_, cx) = cx.add_window_view(move |_, _| Twice(shown));
+        cx.run_until_parked();
+        let tiles = |cx: &mut VisualTestContext| {
+            cx.update(|window, _| {
+                let sprites = &window.rendered_scene().polychrome_sprites;
+                sprites.iter().map(|sprite| sprite.tile).collect::<Vec<_>>()
+            })
+        };
+        let area = |y| Bounds::new(point(px(0.0), px(y)), gpui::size(px(28.0), px(28.0)));
+        let before = tiles(cx);
+        assert_eq!(before.len(), 2);
+        assert_eq!(before[0], before[1]);
+
+        let swap = |cx: &mut VisualTestContext, y, from: &Arc<_>, to: &Arc<_>| {
+            let swaps = [(Some(area(y)), Arc::clone(from), Arc::clone(to))];
+            cx.update(|window, _| window.touch_up(&swaps, None).unwrap())
+        };
+        assert!(swap(cx, 28.0, &first, &second));
+        let after = tiles(cx);
+        assert_eq!(after[0], before[0], "the other copy stays");
+        assert_ne!(after[1], before[1]);
+        // the first is still known to be on screen
+        assert!(swap(cx, 0.0, &first, &second));
+        assert_eq!(tiles(cx), [after[1]; 2]);
     }
 
     #[test]

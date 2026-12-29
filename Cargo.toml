@@ -59,4 +59,5 @@ print_stdout = "warn"
 print_stderr = "warn"
 
 [patch.crates-io]
+gpui = { path = "vendor/gpui" }
 gpui_platform_windows = { path = "vendor/gpui_platform_windows" }

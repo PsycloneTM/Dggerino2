@@ -151,6 +151,7 @@ impl ChatWindow {
         let hint = placeholder(&self.user_name);
         input.update(cx, |input, cx| input.set_placeholder(hint, cx));
         let input_events = cx.observe(&input, |this: &mut Self, input, cx| {
+            this.parts_changed();
             if input == this.input {
                 this.update_names(cx);
             }

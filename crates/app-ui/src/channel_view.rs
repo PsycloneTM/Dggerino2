@@ -32,9 +32,10 @@ use chat_model::{
 use chat_rules::commands::Command;
 use gpui::prelude::*;
 use gpui::{
-    App, Bounds, ClipboardItem, Context, DispatchPhase, EventEmitter, FocusHandle, KeyDownEvent,
-    Modifiers, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, ScrollEvent,
-    SharedString, TextAlign, TextRun, Window, canvas, div, fill, point, px, size,
+    AnyWindowHandle, App, Bounds, ClipboardItem, Context, DispatchPhase, EventEmitter, FocusHandle,
+    Hsla, KeyDownEvent, Modifiers, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent,
+    Pixels, ScrollEvent, SharedString, TextAlign, TextRun, Window, canvas, div, fill, point, px,
+    size, with_draw_reason,
 };
 
 use crate::{
@@ -414,6 +415,9 @@ fn is_clickable(link: &Link) -> bool {
 
 /// One frame at 60 per second.
 const SLOW_PAINT: Duration = Duration::from_micros(16_667);
+/// How long a view only gets new pictures before it is painted again, which also keeps its still
+/// images from being freed as unused.
+const REPAINTED: Duration = Duration::from_secs(2);
 
 /// How long painting took since the last [`ChannelView::take_paint_stats`].
 #[derive(Debug, Clone, Copy, Default)]
@@ -428,6 +432,8 @@ pub struct PaintStats {
     pub slow: u32,
     /// The most animated images painted in one frame.
     pub animated: u32,
+    /// Frames that only got new pictures and colours, without a paint.
+    pub touch_ups: u32,
 }
 
 /// The text of a tooltip given as the small HTML subset of the emote manifests.
@@ -455,17 +461,9 @@ fn tip_layers(layers: usize) -> (usize, bool) {
     }
 }
 
-/// Paints `frame` of `image` into `rect`, the room it takes in the layout. Its margins reach beyond that.
-fn paint_picture<Img: PaintImage>(
-    image: &Img,
-    frame: Arc<Bitmap>,
-    rect: Bounds<Pixels>,
-    rendered: &mut RenderCache,
-    window: &mut Window,
-) {
-    let Some(data) = rendered.get(frame) else {
-        return;
-    };
+/// Where the picture of `image` goes if `rect` is the room it takes in the layout. Its margins reach
+/// beyond that.
+fn picture_area<Img: PaintImage>(image: &Img, rect: Bounds<Pixels>) -> Bounds<Pixels> {
     // The margins are scaled as the image is.
     let margins = image.margins();
     let (width, height) = image.layout_size();
@@ -481,13 +479,25 @@ fn paint_picture<Img: PaintImage>(
         px((margins.left * kx) as f32),
         px((margins.top * ky) as f32),
     );
-    let area = Bounds::new(
+    Bounds::new(
         rect.origin - corner,
         size(
             px((rect_width + (margins.left + margins.right) * kx) as f32),
             px((rect_height + (margins.top + margins.bottom) * ky) as f32),
         ),
-    );
+    )
+}
+
+/// Paints `frame` into `area`, margins included.
+fn paint_picture(
+    frame: Arc<Bitmap>,
+    area: Bounds<Pixels>,
+    rendered: &mut RenderCache,
+    window: &mut Window,
+) {
+    let Some(data) = rendered.get(frame) else {
+        return;
+    };
     if let Err(error) = window.paint_image(area, area, Default::default(), data, 0, false) {
         tracing::warn!(%error, "could not paint an image");
     }
@@ -541,6 +551,8 @@ pub struct ChannelView<Img, Set> {
     generation: u64,
     /// What moved at the last paint.
     moving: Moving<Img>,
+    /// The window of the last paint, and when that was.
+    painted_in: Option<(AnyWindowHandle, Instant)>,
     /// The pointer, while it is over the view.
     pointer: Option<gpui::Point<Pixels>>,
     /// The pointer is on the scrollbar, or drags it, so the thumb is drawn wide.
@@ -664,6 +676,7 @@ impl<Img: Clone + PaintImage + 'static, Set: ImageLinks + 'static> ChannelView<I
             over_link: false,
             generation: 0,
             moving: Moving::default(),
+            painted_in: None,
             pointer: None,
             over_bar: false,
             scrolls: false,
@@ -938,13 +951,57 @@ impl<Img: Clone + PaintImage + 'static, Set: ImageLinks + 'static> ChannelView<I
     /// Lays the messages out again, after an image arrived with its real size.
     pub fn relayout(&mut self, cx: &mut Context<Self>) {
         self.generation += 1;
-        cx.notify();
+        with_draw_reason("emote loaded", || cx.notify());
     }
 
     /// Whether the view has to be painted again: it is scrolling or, if `animate`, an emote has
     /// come to its next frame. Painting draws the whole window, so not at every tick.
     pub fn needs_paint(&self, animate: bool) -> bool {
         self.scrollbar.is_animating() || (animate && self.moving.outdated())
+    }
+
+    /// Shows what has moved since the last call, if anything. Where only emotes and rainbow
+    /// nicks did, the frame on screen gets their new pictures and colours, and nothing is painted.
+    pub fn step(&mut self, animate: bool, cx: &mut Context<Self>) {
+        if self.needs_paint(animate) && !(self.touch_up(cx)) {
+            let why = if self.scrollbar.is_animating() {
+                "scrolling"
+            } else if self
+                .painted_in
+                .is_some_and(|(_, at)| at.elapsed() >= REPAINTED)
+            {
+                "safety repaint"
+            } else {
+                "emote moved"
+            };
+            with_draw_reason(why, || cx.notify());
+        }
+    }
+
+    fn touch_up(&mut self, cx: &mut Context<Self>) -> bool {
+        let Some((window, at)) = self.painted_in else {
+            return false;
+        };
+        if self.scrollbar.is_animating() || at.elapsed() >= REPAINTED {
+            return false;
+        }
+        let mut swaps = Vec::new();
+        for (area, shown, next) in self.moving.take_changed() {
+            let (Some(shown), Some(next)) =
+                (self.rendered.painted(&shown), self.rendered.get(next))
+            else {
+                return false;
+            };
+            swaps.push((area, shown, next));
+        }
+        let recolor = self.moving.rainbow().then(rainbow::recolor);
+        let recolor = recolor
+            .as_ref()
+            .map(|recolor| recolor as &dyn Fn(u32) -> Hsla);
+        let shown = window.update(cx, |_, window, _| window.touch_up(&swaps, recolor));
+        let shown = matches!(shown, Ok(Ok(true)));
+        self.stats.touch_ups += u32::from(shown);
+        shown
     }
 
     /// The paint times since the last call.
@@ -995,7 +1052,7 @@ impl<Img: Clone + PaintImage + 'static, Set: ImageLinks + 'static> ChannelView<I
             self.selection = Selection::default();
             self.selecting = false;
         }
-        cx.notify();
+        with_draw_reason("message changed", || cx.notify());
     }
 
     /// The messages held, oldest first, with those waiting for a pause to end.
@@ -1046,7 +1103,7 @@ impl<Img: Clone + PaintImage + 'static, Set: ImageLinks + 'static> ChannelView<I
         } else {
             self.scrollbar.set_maximum(self.layouts.len() as f64);
         }
-        cx.notify();
+        with_draw_reason("new message", || cx.notify());
     }
 
     /// Lays out message `index` if needed and returns its height.
@@ -1371,7 +1428,8 @@ impl<Img: Clone + PaintImage + 'static, Set: ImageLinks + 'static> ChannelView<I
             }],
         };
         for (image, frame) in &moving {
-            self.moving.painted(image, frame);
+            // it is placed later
+            self.moving.painted(image, frame, None);
         }
         let (font, font_size) = self.fonts.resolve(FontStyle::ChatMediumSmall, self.scale);
         Some(Tip {
@@ -1897,6 +1955,7 @@ impl<Img: Clone + PaintImage + 'static, Set: ImageLinks + 'static> ChannelView<I
         self.paint_tooltip(window, cx);
         self.paint_menu(window, cx);
         self.rendered.sweep(window);
+        self.painted_in = Some((window.window_handle(), started));
 
         let took = started.elapsed();
         self.stats.frames += 1;
@@ -2086,6 +2145,24 @@ impl<Img: Clone + PaintImage + 'static, Set: ImageLinks + 'static> ChannelView<I
             let area = size(self.bounds.size.width, px(layout.height() as f32));
             window.paint_quad(fill(Bounds::new(origin, area), color(background)));
         }
+        // The splatter behind a finished combo. Every layer is asked for its picture, also one under
+        // the next, so that it is loaded once that is gone.
+        let splat = container.background_rect();
+        let area = Bounds::new(
+            origin + point(px(splat.x as f32), px(splat.y as f32)),
+            size(px(splat.width as f32), px(splat.height as f32)),
+        );
+        let mut layers = container.background_layers().iter().peekable();
+        while let Some((layer, _)) = layers.next() {
+            if let Paint::Image(image) = layer
+                && let Some(frame) = image.current_bitmap()
+                && layers.peek().is_none_or(|(_, opacity)| *opacity < 1.0)
+            {
+                let area = picture_area(image, area);
+                paint_picture(frame, area, &mut self.rendered, window);
+            }
+        }
+
         if let Some((key, since)) = self.flash
             && message_key(layout.message()) == key
         {
@@ -2135,14 +2212,9 @@ impl<Img: Clone + PaintImage + 'static, Set: ImageLinks + 'static> ChannelView<I
                     px(element.rect.height as f32),
                 );
                 if let Some(frame) = image.current_bitmap() {
-                    self.moving.painted(image, &frame);
-                    paint_picture(
-                        image,
-                        frame,
-                        Bounds::new(at, area),
-                        &mut self.rendered,
-                        window,
-                    );
+                    let area = picture_area(image, Bounds::new(at, area));
+                    self.moving.painted(image, &frame, Some(area));
+                    paint_picture(frame, area, &mut self.rendered, window);
                 }
                 continue;
             }

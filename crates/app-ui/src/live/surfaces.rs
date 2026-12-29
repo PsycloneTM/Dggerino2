@@ -97,6 +97,7 @@ pub(super) fn history_search_box(
         &search,
         window,
         move |this: &mut ChatWindow, _, window, cx| {
+            this.parts_changed();
             this.in_window(id, |this| this.history_query_changed(window, cx));
         },
     )
@@ -325,7 +326,7 @@ impl ChatWindow {
                 self.enter(id);
             }
         }
-        self.in_window(id, |this| this.window_content(None, window, cx))
+        self.in_window(id, |this| this.window_content(false, window, cx))
     }
 
     fn new_surface(&self, popup: Unopened, window: &mut Window, cx: &mut Context<Self>) -> Surface {

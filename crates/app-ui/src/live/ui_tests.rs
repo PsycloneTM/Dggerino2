@@ -905,3 +905,136 @@ fn a_poll_option_votes_and_copies(cx: &mut TestAppContext) {
         assert_eq!(kind, menus::MenuKind::PollOption);
     });
 }
+
+#[gpui::test]
+fn parts_are_kept_until_the_window_changes(cx: &mut TestAppContext) {
+    let chat = open(cx, json!({}));
+    let (window, cx) = (chat.window, chat.cx);
+    let kept = |cx: &mut VisualTestContext| window.read_with(cx, |chat, _| chat.parts_kept);
+    let view = window.read_with(cx, |chat, _| chat.view.clone());
+    for _ in 0..2 {
+        // as for the next frame of an emote
+        view.update(cx, |_, cx| cx.notify());
+        cx.run_until_parked();
+        assert!(kept(cx));
+    }
+    window.update(cx, |_, cx| cx.notify());
+    cx.run_until_parked();
+    assert!(!kept(cx));
+
+    view.update(cx, |_, cx| cx.notify());
+    cx.run_until_parked();
+    assert!(kept(cx));
+    let input = window.read_with(cx, |chat, _| chat.input.clone());
+    input.update(cx, |_, cx| cx.notify());
+    cx.run_until_parked();
+    assert!(!kept(cx));
+}
+
+/// A rainbow nick scrolls in the frame on screen, without the chat being painted.
+#[gpui::test]
+fn a_rainbow_nick_moves_without_a_paint(cx: &mut TestAppContext) {
+    let mut chat = open(cx, json!({}));
+    let mut message = Messages.system_message("rainbow");
+    message.elements[0]
+        .add_flags(chat_model::element_flags::MessageElementFlags::DGG_RAINBOW_USERNAME);
+    chat.update(Update::Add(Arc::new(message)));
+    let view = chat.window.read_with(chat.cx, |chat, _| chat.view.clone());
+    view.update(chat.cx, |view, _| view.take_paint_stats());
+    view.update(chat.cx, |view, cx| view.step(true, cx));
+    chat.cx.run_until_parked();
+    let stats = view.update(chat.cx, |view, _| view.take_paint_stats());
+    assert_eq!((stats.frames, stats.touch_ups), (0, 1));
+
+    // nothing moves with animations off
+    view.update(chat.cx, |view, cx| view.step(false, cx));
+    let stats = view.update(chat.cx, |view, _| view.take_paint_stats());
+    assert_eq!((stats.frames, stats.touch_ups), (0, 0));
+}
+
+/// The splatter of a finished combo is stretched behind its text, unless another one covers it.
+#[gpui::test]
+fn a_combo_has_its_splatter(cx: &mut TestAppContext) {
+    use chat_model::{element::MessageElement, element_flags::MessageElementFlags as Flags};
+
+    let mut chat = open(cx, json!({}));
+    let mut message = Messages.system_message("combo");
+    message.elements[0].add_flags(Flags::DGG_COMBO_BODY);
+    for shade in [1, 2] {
+        let pixels = chat_images::Bitmap::new(2, 2, vec![shade; 16]).unwrap();
+        let image = chat_images::Image::from_bitmap(Arc::new(pixels), 1.0);
+        let flags = Flags::TEXT | Flags::DGG_COMBO_SPLAT;
+        message.elements.push(MessageElement::image(image, flags));
+    }
+    chat.update(Update::Add(Arc::new(message)));
+    let painted = chat.cx.update(|window, _| {
+        let sprites = &window.rendered_scene().polychrome_sprites;
+        let sizes = sprites.iter().map(|sprite| sprite.bounds.size);
+        sizes.collect::<Vec<_>>()
+    });
+    assert_eq!(painted.len(), 1);
+    assert!(painted[0].width > painted[0].height);
+
+    // a selection stays in sight over it
+    let selected = |chat: &mut Chat| {
+        chat.cx.update(|window, _| {
+            let scene = window.rendered_scene();
+            let splat = &scene.polychrome_sprites[0];
+            let over = |quad: &&gpui::Quad| {
+                quad.order > splat.order
+                    && quad.bounds.left() == splat.bounds.left()
+                    && quad.bounds.right() == splat.bounds.right()
+            };
+            let at = splat
+                .bounds
+                .center()
+                .map(|at| px(at.as_f32() / window.scale_factor()));
+            (scene.quads.iter().filter(over).count(), at)
+        })
+    };
+    let (before, at) = selected(&mut chat);
+    assert_eq!(before, 0);
+    for click_count in [1, 2] {
+        chat.cx.simulate_event(gpui::MouseDownEvent {
+            position: at,
+            button: gpui::MouseButton::Left,
+            click_count,
+            ..Default::default()
+        });
+        chat.cx.simulate_event(gpui::MouseUpEvent {
+            position: at,
+            button: gpui::MouseButton::Left,
+            click_count,
+            ..Default::default()
+        });
+    }
+    chat.cx.run_until_parked();
+    assert_eq!(selected(&mut chat).0, 1);
+}
+
+/// The performance check tells what the window was drawn for.
+#[gpui::test]
+fn draws_have_reasons(cx: &mut TestAppContext) {
+    let mut chat = open(cx, json!({}));
+    gpui::record_draw_reasons();
+    chat.update(Update::Add(Arc::new(Messages.system_message("one"))));
+    let reasons = |why: Vec<(Vec<gpui::DrawReason>, u32)>| {
+        let names = |why: Vec<gpui::DrawReason>| why.iter().map(ToString::to_string).collect();
+        why.into_iter()
+            .map(|(why, draws)| (names(why), draws))
+            .collect::<Vec<(Vec<_>, _)>>()
+    };
+    assert_eq!(
+        reasons(gpui::take_draw_reasons()),
+        [(vec!["new message".to_owned()], 1)]
+    );
+
+    // code without a name is given by its place
+    chat.window.update(chat.cx, |_, cx| cx.notify());
+    let line = line!() - 1;
+    chat.cx.run_until_parked();
+    assert_eq!(
+        reasons(gpui::take_draw_reasons()),
+        [(vec![format!("ui_tests.rs:{line}")], 1)]
+    );
+}
