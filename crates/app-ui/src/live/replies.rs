@@ -466,12 +466,12 @@ impl ChatWindow {
         let UnopenedThread { pane, channel, .. } = self.unopened_threads.remove(at);
         let split = self.pane_of(pane.split);
         let Some(source) = split.map(|split| split.source.clone()) else {
-            window.remove_window();
+            super::popup::close_after_frame(window, cx);
             return;
         };
         let thread = pane.thread.clone();
         let Some(root) = thread.root().cloned() else {
-            window.remove_window();
+            super::popup::close_after_frame(window, cx);
             return;
         };
         let reply = Reply {

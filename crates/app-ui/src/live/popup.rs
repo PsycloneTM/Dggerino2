@@ -360,6 +360,16 @@ impl Render for Popup {
     }
 }
 
+/// Closes `window` from its own drawing. GPUI still needs it until the frame is done, and logs an
+/// error if it is gone.
+pub(super) fn close_after_frame(window: &Window, cx: &App) {
+    let closing = window.spawn(cx, async move |cx| {
+        // fails if it was closed in the meantime
+        let _ = cx.update(|window, _| window.remove_window());
+    });
+    closing.detach();
+}
+
 /// The root of popup chat window `id`.
 pub(super) fn window_popup(
     id: u64,

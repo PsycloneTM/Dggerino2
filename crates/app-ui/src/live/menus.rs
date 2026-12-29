@@ -1316,7 +1316,7 @@ impl Render for MenuPopup {
             })
         });
         if body.is_none() {
-            window.defer(cx, |window, _| window.remove_window());
+            super::popup::close_after_frame(window, cx);
         }
         let chat = self.chat.clone();
         div()
