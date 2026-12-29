@@ -463,7 +463,8 @@ SPDX-FileCopyrightText = "2022 - 2025 Zed Industries, Inc."
 SPDX-License-Identifier = "Apache-2.0"
 
 [[annotations]]
-# Zed's GPUI, vendored to add `Window::touch_up` and `Window::with_glyph_tag`.
+# Zed's GPUI, vendored to add `Window::touch_up` and `Window::with_glyph_tag`, and to build
+# on FreeBSD.
 path = "vendor/gpui/**"
 SPDX-FileCopyrightText = "2022 - 2025 Zed Industries, Inc."
 SPDX-License-Identifier = "Apache-2.0"

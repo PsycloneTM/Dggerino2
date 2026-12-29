@@ -36,6 +36,9 @@ twitch-helix = { path = "../twitch-helix" }
 twitch-irc = { path = "../twitch-irc" }
 url = "2"
 raw-window-handle = "0.6"
+
+# they know no other systems
+[target.'cfg(any(windows, target_os = "macos", target_os = "linux"))'.dependencies]
 crash-handler = "0.8"
 minidumper = "0.11"
 

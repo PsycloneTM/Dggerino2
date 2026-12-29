@@ -18,6 +18,10 @@ pub mod images;
 mod input;
 mod links;
 mod live;
+#[cfg(any(windows, target_os = "macos", target_os = "linux"))]
+mod minidump;
+#[cfg(not(any(windows, target_os = "macos", target_os = "linux")))]
+#[path = "no_minidump.rs"]
 mod minidump;
 mod more_settings;
 mod online;
