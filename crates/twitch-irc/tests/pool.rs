@@ -200,7 +200,6 @@ async fn reconnects_when_twitch_asks() {
     for expected in [
         ChannelsChange::Connected,
         ChannelsChange::ReconnectRequested,
-        ChannelsChange::Healthy,
         ChannelsChange::Disconnected,
         ChannelsChange::Connected,
     ] {

@@ -382,8 +382,8 @@ impl Pool {
                 if let Some(settings) = &self.settings {
                     connection.irc.open(settings.clone());
                 }
-                self.emit_channels(names.clone(), ChannelsChange::ReconnectRequested);
-                self.emit_channels(names, ChannelsChange::Healthy);
+                // Nothing about the new connection yet: that comes with its `Connected`.
+                self.emit_channels(names, ChannelsChange::ReconnectRequested);
             }
             ConnectionEvent::Message(message) => self.emit(PoolEvent::Message(message)),
         }
