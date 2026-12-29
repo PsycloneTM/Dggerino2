@@ -133,6 +133,7 @@ use tokio::sync::{
     broadcast::error::RecvError,
     mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel},
 };
+use twitch_chat::accounts::AccountManager as TwitchAccounts;
 
 use crate::{
     appearance::{Appearance, HeaderParts, Saved},
@@ -390,6 +391,8 @@ enum Command {
         channel: String,
         line: String,
     },
+    /// The Twitch accounts changed; `/accounts` as it is saved.
+    TwitchAccounts(serde_json::Value),
     /// Send this to a Twitch chat, as it is.
     TwitchSend {
         channel: String,
@@ -768,6 +771,7 @@ async fn serve(
                     }
                     Some(Command::Say(line)) => server.channel().send_message(&line),
                     Some(Command::TwitchShow(names)) => twitch.show(&names),
+                    Some(Command::TwitchAccounts(accounts)) => twitch.set_accounts(accounts),
                     Some(Command::TwitchSay { channel, line }) => twitch.say(&channel, &line),
                     Some(Command::TwitchSend { channel, line }) => twitch.send(&channel, &line),
                     Some(Command::Vote(option)) => server.cast_poll_vote(option),
@@ -1129,8 +1133,8 @@ struct ChatWindow {
     twitch: HashMap<String, twitch_chats::Shown>,
     /// The channels the chat thread was last told of.
     twitch_told: Vec<String>,
-    /// The login name of the Twitch account.
-    twitch_user: Option<String>,
+    /// The Twitch accounts.
+    twitch_accounts: TwitchAccounts,
     /// The window's tabs.
     tabs: Notebook<TabDescriptor>,
     closed_splits: ClosedSplits,
@@ -3210,6 +3214,11 @@ pub(crate) fn open_chat(saved: Option<Saved>, replaced: Option<AnyWindowHandle>,
     let accounts = saved.as_ref().map_or_else(AccountManager::new, |saved| {
         app_core::accounts::load(&saved.settings)
     });
+    let twitch_accounts = saved
+        .as_ref()
+        .and_then(|saved| saved.settings.value("/accounts"))
+        .map(|accounts| TwitchAccounts::load(&accounts))
+        .unwrap_or_default();
     let theme_name = match saved
         .as_ref()
         .and_then(|saved| saved.settings.value("/appearance/theme/name"))
@@ -3521,7 +3530,7 @@ pub(crate) fn open_chat(saved: Option<Saved>, replaced: Option<AnyWindowHandle>,
                     backlog: VecDeque::new(),
                     twitch: HashMap::new(),
                     twitch_told: Vec::new(),
-                    twitch_user: None,
+                    twitch_accounts,
                     input,
                     typed,
                     chat_shown,

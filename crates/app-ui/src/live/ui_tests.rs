@@ -1032,3 +1032,43 @@ fn a_split_changes_to_a_twitch_channel_and_back(cx: &mut TestAppContext) {
     chat.update(Update::Twitch("forsen".to_owned(), late));
     assert_eq!(texts(&view, chat.cx), ["from destiny.gg"]);
 }
+
+/// The "Advanced" tab adds a Twitch account and has the chats use it, once all is filled in.
+#[gpui::test]
+fn a_twitch_account_is_added_from_its_fields(cx: &mut TestAppContext) {
+    let mut chat = open(cx, json!({}));
+    let window = chat.window.clone();
+    let add = |chat: &mut Chat, values: [&str; 4]| {
+        chat.cx.update(|gpui_window, cx| {
+            window.update(cx, |chat, cx| {
+                let inputs = chat.login.twitch_inputs();
+                for (input, value) in inputs.into_iter().zip(values) {
+                    input.update(cx, |input, cx| input.set_text(value, gpui_window, cx));
+                }
+                chat.login.open_advanced();
+                chat.verify_login(cx);
+            });
+        });
+        chat.cx.run_until_parked();
+    };
+    let told = |chat: &mut Chat| {
+        chat.requests()
+            .into_iter()
+            .find_map(|command| match command {
+                Command::TwitchAccounts(accounts) => Some(accounts),
+                _ => None,
+            })
+    };
+
+    chat.requests();
+    add(&mut chat, ["someone", "1", "", "token"]);
+    assert_eq!(told(&mut chat), None);
+
+    add(&mut chat, ["someone", "1", "client", "token"]);
+    let accounts = told(&mut chat).unwrap();
+    assert_eq!(accounts["current"], "someone");
+    assert_eq!(accounts["uid1"]["clientID"], "client");
+    window.read_with(chat.cx, |chat, _| {
+        assert_eq!(chat.name_in(Some("any")), "someone");
+    });
+}

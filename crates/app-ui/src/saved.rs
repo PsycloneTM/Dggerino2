@@ -17,6 +17,7 @@ use chat_rules::{
 };
 use dgg::AccountManager;
 use serde_json::Value;
+use twitch_chat::accounts::AccountManager as TwitchAccounts;
 
 use crate::appearance::Saved;
 
@@ -346,6 +347,39 @@ pub(crate) fn save_accounts(file: &Path, manager: &AccountManager) {
     });
     if let Err(error) = result {
         tracing::warn!(%error, "could not save the accounts");
+    }
+}
+
+/// Saves the Twitch accounts where the C++ keeps them. The file is read again first.
+pub(crate) fn save_twitch_accounts(file: &Path, manager: &TwitchAccounts) {
+    let result = SettingsStore::load(file).and_then(|settings| {
+        let Value::Object(wanted) = manager.to_settings() else {
+            return Ok(());
+        };
+        // entries of accounts that are gone; ones that can't be read are left
+        if let Some(Value::Object(existing)) = settings.value("/accounts") {
+            for (key, entry) in existing {
+                let single = serde_json::json!({ key.clone(): entry });
+                let readable = !TwitchAccounts::load(&single).accounts().is_empty();
+                if !wanted.contains_key(&key) && readable {
+                    settings.remove(&format!("/accounts/{key}"))?;
+                }
+            }
+        }
+        for (key, value) in wanted {
+            match value {
+                Value::Object(fields) => {
+                    for (field, value) in fields {
+                        settings.set_value(&format!("/accounts/{key}/{field}"), value)?;
+                    }
+                }
+                value => settings.set_value(&format!("/accounts/{key}"), value)?,
+            }
+        }
+        settings.save().map(drop)
+    });
+    if let Err(error) = result {
+        tracing::warn!(%error, "could not save the Twitch accounts");
     }
 }
 

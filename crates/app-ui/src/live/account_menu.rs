@@ -23,8 +23,8 @@ pub(super) const LEFT_OF_NAME: f32 = 30.0;
 /// The margins of a window's layout in Fusion.
 const MARGIN: f32 = 11.0;
 
-/// The pages of the `MicroNotebook`. Only destiny.gg accounts are ported, so the others list
-/// nobody (WP-403, WP-501).
+/// The pages of the `MicroNotebook`. Kick's accounts aren't ported, so that one lists nobody
+/// (WP-501).
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub(super) enum AccountTab {
     Twitch,
@@ -90,8 +90,10 @@ impl ChatWindow {
 
     fn account_lines(&self, tab: AccountTab, cx: &mut Context<Self>) -> Vec<Stateful<Div>> {
         let anonymous = " - anonymous - ".to_owned();
-        if tab != AccountTab::Dgg {
-            return vec![self.account_line(anonymous, true)];
+        match tab {
+            AccountTab::Kick => return vec![self.account_line(anonymous, true)],
+            AccountTab::Twitch => return self.twitch_account_lines(anonymous, cx),
+            AccountTab::Dgg => {}
         }
         let current = self.accounts.current().username().to_owned();
         let mut accounts = vec![(String::new(), anonymous)];
@@ -113,6 +115,36 @@ impl ChatWindow {
                         let name = name.clone();
                         this.act_from_account_menu(cx, move |this, window, cx| {
                             this.switch_account(&name, window, cx);
+                        });
+                    },
+                ))
+            })
+            .collect()
+    }
+
+    fn twitch_account_lines(
+        &self,
+        anonymous: String,
+        cx: &mut Context<Self>,
+    ) -> Vec<Stateful<Div>> {
+        let current = self.twitch_accounts.current();
+        let current = (!current.is_anonymous()).then(|| current.username.clone());
+        let mut accounts = vec![(None, anonymous)];
+        let saved = self.twitch_accounts.accounts().iter();
+        accounts.extend(
+            saved.map(|account| (Some(account.username.clone()), account.username.clone())),
+        );
+        accounts
+            .into_iter()
+            .map(|(name, shown)| {
+                let selected = name == current;
+                self.account_line(shown, selected).on_click(cx.listener(
+                    move |this, _: &ClickEvent, _, cx| {
+                        let name = name.clone();
+                        this.act_from_account_menu(cx, move |this, _, cx| {
+                            this.twitch_accounts
+                                .set_current(name.as_deref().unwrap_or_default());
+                            this.twitch_accounts_changed(cx);
                         });
                     },
                 ))
@@ -178,7 +210,8 @@ impl ChatWindow {
         cx: &mut Context<Self>,
     ) -> Div {
         // Without accounts there is only the one page.
-        let several = !self.accounts.accounts().is_empty();
+        let several =
+            !self.accounts.accounts().is_empty() || !self.twitch_accounts.accounts().is_empty();
         let open = if several {
             self.account_tab
         } else {

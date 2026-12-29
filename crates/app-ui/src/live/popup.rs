@@ -487,6 +487,11 @@ impl ChatWindow {
             PopupKind::Hotkey => self.hotkey_texts(),
             PopupKind::FilterCreator => self.filter_texts(),
             PopupKind::RenameTab => self.rename_texts(),
+            // a token typed before doesn't stay in its box
+            PopupKind::Login => {
+                let fields = self.login.twitch_inputs().into_iter();
+                fields.map(|field| (field, String::new())).collect()
+            }
             PopupKind::ChangeChannel => self.channel_texts(),
             _ => Vec::new(),
         };

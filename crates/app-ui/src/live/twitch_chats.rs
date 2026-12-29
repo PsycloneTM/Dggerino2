@@ -5,13 +5,13 @@ use std::collections::VecDeque;
 
 use chat_rules::builtins;
 use gpui::{Context, Entity, Window};
-use twitch_chat::channel::StreamStatus;
+use twitch_chat::{accounts::TwitchAccount, channel::StreamStatus};
 
 use super::{
     BannerView, ChatMessage, ChatWindow, Command, header_parts_title, scrollback,
     splits::twitch_channels, twitch,
 };
-use crate::twitch::TwitchUpdate;
+use crate::{saved::save_twitch_accounts, twitch::TwitchUpdate};
 
 /// What the window keeps of a Twitch channel.
 #[derive(Default)]
@@ -69,6 +69,40 @@ impl ChatWindow {
         self.send_twitch_channels();
     }
 
+    /// Saves the accounts after a change and has the chats use them.
+    pub(super) fn twitch_accounts_changed(&mut self, cx: &mut Context<Self>) {
+        if let Some(file) = &self.settings_file {
+            save_twitch_accounts(file, &self.twitch_accounts);
+        }
+        let accounts = self.twitch_accounts.to_settings();
+        // Fails only if the chat thread is gone.
+        let _ = self.typed.send(Command::TwitchAccounts(accounts));
+        let hint = super::panes::placeholder(self.name_in(Some("")));
+        let inputs: Vec<_> = self
+            .all_panes()
+            .filter(|pane| pane.twitch.is_some())
+            .map(|pane| pane.input.clone())
+            .collect();
+        for input in inputs {
+            let hint = hint.clone();
+            input.update(cx, |input, cx| input.set_placeholder(hint, cx));
+        }
+        cx.notify();
+    }
+
+    /// Adds a Twitch account and uses it, or says what is missing
+    /// (`logInWithCredentials`).
+    pub(super) fn add_twitch_account(&mut self, account: TwitchAccount) -> Result<(), String> {
+        let missing = account.missing();
+        if !missing.is_empty() {
+            return Err(missing.join("\n"));
+        }
+        let name = account.username.clone();
+        self.twitch_accounts.add(account);
+        self.twitch_accounts.set_current(&name);
+        Ok(())
+    }
+
     fn views_of(&self, chat: Option<&str>) -> Vec<Entity<BannerView>> {
         self.all_panes()
             .filter(|pane| pane.twitch.as_deref() == chat)
@@ -90,7 +124,14 @@ impl ChatWindow {
     /// The account's name in this chat, as the input box's hint has it.
     pub(super) fn name_in(&self, chat: Option<&str>) -> &str {
         match chat {
-            Some(_) => self.twitch_user.as_deref().unwrap_or("anonymous"),
+            Some(_) => {
+                let account = self.twitch_accounts.current();
+                if account.is_anonymous() {
+                    "anonymous"
+                } else {
+                    &account.username
+                }
+            }
             None => &self.user_name,
         }
     }
@@ -139,20 +180,6 @@ impl ChatWindow {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if let TwitchUpdate::Account(user) = update {
-            self.twitch_user = user;
-            let inputs: Vec<_> = self
-                .all_panes()
-                .filter(|pane| pane.twitch.is_some())
-                .map(|pane| pane.input.clone())
-                .collect();
-            let hint = super::panes::placeholder(self.name_in(Some(channel)));
-            for input in inputs {
-                let hint = hint.clone();
-                input.update(cx, |input, cx| input.set_placeholder(hint, cx));
-            }
-            return;
-        }
         // what was on its way for a channel that has been left
         if !self.twitch_told.iter().any(|name| name == channel) {
             return;
@@ -214,7 +241,6 @@ impl ChatWindow {
                     let _ = self.typed.send(Command::TwitchSend { channel, line });
                 }
             }
-            TwitchUpdate::Account(_) => {}
         }
     }
 }

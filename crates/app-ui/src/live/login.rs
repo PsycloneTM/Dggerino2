@@ -1,14 +1,15 @@
 // SPDX-License-Identifier: MIT
-//! "Add new account": `LoginDialog.cpp`, whose Dgg tab is `DggLoginPage.cpp`. The other tabs
-//! look as they do there, but can't add accounts before their sites are ported (WP-403,
-//! WP-501), so their controls are greyed.
+//! "Add new account": `LoginDialog.cpp`, whose Basic and Advanced tabs add Twitch accounts and
+//! whose Dgg tab is `DggLoginPage.cpp`. The Kick tab looks as it does there, but can't add
+//! accounts before Kick is ported (WP-501), so its controls are greyed.
 
 use dgg::{DggAccountData, is_plausible_login_key};
 use gpui::prelude::*;
 use gpui::{
-    ClickEvent, Context, Div, Entity, HighlightStyle, InteractiveText, Stateful, StyledText,
-    UnderlineStyle, Window, div, px, rgb,
+    ClickEvent, ClipboardItem, Context, Div, Entity, HighlightStyle, InteractiveText, Stateful,
+    StyledText, UnderlineStyle, Window, div, px, rgb,
 };
+use twitch_chat::accounts::TwitchAccount;
 
 use super::{ChatWindow, Command, popup::PopupKind, settings_input_style};
 use crate::input::{self, TextInput};
@@ -23,7 +24,9 @@ const LINK: u32 = 0x2a_82_da;
 
 /// `QPalette::Disabled` text.
 const GREYED: u32 = 0x7f_7f_7f;
-const NOT_YET: &str = "Only destiny.gg accounts can be added yet.";
+const NOT_YET: &str = "Kick accounts can't be added yet.";
+/// Where Twitch logins are made.
+const CLIENT_LOGIN: &str = "https://chatterino.com/client_login";
 /// The public proxy that `KickLoginPage.cpp` offers.
 const KICK_PROXY: &str = "c7-auth.nerixyz.de";
 
@@ -52,6 +55,8 @@ enum Status {
 pub(super) struct Login {
     tab: Tab,
     key: Entity<TextInput>,
+    /// The Advanced tab's username, user ID, client ID and OAuth token.
+    twitch: [Entity<TextInput>; 4],
     status: Option<Status>,
     /// Counts the checks, so that only the answer to the running one is taken.
     attempt: u64,
@@ -67,9 +72,16 @@ impl Login {
         key.update(cx, |key, _| key.set_masked());
         // the button depends on the text
         cx.observe(&key, |_, _, cx| cx.notify()).detach();
+        let twitch = ["Username", "User ID", "Client ID", "OAuth token"].map(|name| {
+            let field = input::new("", "", name, settings_input_style(), cx);
+            cx.observe(&field, |_, _, cx| cx.notify()).detach();
+            field
+        });
+        twitch[3].update(cx, |token, _| token.set_masked());
         Self {
             tab: Tab::Dgg,
             key,
+            twitch,
             status: None,
             attempt: 0,
         }
@@ -77,6 +89,15 @@ impl Login {
 
     pub(super) fn key_input(&self) -> Entity<TextInput> {
         self.key.clone()
+    }
+
+    pub(super) fn twitch_inputs(&self) -> [Entity<TextInput>; 4] {
+        self.twitch.clone()
+    }
+
+    #[cfg(test)]
+    pub(super) fn open_advanced(&mut self) {
+        self.tab = Tab::Advanced;
     }
 
     #[cfg(test)]
@@ -113,6 +134,10 @@ impl ChatWindow {
     /// Checks the typed key with the site (`DggLoginPage::verify`).
     pub(super) fn verify_login(&mut self, cx: &mut Context<Self>) {
         // Enter reaches this from every tab
+        if self.login.tab == Tab::Advanced {
+            self.add_typed_twitch_account(cx);
+            return;
+        }
         if self.login.checking() || self.login.tab != Tab::Dgg {
             return;
         }
@@ -131,6 +156,49 @@ impl ChatWindow {
             });
         } else {
             self.login.status = Some(Status::Failed(IMPLAUSIBLE.to_owned()));
+        }
+        cx.notify();
+    }
+
+    /// "Add user" of the Advanced tab.
+    fn add_typed_twitch_account(&mut self, cx: &mut Context<Self>) {
+        let [username, user_id, client_id, oauth_token] = self
+            .login
+            .twitch_inputs()
+            .map(|input| input.read(cx).content.trim().to_owned());
+        // "Add user" does nothing before all four are filled in
+        if [&username, &user_id, &client_id, &oauth_token]
+            .iter()
+            .any(|value| value.is_empty())
+        {
+            return;
+        }
+        let account = TwitchAccount {
+            username,
+            user_id,
+            client_id,
+            oauth_token,
+        };
+        self.finish_twitch_login(account, cx);
+    }
+
+    /// "Paste login info": takes what the login page copied, and clears the clipboard so that
+    /// the token isn't pasted anywhere by accident.
+    fn paste_twitch_login(&mut self, cx: &mut Context<Self>) {
+        let text = cx.read_from_clipboard().and_then(|item| item.text());
+        cx.write_to_clipboard(ClipboardItem::new_string(String::new()));
+        let account = TwitchAccount::from_login_info(text.unwrap_or_default().trim());
+        self.finish_twitch_login(account, cx);
+    }
+
+    fn finish_twitch_login(&mut self, account: TwitchAccount, cx: &mut Context<Self>) {
+        match self.add_twitch_account(account) {
+            Ok(()) => {
+                self.login.forget();
+                self.close_popup(PopupKind::Login, cx);
+                self.twitch_accounts_changed(cx);
+            }
+            Err(error) => self.login.status = Some(Status::Failed(error)),
         }
         cx.notify();
     }
@@ -160,8 +228,8 @@ impl ChatWindow {
     pub(super) fn login_body(&self, cx: &mut Context<Self>) -> Div {
         let open = self.login.tab;
         let page = match open {
-            Tab::Basic => self.basic_page(),
-            Tab::Advanced => self.advanced_page(),
+            Tab::Basic => self.basic_page(cx),
+            Tab::Advanced => self.advanced_page(cx),
             Tab::Kick => self.kick_page(),
             Tab::Dgg => self.dgg_page(cx),
         };
@@ -171,6 +239,10 @@ impl ChatWindow {
                 .cursor_pointer()
                 .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
                     this.login.tab = tab;
+                    // what one tab said doesn't concern another
+                    if !this.login.checking() {
+                        this.login.status = None;
+                    }
                     cx.notify();
                 }))
         });
@@ -193,7 +265,7 @@ impl ChatWindow {
                     .child(
                         div()
                             .text_color(rgb(GREYED))
-                            .children((open != Tab::Dgg).then_some(NOT_YET)),
+                            .children((open == Tab::Kick).then_some(NOT_YET)),
                     )
                     .child(
                         self.settings_button("login-close", "Close", true)
@@ -218,27 +290,41 @@ impl ChatWindow {
             .h(self.scaled(25.0))
     }
 
-    /// `BasicLoginWidget`, for Twitch.
-    fn basic_page(&self) -> Div {
-        self.login_page().justify_center().child(
-            div()
-                .flex()
-                .gap(self.scaled(6.0))
-                .child(
-                    self.wide_button("twitch-browser", "Log in (Opens in browser)", false)
-                        .w(self.scaled(171.0))
-                        .px_0(),
-                )
-                .child(
-                    self.wide_button("twitch-paste", "Paste login info", false)
-                        .flex_1(),
-                ),
-        )
+    /// What the last try to add a Twitch account said.
+    fn twitch_status(&self) -> Option<Div> {
+        match &self.login.status {
+            Some(Status::Failed(error)) => Some(div().text_color(rgb(ERROR)).child(error.clone())),
+            _ => None,
+        }
     }
 
-    /// `AdvancedLoginWidget`, for Twitch. The fields take no text, as nothing can be done with
-    /// a token yet.
-    fn advanced_page(&self) -> Div {
+    /// `BasicLoginWidget`, for Twitch.
+    fn basic_page(&self, cx: &Context<Self>) -> Div {
+        self.login_page()
+            .justify_center()
+            .child(
+                div()
+                    .flex()
+                    .gap(self.scaled(6.0))
+                    .child(
+                        self.wide_button("twitch-browser", "Log in (Opens in browser)", true)
+                            .w(self.scaled(171.0))
+                            .px_0()
+                            .on_click(|_, _, cx| cx.open_url(CLIENT_LOGIN)),
+                    )
+                    .child(
+                        self.wide_button("twitch-paste", "Paste login info", true)
+                            .flex_1()
+                            .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
+                                this.paste_twitch_login(cx);
+                            })),
+                    ),
+            )
+            .children(self.twitch_status())
+    }
+
+    /// `AdvancedLoginWidget`, for Twitch.
+    fn advanced_page(&self, cx: &Context<Self>) -> Div {
         let steps = [
             "1. Fill in your username",
             "2. Fill in your user ID",
@@ -246,16 +332,20 @@ impl ChatWindow {
             "4. Fill in your OAuth token",
             "5. Press Add user",
         ];
-        let fields = ["Username", "User ID", "Client ID", "OAuth token"].map(|name| {
+        let inputs = self.login.twitch_inputs();
+        let filled = inputs
+            .iter()
+            .all(|input| !input.read(cx).content.trim().is_empty());
+        let names = ["Username", "User ID", "Client ID", "OAuth token"];
+        let fields = names.into_iter().zip(inputs).map(|(name, input)| {
             div()
                 .flex()
                 .items_center()
                 .child(div().flex_none().w(self.scaled(83.0)).child(name))
                 .child(
-                    self.input_frame(div())
+                    self.input_frame(div().child(input))
                         .flex_1()
-                        .m(self.scaled(1.0))
-                        .opacity(0.5),
+                        .m(self.scaled(1.0)),
                 )
         });
         self.login_page()
@@ -265,12 +355,24 @@ impl ChatWindow {
                 div()
                     .flex()
                     .gap(self.scaled(6.0))
-                    .child(self.wide_button("twitch-add", "Add user", false).flex_1())
                     .child(
-                        self.wide_button("twitch-clear", "Clear fields", false)
-                            .flex_1(),
+                        self.wide_button("twitch-add", "Add user", filled)
+                            .flex_1()
+                            .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
+                                this.add_typed_twitch_account(cx);
+                            })),
+                    )
+                    .child(
+                        self.wide_button("twitch-clear", "Clear fields", true)
+                            .flex_1()
+                            .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
+                                for input in this.login.twitch_inputs() {
+                                    input.update(cx, |input, cx| input.reset(window, cx));
+                                }
+                            })),
                     ),
             )
+            .children(self.twitch_status())
     }
 
     /// `KickLoginPage`, with the public proxy chosen.

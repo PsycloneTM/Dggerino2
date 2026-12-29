@@ -63,8 +63,6 @@ pub(crate) enum TwitchUpdate {
         stream: StreamStatus,
     },
     Alert(HighlightAlert),
-    /// The login name of the account, or `None` for a guest. Of no channel.
-    Account(Option<String>),
     /// A line from the input box that no Twitch command took.
     NotACommand(String),
 }
@@ -350,6 +348,9 @@ pub(crate) struct TwitchChats {
     rules: Arc<Rules>,
     tell: Tell,
     server: Option<Arc<Server>>,
+    host: Option<Arc<Host>>,
+    /// `/accounts` as the window last had it, if it has changed it.
+    accounts: Option<Value>,
     open: HashMap<String, Open>,
 }
 
@@ -372,14 +373,16 @@ impl TwitchChats {
             rules,
             tell,
             server: None,
+            host: None,
+            accounts: None,
             open: HashMap::new(),
         }
     }
 
-    fn start(&self) -> Arc<Server> {
+    fn start(&mut self) -> Arc<Server> {
         let saved = Saved::load(self.setup.settings_file.as_deref());
-        let accounts = saved.value("/accounts").unwrap_or_default();
-        let accounts = AccountManager::load(&accounts);
+        let accounts = self.accounts.clone().or_else(|| saved.value("/accounts"));
+        let accounts = AccountManager::load(&accounts.unwrap_or_default());
         let emojis = Emojis::embedded()
             .map(|mut emojis| {
                 emojis.set_emoji_set(&self.setup.emoji_set);
@@ -389,7 +392,6 @@ impl TwitchChats {
             .ok();
         let user = accounts.current();
         let username = (!user.is_anonymous()).then(|| user.username.clone());
-        (self.tell)("", TwitchUpdate::Account(username.clone()));
         let host = Arc::new(Host {
             rules: self.rules.clone(),
             emojis,
@@ -397,6 +399,7 @@ impl TwitchChats {
             username: Mutex::new(username),
             highlights: Mutex::default(),
         });
+        self.host = Some(host.clone());
         let builder = Arc::new(Moderation {
             style: TimeoutStackStyle::DontStackBeyondUserMessage,
             time_of_day: |timestamp_ms| {
@@ -438,6 +441,18 @@ impl TwitchChats {
         server
     }
 
+    /// Uses these accounts from now on, as `/accounts` saves them.
+    pub(crate) fn set_accounts(&mut self, accounts: Value) {
+        if let (Some(server), Some(host)) = (&self.server, &self.host) {
+            let manager = AccountManager::load(&accounts);
+            let user = manager.current();
+            *locked(&host.username) = (!user.is_anonymous()).then(|| user.username.clone());
+            *locked(&host.highlights) = None;
+            server.with_accounts(|held| *held = manager);
+        }
+        self.accounts = Some(accounts);
+    }
+
     /// Joins and leaves so that exactly the channels `names` are open. Call it on a Tokio
     /// runtime.
     pub(crate) fn show(&mut self, names: &[String]) {
@@ -449,7 +464,10 @@ impl TwitchChats {
             }
             let server = match &self.server {
                 Some(server) => server.clone(),
-                None => self.server.insert(self.start()).clone(),
+                None => {
+                    let server = self.start();
+                    self.server.insert(server).clone()
+                }
             };
             let channel = server.open_channel(name);
             self.open.insert(name.clone(), self.follow(name, channel));

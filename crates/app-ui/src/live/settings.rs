@@ -1632,9 +1632,21 @@ impl ChatWindow {
     }
 
     fn accounts_page(&self, cx: &mut Context<Self>) -> Div {
-        let accounts = self.accounts.accounts();
-        let selected = self.table_row.and_then(|row| accounts.get(row));
-        let name = selected.map(|account| account.username().to_owned());
+        // Twitch's first, as in `AccountModel`; the flag says which list it is in
+        let twitch = self.twitch_accounts.accounts().iter();
+        let twitch: Vec<_> = twitch
+            .map(|account| (true, account.username.clone(), account.username.clone()))
+            .collect();
+        let dgg = self.accounts.accounts().iter().map(|account| {
+            let name = account.username().to_owned();
+            (false, name, account.display_name().to_owned())
+        });
+        let dgg: Vec<_> = dgg.collect();
+        let accounts = twitch.iter().chain(&dgg);
+        let selected = self
+            .table_row
+            .and_then(|row| accounts.clone().nth(row))
+            .map(|(is_twitch, name, _)| (*is_twitch, name.clone()));
         let buttons = div()
             .flex()
             .gap(self.scaled(8.0))
@@ -1649,43 +1661,53 @@ impl ChatWindow {
             .child(
                 self.settings_button("remove", "Remove", true)
                     .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
-                        let Some(name) = name.clone() else {
+                        let Some((is_twitch, name)) = selected.clone() else {
                             return;
                         };
                         this.table_row = None;
                         this.in_main(cx, move |this, window, cx| {
-                            this.remove_account(&name, window, cx);
+                            if is_twitch {
+                                this.twitch_accounts.remove(&name);
+                                this.twitch_accounts_changed(cx);
+                            } else {
+                                this.remove_account(&name, window, cx);
+                            }
                         });
                     })),
             );
         let accent = self.color("accent");
-        let rows = accounts.iter().enumerate().map(|(index, account)| {
+        let row = |index: usize, shown: &str| {
             div()
                 .id(("account", index))
                 .px(self.scaled(6.0))
                 .cursor_pointer()
                 .when(self.table_row == Some(index), |row| row.bg(accent))
-                .child(account.display_name().to_owned())
+                .child(shown.to_owned())
                 .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
                     this.table_row = Some(index);
                     cx.notify();
                 }))
-        });
-        let list = div()
-            .min_h(self.scaled(448.0))
-            .bg(rgb(0x33_33_33))
-            // the name of the site above its accounts, as in `AccountModel`
-            .when(!accounts.is_empty(), |list| {
-                list.child(
-                    div()
-                        .px(self.scaled(6.0))
-                        .text_size(self.scaled(21.0))
-                        .line_height(self.scaled(30.0))
-                        .font_weight(FontWeight::LIGHT)
-                        .child("Dgg"),
-                )
-            })
-            .children(rows);
+        };
+        // the name of the site above its accounts, as in `AccountModel`
+        let site = |name: &'static str| {
+            div()
+                .px(self.scaled(6.0))
+                .text_size(self.scaled(21.0))
+                .line_height(self.scaled(30.0))
+                .font_weight(FontWeight::LIGHT)
+                .child(name)
+        };
+        let mut list = div().min_h(self.scaled(448.0)).bg(rgb(0x33_33_33));
+        let mut index = 0;
+        for (name, accounts) in [("Twitch", &twitch), ("Dgg", &dgg)] {
+            if !accounts.is_empty() {
+                list = list.child(site(name));
+            }
+            for (_, _, shown) in accounts {
+                list = list.child(row(index, shown));
+                index += 1;
+            }
+        }
         div().child(buttons).child(list)
     }
 
