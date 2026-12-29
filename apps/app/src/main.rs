@@ -57,6 +57,13 @@ fn start(args: &Args) -> Option<Start> {
     }))
 }
 
+/// Whether this copy is neither portable nor from a package manager.
+fn is_installed(args: &Args) -> bool {
+    let executable = std::env::current_exe().ok();
+    let modes = executable.and_then(|file| Some(Modes::load(file.parent()?, args.portable)));
+    modes.is_some_and(|modes| !modes.portable && !modes.externally_packaged)
+}
+
 /// Uses the Twitch account with this name, also from now on, as the C++ does
 /// (`TwitchAccountManager::load`).
 fn log_in_as(login: &str, settings: &SettingsStore, may_save: bool) {
@@ -92,5 +99,6 @@ fn main() {
         // The log file can't be opened: log without it. Fails only if logging is set up.
         let _ = logging::init(args.verbose, None);
     }
-    app_ui::run_chat(start(&args).unwrap_or(Start::Chat(None)), args.safe_mode);
+    let start = start(&args).unwrap_or(Start::Chat(None));
+    app_ui::run_chat(start, args.safe_mode, is_installed(&args));
 }

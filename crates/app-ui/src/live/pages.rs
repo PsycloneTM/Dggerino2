@@ -6,6 +6,7 @@ use gpui::{ClickEvent, Context, Div, PathPromptOptions, Stateful, div, img, rgb}
 use serde_json::Value;
 
 use super::ChatWindow;
+use super::notifications::{SHORTCUT, creates_shortcut};
 use super::settings::explained;
 
 pub(super) const CHANNELS: &str = "/notifications/twitch";
@@ -34,7 +35,6 @@ pub(super) fn defaults() -> Vec<(&'static str, Value)> {
         "/notifications/onAnyChannel",
         "/notifications/suppressInitialLive",
         "/notifications/enableToast",
-        "/notifications/createShortcutForToasts",
         "/notifications/customPlaySound",
         "/external/streamlink/useCustomPath",
         UPLOAD_ENABLED,
@@ -61,6 +61,7 @@ pub(super) fn defaults() -> Vec<(&'static str, Value)> {
         off.iter().map(|&path| (path, false.into())).collect();
     values.extend(empty.iter().map(|&path| (path, "".into())));
     values.push((UPLOAD_ASK, true.into()));
+    values.push((SHORTCUT, creates_shortcut().into()));
     values.push((CUSTOM_SOUND, DEFAULT_SOUND.into()));
     values.push((REACTION, 0.into()));
     values.push((QUALITY, "Choose".into()));
@@ -195,7 +196,7 @@ impl ChatWindow {
             .child(self.flag("/notifications/enableToast", "Show notification", cx))
             .when(cfg!(windows), |options| {
                 options.child(self.flag(
-                    "/notifications/createShortcutForToasts",
+                    SHORTCUT,
                     "Create start menu shortcut (requires restart)",
                     cx,
                 ))

@@ -3324,8 +3324,9 @@ fn window_title() -> String {
 }
 
 /// Opens the chat window, connects to destiny.gg and returns when the application quits.
-pub fn run_chat(start: Start, safe_mode: bool) {
+pub fn run_chat(start: Start, safe_mode: bool, is_installed: bool) {
     SAFE_MODE.store(safe_mode, std::sync::atomic::Ordering::Relaxed);
+    notifications::IS_INSTALLED.store(is_installed, std::sync::atomic::Ordering::Relaxed);
     // src/RunGui.cpp::initSignalHandler: request normal shutdown so quit observers save.
     // Keep the registrations alive through the event loop, including recovery windows.
     #[cfg(unix)]

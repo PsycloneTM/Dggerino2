@@ -4,6 +4,7 @@
 
 use std::path::PathBuf;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use chat_model::message_sink::MessageContext;
@@ -26,6 +27,16 @@ use crate::twitch::Chat;
 /// How often the channels that aren't open are looked up.
 const POLL: Duration = Duration::from_secs(60);
 const SOUND: &str = "qrc:/sounds/ping2.wav";
+pub(super) const SHORTCUT: &str = "/notifications/createShortcutForToasts";
+
+/// Neither portable nor from a package manager, so that the application adds itself to the start
+/// menu unless the user says otherwise. Without that, Windows shows no notifications.
+pub(super) static IS_INSTALLED: AtomicBool = AtomicBool::new(false);
+
+/// What [`SHORTCUT`] is until the user chooses.
+pub(super) fn creates_shortcut() -> bool {
+    IS_INSTALLED.load(Ordering::Relaxed)
+}
 
 /// Looks up the notified channels now, and then every minute.
 pub(super) fn start(cx: &mut Context<ChatWindow>) -> Task<()> {
@@ -210,7 +221,9 @@ impl ChatWindow {
             reaction: self.toast_reaction(),
             silent: self.notification_flag("/notifications/enablePlaySound"),
             has_custom_player: self.has_custom_player(),
-            create_shortcut: self.notification_flag("/notifications/createShortcutForToasts"),
+            create_shortcut: self
+                .notification_value(SHORTCUT)
+                .map_or_else(creates_shortcut, |value| value == Value::Bool(true)),
         };
         twitch.show_toast(toast, self.avatar_folder());
     }
@@ -259,4 +272,21 @@ pub(super) fn controller(channels: Vec<Value>) -> NotificationController {
     let names = channels.into_iter();
     let names = names.filter_map(|name| serde_json::from_value(name).ok());
     NotificationController::new(names.collect())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_an_installed_copy_adds_itself_to_the_start_menu() {
+        let shortcut = || {
+            let mut values = super::super::pages::defaults().into_iter();
+            values.find(|(path, _)| *path == SHORTCUT)
+        };
+        assert_eq!(shortcut(), Some((SHORTCUT, false.into())));
+        IS_INSTALLED.store(true, Ordering::Relaxed);
+        assert_eq!(shortcut(), Some((SHORTCUT, true.into())));
+        IS_INSTALLED.store(false, Ordering::Relaxed);
+    }
 }
