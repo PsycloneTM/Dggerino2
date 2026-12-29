@@ -549,6 +549,16 @@ fn moderated(target: &str) -> HttpResponse {
     };
     let answer = match target.split('?').next() {
         Some("/moderation/channels") => json!({ "data": [{ "broadcaster_login": name }] }),
+        _ => return nameless(target),
+    };
+    HttpResponse::new(200, "application/json", answer.to_string())
+}
+
+/// The usual answers, but without the name of the account that is logged in: it would be the
+/// first one's, and the second one be taken for renamed.
+fn nameless(target: &str) -> HttpResponse {
+    let answer = match target {
+        "/validate" => json!({ "scopes": [] }),
         _ => answer(target),
     };
     HttpResponse::new(200, "application/json", answer.to_string())
@@ -594,9 +604,7 @@ async fn forgets_the_roles_of_the_account_before() {
     assert!(!chat.open_channel("chan").user_state().is_mod);
 
     // The last role is gone.
-    setup.http.set_handler(|target| {
-        HttpResponse::new(200, "application/json", answer(target).to_string())
-    });
+    setup.http.set_handler(nameless);
     chat.connect();
     until("loss of the role", || !second.user_state().is_mod).await;
 }

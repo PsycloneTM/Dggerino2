@@ -746,7 +746,8 @@ impl ChatWindow {
             (true, None) => "Show Twitch",
             (true, Some(_)) => "Show Kick",
         };
-        let button = self.flat_button("usercard-switch-avatar", label);
+        // a press on it must not move the window, as one beside it does
+        let button = self.flat_button("usercard-switch-avatar", label).occlude();
         Some(button.on_click(cx.listener(|this, _, _, cx| {
             let card = this.user_card.as_mut();
             if let Some(seventv) = card.and_then(|card| card.seventv.as_mut()) {
