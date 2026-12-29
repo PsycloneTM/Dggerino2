@@ -55,6 +55,7 @@ use crate::saved::{self, Rules};
 pub(crate) use cards::{CardFact, CardRequest};
 pub(crate) use followed::Followed;
 use settings::Values;
+pub(crate) use settings::similarity;
 
 pub(crate) type ChatLine = chat_model::message::Message<ImagePtr, ImageSet>;
 pub(crate) type ChatMessage = Arc<ChatLine>;

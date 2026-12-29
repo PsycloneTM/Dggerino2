@@ -103,7 +103,6 @@ pub(super) struct StreamTip {
 
 impl Render for StreamTip {
     fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
-        let stream = &self.stream;
         let tip = div()
             .flex()
             .flex_col()
@@ -116,6 +115,7 @@ impl Render for StreamTip {
             .text_color(rgb(0xff_ff_ff))
             .text_size(px(12.0))
             .line_height(px(16.0));
+        let stream = &self.stream;
         let title = SharedString::from(stream.title.clone());
         if !stream.is_live {
             return tip
@@ -144,7 +144,7 @@ impl Render for StreamTip {
                     "Live"
                 },
                 stream.uptime,
-                super::grouped(stream.viewers)
+                chat_util::helpers::grouped(stream.viewers)
             ))
         };
         tip.when(!title.is_empty(), |tip| {

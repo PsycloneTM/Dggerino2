@@ -3,6 +3,7 @@
 //! `chat-images` images.
 
 use std::{
+    borrow::Cow,
     collections::HashMap,
     num::NonZero,
     path::PathBuf,
@@ -30,6 +31,7 @@ use dgg::{
         words::{EmoteFactory, WordPart},
     },
 };
+use gpui::AssetSource as _;
 use tokio::{
     sync::{
         Semaphore,
@@ -38,7 +40,10 @@ use tokio::{
     task::JoinError,
 };
 
-use crate::{image_cache::ImageCache, overlay_text::OverlayText};
+use crate::{icons::Icons, image_cache::ImageCache, overlay_text::OverlayText};
+
+/// Starts the address of an image below `resources/`, as Qt writes one.
+const BUNDLED: &str = ":/";
 
 /// Images fetched from one server at the same time.
 const PARALLEL_LOADS: usize = 16;
@@ -142,8 +147,11 @@ impl Downloads {
         }
     }
 
-    /// The image at `url`, from the cache or else from the network.
+    /// The image at `url`: a bundled one, or from the cache or else from the network.
     async fn load(&self, url: String) -> Option<Vec<u8>> {
+        if let Some(path) = url.strip_prefix(BUNDLED) {
+            return Icons.load(path).ok().flatten().map(Cow::into_owned);
+        }
         let Some(cache) = self.cache.clone() else {
             return self.fetch(&url).await;
         };
@@ -275,6 +283,37 @@ fn emote(
         ImageSet::from_image(image(source, animation_start_position)),
     );
     emote.tooltip = Tooltip::from(tooltip);
+    Arc::new(emote)
+}
+
+/// An emote of Kick's (`KickEmotes::emoteForID`).
+pub(crate) fn kick_emote(id: &str, name: &str) -> EmotePtr<ImageSet> {
+    let source = EmoteImage::Autoscaled {
+        url: format!("https://files.kick.com/emotes/{id}/fullsize"),
+        size: 28,
+    };
+    emote(name, &format!("{name}\nKick Emote"), &source, None)
+}
+
+/// A badge of Kick's, drawn at the height of the others.
+pub(crate) fn kick_badge(url: &str, title: &str) -> EmotePtr<ImageSet> {
+    let source = EmoteImage::Autoscaled {
+        url: url.to_owned(),
+        size: 18,
+    };
+    emote(title, title, &source, None)
+}
+
+/// A badge of Kick's that the application carries.
+pub(crate) fn kick_site_badge(file: &str, title: &str) -> EmotePtr<ImageSet> {
+    let of = |side: u16, scale| {
+        let url = format!("{BUNDLED}kick/badges/{file}-{side}.webp");
+        let size = (u32::from(side), u32::from(side));
+        Image::from_url(&Url::from(url.as_str()), scale, Some(size))
+    };
+    let images = ImageSet::new(of(18, 1.0), of(36, 0.5), Image::empty());
+    let mut emote = Emote::new(title, images);
+    emote.tooltip = Tooltip::from(title);
     Arc::new(emote)
 }
 

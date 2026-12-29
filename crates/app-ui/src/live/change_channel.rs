@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 //! The dialog that picks the channel of a split (`SelectChannelDialog`), for "Change channel" and
-//! for new splits. Kick and combined channels can't be shown yet, so their tabs are greyed. A new
-//! split is added once a channel is picked; the C++ adds it empty first.
+//! for new splits. Combined channels can't be shown yet, so their tab is greyed. A new split is
+//! added once a channel is picked; the C++ adds it empty first.
 
 use app_core::{notebook::TabId, split_tree::Direction, window_layout::SplitDescriptor};
 use gpui::prelude::*;
@@ -12,6 +12,7 @@ use gpui::{
 
 use super::{ChatWindow, PanelKind, popup::PopupKind, settings_input_style, tabs};
 use crate::input::{self, TextInput};
+use kick::api::clean_slug;
 
 /// Which split the picked channel goes to, and in which window.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -27,6 +28,7 @@ enum Target {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Page {
     Twitch,
+    Kick,
     Dgg,
 }
 
@@ -67,20 +69,34 @@ pub(super) struct ChannelDialog {
     /// The place in [`CHOICES`].
     choice: usize,
     name: Entity<TextInput>,
-    /// The channel that the box starts with.
+    /// The box of the Kick tab.
+    kick: Entity<TextInput>,
+    /// The channels that the two boxes start with.
     text: String,
+    kick_text: String,
 }
 
 impl ChannelDialog {
     pub(super) fn new(cx: &mut Context<ChatWindow>) -> Self {
         let name = input::new("", "", "Channel name", settings_input_style(), cx);
-        cx.observe(&name, |_, _, cx| cx.notify()).detach();
+        let kick = input::new(
+            "",
+            "Channel name",
+            "Kick channel",
+            settings_input_style(),
+            cx,
+        );
+        for name in [&name, &kick] {
+            cx.observe(name, |_, _, cx| cx.notify()).detach();
+        }
         Self {
             target: None,
             page: Page::Twitch,
             choice: 0,
             name,
+            kick,
             text: String::new(),
+            kick_text: String::new(),
         }
     }
 
@@ -91,14 +107,36 @@ impl ChannelDialog {
         }
     }
 
-    /// What the name box starts with.
+    /// What the name boxes start with.
     pub(super) fn texts(&self) -> Vec<(Entity<TextInput>, String)> {
-        vec![(self.name.clone(), self.text.clone())]
+        vec![
+            (self.name.clone(), self.text.clone()),
+            (self.kick.clone(), self.kick_text.clone()),
+        ]
     }
 
     /// The box, if the dialog opens with the choice that has it.
     pub(super) fn typed_in(&self) -> Option<Entity<TextInput>> {
-        (self.page == Page::Twitch && self.choice == 0).then(|| self.name.clone())
+        match self.page {
+            Page::Twitch if self.choice == 0 => Some(self.name.clone()),
+            Page::Kick => Some(self.kick.clone()),
+            Page::Twitch | Page::Dgg => None,
+        }
+    }
+
+    /// Picks the Kick channel `name` for the split at `at`, as a user would.
+    #[cfg(test)]
+    pub(super) fn pick_kick(
+        &mut self,
+        (surface, tab, index): (u64, TabId, usize),
+        name: &str,
+        window: &mut Window,
+        cx: &mut Context<ChatWindow>,
+    ) {
+        self.target = Some(Target::Split(surface, tab, index));
+        self.page = Page::Kick;
+        self.kick
+            .update(cx, |kick, cx| kick.set_text(name, window, cx));
     }
 }
 
@@ -190,27 +228,39 @@ impl ChatWindow {
         let kind = current.map_or("twitch", |split| split.kind.as_str());
         let dialog = &mut self.channel_dialog;
         dialog.target = Some(target);
-        dialog.page = if kind == "dgg" {
-            Page::Dgg
-        } else {
-            Page::Twitch
+        dialog.page = match kind {
+            "dgg" => Page::Dgg,
+            "kick" => Page::Kick,
+            _ => Page::Twitch,
         };
         let choice = CHOICES.iter().position(|(choice, _, _)| *choice == kind);
         dialog.choice = choice.unwrap_or(0);
-        let channel = current.filter(|split| split.kind == "twitch");
-        dialog.text = channel.map_or_else(String::new, |split| split.channel.clone());
+        let channel = |kind| {
+            let split = current.filter(|split| split.kind == kind);
+            split.map_or_else(String::new, |split| split.channel.clone())
+        };
+        dialog.text = channel("twitch");
+        dialog.kick_text = channel("kick");
         // a dialog that is still open was for another split
         self.close_popup(PopupKind::ChangeChannel, cx);
         self.open_popup(PopupKind::ChangeChannel, cx);
     }
 
-    /// Shows what was picked in the split that the dialog is for.
+    /// Shows what was picked in the split that the dialog is for. A Kick tab without a name
+    /// changes nothing.
     pub(super) fn confirm_channel(&mut self, cx: &mut Context<Self>) {
         let Some(target) = self.channel_dialog.target.take() else {
             return;
         };
         let picked = match (self.channel_dialog.page, self.channel_dialog.choice) {
             (Page::Dgg, _) => dgg_split(),
+            (Page::Kick, _) => {
+                let slug = clean_slug(&self.channel_dialog.kick.read(cx).content);
+                if slug.is_empty() {
+                    return;
+                }
+                split_of("kick", slug)
+            }
             (Page::Twitch, 0) => twitch_split(self.channel_dialog.name.read(cx).content.trim()),
             (Page::Twitch, choice) => split_of(CHOICES[choice].0, String::new()),
         };
@@ -227,6 +277,8 @@ impl ChatWindow {
                     if let Some(split) = splits.get_mut(index) {
                         split.kind = picked.kind;
                         split.channel = picked.channel;
+                        // the saved ids are another channel's
+                        split.kick_ids = Default::default();
                     }
                     content.root = tree.to_layout(|&at| splits[at].clone());
                 }
@@ -327,7 +379,7 @@ impl ChatWindow {
         let open = self.channel_dialog.page;
         let tabs = [
             ("Twitch", Some(Page::Twitch)),
-            ("Kick", None),
+            ("Kick", Some(Page::Kick)),
             ("DGG", Some(Page::Dgg)),
             ("Multi", None),
         ];
@@ -362,6 +414,9 @@ impl ChatWindow {
                             let choice = this.channel_dialog.choice;
                             if page == Page::Twitch && choice == 0 {
                                 this.pick_choice(choice, window, cx);
+                            } else if page == Page::Kick {
+                                let focus = this.channel_dialog.kick.read(cx).focus_handle.clone();
+                                window.focus(&focus, cx);
                             }
                             cx.notify();
                         },
@@ -370,6 +425,12 @@ impl ChatWindow {
         });
         let page = match open {
             Page::Twitch => self.twitch_choices(cx),
+            Page::Kick => div()
+                .flex()
+                .flex_col()
+                .gap(px(8.0))
+                .child("Join a Kick channel's chat.")
+                .child(self.input_frame(self.channel_dialog.kick.clone())),
             Page::Dgg => div().child(about()),
         };
         div()

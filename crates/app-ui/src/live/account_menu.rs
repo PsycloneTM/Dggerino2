@@ -23,7 +23,7 @@ pub(super) const LEFT_OF_NAME: f32 = 30.0;
 /// The margins of a window's layout in Fusion.
 const MARGIN: f32 = 11.0;
 
-/// The pages of the `MicroNotebook`. Kick is not ported, so its page lists nobody (WP-501).
+/// The pages of the `MicroNotebook`.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub(super) enum AccountTab {
     #[default]
@@ -91,7 +91,7 @@ impl ChatWindow {
         let anonymous = " - anonymous - ".to_owned();
         match tab {
             AccountTab::Twitch => return self.twitch_account_lines(anonymous, cx),
-            AccountTab::Kick => return vec![self.account_line(anonymous, true)],
+            AccountTab::Kick => return self.kick_account_lines(&anonymous, cx),
             AccountTab::Dgg => {}
         }
         let current = self.accounts.current().username().to_owned();
@@ -117,6 +117,25 @@ impl ChatWindow {
                         });
                     },
                 ))
+            })
+            .collect()
+    }
+
+    fn kick_account_lines(&self, anonymous: &str, cx: &mut Context<Self>) -> Vec<Stateful<Div>> {
+        let current = self.kick_accounts.current();
+        let current = current.map_or_else(String::new, |account| account.username.clone());
+        let names = self.kick_accounts.list.iter().map(|a| a.username.clone());
+        std::iter::once(String::new())
+            .chain(names)
+            .map(|name| {
+                let shown = if name.is_empty() { anonymous } else { &name };
+                self.account_line(shown.to_owned(), name == current)
+                    .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                        let name = name.clone();
+                        this.act_from_account_menu(cx, move |this, _, cx| {
+                            this.switch_kick_account(&name, cx);
+                        });
+                    }))
             })
             .collect()
     }
@@ -203,7 +222,7 @@ impl ChatWindow {
         cx: &mut Context<Self>,
     ) -> Div {
         // Without accounts of the other sites there is only the page of Twitch.
-        let several = !self.accounts.accounts().is_empty();
+        let several = !self.accounts.accounts().is_empty() || !self.kick_accounts.list.is_empty();
         let open = if several {
             self.account_tab
         } else {

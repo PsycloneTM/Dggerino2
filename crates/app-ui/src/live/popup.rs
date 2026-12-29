@@ -206,7 +206,7 @@ impl Popup {
             }
         }
         if self.kind == PopupKind::Login && plain && event.keystroke.key == "enter" {
-            chat.update(cx, ChatWindow::verify_login);
+            chat.update(cx, ChatWindow::confirm_login);
             cx.stop_propagation();
             return;
         }
@@ -381,7 +381,7 @@ pub(super) fn window_popup(
     window.on_window_should_close(cx, move |window, cx| {
         let size = window.window_bounds().get_bounds().size;
         // fails only once the application is going
-        let _ = closing.update(cx, |chat, _| chat.popup_closed(id, size));
+        let _ = closing.update(cx, |chat, cx| chat.popup_closed(id, size, cx));
         true
     });
     let focus = cx.focus_handle();
@@ -525,7 +525,14 @@ impl ChatWindow {
                 // Still opening.
                 return;
             };
-            let raised = handle.update(cx, |_, window, _| window.activate_window());
+            let emotes = kind == PopupKind::List(PanelKind::Emotes);
+            let title = emotes.then(|| self.list_title(kind)).flatten();
+            let raised = handle.update(cx, |_, window, _| {
+                if let Some(title) = title {
+                    window.set_window_title(&title);
+                }
+                window.activate_window();
+            });
             if raised.is_ok() {
                 if kind == PopupKind::Search {
                     self.fill_search(cx);
@@ -694,6 +701,9 @@ impl ChatWindow {
             // A new window starts with an empty search.
             if let Some(search) = &search {
                 search.update(cx, |input, cx| input.reset(window, cx));
+                if kind == PopupKind::Settings {
+                    chat.update(cx, |chat, cx| chat.fill_wanted_settings(window, cx));
+                }
             }
             for (input, text) in &texts {
                 input.update(cx, |input, cx| input.set_text(text, window, cx));

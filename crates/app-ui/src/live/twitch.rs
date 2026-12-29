@@ -262,6 +262,14 @@ impl ChatWindow {
     /// How long the user has to wait before writing in the channel of `pane` again.
     pub(super) fn send_wait(&self, pane: &panes::Pane) -> Option<String> {
         let shown = self.appearance.more.is_on(more::SEND_WAIT);
+        let kick = pane.source.kick_slug().filter(|_| shown);
+        let kick = kick.and_then(|slug| self.kick.send_wait(slug));
+        kick.map(str::to_owned).or_else(|| self.twitch_wait(pane))
+    }
+
+    /// The same on Twitch, which doesn't tell when it changes.
+    pub(super) fn twitch_wait(&self, pane: &panes::Pane) -> Option<String> {
+        let shown = self.appearance.more.is_on(more::SEND_WAIT);
         let twitch = pane.twitch.as_ref().filter(|_| shown)?;
         let Chat::Twitch(channel) = &twitch.chat else {
             return None;
@@ -324,6 +332,9 @@ impl ChatWindow {
         if id == self.card_view.entity_id() {
             return self.card_messages_changed(change, cx);
         }
+        if self.overlay_messages(id, &change, cx) {
+            return;
+        }
         // it may have been closed since
         let Some(pane) = self.pane_of(id) else {
             return;
@@ -377,7 +388,7 @@ impl ChatWindow {
                 }
             }
             MessagesChange::Reloaded => {
-                let messages = pane.twitch_messages();
+                let messages = self.kept_messages(&pane.source, pane.twitch_chat(), &pane.filters);
                 view.update(cx, |view, cx| {
                     view.clear_messages(cx);
                     for message in messages {
@@ -410,7 +421,7 @@ impl ChatWindow {
         }
         self.followed_user_changed(cx);
         let hint = panes::placeholder(&name);
-        for input in self.inputs_of(|pane| !pane.is_dgg() && pane.thread.is_none()) {
+        for input in self.inputs_of(|pane| is_twitch(&pane.source.kind) && pane.thread.is_none()) {
             input.update(cx, |input, cx| input.set_placeholder(hint.clone(), cx));
         }
         let hint = panes::thread_placeholder(&name);
@@ -550,7 +561,7 @@ impl ChatWindow {
         let user = self
             .twitch
             .as_ref()
-            .filter(|_| pane.is_some_and(|pane| !pane.is_dgg()));
+            .filter(|_| pane.is_some_and(|pane| is_twitch(&pane.source.kind)));
         let user = user.map(|twitch| twitch.server.last_whisperer());
         if let Some(user) = user.filter(|user| !user.is_empty()) {
             let text = format!("/w {user}{}", &text[2..]);
@@ -562,6 +573,7 @@ impl ChatWindow {
     pub(super) fn mention(&mut self, name: &str, window: &mut Window, cx: &mut Context<Self>) {
         let input = self.click_input();
         let twitch = self.active_twitch().is_some();
+        let kick = self.active_kick().is_some();
         let comma = self.mentions_with_comma();
         let reply = self
             .view_of_input(&input)
@@ -573,6 +585,9 @@ impl ChatWindow {
                 let cursor = input.cursor().unwrap_or(input.content.len());
                 let first = is_first_word(&input.content[..cursor], &reply);
                 format!("@{} ", format_user_mention(name, first, comma))
+            } else if kick {
+                // it only tells users of a mention with it
+                format!("@{name} ")
             } else {
                 // destiny.gg has no `@`
                 format!("{name} ")
@@ -657,6 +672,14 @@ impl ChatWindow {
 
     /// Runs `with` with what the user's own commands can use in the split's chat.
     pub(super) fn with_variables<T>(&self, with: impl FnOnce(Variables<'_>) -> T) -> T {
+        if let Some(slug) = self.active_kick() {
+            let account = self.kick_accounts.current();
+            return with(Variables {
+                channel: &slug,
+                my_name: account.map(|account| account.username.as_str()),
+                ..Default::default()
+            });
+        }
         let Some(chat) = self.active_twitch() else {
             let account = self.accounts.current();
             return with(Variables {

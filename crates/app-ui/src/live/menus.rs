@@ -680,7 +680,7 @@ impl ChatWindow {
                 let text = self.poll_option.clone();
                 vec![
                     item("Copy option", move |_, _, cx| {
-                        cx.write_to_clipboard(gpui::ClipboardItem::new_string(text.clone()));
+                        crate::clipboard::write(cx, gpui::ClipboardItem::new_string(text.clone()));
                     })
                     .into(),
                 ]
@@ -823,8 +823,7 @@ impl ChatWindow {
             item("Popup", |this, _, cx| this.popup_split(cx))
                 .keys(self.keys_of(HotkeyCategory::Window, "popup", Some(&["split"])))
                 .into(),
-            // the overlay is not ported yet
-            disabled("Popup overlay")
+            item("Popup overlay", |this, _, cx| this.popup_overlay(cx))
                 .keys(self.split_keys("popupOverlay"))
                 .into(),
             item("Search…", |this, _, cx| {
@@ -912,6 +911,19 @@ impl ChatWindow {
                 .map(|(platform, url)| stream_target(platform, link, url).into())
                 .collect(),
         }
+    }
+
+    /// What the split's menu and its "More" offer.
+    #[cfg(test)]
+    pub(super) fn split_menu_labels(&self) -> Vec<String> {
+        let more = self.submenu_entries(MenuKind::Split, Submenu::More);
+        let entries = self.split_entries().into_iter().chain(more);
+        entries
+            .filter_map(|entry| match entry {
+                Entry::Item(item) => Some(item.label),
+                Entry::Line => None,
+            })
+            .collect()
     }
 
     /// The open menu and its submenu. A click anywhere else in the window closes them.

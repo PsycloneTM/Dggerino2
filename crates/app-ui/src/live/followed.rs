@@ -566,7 +566,7 @@ impl ChatWindow {
                 false,
                 (|_, login, cx| {
                     let url = address(login);
-                    cx.write_to_clipboard(ClipboardItem::new_string(url));
+                    crate::clipboard::write(cx, ClipboardItem::new_string(url));
                 }) as Run,
             ),
             ("Open in new split", true, |this, login, cx| {

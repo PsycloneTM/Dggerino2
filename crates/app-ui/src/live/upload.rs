@@ -181,7 +181,7 @@ impl ChatWindow {
 
     pub(super) fn export_uploader(&self, window: &mut Window, cx: &mut Context<Self>) {
         if let Ok(text) = serde_json::to_string_pretty(&self.upload_config().export()) {
-            cx.write_to_clipboard(ClipboardItem::new_string(text));
+            crate::clipboard::write(cx, ClipboardItem::new_string(text));
             drop(window.prompt(
                 PromptLevel::Info,
                 "Settings Exported",

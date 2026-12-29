@@ -29,7 +29,7 @@ pub use http_server::{HttpResponse, HttpServer};
 pub use pubsub::{
     AfterMessage, PubSubManager, SharedSubscriptions, Subscription, SubscriptionGuard,
 };
-pub use request::{NetworkClient, parse_header_list};
+pub use request::{NetworkClient, RequestBuilder, parse_header_list};
 pub use result::NetworkResult;
 pub use stream::{NetworkStream, StreamConnector};
 pub use types::NetworkRequestType;

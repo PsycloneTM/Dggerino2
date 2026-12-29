@@ -9,6 +9,7 @@ use app_core::{
     window_layout::{LayoutNode, Node, SplitDescriptor},
 };
 use gpui::{Context, Entity, EntityId, Subscription, Window};
+use kick::api::clean_slug;
 
 use super::{
     BannerView, ChatMessage, ChatWindow, chat_input_style, chat_view,
@@ -34,14 +35,49 @@ pub(super) struct Source {
 
 impl Source {
     pub(super) fn of(split: &SplitDescriptor) -> Self {
+        let channel = match split.kind.as_str() {
+            // there is only one
+            "dgg" => String::new(),
+            "kick" => clean_slug(&split.channel),
+            _ => split.channel.clone(),
+        };
         Self {
             kind: split.kind.clone(),
-            channel: split.channel.clone(),
+            channel,
         }
     }
 
-    fn is_dgg(&self) -> bool {
+    pub(super) fn dgg() -> Self {
+        Self {
+            kind: "dgg".to_owned(),
+            channel: String::new(),
+        }
+    }
+
+    pub(super) fn kick(slug: &str) -> Self {
+        Self {
+            kind: "kick".to_owned(),
+            channel: slug.to_owned(),
+        }
+    }
+
+    pub(super) fn is_dgg(&self) -> bool {
         self.kind == "dgg"
+    }
+
+    /// The name of the Kick channel, if it is one.
+    pub(super) fn kick_slug(&self) -> Option<&str> {
+        Some(self.channel.as_str()).filter(|slug| self.kind == "kick" && !slug.is_empty())
+    }
+
+    /// Whether a split can show it.
+    pub(super) fn has_chat(&self) -> bool {
+        self.is_dgg() || is_twitch(&self.kind) || self.kick_slug().is_some()
+    }
+
+    /// Whether it has messages of several channels, which are named then.
+    pub(super) fn is_mixed(&self) -> bool {
+        ["mentions", "live", "automod"].contains(&self.kind.as_str())
     }
 }
 
@@ -64,7 +100,7 @@ pub(super) struct Pane {
     pub(super) view: Entity<BannerView>,
     pub(super) input: Entity<input::TextInput>,
     pub(super) source: Source,
-    /// `None` for destiny.gg.
+    /// `None` for destiny.gg and Kick.
     pub(super) twitch: Option<TwitchPane>,
     /// The ids of the split's filters, as saved.
     pub(super) filter_ids: Vec<String>,
@@ -89,13 +125,9 @@ impl Pane {
         self.source.is_dgg()
     }
 
-    /// The messages of its Twitch channel that its filters let through.
-    pub(super) fn twitch_messages(&self) -> Vec<ChatMessage> {
-        let messages = self.twitch.as_ref();
-        let messages = messages.map(|twitch| twitch.chat.channel().message_snapshot());
-        let mut messages = messages.unwrap_or_default();
-        messages.retain(|message| self.filters.shows(message));
-        messages
+    /// The Twitch chat it shows, if any.
+    pub(super) fn twitch_chat(&self) -> Option<&Chat> {
+        self.twitch.as_ref().map(|twitch| &twitch.chat)
     }
 }
 
@@ -161,15 +193,34 @@ impl ChatWindow {
         panes.map(|pane| pane.input.clone()).collect()
     }
 
-    /// The views of the splits that show destiny.gg.
-    pub(super) fn dgg_views(&self) -> Vec<Entity<BannerView>> {
-        let panes = self.all_panes().filter(|pane| pane.is_dgg());
-        panes.map(|pane| pane.view.clone()).collect()
+    /// Every split's view, on any tab, those of reply threads and every overlay's.
+    pub(super) fn chat_views(&self) -> Vec<Entity<BannerView>> {
+        let overlays = self.overlays.iter().map(|overlay| overlay.view.clone());
+        self.all_panes()
+            .map(|pane| pane.view.clone())
+            .chain(overlays)
+            .collect()
     }
 
-    /// Every split's view, on any tab, and those of reply threads.
-    pub(super) fn chat_views(&self) -> Vec<Entity<BannerView>> {
-        self.all_panes().map(|pane| pane.view.clone()).collect()
+    /// The views that show destiny.gg's chat.
+    pub(super) fn dgg_views(&self) -> Vec<Entity<BannerView>> {
+        let overlays = self.overlays.iter();
+        let overlays = overlays.filter(|overlay| overlay.source.is_dgg());
+        self.all_panes()
+            .filter(|pane| pane.is_dgg())
+            .map(|pane| pane.view.clone())
+            .chain(overlays.map(|overlay| overlay.view.clone()))
+            .collect()
+    }
+
+    /// The Kick channel of the split in use, if it shows one.
+    pub(super) fn active_kick(&self) -> Option<String> {
+        // what a card or a moderation button does is for Twitch or destiny.gg
+        if self.acting_in.is_some() {
+            return None;
+        }
+        let pane = self.pane_of(self.view.entity_id())?;
+        pane.source.kick_slug().map(str::to_owned)
     }
 
     /// Every split's view, on any tab.
@@ -196,36 +247,61 @@ impl ChatWindow {
         }
         self.backlog.push_back(message.clone());
         self.push_card_message(&message, cx);
+        self.show_message(&Source::dgg(), &message, cx);
+    }
+
+    /// Puts a message of the chat `source` in the splits and overlays that show it.
+    pub(super) fn show_message(
+        &mut self,
+        source: &Source,
+        message: &ChatMessage,
+        cx: &mut Context<Self>,
+    ) {
         let shown: Vec<_> = self
             .all_panes()
-            .filter(|pane| pane.is_dgg() && pane.filters.shows(&message))
+            .filter(|pane| pane.source == *source && pane.filters.shows(message))
             .map(|pane| pane.view.clone())
             .collect();
-        for view in shown {
+        let overlaid = self.overlays.iter();
+        let overlaid =
+            overlaid.filter(|overlay| overlay.source == *source && overlay.filters.shows(message));
+        for view in shown
+            .into_iter()
+            .chain(overlaid.map(|overlay| overlay.view.clone()))
+        {
             view.update(cx, |view, cx| view.push(message.clone(), cx));
         }
     }
 
+    /// Puts `replacement` in the place of a message of the chat `source`.
     pub(super) fn replace_message(
         &mut self,
+        source: &Source,
         previous: &ChatMessage,
         replacement: ChatMessage,
         cx: &mut Context<Self>,
     ) {
-        self.card_view.update(cx, |view, cx| {
-            view.replace(previous, replacement.clone(), cx);
-        });
         // a split whose filters reject the new version keeps the old one
+        let overlaid = self.overlays.iter();
+        let overlaid = overlaid
+            .filter(|overlay| overlay.source == *source && overlay.filters.shows(&replacement));
         let views: Vec<_> = self
             .all_panes()
-            .filter(|pane| pane.is_dgg() && pane.filters.shows(&replacement))
+            .filter(|pane| pane.source == *source && pane.filters.shows(&replacement))
             .map(|pane| pane.view.clone())
+            .chain(overlaid.map(|overlay| overlay.view.clone()))
             .collect();
         for view in views {
             view.update(cx, |view, cx| {
                 view.replace(previous, replacement.clone(), cx);
             });
         }
+        if !source.is_dgg() {
+            return;
+        }
+        self.card_view.update(cx, |view, cx| {
+            view.replace(previous, replacement.clone(), cx);
+        });
         let held = self
             .backlog
             .iter_mut()
@@ -263,12 +339,34 @@ impl ChatWindow {
     }
 
     /// Who the user is where `source` comes from.
-    fn user_of(&self, source: &Source) -> String {
-        if source.is_dgg() {
-            self.user_name.clone()
-        } else {
-            self.twitch_name()
+    pub(super) fn user_of(&self, source: &Source) -> String {
+        match source.kind.as_str() {
+            "dgg" => self.user_name.clone(),
+            "kick" => self.kick_name(),
+            _ => self.twitch_name(),
         }
+    }
+
+    /// The messages kept of the chat of `source`, those that `filters` let through.
+    pub(super) fn kept_messages(
+        &self,
+        source: &Source,
+        twitch: Option<&Chat>,
+        filters: &SplitFilters,
+    ) -> Vec<ChatMessage> {
+        let lines = if source.is_dgg() {
+            Some(&self.backlog)
+        } else if let Some(slug) = source.kick_slug() {
+            self.kick.backlog(slug)
+        } else {
+            let messages = twitch.map(|chat| chat.channel().message_snapshot());
+            let mut messages = messages.unwrap_or_default();
+            messages.retain(|message| filters.shows(message));
+            return messages;
+        };
+        let shown = lines.into_iter().flatten();
+        let shown = shown.filter(|message| filters.shows(message));
+        shown.cloned().collect()
     }
 
     fn new_pane(
@@ -377,19 +475,14 @@ impl ChatWindow {
             chat,
             thumbnail: HeaderThumbnail::default(),
         });
-        let messages: Vec<_> = if pane.is_dgg() {
-            let shown = self.backlog.iter().filter(|line| pane.filters.shows(line));
-            shown.cloned().collect()
-        } else {
-            pane.twitch_messages()
-        };
+        let messages = self.kept_messages(&pane.source, pane.twitch_chat(), &pane.filters);
         // it was in the channel shown before
         if pane.reply.take().is_some() {
             pane.input
                 .update(cx, |input, _| input.set_dimmed(String::new()));
         }
         let replies = pane.twitch.is_some() && can_reply(&pane.source.kind);
-        let mixed = ["mentions", "live", "automod"].contains(&pane.source.kind.as_str());
+        let mixed = pane.source.is_mixed();
         pane.view.update(cx, |view, cx| {
             view.set_channel_names(mixed, cx);
             view.set_replies(replies);
@@ -426,13 +519,14 @@ impl ChatWindow {
         let mut panes = self.panes.remove(&tab).unwrap_or_default();
         panes.resize_with(splits.len(), || None);
         for (pane, split) in panes.iter_mut().zip(&splits) {
-            if split.kind != "dgg" && !is_twitch(&split.kind) {
+            let source = Source::of(split);
+            if !source.has_chat() {
                 *pane = None;
                 continue;
             }
             match pane {
-                Some(pane) if pane.source != Source::of(split) => {
-                    pane.source = Source::of(split);
+                Some(pane) if pane.source != source => {
+                    pane.source = source;
                     pane.filter_ids.clone_from(&split.filters);
                     self.show_source(pane, cx);
                 }

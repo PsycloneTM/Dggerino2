@@ -6,6 +6,7 @@
 use std::time::{Duration, Instant};
 
 use gpui::Context;
+use kick::api::page_url;
 
 use super::{
     ChatWindow, PanelKind,
@@ -83,6 +84,11 @@ impl ChatWindow {
         }
     }
 
+    /// The Kick channel of the selected split.
+    fn split_kick(&self) -> Option<&str> {
+        self.split_pane()?.source.kick_slug()
+    }
+
     fn custom_player(&self) -> &str {
         let more = &self.appearance.more;
         more.chosen_name(CUSTOM_PLAYER).unwrap_or_default()
@@ -101,26 +107,24 @@ impl ChatWindow {
 
     /// The entries that open the channel somewhere else.
     pub(super) fn open_entries(&self) -> Vec<Entry> {
-        let Some(channel) = self.split_channel() else {
+        let channel = self.split_channel();
+        if channel.is_none() && self.split_kick().is_none() {
             return Vec::new();
-        };
-        let mut entries = vec![
-            item("Open stream in browser", |this, _, cx| {
-                this.open_in_browser(cx)
-            })
-            .keys(self.split_keys("openInBrowser"))
-            .into(),
-            item("Open player in browser", |this, _, cx| {
+        }
+        let browser = item("Open stream in browser", |this, _, cx| {
+            this.open_in_browser(cx)
+        });
+        let mut entries = vec![browser.keys(self.split_keys("openInBrowser")).into()];
+        if channel.is_some() {
+            let player = item("Open player in browser", |this, _, cx| {
                 this.open_player_in_browser(cx);
-            })
-            .keys(self.split_keys("openPlayerInBrowser"))
-            .into(),
-            item("Open in streamlink", |this, _, cx| {
-                this.open_in_streamlink(cx)
-            })
-            .keys(self.split_keys("openInStreamlink"))
-            .into(),
-        ];
+            });
+            entries.push(player.keys(self.split_keys("openPlayerInBrowser")).into());
+        }
+        let streamlink = item("Open in streamlink", |this, _, cx| {
+            this.open_in_streamlink(cx)
+        });
+        entries.push(streamlink.keys(self.split_keys("openInStreamlink")).into());
         if self.has_custom_player() {
             let open = item("Open in custom player", |this, _, cx| {
                 this.open_in_custom_player(cx);
@@ -128,7 +132,7 @@ impl ChatWindow {
             let keys = self.split_keys("openInCustomPlayer");
             entries.push(open.keys(keys).into());
         }
-        if channel.has_mod_rights() {
+        if channel.is_some_and(|channel| channel.has_mod_rights()) {
             let open = item("Open mod view in browser", |this, _, cx| {
                 this.open_mod_view(cx)
             });
@@ -321,6 +325,8 @@ impl ChatWindow {
             cx.open_url(&url);
         } else if let Some(channel) = self.split_channel() {
             self.open_stream(&channel_address(channel.name()), cx);
+        } else if let Some(slug) = self.split_kick() {
+            cx.open_url(&page_url(slug));
         }
     }
 
@@ -338,17 +344,26 @@ impl ChatWindow {
     pub(super) fn open_in_streamlink(&mut self, cx: &mut Context<Self>) {
         if let Some(channel) = self.split_channel() {
             self.open_streamlink(channel.name(), cx);
+        } else if let Some(slug) = self.split_kick() {
+            self.open_streamlink(&format!("kick.com/{slug}"), cx);
         }
     }
 
     pub(super) fn open_in_custom_player(&self, cx: &mut Context<Self>) {
         if let Some(channel) = self.split_channel() {
             self.open_custom_player_of(channel.name(), cx);
+        } else if let Some(slug) = self.split_kick() {
+            self.play(slug, true, cx);
         }
     }
 
     pub(super) fn open_custom_player_of(&self, name: &str, cx: &mut Context<Self>) {
-        if let Some(uri) = platform::custom_player::uri(self.custom_player(), name, false) {
+        self.play(name, false, cx);
+    }
+
+    /// Opens a channel of Twitch or `kick` in the player.
+    fn play(&self, name: &str, kick: bool, cx: &mut Context<Self>) {
+        if let Some(uri) = platform::custom_player::uri(self.custom_player(), name, kick) {
             cx.open_url(&uri);
         }
     }

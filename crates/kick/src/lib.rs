@@ -3,7 +3,19 @@
 //!
 //! Replaces C++ paths under `src/` (unless noted): see README.md. Owner: WP-501.
 //!
-//! `chat-net` is a dependency (WP-102 done); `NetworkClient` and `WebSocketPool`
-//! will be used once WP-501 is implemented.
-#[allow(unused_imports)]
-use chat_net::{NetworkClient as _, WebSocketPool as _};
+//! The chat socket's frames are in [`socket`], the channel lookup in [`api`], the lines in
+//! [`builder`] and [`events`], predictions in [`prediction`] and the connection that reads chat in
+//! [`client`]. [`account`] signs in and sends, [`moderation`] has the moderators' commands, and
+//! [`worker`] runs both. [`send_limit`] says how fast messages may be sent.
+
+pub mod account;
+pub mod api;
+pub mod builder;
+pub mod client;
+pub mod events;
+pub mod moderation;
+pub mod prediction;
+pub mod send_limit;
+pub mod socket;
+mod time;
+pub mod worker;

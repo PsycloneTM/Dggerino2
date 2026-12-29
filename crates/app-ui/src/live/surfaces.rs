@@ -208,7 +208,7 @@ impl ChatWindow {
             tabs,
             placement: None,
         });
-        self.update_chat_shown();
+        self.update_chat_shown(cx);
         self.save_layout();
         self.open_window_of(id, cx);
     }
@@ -286,7 +286,12 @@ impl ChatWindow {
 
     /// The user closed popup `id`: it and its tabs are gone, and its size is remembered
     /// for the next one (`Window::closeEvent`).
-    pub(super) fn popup_closed(&mut self, id: u64, size: gpui::Size<gpui::Pixels>) {
+    pub(super) fn popup_closed(
+        &mut self,
+        id: u64,
+        size: gpui::Size<gpui::Pixels>,
+        cx: &mut Context<Self>,
+    ) {
         if id == MAIN {
             return;
         }
@@ -297,7 +302,7 @@ impl ChatWindow {
         self.unopened.retain(|popup| popup.id != id);
         self.popups
             .retain(|(kind, _)| *kind != PopupKind::Window(id));
-        self.update_chat_shown();
+        self.update_chat_shown(cx);
         #[allow(clippy::cast_possible_truncation)]
         let whole = |side: gpui::Pixels| f32::from(side).round() as i64;
         self.save(

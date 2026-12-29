@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: MIT
 //! The window's own title bar, in the theme's colours, with the account menu and the settings button.
 //!
-//! Windows draws nothing of its frame, so the bar has the minimize, maximize and close buttons.
-//! macOS keeps its traffic lights. Linux keeps the frame of the desktop above this bar.
+//! Only Windows has this bar, with the minimize, maximize and close buttons, as only there the C++
+//! draws its own frame. On Linux and macOS the desktop's title bar stays, and the buttons are the
+//! first in the tab row (`SplitNotebook::addCustomButtons`).
 
 use dgg::{DggAccountData, DggLiveStream};
 use gpui::prelude::*;
@@ -14,13 +15,15 @@ use super::{
     ChatWindow,
     menus::{MenuKind, Submenu},
     popup::PopupKind,
+    settings::Page,
     surfaces::MAIN,
 };
-use crate::icons::sharp_svg;
 use crate::saved::{save_accounts, save_value};
 
 /// The bar's height at scale 1.
 const BAR_HEIGHT: f32 = 30.0;
+/// The width and height of a button before the tabs at scale 1 (`NOTEBOOK_TAB_HEIGHT`).
+pub(super) const ROW_BUTTON: (f32, f32) = (28.0, 27.0);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum Menu {
@@ -82,10 +85,124 @@ impl ChatWindow {
 
     /// The height of the window's own title bar, which popups don't have.
     pub(super) fn bar_height(&self) -> Pixels {
-        if self.current == MAIN {
+        if self.own_bar && self.current == MAIN {
             self.scaled(BAR_HEIGHT)
         } else {
             px(0.0)
+        }
+    }
+
+    /// The buttons that `SplitNotebook::addCustomButtons` puts before the tabs when the window has
+    /// no title bar of its own: the settings, the account, an update and streamer mode.
+    pub(super) fn tab_row_buttons(&self, cx: &mut Context<Self>) -> Vec<Stateful<Div>> {
+        if self.own_bar {
+            return Vec::new();
+        }
+        // never lock anyone out of the settings
+        let settings_shown = super::SAFE_MODE.load(std::sync::atomic::Ordering::Relaxed)
+            || !self.appearance.hide_preferences_button;
+        let settings = settings_shown.then(|| {
+            let icon = self.themed_icon(
+                "buttons/settings-darkMode.svg",
+                "buttons/settings-lightMode.svg",
+            );
+            self.row_button("settings", icon, 27.0)
+                .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
+                    this.menu = None;
+                    this.open_popup(PopupKind::Settings, cx);
+                    cx.notify();
+                }))
+        });
+        // the window's own title bar only shows the name
+        let expired = self.login_expired();
+        let user = (expired || !self.appearance.hide_user_button).then(|| {
+            let icon = if expired {
+                "buttons/account-expired.svg"
+            } else {
+                self.themed_icon(
+                    "buttons/account-darkMode.svg",
+                    "buttons/account-lightMode.svg",
+                )
+            };
+            let place = std::rc::Rc::new(std::cell::Cell::new(gpui::Bounds::<Pixels>::default()));
+            let button = place.clone();
+            let mark = div()
+                .debug_selector(|| "login-expired".to_owned())
+                .absolute()
+                .inset_0();
+            self.row_button("user", icon, 27.0)
+                .children(expired.then_some(mark))
+                .child(
+                    gpui::canvas(move |bounds, _, _| place.set(bounds), |_, (), _, _| ())
+                        .absolute()
+                        .inset_0(),
+                )
+                .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
+                    this.open_account_menu(button.get(), window, cx);
+                }))
+        });
+        let mut buttons: Vec<_> = settings.into_iter().chain(user).collect();
+        buttons.extend(self.update_button(ROW_BUTTON, cx));
+        buttons.extend(self.streaming.then(|| self.streamer_button(ROW_BUTTON, cx)));
+        buttons
+    }
+
+    /// A button of the tab row with an icon `side` wide and high.
+    fn row_button(&self, id: &'static str, icon: &'static str, side: f32) -> Stateful<Div> {
+        self.bar_button(id, icon, side, ROW_BUTTON)
+    }
+
+    fn bar_button(
+        &self,
+        id: &'static str,
+        icon: &'static str,
+        side: f32,
+        (width, height): (f32, f32),
+    ) -> Stateful<Div> {
+        let hover = self.hover_fill();
+        div()
+            .id(id)
+            .debug_selector(move || id.to_owned())
+            .relative()
+            .occlude()
+            .flex()
+            .flex_none()
+            .items_center()
+            .justify_center()
+            .w(self.scaled(width))
+            .h(self.scaled(height))
+            .cursor_pointer()
+            .hover(move |style| style.bg(hover))
+            .child(crate::icons::sharp_svg(icon, self.scaled(side)))
+            .child(super::ripple::ripple(self.appearance.theme.is_light()))
+    }
+
+    /// The button that is there while streamer mode is on, and opens its settings.
+    fn streamer_button(&self, size: (f32, f32), cx: &mut Context<Self>) -> Stateful<Div> {
+        let icon = self.themed_icon(
+            "buttons/streamerModeEnabledDark.svg",
+            "buttons/streamerModeEnabledLight.svg",
+        );
+        // the padding of a `SvgButton` is 6 on each side
+        self.bar_button("streamer-mode", icon, size.0 - 12.0, size)
+            .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
+                this.menu = None;
+                this.settings_page = Page::General;
+                this.settings_wanted = Some("Streamer Mode");
+                let open = this.popup_open(PopupKind::Settings, cx);
+                this.open_popup(PopupKind::Settings, cx);
+                if open {
+                    this.fill_wanted_settings(window, cx);
+                }
+                cx.notify();
+            }))
+    }
+
+    /// Searches the settings for what they were opened for.
+    pub(super) fn fill_wanted_settings(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(query) = self.settings_wanted.take() {
+            self.settings_search
+                .update(cx, |input, cx| input.set_text(query, window, cx));
         }
     }
 
@@ -100,10 +217,6 @@ impl ChatWindow {
         // the label of the C++ has less room at its left
         let more = self.scaled(4.0);
         let hover = self.hover_fill();
-        // `Notebook.cpp` adds these buttons to the tabs, where they can be hidden, only when it
-        // cannot draw its own window frame: not on Windows. There only the name is shown.
-        let fixed = cfg!(windows);
-        let expired = !fixed && self.login_expired();
         let user = div()
             .id("user")
             .debug_selector(|| "user".to_owned())
@@ -114,14 +227,6 @@ impl ChatWindow {
             .hover(move |style| style.bg(hover))
             .pl(self.scaled(10.0))
             .pr(self.scaled(6.0))
-            .when(expired, |user| {
-                let icon = sharp_svg("buttons/account-expired.svg", self.scaled(24.0));
-                user.flex().items_center().gap(self.scaled(4.0)).child(
-                    div()
-                        .debug_selector(|| "login-expired".to_owned())
-                        .child(icon),
-                )
-            })
             .child(self.shown_name())
             .child(super::ripple::ripple(self.appearance.theme.is_light()))
             .child(
@@ -161,11 +266,6 @@ impl ChatWindow {
                 cx.notify();
             }));
         let maximized = window.is_maximized();
-        let user_shown = fixed || expired || !self.appearance.hide_user_button;
-        // never lock anyone out of the settings
-        let settings_shown = fixed
-            || super::SAFE_MODE.load(std::sync::atomic::Ordering::Relaxed)
-            || !self.appearance.hide_preferences_button;
         // `BaseWindow` greys the title a little
         let title_color = if self.appearance.theme.is_light() {
             gpui::rgb(0x33_33_33)
@@ -181,8 +281,6 @@ impl ChatWindow {
             .pt(self.scaled(1.0))
             .bg(self.color("window.background"))
             .text_color(self.color("window.text"))
-            // Room for the traffic lights.
-            .when(cfg!(target_os = "macos"), |bar| bar.pl(px(78.0)))
             .child(
                 div()
                     .flex_1()
@@ -192,14 +290,16 @@ impl ChatWindow {
                     .text_color(title_color)
                     .child(super::window_title()),
             )
-            .when(user_shown, |bar| bar.child(user))
-            .children(self.update_button(cx))
-            .when(settings_shown, |bar| bar.child(settings))
-            .when(cfg!(target_os = "windows"), |bar| {
-                bar.child(self.caption_button("min", WindowControlArea::Min, maximized))
-                    .child(self.caption_button("max", WindowControlArea::Max, maximized))
-                    .child(self.caption_button("close", WindowControlArea::Close, maximized))
-            })
+            .children(
+                self.streaming
+                    .then(|| self.streamer_button((30.0, 30.0), cx)),
+            )
+            .child(user)
+            .children(self.update_button((30.0, 30.0), cx))
+            .child(settings)
+            .child(self.caption_button("min", WindowControlArea::Min, maximized))
+            .child(self.caption_button("max", WindowControlArea::Max, maximized))
+            .child(self.caption_button("close", WindowControlArea::Close, maximized))
     }
 
     /// A button of the Windows frame. Windows itself does what a click on it means.

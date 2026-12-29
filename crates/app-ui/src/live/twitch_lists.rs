@@ -299,7 +299,9 @@ impl ChatWindow {
         match kind {
             PopupKind::List(PanelKind::Emotes) => {
                 let chat = self.emote_chat.as_ref();
-                let name = chat.map_or("destiny.gg", |chat| chat.channel().name());
+                let kick = self.emotes_of.as_deref();
+                let other = kick.unwrap_or("destiny.gg");
+                let name = chat.map_or(other, |chat| chat.channel().name());
                 Some(format!("Emotes in #{name}"))
             }
             PopupKind::List(PanelKind::Viewers) => {
@@ -321,7 +323,10 @@ impl ChatWindow {
             _ if several => "multiple channels'".to_owned(),
             Some(name @ ("/automod" | "/mentions" | "/whispers")) => name[1..].to_owned(),
             Some(name) => format!("{name}'s"),
-            None => "destiny.gg's".to_owned(),
+            None => match self.active_kick() {
+                Some(slug) => format!("{slug}'s"),
+                None => "destiny.gg's".to_owned(),
+            },
         };
         format!("Searching in {history} history")
     }

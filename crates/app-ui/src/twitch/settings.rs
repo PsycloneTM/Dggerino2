@@ -59,7 +59,9 @@ fn message_settings(values: &Values<'_>) -> MessageSettings {
     }
 }
 
-fn similarity(values: &Values<'_>) -> SimilarityConfig {
+/// How repeated messages are told, as the setting that `value` finds by path say.
+pub(crate) fn similarity(value: &dyn Fn(&str) -> Option<Value>) -> SimilarityConfig {
+    let values = Values(value);
     let percentage = (values.0)("/similarity/similarityPercentage");
     let percentage = percentage.and_then(|value| value.as_f64()).unwrap_or(0.9);
     #[allow(clippy::cast_possible_truncation)]
@@ -81,7 +83,7 @@ pub(super) fn twitch_settings(values: &Values<'_>, scrollback_limit: usize) -> T
         subscribe_to_own_threads: values.flag("/behaviour/autoSubToParticipatedThreads", true),
         hide_deletion_actions: values.flag("/appearance/messages/hideDeletionActions", false),
         deleted_message_length_limit: values.number("/behaviour/deletedMessageLengthLimit", 50),
-        similarity: similarity(values),
+        similarity: similarity(values.0),
         hide_similar: values.flag("/similarity/hideSimilar", false),
         shown_similar_trigger_highlights: values
             .flag("/similarity/shownSimilarTriggerHighlights", false),

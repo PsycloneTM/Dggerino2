@@ -48,6 +48,15 @@ impl Name {
         }
     }
 
+    /// An emote of Kick.
+    pub(super) fn kick(name: String, emote: EmotePtr<ImageSet>) -> Self {
+        Self {
+            provider: "Kick Emote",
+            emote: Some(emote),
+            ..Self::user(name)
+        }
+    }
+
     pub(super) fn user(name: String) -> Self {
         Self {
             search: name.clone(),
@@ -82,7 +91,7 @@ impl Name {
 /// The names of one kind.
 pub(super) type Names = Vec<Name>;
 
-/// How Twitch writes the name of a user. destiny.gg uses the bare name.
+/// How the name of a user is written on Twitch and Kick. destiny.gg uses the bare name.
 #[derive(Debug, Clone, Copy)]
 struct Mention {
     comma: bool,
@@ -238,13 +247,18 @@ impl ChatWindow {
                 self.filter_names(cx);
             }
             _ => {
-                if twitch.is_none() {
+                let kick = self.active_kick();
+                if twitch.is_none() && kick.is_none() {
                     // Fails only if the chat thread is gone.
                     let _ = self.typed.send(Command::Names(kind));
                 }
-                let mention = twitch.as_ref().map(|_| Mention {
-                    comma: self.mentions_with_comma(),
-                });
+                let mention = if kick.is_some() {
+                    Some(Mention { comma: false })
+                } else {
+                    twitch.as_ref().map(|_| Mention {
+                        comma: self.mentions_with_comma(),
+                    })
+                };
                 self.names = Some(NameList {
                     kind,
                     range,
@@ -260,6 +274,9 @@ impl ChatWindow {
                 });
                 if let Some(chat) = twitch {
                     let names = self.twitch_names(kind, &chat);
+                    self.names_arrived(kind, names, cx);
+                } else if let Some(slug) = kick {
+                    let names = self.kick.names(&slug, kind);
                     self.names_arrived(kind, names, cx);
                 }
                 cx.notify();

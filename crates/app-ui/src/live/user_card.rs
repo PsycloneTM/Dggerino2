@@ -339,7 +339,7 @@ impl ChatWindow {
                     match &action {
                         MenuAction::Open(url) => cx.open_url(url),
                         MenuAction::Copy(text) => {
-                            cx.write_to_clipboard(ClipboardItem::new_string(text.clone()));
+                            crate::clipboard::write(cx, ClipboardItem::new_string(text.clone()));
                         }
                         MenuAction::Popup(name) => {
                             this.popup_channel(change_channel::named_split(name), cx);
@@ -445,7 +445,7 @@ impl ChatWindow {
             .opacity(0.15)
             .hover(|style| style.opacity(1.0))
             .on_click(cx.listener(move |_, _, _, cx| {
-                cx.write_to_clipboard(ClipboardItem::new_string(text.clone()));
+                crate::clipboard::write(cx, ClipboardItem::new_string(text.clone()));
             }))
     }
 

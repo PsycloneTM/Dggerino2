@@ -278,7 +278,7 @@ fn section_of(user: &DggUser) -> usize {
 
 impl ChatWindow {
     /// The emoji, loaded when first needed.
-    fn emoji_table(&mut self) -> std::rc::Rc<Emojis> {
+    pub(super) fn emoji_table(&mut self) -> std::rc::Rc<Emojis> {
         let set = &self.appearance.emoji_set;
         self.emojis
             .get_or_insert_with(|| std::rc::Rc::new(load_emojis(set)))
@@ -291,6 +291,14 @@ impl ChatWindow {
             return text.to_owned();
         }
         self.emoji_table().replace_short_codes(text)
+    }
+
+    fn emotes_heading(&self, access: EmoteAccess) -> String {
+        if self.emotes_of.is_some() {
+            "Kick".to_owned()
+        } else {
+            access_title(access)
+        }
     }
 
     /// The headings and emotes of those that `keep` lets through.
@@ -307,7 +315,7 @@ impl ChatWindow {
                     .into_iter()
                     .map(|entry| (emote_link(&entry.name), &entry.emote));
                 [
-                    line(&access_title(access), MessageColor::Text),
+                    line(&self.emotes_heading(access), MessageColor::Text),
                     images(items, Flags::EMOTE_IMAGE),
                 ]
             })
@@ -421,6 +429,20 @@ impl ChatWindow {
         rows
     }
 
+    /// The emotes that everybody may use, on the page they belong to. Those of Kick work in every
+    /// channel (the page of a Kick channel is for its 7TV emotes), those of destiny.gg only there.
+    pub(super) fn free_emotes(&self, tab: EmoteTab) -> Vec<ChatMessage> {
+        let place = if self.emotes_of.is_some() {
+            EmoteTab::Global
+        } else {
+            EmoteTab::Channel
+        };
+        if tab != place {
+            return Vec::new();
+        }
+        self.emote_groups(|entry| entry.access == EmoteAccess::Everyone)
+    }
+
     pub(super) fn fill_emotes(&mut self, cx: &mut Context<Self>) {
         let rows = if self.emote_query.is_empty() {
             match self.emote_tab {
@@ -438,10 +460,7 @@ impl ChatWindow {
                         rows
                     }
                 }
-                EmoteTab::Channel => {
-                    self.emote_groups(|entry| entry.access == EmoteAccess::Everyone)
-                }
-                EmoteTab::Global => Vec::new(),
+                tab @ (EmoteTab::Channel | EmoteTab::Global) => self.free_emotes(tab),
             }
         } else {
             self.found_emotes()
@@ -495,7 +514,7 @@ impl ChatWindow {
     }
 
     /// Shows another page of the emote menu.
-    fn open_emote_tab(&mut self, tab: EmoteTab, cx: &mut Context<Self>) {
+    pub(super) fn open_emote_tab(&mut self, tab: EmoteTab, cx: &mut Context<Self>) {
         self.emote_tab = tab;
         self.fill_emotes(cx);
     }

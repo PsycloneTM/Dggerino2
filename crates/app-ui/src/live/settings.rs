@@ -252,6 +252,11 @@ pub(super) fn explained(element: Stateful<Div>, text: &'static str) -> Stateful<
     element.tooltip(move |_, cx| cx.new(|_| general_tips::Explanation(text.into())).into())
 }
 
+/// `ZOOM_LEVELS` of the C++ General page.
+const OVERLAY_ZOOMS: [f64; 16] = [
+    0.5, 0.6, 0.7, 0.8, 0.9, 1.0, 1.2, 1.4, 1.6, 1.8, 2.0, 2.33, 2.66, 3.0, 3.5, 4.0,
+];
+
 impl ChatWindow {
     pub(super) fn snapshot(&self) -> Snapshot {
         Snapshot {
@@ -1291,6 +1296,10 @@ impl ChatWindow {
                 .py(self.scaled(2.0))
                 .children(labels.iter().map(|&label| self.general_button(label, cx))),
             Row::Combo(label @ "Zoom", _, hint) => self.zoom_row(label, hint, cx),
+            Row::Combo(label @ "Zoom factor", _, hint) => self.overlay_zoom(label, hint, cx),
+            Row::Field(label @ "Background opacity (0-255)", _, hint) => {
+                self.overlay_opacity(label, hint, cx)
+            }
             Row::Combo(label, value, hint) | Row::Field(label, value, hint)
                 if display::COMBOS.contains(&label)
                     || PICKS.iter().any(|pick| pick.label == label) =>
@@ -1425,6 +1434,33 @@ impl ChatWindow {
             Row::Pick(label, value, hint) => self.general_pick(label, value, hint, cx),
             Row::Check(label, default, hint) => self.general_check(label, default, hint, cx),
         }
+    }
+
+    fn overlay_zoom(&self, label: &'static str, hint: bool, cx: &mut Context<Self>) -> Div {
+        let named = |scale: f64| {
+            if (scale - 1.0).abs() < 0.001 {
+                "Default".to_owned()
+            } else {
+                format!("{scale}x")
+            }
+        };
+        let choices = OVERLAY_ZOOMS.map(|scale| (named(scale), scale)).to_vec();
+        let value = named((f64::from(self.appearance.overlay.scale) * 100.0).round() / 100.0);
+        let choose = |this: &mut Self, scale: f64, cx: &mut Context<Self>| {
+            this.set_display_option(crate::appearance::OVERLAY_SCALE, scale.into(), cx);
+        };
+        self.dropdown(label, hint, value, choices, choose, cx)
+    }
+
+    fn overlay_opacity(&self, label: &'static str, hint: bool, cx: &mut Context<Self>) -> Div {
+        let choices = [0u8, 25, 50, 75, 100, 150, 200, 255]
+            .map(|opacity| (opacity.to_string(), opacity))
+            .to_vec();
+        let value = self.appearance.overlay.background_opacity.to_string();
+        let choose = |this: &mut Self, opacity: u8, cx: &mut Context<Self>| {
+            this.set_display_option(crate::appearance::OVERLAY_OPACITY, opacity.into(), cx);
+        };
+        self.dropdown(label, hint, value, choices, choose, cx)
     }
 
     fn general_pick(
@@ -1666,12 +1702,15 @@ impl ChatWindow {
     fn accounts_page(&self, cx: &mut Context<Self>) -> Div {
         // as in `AccountModel`: the accounts of each site below its name
         let twitch = self.twitch_accounts();
-        let twitch_count = twitch.len();
+        let kick = self.kick_accounts.list.iter();
+        let kick: Vec<_> = kick.map(|account| account.username.clone()).collect();
         let accounts = self.accounts.accounts();
+        let before_dgg = twitch.len() + kick.len();
         let selected = self.table_row;
         let of_twitch = selected.and_then(|row| twitch.get(row).cloned());
-        let selected = selected.and_then(|row| accounts.get(row.checked_sub(twitch_count)?));
-        let name = selected.map(|account| account.username().to_owned());
+        let of_kick = selected.and_then(|row| kick.get(row.checked_sub(twitch.len())?).cloned());
+        let of_dgg = selected.and_then(|row| accounts.get(row.checked_sub(before_dgg)?));
+        let of_dgg = of_dgg.map(|account| account.username().to_owned());
         let buttons = div()
             .flex()
             .gap(self.scaled(8.0))
@@ -1689,15 +1728,17 @@ impl ChatWindow {
                         if let Some(name) = &of_twitch {
                             this.table_row = None;
                             this.change_twitch_accounts(cx, |accounts| accounts.remove(name));
-                            return;
+                        } else if let Some(name) = of_kick.clone() {
+                            this.table_row = None;
+                            this.in_main(cx, move |this, _, cx| {
+                                this.remove_kick_account(&name, cx);
+                            });
+                        } else if let Some(name) = of_dgg.clone() {
+                            this.table_row = None;
+                            this.in_main(cx, move |this, window, cx| {
+                                this.remove_account(&name, window, cx);
+                            });
                         }
-                        let Some(name) = name.clone() else {
-                            return;
-                        };
-                        this.table_row = None;
-                        this.in_main(cx, move |this, window, cx| {
-                            this.remove_account(&name, window, cx);
-                        });
                     })),
             );
         let accent = self.color("accent");
@@ -1721,18 +1762,20 @@ impl ChatWindow {
                 .font_weight(FontWeight::LIGHT)
                 .child(name)
         };
-        let twitch = twitch.into_iter().enumerate();
-        let dgg = accounts.iter().enumerate().map(|(index, account)| {
-            let name = account.display_name().to_owned();
-            row(twitch_count + index, name)
-        });
-        let list = div()
-            .min_h(self.scaled(448.0))
-            .bg(rgb(0x33_33_33))
-            .children((twitch_count > 0).then(|| site("Twitch")))
-            .children(twitch.map(|(index, name)| row(index, name)))
-            .children((!accounts.is_empty()).then(|| site("Dgg")))
-            .children(dgg);
+        let dgg = accounts.iter();
+        let dgg = dgg.map(|account| account.display_name().to_owned());
+        let sites = [("Twitch", twitch), ("Kick", kick), ("Dgg", dgg.collect())];
+        let mut list = div().min_h(self.scaled(448.0)).bg(rgb(0x33_33_33));
+        let mut index = 0;
+        for (name, accounts) in sites {
+            if !accounts.is_empty() {
+                list = list.child(site(name));
+            }
+            for account in accounts {
+                list = list.child(row(index, account));
+                index += 1;
+            }
+        }
         div().child(buttons).child(list)
     }
 

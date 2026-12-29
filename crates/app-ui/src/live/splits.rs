@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
-//! The splits of the selected tab, laid out as saved. Those of destiny.gg and Twitch show a chat
-//! (see `panes`); the pin and poll banners are in the first of destiny.gg. Others only show their
-//! names. One split is selected, by a click or with Alt and an arrow. With Ctrl+Alt held, arrows on a split add another beside it, and the
+//! The splits of the selected tab, laid out as saved. Those of destiny.gg, Twitch and Kick show a
+//! chat (see `panes`); the pin and poll banners are in the first of destiny.gg. Others only show
+//! their names. One split is selected, by a click or with Alt and an arrow. With Ctrl+Alt held, arrows on a split add another beside it, and the
 //! button between them can be dragged onto an arrow of another split to move it there
 //! (`SplitOverlay`).
 
@@ -16,7 +16,12 @@ use gpui::{
     div, img, px, rgba,
 };
 
-use super::{ChatWindow, header_color, panes::Pane, parts::Part, tabs, twitch::is_twitch};
+use super::{
+    ChatWindow, header_color,
+    panes::{Pane, Source},
+    parts::Part,
+    tabs,
+};
 
 /// The split being dragged.
 struct SplitDrag {
@@ -44,12 +49,12 @@ impl Render for DragLabel {
 
 pub(super) fn has_chat(node: &LayoutNode) -> bool {
     match &node.node {
-        Node::Split(split) => split.kind == "dgg" || is_twitch(&split.kind),
+        Node::Split(split) => Source::of(split).has_chat(),
         Node::Container { items, .. } => items.iter().any(has_chat),
     }
 }
 
-/// How many splits below `node` show destiny.gg.
+/// How many splits below `node` show the chat of destiny.gg.
 pub(super) fn count_chats(node: &LayoutNode) -> usize {
     match &node.node {
         Node::Split(split) => usize::from(split.kind == "dgg"),
@@ -293,9 +298,13 @@ impl ChatWindow {
                 let index = *next;
                 *next += 1;
                 let selected = index == self.selected_split();
-                let pane = self.pane(index);
-                let content = match pane.filter(|pane| pane.is_dgg() || pane.twitch.is_some()) {
+                let pane = self.pane(index).filter(|pane| {
+                    let source = &pane.source;
+                    pane.is_dgg() || pane.twitch.is_some() || source.kick_slug().is_some()
+                });
+                let content = match pane {
                     Some(pane) => {
+                        // the pin and the poll are destiny.gg's
                         let banners = pane.is_dgg() && !std::mem::replace(banners_placed, true);
                         self.check_input(pane, split.spell_check, cx);
                         self.chat_split(pane, selected, banners, cx)
@@ -418,6 +427,11 @@ impl ChatWindow {
             .children(banners.then(|| self.pin_banner(cx)).flatten())
             .children(self.twitch_pin_banner(pane, cx))
             .children(banners.then(|| self.poll_banner(cx)).flatten())
+            .children(
+                pane.source
+                    .kick_slug()
+                    .and_then(|slug| self.prediction_banner(slug)),
+            )
             .child(
                 div()
                     .relative()
@@ -432,7 +446,7 @@ impl ChatWindow {
     /// A split without a chat.
     fn other_split(&self, split: &SplitDescriptor, selected: bool) -> Div {
         let reason = match split.kind.as_str() {
-            "kick" | "multi" => "Only destiny.gg and Twitch can be shown so far.",
+            "multi" => "Combined channels can't be shown so far.",
             "watching" => "Requires the Chatterino browser extension",
             _ => "",
         };

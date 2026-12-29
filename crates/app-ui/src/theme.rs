@@ -138,6 +138,18 @@ impl Theme {
         self.colors.get(path).copied().unwrap_or_default()
     }
 
+    /// This theme for an overlay's chat: its `overlayMessages` colours as the message
+    /// colours (`MessageColors::applyTheme` with `isOverlay`).
+    pub(crate) fn overlay(&self) -> Self {
+        let mut theme = self.clone();
+        for (key, color) in &self.colors {
+            if let Some(rest) = key.strip_prefix("overlayMessages.") {
+                theme.colors.insert(format!("messages.{rest}"), *color);
+            }
+        }
+        theme
+    }
+
     /// The colours message text is resolved against.
     pub fn message_colors(&self) -> MessageColors {
         MessageColors {

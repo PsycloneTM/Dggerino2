@@ -58,10 +58,7 @@ impl ChatWindow {
             format!("twitch.tv/{channel_or_url}")
         };
         let text = format!("Opening {channel_or_url} in Streamlink ...");
-        match self.active_twitch() {
-            Some(chat) => chat.channel().add_system_message(&text),
-            None => self.notice(&text, cx),
-        }
+        self.notice(&text, cx);
         let settings = self.streamlink_settings();
         if !settings.asks_for_quality() {
             self.watch_streamlink(&url, cx, |url, failed| {

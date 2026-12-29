@@ -393,13 +393,33 @@ impl TextInput {
 
     fn paste(&mut self, _: &Paste, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(text) = cx.read_from_clipboard().and_then(|item| item.text()) {
-            let text = text.replace("\r\n", "\n").replace('\r', "\n");
-            let text = if self.multiline {
-                text
-            } else {
-                text.replace('\n', " ")
-            };
-            self.replace_text_in_range(None, &text, window, cx);
+            self.insert_pasted(&text, window, cx);
+        }
+    }
+
+    /// Puts pasted `text` where the cursor is, on one line unless the box takes more.
+    fn insert_pasted(&mut self, text: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let text = text.replace("\r\n", "\n").replace('\r', "\n");
+        let text = if self.multiline {
+            text
+        } else {
+            text.replace('\n', " ")
+        };
+        self.replace_text_in_range(None, &text, window, cx);
+    }
+
+    /// A middle click pastes the selection at the pointer, as in every X11 and Wayland box.
+    #[cfg(any(target_os = "linux", target_os = "freebsd"))]
+    fn on_middle_down(
+        &mut self,
+        event: &MouseDownEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some(text) = crate::clipboard::selection(cx) {
+            window.focus(&self.focus_handle, cx);
+            self.move_to(self.index_for_mouse_position(event.position), window, cx);
+            self.insert_pasted(&text, window, cx);
         }
     }
 
@@ -408,16 +428,18 @@ impl TextInput {
         if self.selected_range.is_empty() {
             cx.propagate();
         } else if !self.masked {
-            cx.write_to_clipboard(ClipboardItem::new_string(
-                self.content[self.selected_range.clone()].to_string(),
-            ));
+            crate::clipboard::write(
+                cx,
+                ClipboardItem::new_string(self.content[self.selected_range.clone()].to_string()),
+            );
         }
     }
     fn cut(&mut self, _: &Cut, window: &mut Window, cx: &mut Context<Self>) {
         if !self.selected_range.is_empty() && !self.masked {
-            cx.write_to_clipboard(ClipboardItem::new_string(
-                self.content[self.selected_range.clone()].to_string(),
-            ));
+            crate::clipboard::write(
+                cx,
+                ClipboardItem::new_string(self.content[self.selected_range.clone()].to_string()),
+            );
             self.replace_text_in_range(None, "", window, cx)
         }
     }
@@ -1257,6 +1279,12 @@ impl Render for TextInput {
             .on_mouse_up(MouseButton::Left, cx.listener(Self::on_mouse_up))
             .on_mouse_up_out(MouseButton::Left, cx.listener(Self::on_mouse_up))
             .on_mouse_move(cx.listener(Self::on_mouse_move))
+            .map(|input| {
+                #[cfg(any(target_os = "linux", target_os = "freebsd"))]
+                let input =
+                    input.on_mouse_down(MouseButton::Middle, cx.listener(Self::on_middle_down));
+                input
+            })
             .text_color(self.style.text)
             .line_height(px(self.style.size * 9. / 7.))
             .text_size(px(self.style.size))

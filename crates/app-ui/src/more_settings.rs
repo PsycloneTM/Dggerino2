@@ -6,12 +6,16 @@
 use std::collections::HashMap;
 
 use app_core::SettingsStore;
+use chat_model::message_similarity::SimilarityConfig;
 use serde_json::Value;
 
 pub(crate) const REPLY_BUTTON: &str = "/appearance/showReplyButton";
 pub(crate) const REPLY_CONTEXT: &str = "/appearance/hideReplyContext";
 pub(crate) const AUTO_CLOSE_THREADS: &str = "/behaviour/autoCloseThreadPopup";
 pub(crate) const HIDE_SIMILAR: &str = "/similarity/hideSimilar";
+pub(crate) const SIMILAR_HIGHLIGHTS: &str = "/similarity/shownSimilarTriggerHighlights";
+pub(crate) const HIDE_DELETIONS: &str = "/appearance/messages/hideDeletionActions";
+pub(crate) const LIVE_TITLE: &str = "/extraChannels/live/showTitle";
 pub(crate) const WATCH_STREAK_HEADER: &str = "/appearance/messages/watchstreaks/showHeader";
 pub(crate) const HIDE_RESTRICTED: &str = "/streamerMode/hideRestrictedUsers";
 pub(crate) const BLOCKED_TERM_MESSAGES: &str = "/moderation/showBlockedTermAutomodMessages";
@@ -112,7 +116,7 @@ pub(crate) const FLAGS: &[Flag] = &[
     flag("Enable similarity checks", "/similarity/similarityEnabled", false),
     flag("Only if by the same user", "/similarity/hideSimilarBySameUser", true),
     flag("Hide my own messages", "/similarity/hideSimilarMyself", false),
-    flag("Receive notification sounds from hidden messages", "/similarity/shownSimilarTriggerHighlights", false),
+    flag("Receive notification sounds from hidden messages", SIMILAR_HIGHLIGHTS, false),
     flag("Authority", AUTHORITY_BADGES, true),
     flag("Predictions", PREDICTION_BADGES, true),
     flag("Channel", CHANNEL_BADGES, true),
@@ -125,12 +129,12 @@ pub(crate) const FLAGS: &[Flag] = &[
     flag("Use custom FrankerFaceZ VIP badges", "/appearance/badges/useCustomFfzVipBadges", true),
     flag("Animate 7TV badges", "/appearance/badges/animateSeventv", true),
     flag("Load AVIF images", "/emotes/allowAvif", true),
-    inverted("Show deletions of single messages", "/appearance/messages/hideDeletionActions"),
+    inverted("Show deletions of single messages", HIDE_DELETIONS),
     flag("Colorize users without color set (gray names)", "/appearance/messages/colorizeNicknames", true),
     flag("Mention users with a comma", "/behaviour/mentionUsersWithComma", true),
     flag("Show joined users (< 1000 chatters)", "/behaviour/showJoins", false),
     flag("Show parted users (< 1000 chatters)", "/behaviour/showParts", false),
-    flag("Show stream title in live message", "/extraChannels/live/showTitle", false),
+    flag("Show stream title in live message", LIVE_TITLE, false),
     flag("Try to find usernames without @ prefix", "/appearance/messages/findAllUsernames", false),
     flag("Always include broadcaster in user completions", "/behaviour/autocompletion/alwaysIncludeBroadcasterInUserCompletions", true),
     flag("Only search for username autocompletion with an @", "/behaviour/autocompletion/userCompletionOnlyWithAt", false),
@@ -274,6 +278,7 @@ fn paths() -> impl Iterator<Item = &'static str> {
         LINK_TIPS.path,
         REPLY_BUTTON,
         HIDE_SIMILAR,
+        "/similarity/colorSimilarDisabled",
         CUSTOM_PLAYER,
     ];
     flags.chain(picks).chain(others)
@@ -309,6 +314,11 @@ impl MoreSettings {
 
     pub(crate) fn chosen_name(&self, path: &str) -> Option<&str> {
         self.0.get(path)?.as_str()
+    }
+
+    /// How repeated messages are told.
+    pub(crate) fn similarity(&self) -> SimilarityConfig {
+        crate::twitch::similarity(&|path| self.0.get(path).cloned())
     }
 
     /// Which choice of the dropdown is saved, as it reads.

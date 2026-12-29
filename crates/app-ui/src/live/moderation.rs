@@ -219,7 +219,7 @@ impl ChatWindow {
         if let Some(line) = self.execute(line, cx)
             && !line.is_empty()
         {
-            self.say(line, None);
+            self.say(line, None, cx);
         }
     }
 

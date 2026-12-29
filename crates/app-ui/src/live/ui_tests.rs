@@ -8,6 +8,7 @@ use app_core::{
     SettingsStore,
     window_layout::{LayoutNode, Node, SplitDescriptor},
 };
+use chat_model::flags::MessageFlags;
 use gpui::{
     Bounds, Entity, Modifiers, MouseExitEvent, Pixels, Point, ScrollDelta, ScrollEvent,
     TestAppContext, VisualTestContext, point,
@@ -49,6 +50,8 @@ fn open<'a>(cx: &'a mut TestAppContext, hotkeys: serde_json::Value) -> Chat<'a> 
     let (typed, asked) = unbounded_channel();
     window.update(cx, |chat, cx| {
         chat.typed = typed;
+        // the same on every system; `the_buttons_are_in_the_tab_row` has the other one
+        chat.own_bar = true;
         let tab = |title: &str, selected| app_core::window_layout::TabDescriptor {
             custom_title: Some(title.to_owned()),
             selected,
@@ -632,12 +635,23 @@ fn pasted_login_info_logs_in_to_twitch(cx: &mut TestAppContext) {
 }
 
 /// `SplitNotebook::addCustomButtons`: the icon shows even if the button is hidden, until another
-/// login is in use. Windows has only the name there, which can't be hidden.
+/// login is in use. The window's own title bar has only the name, which can't be hidden.
 #[gpui::test]
 fn an_expired_twitch_login_shows_at_the_account(cx: &mut TestAppContext) {
+    expired_login_shows(cx, false);
+}
+
+#[gpui::test]
+fn an_expired_twitch_login_leaves_the_own_title_bar_alone(cx: &mut TestAppContext) {
+    expired_login_shows(cx, true);
+}
+
+fn expired_login_shows(cx: &mut TestAppContext, own_bar: bool) {
     let mut chat = open(cx, json!({}));
-    chat.window
-        .update(chat.cx, |chat, _| chat.appearance.hide_user_button = true);
+    chat.window.update(chat.cx, |chat, _| {
+        chat.own_bar = own_bar;
+        chat.appearance.hide_user_button = true;
+    });
     let account = |token: &str| twitch_chat::accounts::TwitchAccount {
         username: "tester".to_owned(),
         user_id: "12".to_owned(),
@@ -658,7 +672,7 @@ fn an_expired_twitch_login_shows_at_the_account(cx: &mut TestAppContext) {
         let mut is_shown = |name| chat.cx.debug_bounds(name).is_some();
         (is_shown("user"), is_shown("login-expired"))
     };
-    let normal = (cfg!(windows), false);
+    let normal = (own_bar, false);
     log_in(&mut chat, "old");
     assert_eq!(shown(&mut chat), normal);
 
@@ -673,12 +687,77 @@ fn an_expired_twitch_login_shows_at_the_account(cx: &mut TestAppContext) {
         chat.cx.run_until_parked();
     };
     expire(&mut chat, "old");
-    assert_eq!(shown(&mut chat), (true, !cfg!(windows)));
+    assert_eq!(shown(&mut chat), (true, !own_bar));
     log_in(&mut chat, "new");
     assert_eq!(shown(&mut chat), normal);
     // A late answer about the login before changes nothing.
     expire(&mut chat, "old");
     assert_eq!(shown(&mut chat), normal);
+}
+
+/// `SplitNotebook::addCustomButtons`: without a title bar of its own the window starts with the
+/// tab row, and the settings and the account are its first buttons.
+#[gpui::test]
+fn the_buttons_are_in_the_tab_row(cx: &mut TestAppContext) {
+    let mut chat = open(cx, json!({}));
+    chat.window.update(chat.cx, |chat, cx| {
+        chat.own_bar = false;
+        chat.menu_native_ok = false;
+        cx.notify();
+    });
+    chat.cx.run_until_parked();
+    let bounds = |left: f32| Bounds::new(point(px(left), px(0.0)), gpui::size(px(28.0), px(27.0)));
+    assert_eq!(chat.bounds("tab-strip").top(), px(0.0));
+    assert_eq!(chat.bounds("settings"), bounds(2.0));
+    assert_eq!(chat.bounds("user"), bounds(30.0));
+    assert_eq!(chat.bounds("tab-0").left(), px(58.0));
+    assert!(chat.cx.debug_bounds("streamer-mode").is_none());
+
+    // the account's menu opens below its button
+    let user = chat.bounds("user");
+    chat.cx.simulate_click(user.center(), Modifiers::default());
+    let manage = chat.bounds("manage-accounts");
+    assert_eq!(manage.bottom() + px(12.0), px(26.0 + 200.0));
+    chat.window.update(chat.cx, |chat, cx| {
+        chat.menu = None;
+        chat.streaming = true;
+        cx.notify();
+    });
+    chat.cx.run_until_parked();
+    assert_eq!(chat.bounds("streamer-mode"), bounds(58.0));
+    let streamer = chat.bounds("streamer-mode");
+    // twice: with the settings closed, and with them open
+    for _ in 0..2 {
+        chat.cx
+            .simulate_click(streamer.center(), Modifiers::default());
+        chat.cx.run_until_parked();
+        let searched = chat.window.update(chat.cx, |chat, _| {
+            chat.settings_wanted.is_none() && chat.settings_query == "Streamer Mode"
+        });
+        assert!(searched);
+    }
+
+    // the buttons stay when the tabs are hidden, and can be hidden themselves
+    chat.window.update(chat.cx, |chat, cx| {
+        chat.tabs_hidden = true;
+        chat.appearance.hide_user_button = true;
+        cx.notify();
+    });
+    chat.cx.run_until_parked();
+    assert!(chat.cx.debug_bounds("tab-0").is_none());
+    assert!(chat.cx.debug_bounds("user").is_none());
+    assert_eq!(chat.bounds("settings"), bounds(2.0));
+
+    // beside the page they are above the column of tabs
+    chat.window.update(chat.cx, |chat, cx| {
+        chat.tabs_hidden = false;
+        chat.streaming = false;
+        chat.appearance.tabs.position = crate::appearance::TabPosition::Left;
+        cx.notify();
+    });
+    chat.cx.run_until_parked();
+    assert_eq!(chat.bounds("settings"), bounds(2.0));
+    assert_eq!(chat.bounds("tab-0").top(), px(31.0));
 }
 
 /// `InputCompletionPopup`: 300 by 150 above the middle of the input, showing four names; the
@@ -815,12 +894,12 @@ fn the_chat_is_connected_only_while_a_split_shows_it(cx: &mut TestAppContext) {
         chat.in_window(surfaces::MAIN, |chat| chat.close_split(cx));
     });
     assert!(shown(&mut chat).is_empty(), "the popup still shows it");
-    window.update(chat.cx, |chat, _| {
+    window.update(chat.cx, |chat, cx| {
         let popup = chat
             .window_ids()
             .into_iter()
             .find(|&id| id != surfaces::MAIN);
-        chat.popup_closed(popup.unwrap(), gpui::size(px(300.0), px(500.0)));
+        chat.popup_closed(popup.unwrap(), gpui::size(px(300.0), px(500.0)), cx);
     });
     assert_eq!(shown(&mut chat), [false]);
 }
@@ -1010,7 +1089,7 @@ fn the_name_is_shown_as_the_site_spells_it(cx: &mut TestAppContext) {
 fn another_split_retries_a_refused_chat(cx: &mut TestAppContext) {
     let mut chat = open(cx, json!({}));
     let window = chat.window.clone();
-    window.update(chat.cx, |chat, _| chat.update_chat_shown());
+    window.update(chat.cx, |chat, cx| chat.update_chat_shown(cx));
     chat.update(Update::Connection(Connection::Refused));
     let retried = |chat: &mut Chat| {
         let retry = |command: &Command| matches!(command, Command::Reconnect);
@@ -2110,4 +2189,706 @@ fn prevent_overflow_only_cuts_messages_for_twitch(cx: &mut TestAppContext) {
     chat.press("ctrl-a");
     chat.insert(&long);
     assert_eq!(chat.text().chars().count(), 500);
+}
+
+/// The overlay gets the backlog and later messages, and both hotkeys' actions reach it.
+#[gpui::test]
+fn overlay_follows_the_chat(cx: &mut TestAppContext) {
+    let mut chat = open(cx, json!({}));
+    chat.update(Update::Add(Arc::new(Messages.system_message("before"))));
+    let window = chat.window.clone();
+    window.update(chat.cx, |chat, cx| chat.popup_overlay(cx));
+    chat.cx.run_until_parked();
+    // a second time only brings it forward
+    window.update(chat.cx, |chat, cx| chat.popup_overlay(cx));
+    chat.cx.run_until_parked();
+    chat.update(Update::Add(Arc::new(Messages.system_message("after"))));
+
+    window.read_with(chat.cx, |chat, cx| {
+        assert_eq!(chat.overlays.len(), 1);
+        assert_eq!(chat.overlays[0].view.read(cx).messages().count(), 2);
+    });
+    window.update(chat.cx, |chat, cx| {
+        assert!(chat.toggle_overlay_inertia("this", cx));
+        assert!(chat.toggle_overlay_inertia("all", cx));
+        assert!(!chat.toggle_overlay_inertia("nonsense", cx));
+    });
+    chat.cx.run_until_parked();
+    let id = window.read_with(chat.cx, |chat, _| chat.overlays[0].id);
+    window.update(chat.cx, |chat, cx| chat.overlay_closed(id, cx));
+    window.read_with(chat.cx, |chat, _| assert!(chat.overlays.is_empty()));
+}
+
+/// What the split at `index` of the open tab shows.
+fn split_lines(chat: &mut Chat<'_>, index: usize) -> Vec<String> {
+    chat.window.read_with(chat.cx, |chat, cx| {
+        let pane = chat.pane(index).expect("a chat split");
+        let view = pane.view.read(cx);
+        view.messages()
+            .map(|message| message.message_text.clone())
+            .collect()
+    })
+}
+
+/// With no destiny.gg split beside it, the box still takes what is typed.
+#[gpui::test]
+fn a_tab_with_only_a_kick_split_can_be_typed_in(cx: &mut TestAppContext) {
+    let mut chat = open(cx, json!({}));
+    let window = chat.window.clone();
+    chat.cx.update(|gpui_window, cx| {
+        window.update(cx, |chat, cx| {
+            let at = (chat.current, chat.tabs.selected().unwrap(), 0);
+            chat.channel_dialog
+                .pick_kick(at, "streamer", gpui_window, cx);
+            chat.confirm_channel(cx);
+            chat.sync_panes(gpui_window, cx);
+        });
+    });
+    chat.cx.run_until_parked();
+    chat.cx.simulate_input("hello");
+    assert_eq!(chat.text(), "hello");
+}
+
+#[gpui::test]
+fn a_kick_split_shows_its_own_chat(cx: &mut TestAppContext) {
+    let mut chat = open(cx, json!({}));
+    chat.update(Update::Add(Arc::new(Messages.system_message("dgg line"))));
+    let window = chat.window.clone();
+    chat.cx.update(|gpui_window, cx| {
+        window.update(cx, |chat, cx| {
+            chat.add_split(change_channel::dgg_split(), cx);
+            let at = (chat.current, chat.tabs.selected().unwrap(), 1);
+            chat.channel_dialog
+                .pick_kick(at, " Streamer ", gpui_window, cx);
+            chat.confirm_channel(cx);
+            chat.sync_panes(gpui_window, cx);
+        });
+    });
+    chat.cx.run_until_parked();
+    assert!(split_lines(&mut chat, 1).is_empty());
+
+    let info = kick::api::parse_channel(
+        r#"{"id":1,"user_id":2,"slug":"streamer","user":{"username":"Streamer"},
+            "chatroom":{"id":3}}"#,
+    )
+    .unwrap();
+    let said = json!({
+        "id": "a", "content": "kick line", "type": "message",
+        "created_at": "2026-12-29T02:05:38+00:00",
+        "sender": {"id": 7, "username": "Someone"},
+    });
+    chat.cx.update(|gpui_window, cx| {
+        window.update(cx, |chat, cx| {
+            let slug = || "streamer".to_owned();
+            let found = kick::client::Event::Found { slug: slug(), info };
+            chat.kick_event(found, gpui_window, cx);
+            let event = kick::client::Event::Chat {
+                slug: slug(),
+                name: "ChatMessageEvent".to_owned(),
+                data: said,
+            };
+            chat.kick_event(event, gpui_window, cx);
+        });
+    });
+    chat.cx.run_until_parked();
+    assert_eq!(split_lines(&mut chat, 1), ["kick line"]);
+    assert_eq!(split_lines(&mut chat, 0), ["dgg line"]);
+
+    // nothing is sent to destiny.gg from a Kick split
+    chat.insert("hello");
+    chat.press("enter");
+    while let Ok(command) = chat.asked.try_recv() {
+        assert!(!matches!(command, Command::Say(_)));
+    }
+    assert_eq!(chat.text(), "hello");
+
+    // signed in, it goes to the channel
+    let (commands, mut sent) = unbounded_channel();
+    let account = kick::account::Account {
+        username: "somebody".to_owned(),
+        user_id: 5,
+        client_id: "made-up-id".to_owned(),
+        client_secret: String::new(),
+        public_proxy: "https://proxy.test".to_owned(),
+        auth_token: "made-up".to_owned(),
+        refresh_token: "made-up-too".to_owned(),
+        expires_at: 0,
+    };
+    window.update(chat.cx, |chat, cx| {
+        let signed = kick::worker::Event::SignedIn(Ok(Box::new(account)));
+        chat.kick_account_event(signed, cx);
+        chat.kick_accounts.set_worker(commands);
+    });
+    chat.press("enter");
+    let kick::worker::Command::Send {
+        broadcaster,
+        content,
+        slug,
+        ..
+    } = sent.try_recv().expect("a message")
+    else {
+        panic!("not a message");
+    };
+    assert_eq!((broadcaster, &*content, &*slug), (2, "hello", "streamer"));
+    assert_eq!(chat.text(), "");
+    // a command is not said for all to read
+    chat.insert("/nonsense");
+    chat.press("enter");
+    assert!(sent.try_recv().is_err());
+    assert_eq!(chat.text(), "/nonsense");
+    for _ in 0.."/nonsense".len() {
+        chat.press("backspace");
+    }
+    chat.insert("/ban someone being rude");
+    chat.press("enter");
+    let Ok(kick::worker::Command::Moderate { action, .. }) = sent.try_recv() else {
+        panic!("not moderated");
+    };
+    let ban = kick::moderation::Action::Ban {
+        user: "someone".to_owned(),
+        minutes: None,
+        reason: "being rude".to_owned(),
+    };
+    assert_eq!(action, ban);
+
+    // an emote is offered by its name and sent as Kick writes it
+    chat.cx.update(|gpui_window, cx| {
+        window.update(cx, |chat, cx| {
+            let emotes = vec![("7".to_owned(), "catKISS".to_owned())];
+            chat.kick_event(kick::client::Event::Emotes(emotes), gpui_window, cx);
+        });
+    });
+    // messages have to be some time apart
+    chat.cx.executor().advance_clock(Duration::from_millis(100));
+    chat.insert("hi catK");
+    chat.press("tab");
+    assert_eq!(chat.text(), "hi catKISS ");
+    chat.press("enter");
+    let Ok(kick::worker::Command::Send { content, .. }) = sent.try_recv() else {
+        panic!("not sent");
+    };
+    assert_eq!(content, "hi [emote:7:catKISS]");
+    // it works in every channel, so the menu has it at Global
+    chat.window.update(chat.cx, |chat, cx| {
+        chat.open_list(PanelKind::Emotes, cx);
+        assert_eq!(chat.emote_tab, lists::EmoteTab::Global);
+        assert_eq!(chat.free_emotes(lists::EmoteTab::Global).len(), 2);
+        assert!(chat.free_emotes(lists::EmoteTab::Channel).is_empty());
+    });
+
+    // a prediction is shown until its button hides it
+    let event = json!({"prediction": {
+        "id": "p", "title": "Win?", "state": "ACTIVE",
+        "outcomes": [{"id": "y", "title": "Yes", "total_vote_amount": 3, "vote_count": 1}],
+    }});
+    chat.insert(&format!("/debug-kick-raw-event PredictionCreated {event}"));
+    chat.press("enter");
+    chat.cx.run_until_parked();
+    let shown = |chat: &mut Chat| {
+        chat.window.read_with(chat.cx, |chat, _| {
+            let shown = chat.kick.prediction("streamer").unwrap();
+            shown.visible().is_some()
+        })
+    };
+    assert!(shown(&mut chat));
+    let button = chat.bounds("header-prediction");
+    chat.cx
+        .simulate_click(button.center(), Modifiers::default());
+    assert!(!shown(&mut chat));
+}
+
+/// A Kick split as the first one, with "somebody" (5) signed in.
+fn open_kick(cx: &mut TestAppContext) -> Chat<'_> {
+    let chat = open(cx, json!({}));
+    let window = chat.window.clone();
+    let info = kick::api::parse_channel(
+        r#"{"id":1,"user_id":2,"slug":"streamer","user":{"username":"Streamer"},
+            "chatroom":{"id":3}}"#,
+    )
+    .unwrap();
+    let account = kick::account::Account {
+        username: "somebody".to_owned(),
+        user_id: 5,
+        client_id: "made-up-id".to_owned(),
+        client_secret: String::new(),
+        public_proxy: "https://proxy.test".to_owned(),
+        auth_token: "made-up".to_owned(),
+        refresh_token: "made-up-too".to_owned(),
+        expires_at: 0,
+    };
+    chat.cx.update(|gpui_window, cx| {
+        window.update(cx, |chat, cx| {
+            let at = (chat.current, chat.tabs.selected().unwrap(), 0);
+            chat.channel_dialog
+                .pick_kick(at, "streamer", gpui_window, cx);
+            chat.confirm_channel(cx);
+            chat.sync_panes(gpui_window, cx);
+            let slug = "streamer".to_owned();
+            chat.kick_event(kick::client::Event::Found { slug, info }, gpui_window, cx);
+            let signed = kick::worker::Event::SignedIn(Ok(Box::new(account)));
+            chat.kick_account_event(signed, cx);
+        });
+    });
+    chat.cx.run_until_parked();
+    chat
+}
+
+fn kick_event(chat: &mut Chat, name: &str, data: serde_json::Value) {
+    let window = chat.window.clone();
+    let (slug, name) = ("streamer".to_owned(), name.to_owned());
+    chat.cx.update(|gpui_window, cx| {
+        window.update(cx, |chat, cx| {
+            let event = kick::client::Event::Chat { slug, name, data };
+            chat.kick_event(event, gpui_window, cx);
+        });
+    });
+    chat.cx.run_until_parked();
+}
+
+fn kick_says(chat: &mut Chat, id: &str, user: &str, text: &str) {
+    let said = json!({
+        "id": id, "content": text, "type": "message",
+        "created_at": jiff::Timestamp::now().to_string(),
+        "sender": {"id": 7, "username": user},
+    });
+    kick_event(chat, "ChatMessageEvent", said);
+}
+
+/// The flags of the line at `index` of the Kick chat.
+fn kick_flags(chat: &mut Chat, index: usize) -> MessageFlags {
+    chat.window.read_with(chat.cx, |chat, _| {
+        chat.kick.backlog("streamer").unwrap()[index].flags.get()
+    })
+}
+
+#[gpui::test]
+fn a_kick_timeout_is_counted_and_counted_down(cx: &mut TestAppContext) {
+    let mut chat = open_kick(cx);
+    let start = split_lines(&mut chat, 0).len();
+    let ban = |id: u64, name: &str| {
+        json!({"user": {"id": id, "username": name}, "banned_by": {"username": "Mod"},
+               "permanent": false, "duration": 10})
+    };
+    kick_says(&mut chat, "a", "Someone", "hello");
+    kick_event(&mut chat, "UserBannedEvent", ban(7, "Someone"));
+    kick_event(&mut chat, "UserBannedEvent", ban(7, "Someone"));
+    let lines = split_lines(&mut chat, 0);
+    assert_eq!(
+        lines[start..],
+        ["hello", "Mod timed out Someone for 10m. (2 times)"]
+    );
+    let gone = MessageFlags::DISABLED | MessageFlags::INVALID_REPLY_TARGET;
+    assert!(kick_flags(&mut chat, start).contains(gone));
+
+    let wait = |chat: &mut Chat| {
+        chat.window.read_with(chat.cx, |chat, _| {
+            chat.kick.send_wait("streamer").map(str::to_owned)
+        })
+    };
+    // only the signed-in user's own timeout counts down
+    assert_eq!(wait(&mut chat), None);
+    kick_event(&mut chat, "UserBannedEvent", ban(5, "somebody"));
+    assert!(wait(&mut chat).is_some());
+    let unban = json!({"user": {"id": 5, "username": "somebody"}, "permanent": false});
+    kick_event(&mut chat, "UserUnbannedEvent", unban);
+    assert_eq!(wait(&mut chat), None);
+
+    kick_event(&mut chat, "ChatroomClearEvent", json!({}));
+    kick_event(&mut chat, "ChatroomClearEvent", json!({}));
+    assert_eq!(
+        split_lines(&mut chat, 0).last().unwrap(),
+        "Chat has been cleared by a moderator. (2 times)"
+    );
+}
+
+#[gpui::test]
+fn a_deleted_kick_message_is_no_reply_target_and_may_go_unsaid(cx: &mut TestAppContext) {
+    let mut chat = open_kick(cx);
+    let start = split_lines(&mut chat, 0).len();
+    kick_says(&mut chat, "a", "Someone", "one");
+    kick_says(&mut chat, "b", "Someone", "two");
+    let before = split_lines(&mut chat, 0).len();
+    kick_event(
+        &mut chat,
+        "MessageDeletedEvent",
+        json!({"message": {"id": "a"}}),
+    );
+    assert_eq!(split_lines(&mut chat, 0).len(), before + 1);
+    chat.window.update(chat.cx, |chat, _| {
+        set_more(chat, crate::more_settings::HIDE_DELETIONS, true);
+    });
+    kick_event(
+        &mut chat,
+        "MessageDeletedEvent",
+        json!({"message": {"id": "b"}}),
+    );
+    assert_eq!(split_lines(&mut chat, 0).len(), before + 1);
+    let gone = MessageFlags::DISABLED | MessageFlags::INVALID_REPLY_TARGET;
+    for index in [start, start + 1] {
+        assert!(kick_flags(&mut chat, index).contains(gone));
+    }
+}
+
+#[gpui::test]
+fn own_and_repeated_kick_messages_are_told_apart(cx: &mut TestAppContext) {
+    let mut chat = open_kick(cx);
+    let start = split_lines(&mut chat, 0).len();
+    chat.window.update(chat.cx, |chat, _| {
+        let own = json!({"id": "yourmessages", "enabled": true});
+        chat.rules.set_list("/highlighting/highlights2", &[own]);
+    });
+    kick_says(&mut chat, "a", "Somebody", "mine");
+    kick_says(&mut chat, "b", "Someone", "the very same words");
+    assert!(kick_flags(&mut chat, start).contains(MessageFlags::HIGHLIGHTED));
+    assert!(!kick_flags(&mut chat, start + 1).contains(MessageFlags::HIGHLIGHTED));
+
+    // off unless it is asked for
+    kick_says(&mut chat, "c", "Someone", "the very same words");
+    assert!(!kick_flags(&mut chat, start + 2).contains(MessageFlags::SIMILAR));
+    chat.window.update(chat.cx, |chat, _| {
+        set_more(chat, "/similarity/similarityEnabled", true);
+    });
+    kick_says(&mut chat, "d", "Someone", "the very same words");
+    kick_says(&mut chat, "e", "Another", "the very same words");
+    assert!(kick_flags(&mut chat, start + 3).contains(MessageFlags::SIMILAR));
+    assert!(!kick_flags(&mut chat, start + 4).contains(MessageFlags::SIMILAR));
+}
+
+#[gpui::test]
+fn kick_messages_are_not_sent_faster_than_allowed(cx: &mut TestAppContext) {
+    let mut chat = open_kick(cx);
+    let (commands, mut sent) = unbounded_channel();
+    chat.window.update(chat.cx, |chat, _| {
+        chat.kick_accounts.set_worker(commands);
+    });
+    let send = |chat: &mut Chat| {
+        let window = chat.window.clone();
+        window.update(chat.cx, |chat, cx| chat.say("hello".to_owned(), None, cx))
+    };
+    let wait = |chat: &mut Chat, millis| {
+        let executor = chat.cx.executor();
+        executor.advance_clock(Duration::from_millis(millis));
+    };
+    let warnings = |chat: &mut Chat| {
+        let lines = split_lines(chat, 0);
+        let count = |text: &str| lines.iter().filter(|line| line.contains(text)).count();
+        (count("too quickly"), count("too many messages"))
+    };
+    assert!(send(&mut chat));
+    // said once, and what was typed is not sent
+    assert!(!send(&mut chat));
+    assert!(!send(&mut chat));
+    assert_eq!(warnings(&mut chat), (1, 0));
+    for _ in 0..4 {
+        wait(&mut chat, 100);
+        assert!(send(&mut chat));
+    }
+    wait(&mut chat, 100);
+    assert!(!send(&mut chat));
+    assert_eq!(warnings(&mut chat), (1, 1));
+
+    // a moderator may send more, until the badge is gone
+    let said = |badges: serde_json::Value| {
+        json!({
+            "id": "a", "content": "hi", "type": "message",
+            "created_at": jiff::Timestamp::now().to_string(),
+            "sender": {"id": 5, "username": "Somebody", "identity": {
+                "color": "#ffffff", "badges": badges}},
+        })
+    };
+    let badge = json!([{"type": "moderator", "text": "Moderator"}]);
+    kick_event(&mut chat, "ChatMessageEvent", said(badge));
+    assert!(send(&mut chat));
+    wait(&mut chat, 50);
+    assert!(send(&mut chat));
+    kick_event(&mut chat, "ChatMessageEvent", said(json!([])));
+    wait(&mut chat, 100);
+    assert!(!send(&mut chat));
+    assert_eq!(std::iter::from_fn(|| sent.try_recv().ok()).count(), 7);
+}
+
+#[gpui::test]
+fn a_kick_live_message_has_the_title_if_asked_for(cx: &mut TestAppContext) {
+    let mut chat = open_kick(cx);
+    let window = chat.window.clone();
+    let start = split_lines(&mut chat, 0).len();
+    let stream = kick::api::Stream {
+        title: "Chess & chat".to_owned(),
+        category: String::new(),
+        viewers: 1,
+        ..Default::default()
+    };
+    for (with_title, stream) in [
+        (false, Some(stream.clone())),
+        (false, None),
+        (true, Some(stream)),
+    ] {
+        chat.cx.update(|gpui_window, cx| {
+            window.update(cx, |chat, cx| {
+                let label = "Show stream title in live message";
+                assert!(chat.display_check(label).is_some());
+                set_more(chat, crate::more_settings::LIVE_TITLE, with_title);
+                let slug = "streamer".to_owned();
+                let mut info = kick::api::parse_channel(
+                    r#"{"id":1,"user_id":2,"slug":"streamer","user":{"username":"Streamer"},
+                        "chatroom":{"id":3}}"#,
+                )
+                .unwrap();
+                info.stream = stream;
+                chat.kick_event(kick::client::Event::Found { slug, info }, gpui_window, cx);
+            });
+        });
+        chat.cx.run_until_parked();
+    }
+    assert_eq!(
+        split_lines(&mut chat, 0)[start..],
+        [
+            "Streamer is live!",
+            "Streamer is now offline.",
+            "Streamer is live: Chess & chat",
+        ]
+    );
+}
+
+/// What the chat of the Kick split was asked to send.
+fn kick_sent(sent: &mut UnboundedReceiver<kick::worker::Command>) -> Option<String> {
+    match sent.try_recv().ok()? {
+        kick::worker::Command::Send { content, slug, .. } => Some(format!("{slug}: {content}")),
+        _ => None,
+    }
+}
+
+#[gpui::test]
+fn commands_in_a_kick_split_are_about_its_channel(cx: &mut TestAppContext) {
+    let mut chat = open_kick(cx);
+    let (commands, mut sent) = unbounded_channel();
+    let wait = |chat: &mut Chat| chat.cx.executor().advance_clock(Duration::from_secs(6));
+    chat.window.update(chat.cx, |chat, cx| {
+        chat.kick_accounts.set_worker(commands);
+        let func = "{channel.name} {my.name} {user.name} {msg.id}";
+        let run = MessageCommand {
+            command: chat_rules::commands::Command {
+                name: "/about".to_owned(),
+                func: func.to_owned(),
+                show_in_msg_context_menu: true,
+            },
+            text: "hello".to_owned(),
+            user_name: "someone".to_owned(),
+            message_id: "a".to_owned(),
+            message_text: "hello".to_owned(),
+            element_copy_text: String::new(),
+        };
+        chat.run_message_command(&run, cx);
+    });
+    assert_eq!(
+        kick_sent(&mut sent).as_deref(),
+        Some("streamer: streamer somebody someone a")
+    );
+    wait(&mut chat);
+    chat.window.update(chat.cx, |chat, cx| {
+        assert!(chat.run_command(Some("{channel.name} {my.name}"), cx));
+    });
+    assert_eq!(
+        kick_sent(&mut sent).as_deref(),
+        Some("streamer: streamer somebody")
+    );
+}
+
+fn split_hotkey(action: &str) -> chat_rules::hotkeys::Hotkey {
+    chat_rules::hotkeys::Hotkey {
+        category: chat_rules::hotkeys::HotkeyCategory::Split,
+        key_sequence: String::new(),
+        action: action.to_owned(),
+        arguments: Vec::new(),
+        name: String::new(),
+    }
+}
+
+#[gpui::test]
+fn a_kick_split_leaves_destiny_gg_alone(cx: &mut TestAppContext) {
+    let mut chat = open_kick(cx);
+    let labels = chat
+        .window
+        .read_with(chat.cx, |chat, _| chat.split_menu_labels());
+    let has = |label: &str| labels.iter().any(|shown| shown == label);
+    assert!(has("Open stream in browser") && has("Open in streamlink"));
+    assert!(!has("Reconnect") && !has("Show viewer list") && !has("Open bigscreen in browser"));
+
+    while chat.asked.try_recv().is_ok() {}
+    chat.window.update(chat.cx, |chat, cx| {
+        for action in ["reconnect", "openViewerList"] {
+            let hotkey = split_hotkey(action);
+            assert!(chat.split_action(&hotkey, cx));
+        }
+    });
+    assert!(chat.asked.try_recv().is_err());
+    let page = |chat: &mut Chat, action: &str| {
+        let hotkey = split_hotkey(action);
+        chat.window
+            .update(chat.cx, |chat, cx| assert!(chat.split_action(&hotkey, cx)));
+        chat.cx.opened_url()
+    };
+    assert_eq!(
+        page(&mut chat, "openInBrowser").as_deref(),
+        Some("https://kick.com/streamer")
+    );
+}
+
+#[gpui::test]
+fn the_users_name_on_kick_is_highlighted_there(cx: &mut TestAppContext) {
+    let mut chat = open_kick(cx);
+    let start = split_lines(&mut chat, 0).len();
+    kick_says(&mut chat, "a", "Someone", "hello Somebody!");
+    kick_says(&mut chat, "b", "Someone", "hello others");
+    assert!(kick_flags(&mut chat, start).contains(MessageFlags::HIGHLIGHTED));
+    assert!(!kick_flags(&mut chat, start + 1).contains(MessageFlags::HIGHLIGHTED));
+    // signed out, it is a word as any other
+    chat.window
+        .update(chat.cx, |chat, _| chat.kick_accounts.list.clear());
+    kick_says(&mut chat, "c", "Someone", "hello somebody");
+    assert!(!kick_flags(&mut chat, start + 2).contains(MessageFlags::HIGHLIGHTED));
+}
+
+#[gpui::test]
+fn emoji_on_kick_are_images(cx: &mut TestAppContext) {
+    let mut chat = open_kick(cx);
+    let start = split_lines(&mut chat, 0).len();
+    kick_says(&mut chat, "a", "Someone", "good😀 day");
+    chat.window.read_with(chat.cx, |chat, _| {
+        let line = &chat.kick.backlog("streamer").unwrap()[start];
+        assert_eq!(line.message_text, "good😀 day");
+        let emoji = line
+            .elements
+            .iter()
+            .filter(|element| element.flags.intersects(Flags::EMOJI_ALL));
+        assert_eq!(emoji.count(), 1);
+    });
+}
+
+#[gpui::test]
+fn a_kick_header_shows_the_modes_and_the_picture(cx: &mut TestAppContext) {
+    let mut chat = open_kick(cx);
+    let modes = |chat: &mut Chat| {
+        chat.window
+            .read_with(chat.cx, |chat, _| chat.kick_modes("streamer"))
+    };
+    assert_eq!(modes(&mut chat), "");
+    let slow = json!({"slow_mode": {"enabled": true, "message_interval": 5}});
+    kick_event(&mut chat, "ChatroomUpdatedEvent", slow);
+    assert_eq!(modes(&mut chat), "slow(5)");
+    assert!(chat.bounds("header-modes").size.width > px(0.0));
+
+    while chat.asked.try_recv().is_ok() {}
+    let window = chat.window.clone();
+    chat.cx.update(|gpui_window, cx| {
+        window.update(cx, |chat, cx| {
+            let info = kick::api::parse_channel(
+                r#"{"id":1,"user_id":2,"slug":"streamer","user":{"username":"Streamer"},
+                    "chatroom":{"id":3},"livestream":{"is_live":true,"session_title":"Chess",
+                    "viewer_count":4,"thumbnail":null}}"#,
+            )
+            .unwrap();
+            let slug = "streamer".to_owned();
+            chat.kick_event(kick::client::Event::Found { slug, info }, gpui_window, cx);
+        });
+    });
+    let asked =
+        std::iter::from_fn(|| chat.asked.try_recv().ok()).find_map(|command| match command {
+            Command::Thumbnail(url) => Some(url),
+            _ => None,
+        });
+    let url = asked.expect("the picture is asked for");
+    assert_eq!(
+        url,
+        "https://web.kick.com/api/v1/channels/1/thumbnail.jpeg?height=720"
+    );
+    chat.window.update(chat.cx, |chat, _| {
+        assert!(chat.kick_tip("streamer").picture.is_none());
+        chat.kick.thumbnail_arrived(&url, Some(b"\x89PNG made up"));
+        let tip = chat.kick_tip("streamer");
+        assert!(tip.stream.is_live && tip.picture.is_some());
+        assert_eq!(
+            (tip.stream.title.as_str(), tip.stream.viewers),
+            ("Chess", 4)
+        );
+    });
+}
+
+/// Changes a setting of the General page as saved.
+fn set_more(chat: &mut ChatWindow, path: &str, on: bool) {
+    chat.appearance.more.set(path, &json!(on));
+}
+
+/// destiny.gg, Twitch and Kick beside each other, each with an overlay: every line stays with its
+/// own chat, and what is typed goes to the chat of the split in use.
+#[gpui::test]
+fn three_providers_side_by_side_keep_apart(cx: &mut TestAppContext) {
+    let mut chat = open_kick(cx);
+    let window = chat.window.clone();
+    window.update(chat.cx, |chat, cx| chat.popup_overlay(cx));
+    chat.cx.run_until_parked();
+    let splits = [
+        change_channel::twitch_split("forsen"),
+        change_channel::dgg_split(),
+    ];
+    for split in splits {
+        window.update(chat.cx, |chat, cx| chat.add_split(split, cx));
+        chat.cx.run_until_parked();
+        window.update(chat.cx, |chat, cx| chat.popup_overlay(cx));
+        chat.cx.run_until_parked();
+    }
+    let place = |chat: &mut Chat<'_>, of: fn(&panes::Pane) -> bool| {
+        chat.window.read_with(chat.cx, |chat, _| {
+            (0..3).find(|&at| chat.pane(at).is_some_and(of)).unwrap()
+        })
+    };
+    let kick = place(&mut chat, |pane| pane.source.kick_slug().is_some());
+    let twitch = place(&mut chat, |pane| pane.twitch.is_some());
+    let dgg = place(&mut chat, |pane| pane.is_dgg());
+    let select = |chat: &mut Chat<'_>, split: usize| {
+        let window = chat.window.clone();
+        window.update(chat.cx, |chat, cx| chat.select_split(split, cx));
+        chat.cx.run_until_parked();
+    };
+    let lines = |chat: &mut Chat<'_>, split: usize| {
+        let said = ["from kick", "from twitch", "from dgg", "notice"];
+        let mut shown = split_lines(chat, split);
+        shown.retain(|line| said.contains(&line.as_str()));
+        let mut above = chat.window.read_with(chat.cx, |chat, cx| {
+            let of = chat.pane(split).unwrap().view.entity_id();
+            let overlay = chat.overlays.iter().find(|overlay| overlay.of == of);
+            let view = overlay.expect("an overlay").view.read(cx);
+            let texts = view.messages().map(|line| line.message_text.clone());
+            texts.collect::<Vec<_>>()
+        });
+        above.retain(|line| said.contains(&line.as_str()));
+        assert_eq!(shown, above, "the overlay of split {split}");
+        shown
+    };
+
+    kick_says(&mut chat, "a", "Someone", "from kick");
+    select(&mut chat, twitch);
+    let channel = window.read_with(chat.cx, |chat, _| chat.active_twitch());
+    channel.unwrap().channel().add_system_message("from twitch");
+    chat.update(Update::Add(Arc::new(Messages.system_message("from dgg"))));
+    assert_eq!(lines(&mut chat, kick), ["from kick"]);
+    assert_eq!(lines(&mut chat, twitch), ["from twitch"]);
+    assert_eq!(lines(&mut chat, dgg), ["from dgg"]);
+
+    // what the application says is for the split in use
+    for split in [kick, twitch, dgg] {
+        select(&mut chat, split);
+        window.update(chat.cx, |chat, cx| chat.notice("notice", cx));
+        chat.cx.run_until_parked();
+        assert_eq!(lines(&mut chat, split).len(), 2);
+    }
+
+    // only destiny.gg's own box reaches its chat
+    chat.sent();
+    for (split, sent) in [(kick, vec![]), (twitch, vec![]), (dgg, vec!["hello"])] {
+        select(&mut chat, split);
+        window.update(chat.cx, |chat, cx| chat.say("hello".to_owned(), None, cx));
+        chat.cx.run_until_parked();
+        assert_eq!(chat.sent(), sent);
+    }
 }

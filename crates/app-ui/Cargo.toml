@@ -25,6 +25,7 @@ chat-rules = { path = "../chat-rules" }
 chat-util = { path = "../chat-util" }
 dgg = { path = "../dgg" }
 emote-providers = { path = "../emote-providers" }
+kick = { path = "../kick" }
 jiff = "0.2"
 platform = { path = "../platform" }
 tokio = { version = "1", features = ["rt", "rt-multi-thread", "macros", "sync", "time"] }
@@ -35,9 +36,11 @@ twitch-helix = { path = "../twitch-helix" }
 twitch-irc = { path = "../twitch-irc" }
 url = "2"
 raw-window-handle = "0.6"
+crash-handler = "0.8"
+minidumper = "0.11"
 
 [target.'cfg(any(target_os = "linux", target_os = "freebsd"))'.dependencies]
-x11rb = "0.13"
+x11rb = { version = "0.13", features = ["shape"] }
 
 [target.'cfg(target_os = "macos")'.dependencies]
 objc2 = "0.6"
@@ -45,6 +48,10 @@ objc2 = "0.6"
 [target.'cfg(windows)'.dependencies]
 gpui_platform_windows = "=0.3.0"
 windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Graphics_Dwm", "Win32_Graphics_Gdi", "Win32_UI_HiDpi", "Win32_UI_WindowsAndMessaging"] }
+
+[[test]]
+name = "minidump"
+harness = false
 
 [dev-dependencies]
 tempfile = "3"

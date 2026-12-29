@@ -6,7 +6,7 @@ use chat_rules::filters::{FilterSet, Subject};
 use gpui::prelude::*;
 use gpui::{ClickEvent, Context, Div, Entity, div};
 
-use super::{BannerView, ChatMessage, ChatWindow, popup::PopupKind, tabs};
+use super::{BannerView, ChatMessage, ChatWindow, panes::Source, popup::PopupKind, tabs};
 use crate::saved::Rules;
 
 /// What decides which new messages a split takes.
@@ -73,17 +73,24 @@ impl ChatWindow {
     /// C++ (`ChannelView::setFilters`) only messages that arrive from now on are affected.
     pub(super) fn refresh_filters(&mut self, cx: &mut Context<Self>) {
         let twitch_name = self.twitch_name();
+        let kick_name = self.kick_name();
+        let user_name = self.user_name.clone();
+        let user_of = |source: &Source| match source.kind.as_str() {
+            "dgg" => &user_name,
+            "kick" => &kick_name,
+            _ => &twitch_name,
+        };
         let parked = self
             .parked
             .iter_mut()
             .flat_map(|surface| surface.panes.values_mut());
         for pane in self.panes.values_mut().chain(parked).flatten().flatten() {
-            let user = if pane.is_dgg() {
-                &self.user_name
-            } else {
-                &twitch_name
-            };
+            let user = user_of(&pane.source);
             pane.filters = SplitFilters::new(&self.rules, user, &pane.filter_ids);
+        }
+        for overlay in &mut self.overlays {
+            let user = user_of(&overlay.source);
+            overlay.filters = SplitFilters::new(&self.rules, user, &overlay.filter_ids);
         }
         cx.notify();
     }

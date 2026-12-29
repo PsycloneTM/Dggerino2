@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: MIT
-//! "Add new account": `LoginDialog.cpp`, whose Dgg tab is `DggLoginPage.cpp`. The Kick tab looks
-//! as it does there, but can't add accounts before that site is ported (WP-501), so its controls
-//! are greyed.
+//! "Add new account": `LoginDialog.cpp`, whose Dgg tab is `DggLoginPage.cpp` and whose Kick
+//! tab is in `kick_account`.
 
 use dgg::{DggAccountData, is_plausible_login_key};
 use gpui::prelude::*;
@@ -25,7 +24,6 @@ const LINK: u32 = 0x2a_82_da;
 
 /// `QPalette::Disabled` text.
 const GREYED: u32 = 0x7f_7f_7f;
-const NOT_YET: &str = "Kick accounts can't be added yet.";
 /// The rows of the Advanced tab.
 const FIELDS: [&str; 4] = ["Username", "User ID", "Client ID", "OAuth token"];
 /// The public proxy that `KickLoginPage.cpp` offers.
@@ -168,6 +166,15 @@ impl ChatWindow {
         cx.notify();
     }
 
+    /// Enter in the dialog presses the open tab's button.
+    pub(super) fn confirm_login(&mut self, cx: &mut Context<Self>) {
+        match self.login.tab {
+            Tab::Kick => self.sign_in_to_kick(cx),
+            Tab::Dgg => self.verify_login(cx),
+            Tab::Basic | Tab::Advanced => {}
+        }
+    }
+
     /// What the site said about the key of `attempt` (`DggLoginPage::finish`).
     pub(super) fn login_answered(
         &mut self,
@@ -195,7 +202,7 @@ impl ChatWindow {
         let page = match open {
             Tab::Basic => self.basic_page(cx),
             Tab::Advanced => self.advanced_page(cx),
-            Tab::Kick => self.kick_page(),
+            Tab::Kick => self.kick_page(cx),
             Tab::Dgg => self.dgg_page(cx),
         };
         let tabs = TABS.into_iter().enumerate().map(|(index, (name, tab))| {
@@ -224,13 +231,8 @@ impl ChatWindow {
                     .flex()
                     .flex_none()
                     .items_center()
-                    .justify_between()
+                    .justify_end()
                     .pt(self.scaled(8.0))
-                    .child(
-                        div()
-                            .text_color(rgb(GREYED))
-                            .children((open == Tab::Kick).then_some(NOT_YET)),
-                    )
                     .child(
                         self.settings_button("login-close", "Close", true)
                             .h(self.scaled(25.0))
@@ -273,7 +275,7 @@ impl ChatWindow {
                         .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
                             let text = cx.read_from_clipboard().and_then(|item| item.text());
                             // so that it isn't pasted somewhere by accident
-                            cx.write_to_clipboard(ClipboardItem::new_string(String::new()));
+                            crate::clipboard::write(cx, ClipboardItem::new_string(String::new()));
                             let account = TwitchAccount::from_login_info(&text.unwrap_or_default());
                             if this.twitch_log_in(account, window, cx) {
                                 window.remove_window();
@@ -328,12 +330,23 @@ impl ChatWindow {
             )
     }
 
-    /// `KickLoginPage`, with the public proxy chosen.
-    fn kick_page(&self) -> Div {
-        let before = "Authentication will be done through ";
+    /// `KickLoginPage`.
+    fn kick_page(&self, cx: &mut Context<Self>) -> Div {
+        self.login_page()
+            // the C++ page is dark too, for the link
+            .bg(rgb(0x11_11_11))
+            .flex()
+            .flex_col()
+            .children(self.kick_login_fields(cx))
+    }
+
+    /// What using the public proxy means, with a link to it.
+    pub(super) fn kick_proxy_note(&self) -> InteractiveText {
+        let before = "The sign-in goes through ";
         let text = format!(
-            "{before}{KICK_PROXY}. This proxy will not save your data.\nIt is required, because \
-             Kick does not provide a suitable OAuth flow for local chat clients like Dggerino."
+            "{before}{KICK_PROXY}, a server run by someone else, which adds the secret that \
+             Kick asks for and sees your tokens. It says it does not save them. The tokens are \
+             saved in Dggerino's settings file."
         );
         let link = before.len()..before.len() + KICK_PROXY.len();
         let look = HighlightStyle {
@@ -345,23 +358,9 @@ impl ChatWindow {
             ..Default::default()
         };
         let styled = StyledText::new(text).with_highlights([(link.clone(), look)]);
-        self.login_page()
-            // the C++ page is dark too, for the link
-            .bg(rgb(0x11_11_11))
-            .child(
-                self.combo_box(format!("Public proxy ({KICK_PROXY})"), true)
-                    .flex_none()
-                    .m(self.scaled(1.0)),
-            )
-            .child(
-                InteractiveText::new("kick-proxy", styled).on_click(vec![link], |_, _, cx| {
-                    cx.open_url(&format!("https://{KICK_PROXY}"));
-                }),
-            )
-            .child(
-                self.wide_button("kick-start", "Start", false)
-                    .mt(self.scaled(11.0)),
-            )
+        InteractiveText::new("kick-proxy", styled).on_click(vec![link], |_, _, cx| {
+            cx.open_url(&format!("https://{KICK_PROXY}"));
+        })
     }
 
     /// `DggLoginPage`.

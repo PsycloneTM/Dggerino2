@@ -40,6 +40,7 @@ use gpui::{
     canvas, div, fill, point, px, size, with_draw_reason,
 };
 
+use crate::appearance::OverlaySettings;
 use crate::{
     fonts::{FontSettings, GpuiMeasurer},
     images::{ImageLinks, Moving, PaintImage, RenderCache},
@@ -287,6 +288,8 @@ pub enum ViewEvent {
     Favourite(String, Option<bool>),
     /// Show this message where it stands in its chat. It is named by [`message_key`].
     GoToMessage(usize),
+    /// Ctrl and the wheel on an overlay: zoom in by 1 or out by -1.
+    Zoom(i8),
 }
 
 /// Names a message among those held now: views of one chat share their messages.
@@ -651,6 +654,8 @@ pub struct ChannelView<Img, Set> {
     fonts: FontSettings,
     /// The UI scale.
     scale: f32,
+    /// Set for the chat of an overlay window.
+    overlay: Option<OverlaySettings>,
     scrolling: Scrolling,
     settings: ElementSettings,
     bounds: Bounds<Pixels>,
@@ -899,6 +904,7 @@ impl<Img: Clone + PaintImage + 'static, Set: ImageLinks + 'static> ChannelView<I
             theme,
             fonts: FontSettings::default(),
             scale: 1.0,
+            overlay: None,
             scrolling: Scrolling::default(),
             settings: ElementSettings::default(),
             bounds: Bounds::default(),
@@ -965,7 +971,7 @@ impl<Img: Clone + PaintImage + 'static, Set: ImageLinks + 'static> ChannelView<I
     /// Sets the chat font and the UI scale. Call it before adding messages.
     pub fn set_fonts(&mut self, fonts: FontSettings, scale: f32) {
         self.fonts = fonts;
-        self.scale = scale;
+        self.scale = scale * self.overlay.map_or(1.0, |overlay| overlay.scale);
     }
 
     /// Sets how the view scrolls and what its scrollbar shows.
@@ -1071,8 +1077,21 @@ impl<Img: Clone + PaintImage + 'static, Set: ImageLinks + 'static> ChannelView<I
 
     /// Changes the colours.
     pub fn set_theme(&mut self, theme: Theme, cx: &mut Context<Self>) {
-        self.theme = theme;
+        self.theme = if self.overlay.is_some() {
+            theme.overlay()
+        } else {
+            theme
+        };
         cx.notify();
+    }
+
+    /// Makes this an overlay's chat: the theme's overlay colours, its own zoom, a shadow
+    /// under the text, and no scrollbar. Call [`Self::set_fonts`] after it.
+    pub(crate) fn set_overlay(&mut self, overlay: OverlaySettings) {
+        if self.overlay.is_none() {
+            self.theme = self.theme.overlay();
+        }
+        self.overlay = Some(overlay);
     }
 
     /// Chooses the kinds of element shown.
@@ -1588,6 +1607,13 @@ impl<Img: Clone + PaintImage + 'static, Set: ImageLinks + 'static> ChannelView<I
 
     fn wheel(&mut self, event: &ScrollEvent, window: &mut Window, cx: &mut Context<Self>) {
         self.menu = None;
+        if self.overlay.is_some() && event.modifiers.control {
+            let y = f32::from(event.delta.pixel_delta(px(WHEEL_LINE)).y);
+            if y != 0.0 {
+                cx.emit(ViewEvent::Zoom(if y > 0.0 { 1 } else { -1 }));
+            }
+            return;
+        }
         let delta = f64::from(f32::from(event.delta.pixel_delta(px(WHEEL_LINE)).y))
             * self.scrolling.multiplier;
         let len = self.layouts.len();
@@ -1935,7 +1961,9 @@ impl<Img: Clone + PaintImage + 'static, Set: ImageLinks + 'static> ChannelView<I
                 match action {
                     Action::Open(url) => cx.open_url(&url),
                     Action::OpenPrivate(url) => crate::links::open_as(&url, true, cx),
-                    Action::Copy(text) => cx.write_to_clipboard(ClipboardItem::new_string(text)),
+                    Action::Copy(text) => {
+                        crate::clipboard::write(cx, ClipboardItem::new_string(text))
+                    }
                     Action::Submenu(items) => {
                         self.menu = Some(Menu {
                             at,
@@ -1986,6 +2014,7 @@ impl<Img: Clone + PaintImage + 'static, Set: ImageLinks + 'static> ChannelView<I
             self.selecting = false;
             self.pressed_link = None;
             self.pause(PauseReason::DoubleClick, Some(DOUBLE_CLICK_PAUSE), cx);
+            self.select_for_middle_click(window, cx);
         } else {
             self.selection = Selection::new(item, item);
             self.selecting = true;
@@ -2020,7 +2049,7 @@ impl<Img: Clone + PaintImage + 'static, Set: ImageLinks + 'static> ChannelView<I
     pub(crate) fn copy_selection(&mut self, window: &Window, cx: &mut Context<Self>) {
         if !self.selection.is_empty() {
             let text = self.selected_text(window);
-            cx.write_to_clipboard(ClipboardItem::new_string(text));
+            crate::clipboard::write(cx, ClipboardItem::new_string(text));
         }
     }
 
@@ -2290,7 +2319,15 @@ impl<Img: Clone + PaintImage + 'static, Set: ImageLinks + 'static> ChannelView<I
     }
 
     /// A press and release on one link, without selecting anything, follows it.
-    fn mouse_up(&mut self, event: &MouseUpEvent, cx: &mut Context<Self>) {
+    /// What is selected can be pasted with a middle click, where there is such a selection.
+    fn select_for_middle_click(&mut self, window: &Window, cx: &App) {
+        if cfg!(any(target_os = "linux", target_os = "freebsd")) && !self.selection.is_empty() {
+            let text = self.selected_text(window);
+            crate::clipboard::select(cx, || ClipboardItem::new_string(text));
+        }
+    }
+
+    fn mouse_up(&mut self, event: &MouseUpEvent, window: &Window, cx: &mut Context<Self>) {
         if event.button != MouseButton::Left {
             return;
         }
@@ -2316,6 +2353,7 @@ impl<Img: Clone + PaintImage + 'static, Set: ImageLinks + 'static> ChannelView<I
             cx.notify();
             return;
         }
+        self.select_for_middle_click(window, cx);
         let Some(pressed) = self.pressed_link.take() else {
             return;
         };
@@ -2332,7 +2370,7 @@ impl<Img: Clone + PaintImage + 'static, Set: ImageLinks + 'static> ChannelView<I
             LinkType::Url => crate::links::open(&self.target(&link.value), cx),
             LinkType::Reconnect => cx.emit(ViewEvent::Reconnect),
             LinkType::CopyToClipboard => {
-                cx.write_to_clipboard(ClipboardItem::new_string(link.value));
+                crate::clipboard::write(cx, ClipboardItem::new_string(link.value));
             }
             LinkType::InsertText => {
                 // `EmotePopup`: Ctrl makes it a favourite, and with Shift it is also inserted
@@ -2346,6 +2384,10 @@ impl<Img: Clone + PaintImage + 'static, Set: ImageLinks + 'static> ChannelView<I
             }
             LinkType::UserInfo | LinkType::UserWhisper => {
                 let message = self.layouts.get(pressed.0).map(MessageLayout::message);
+                // there are no cards of Kick's users yet
+                if message.is_some_and(|message| message.platform == MessagePlatform::Kick) {
+                    return;
+                }
                 let message = message.filter(|message| message.platform != MessagePlatform::Dgg);
                 cx.emit(ViewEvent::UserCard {
                     name: link.value,
@@ -2425,7 +2467,7 @@ impl<Img: Clone + PaintImage + 'static, Set: ImageLinks + 'static> ChannelView<I
         }
         if keystroke.key == "c" && keystroke.modifiers.secondary(cx) && !self.selection.is_empty() {
             let text = self.selected_text(window);
-            cx.write_to_clipboard(ClipboardItem::new_string(text));
+            crate::clipboard::write(cx, ClipboardItem::new_string(text));
         }
     }
 
@@ -2510,9 +2552,11 @@ impl<Img: Clone + PaintImage + 'static, Set: ImageLinks + 'static> ChannelView<I
                 self.resized = true;
             }
         } else {
-            self.paint_jump_button(window, cx);
+            if self.overlay.is_none() {
+                self.paint_jump_button(window, cx);
+            }
             // over the button, so that the thumb stays in sight and can be dragged there
-            if self.scrolls {
+            if self.scrolls && self.overlay.is_none() {
                 self.paint_scrollbar(window);
             }
         }
@@ -2874,6 +2918,26 @@ impl<Img: Clone + PaintImage + 'static, Set: ImageLinks + 'static> ChannelView<I
                 rainbow::paint(&text, &font, px(font_size), area, window, cx);
                 continue;
             }
+            let line_height = px(element.rect.height as f32);
+            // `enableOverlayShadow`: the same text below, in the shadow's colour
+            if let Some(shadow) = self.overlay.and_then(|overlay| overlay.shadow) {
+                let run = TextRun {
+                    len: text.len(),
+                    font: font.clone(),
+                    color: color(shadow.color).into(),
+                    background_color: None,
+                    underline: None,
+                    strikethrough: None,
+                };
+                let line =
+                    window
+                        .text_system()
+                        .shape_line(text.clone(), px(font_size), &[run], None);
+                let at = at + point(px(shadow.x), px(shadow.y));
+                if let Err(error) = line.paint(at, line_height, TextAlign::Left, None, window, cx) {
+                    tracing::warn!(%error, "could not paint a shadow");
+                }
+            }
             let is_name = matches!(
                 element.link.kind,
                 LinkType::UserInfo | LinkType::UserWhisper
@@ -2920,7 +2984,6 @@ impl<Img: Clone + PaintImage + 'static, Set: ImageLinks + 'static> ChannelView<I
             let line = window
                 .text_system()
                 .shape_line(text, px(font_size), &[run], None);
-            let line_height = px(element.rect.height as f32);
             if let Err(error) = line.paint(at, line_height, TextAlign::Left, None, window, cx) {
                 tracing::warn!(%error, "could not paint text");
             }
@@ -3027,9 +3090,9 @@ impl<Img: Clone + PaintImage + 'static, Set: ImageLinks + 'static> Render
                     }
                 });
                 let released = view.clone();
-                window.on_mouse_event(move |event: &MouseUpEvent, phase, _, cx| {
+                window.on_mouse_event(move |event: &MouseUpEvent, phase, window, cx| {
                     if phase == DispatchPhase::Bubble {
-                        released.update(cx, |this, cx| this.mouse_up(event, cx));
+                        released.update(cx, |this, cx| this.mouse_up(event, window, cx));
                     }
                 });
             },

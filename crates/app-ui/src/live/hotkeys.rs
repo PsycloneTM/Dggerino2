@@ -34,7 +34,7 @@ pub(super) fn press(keystroke: &Keystroke) -> Press<'_> {
 }
 
 impl ChatWindow {
-    fn bound(&self, category: HotkeyCategory, keystroke: &Keystroke) -> Vec<Hotkey> {
+    pub(super) fn bound(&self, category: HotkeyCategory, keystroke: &Keystroke) -> Vec<Hotkey> {
         self.rules
             .hotkeys()
             .pressed(category, press(keystroke), cfg!(target_os = "macos"))
@@ -132,10 +132,14 @@ impl ChatWindow {
         true
     }
 
-    fn split_action(&mut self, hotkey: &Hotkey, cx: &mut Context<Self>) -> bool {
+    pub(super) fn split_action(&mut self, hotkey: &Hotkey, cx: &mut Context<Self>) -> bool {
         let first = hotkey.arguments.first().map(String::as_str);
         match hotkey.action.as_str() {
             "delete" => self.close_split(cx),
+            "popupOverlay" => self.popup_overlay(cx),
+            "toggleOverlayInertia" => {
+                return first.is_some_and(|which| self.toggle_overlay_inertia(which, cx));
+            }
             "focus" => {
                 let direction = match first {
                     Some("left") => Direction::Left,
@@ -301,7 +305,7 @@ impl ChatWindow {
 
     /// `runCommand`: the argument with its variables filled in, sent as if typed. The box
     /// keeps its text.
-    fn run_command(&mut self, command: Option<&str>, cx: &mut Context<Self>) -> bool {
+    pub(super) fn run_command(&mut self, command: Option<&str>, cx: &mut Context<Self>) -> bool {
         let Some(command) = command else {
             return false;
         };
@@ -319,7 +323,7 @@ impl ChatWindow {
         if !message.is_empty()
             && let Some(message) = self.execute(&message, cx)
         {
-            self.say(message, None);
+            self.say(message, None, cx);
         }
         true
     }

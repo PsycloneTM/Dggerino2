@@ -336,6 +336,7 @@ impl ChatWindow {
                 view.relayout(cx);
             });
         }
+        self.style_overlays(cx);
         for view in std::iter::once(&self.pin_view).chain(&self.poll_views) {
             view.update(cx, |view, cx| {
                 view.set_elements(elements.clone());
@@ -349,6 +350,10 @@ impl ChatWindow {
     pub(super) fn display_check(&self, label: &str) -> Option<(&'static str, bool)> {
         let appearance = &self.appearance;
         Some(match label {
+            "Enable Shadow" => (
+                crate::appearance::OVERLAY_SHADOW,
+                appearance.overlay.shadow.is_some(),
+            ),
             "Smooth scrolling" => (keys::SMOOTH, appearance.scrolling.smooth),
             "Smooth scrolling on new messages" => {
                 (keys::SMOOTH_NEW, appearance.scrolling.smooth_new_messages)

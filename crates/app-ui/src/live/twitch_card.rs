@@ -19,6 +19,7 @@ use crate::twitch::{CardFact, CardRequest, Chat, Listening, MessagesChange};
 const TIMEOUTS: &str = "/timeouts/timeoutButtons";
 const NOT_OPEN: &str = "A usercard can only be displayed for a channel that is currently opened in \
                         Chatterino.";
+const NOT_ON_KICK: &str = "There are no usercards for Kick yet.";
 /// What the row of the moderation buttons needs, with the card's margins, before the zoom.
 pub(super) const MODERATION_WIDTH: f32 = 434.0;
 
@@ -197,6 +198,7 @@ impl ChatWindow {
                 let pane = Some(self.view.entity_id());
                 self.show_twitch_card(user, chat.clone(), chat, pane, cx);
             }
+            None if self.active_kick().is_some() => self.notice(NOT_ON_KICK, cx),
             None => self.open_user_card(user, cx),
         }
     }
@@ -373,7 +375,7 @@ impl ChatWindow {
         if let Some(line) = self.execute(line, cx)
             && !line.is_empty()
         {
-            self.say(line, None);
+            self.say(line, None, cx);
         }
         self.acting_in = before;
     }
