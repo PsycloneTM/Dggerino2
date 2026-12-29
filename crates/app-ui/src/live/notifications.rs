@@ -7,6 +7,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
+use chat_model::flags::MessageFlags;
 use chat_model::message_sink::MessageContext;
 use chat_rules::notifications::{
     Effect, LivePayload, LiveStream, NotificationController, NotificationSettings,
@@ -26,6 +27,8 @@ use crate::twitch::Chat;
 
 /// How often the channels that aren't open are looked up.
 const POLL: Duration = Duration::from_secs(60);
+/// How many of the newest lines in `/live` are searched for a channel that went offline.
+const OFFLINE_SEARCH_WINDOW: usize = 200;
 const SOUND: &str = "qrc:/sounds/ping2.wav";
 pub(super) const SHORTCUT: &str = "/notifications/createShortcutForToasts";
 
@@ -165,7 +168,7 @@ impl ChatWindow {
     }
 
     /// Adds the line for `/live`.
-    fn add_live_message(&self, channel: &MinimalUser, title: &str) {
+    pub(super) fn add_live_message(&self, channel: &MinimalUser, title: &str) {
         let Some(twitch) = &self.twitch else {
             return;
         };
@@ -184,7 +187,11 @@ impl ChatWindow {
             return;
         };
         let live = &twitch.server.special_channels().live;
-        live.disable_message(channel_id);
+        let messages = live.message_snapshot_last(OFFLINE_SEARCH_WINDOW);
+        let line = messages.iter().rfind(|line| line.id == channel_id);
+        if let Some(line) = line {
+            line.flags.insert(MessageFlags::DISABLED);
+        }
         for pane in self.all_panes().filter(|pane| pane.source.kind == "live") {
             pane.view.update(cx, |_, cx| cx.notify());
         }

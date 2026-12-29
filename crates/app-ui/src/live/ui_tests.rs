@@ -1876,6 +1876,23 @@ fn channels_that_go_live_are_listed_in_the_live_split(cx: &mut TestAppContext) {
             assert_eq!(lines(chat), [live(true)]);
             chat.stream_changed(change(Some("2")), gpui_window, cx);
             assert_eq!(lines(chat), [live(true), live(false)]);
+
+            // Only the newest 200 lines are searched.
+            let other = twitch_helix::MinimalUser {
+                id: "1".to_owned(),
+                login: "other".to_owned(),
+                display_name: "Other".to_owned(),
+            };
+            let add_others = |chat: &ChatWindow, count| {
+                (0..count).for_each(|_| chat.add_live_message(&other, ""));
+            };
+            add_others(chat, 200);
+            chat.stream_changed(change(None), gpui_window, cx);
+            assert_eq!(lines(chat)[1], live(false));
+            chat.stream_changed(change(Some("3")), gpui_window, cx);
+            add_others(chat, 199);
+            chat.stream_changed(change(None), gpui_window, cx);
+            assert_eq!(lines(chat)[202], live(true));
         });
     });
 }
