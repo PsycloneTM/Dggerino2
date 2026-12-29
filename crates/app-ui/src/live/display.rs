@@ -357,6 +357,7 @@ impl ChatWindow {
             "Show countdown on slow mode or when timed out" => {
                 (keys::SEND_WAIT, appearance.show_send_wait)
             }
+            "Show stream title in live message" => (keys::LIVE_TITLE, appearance.live_title),
             "Enable similarity checks" => (keys::SIMILARITY, appearance.similarity.enabled),
             "Show header timestamps" => (keys::HEADER_TIMESTAMPS, appearance.header_timestamps),
             "Show announcement header" => {

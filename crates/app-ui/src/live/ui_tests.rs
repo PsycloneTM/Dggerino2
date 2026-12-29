@@ -1450,3 +1450,46 @@ fn kick_messages_are_not_sent_faster_than_allowed(cx: &mut TestAppContext) {
     assert!(!send(&mut chat));
     assert_eq!(std::iter::from_fn(|| sent.try_recv().ok()).count(), 7);
 }
+
+#[gpui::test]
+fn a_kick_live_message_has_the_title_if_asked_for(cx: &mut TestAppContext) {
+    let mut chat = open_kick(cx);
+    let window = chat.window.clone();
+    let start = split_lines(&mut chat, 0).len();
+    let stream = kick::api::Stream {
+        title: "Chess & chat".to_owned(),
+        category: String::new(),
+        viewers: 1,
+        started_at_ms: None,
+    };
+    for (with_title, stream) in [
+        (false, Some(stream.clone())),
+        (false, None),
+        (true, Some(stream)),
+    ] {
+        chat.cx.update(|gpui_window, cx| {
+            window.update(cx, |chat, cx| {
+                let label = "Show stream title in live message";
+                assert!(chat.display_check(label).is_some());
+                chat.appearance.live_title = with_title;
+                let slug = "streamer".to_owned();
+                let mut info = kick::api::parse_channel(
+                    r#"{"id":1,"user_id":2,"slug":"streamer","user":{"username":"Streamer"},
+                        "chatroom":{"id":3}}"#,
+                )
+                .unwrap();
+                info.stream = stream;
+                chat.kick_event(kick::client::Event::Found { slug, info }, gpui_window, cx);
+            });
+        });
+        chat.cx.run_until_parked();
+    }
+    assert_eq!(
+        split_lines(&mut chat, 0)[start..],
+        [
+            "Streamer is live!",
+            "Streamer is now offline.",
+            "Streamer is live: Chess & chat",
+        ]
+    );
+}

@@ -471,15 +471,18 @@ impl ChatWindow {
                 let was_live = chat.info.as_ref().map(|info| info.stream.is_some());
                 let is_live = info.stream.is_some();
                 let name = info.username.clone();
+                let title = info.stream.as_ref().map(|stream| stream.title.clone());
                 chat.info = Some(info);
                 // the header shows the stream
                 cx.notify();
                 // as the C++, a stream found on at the first look is announced too
                 if was_live.unwrap_or(false) != is_live {
-                    let text = if is_live {
-                        format!("{name} is live!")
-                    } else {
-                        format!("{name} is now offline.")
+                    let text = match title {
+                        Some(title) if self.appearance.live_title => {
+                            format!("{name} is live: {title}")
+                        }
+                        Some(_) => format!("{name} is live!"),
+                        None => format!("{name} is now offline."),
                     };
                     self.kick_line(&slug, system(&text), cx);
                 }

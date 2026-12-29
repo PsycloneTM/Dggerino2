@@ -284,6 +284,8 @@ pub(crate) struct Appearance {
     pub hide_deletion_actions: bool,
     /// `/appearance/messages/showSendWaitTimer`.
     pub show_send_wait: bool,
+    /// `/extraChannels/live/showTitle`.
+    pub live_title: bool,
     /// The settings under `/similarity`.
     pub similarity: SimilarityConfig,
     /// `/similarity/hideSimilar`.
@@ -391,6 +393,7 @@ impl Appearance {
                 hide_moderation: false,
                 hide_deletion_actions: false,
                 show_send_wait: false,
+                live_title: false,
                 similarity: similarity(None),
                 hide_similar: false,
                 similar_highlights: false,
@@ -452,6 +455,7 @@ impl Appearance {
             hide_moderation: flag(settings, HIDE_MODERATION, false),
             hide_deletion_actions: flag(settings, HIDE_DELETION_ACTIONS, false),
             show_send_wait: flag(settings, SEND_WAIT, false),
+            live_title: flag(settings, LIVE_TITLE, false),
             similarity: similarity(Some(settings)),
             hide_similar: flag(settings, "/similarity/hideSimilar", false),
             similar_highlights: flag(settings, "/similarity/shownSimilarTriggerHighlights", false),
@@ -568,6 +572,7 @@ impl Appearance {
             (HIDE_DELETED, self.hide_deleted.into()),
             (HIDE_MODERATION, self.hide_moderation.into()),
             (SEND_WAIT, self.show_send_wait.into()),
+            (LIVE_TITLE, self.live_title.into()),
             (SIMILARITY, self.similarity.enabled.into()),
             (HEADER_TIMESTAMPS, self.header_timestamps.into()),
             (ANNOUNCEMENT_HEADER, self.announcement_header.into()),
@@ -659,6 +664,7 @@ impl Appearance {
             HIDE_DELETED => flag(&mut self.hide_deleted),
             HIDE_MODERATION => flag(&mut self.hide_moderation),
             SEND_WAIT => flag(&mut self.show_send_wait),
+            LIVE_TITLE => flag(&mut self.live_title),
             SIMILARITY => flag(&mut self.similarity.enabled),
             HEADER_TIMESTAMPS => flag(&mut self.header_timestamps),
             ANNOUNCEMENT_HEADER => flag(&mut self.announcement_header),
@@ -840,6 +846,7 @@ pub(crate) const HIDE_DELETED: &str = "/appearance/messages/hideModerated";
 pub(crate) const HIDE_MODERATION: &str = "/appearance/messages/hideModerationActions";
 const HIDE_DELETION_ACTIONS: &str = "/appearance/messages/hideDeletionActions";
 pub(crate) const SEND_WAIT: &str = "/appearance/messages/showSendWaitTimer";
+pub(crate) const LIVE_TITLE: &str = "/extraChannels/live/showTitle";
 pub(crate) const SIMILARITY: &str = "/similarity/similarityEnabled";
 pub(crate) const HEADER_TIMESTAMPS: &str = "/appearance/messages/header/showTimestamps";
 pub(crate) const ANNOUNCEMENT_HEADER: &str = "/appearance/messages/announcements/showHeader";
@@ -888,7 +895,7 @@ pub(crate) const DEFAULT_SCROLLBACK: u64 = 1000;
 /// `Qt::ShiftModifier`.
 const SHIFT_MODIFIER: u64 = 0x0200_0000;
 /// How many settings [`Appearance::options`] lists.
-pub(crate) const OPTIONS: usize = 68;
+pub(crate) const OPTIONS: usize = 69;
 
 fn whole(settings: &SettingsStore, path: &str, default: u64) -> u64 {
     settings
