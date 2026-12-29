@@ -1209,6 +1209,13 @@ fn a_kick_split_shows_its_own_chat(cx: &mut TestAppContext) {
         panic!("not sent");
     };
     assert_eq!(content, "hi [emote:7:catKISS]");
+    // it works in every channel, so the menu has it at Global
+    chat.window.update(chat.cx, |chat, cx| {
+        chat.open_list(PanelKind::Emotes, cx);
+        assert_eq!(chat.emote_tab, lists::EmoteTab::Global);
+        assert_eq!(chat.free_emotes(lists::EmoteTab::Global).len(), 2);
+        assert!(chat.free_emotes(lists::EmoteTab::Channel).is_empty());
+    });
 
     // a prediction is shown until its button hides it
     let event = json!({"prediction": {

@@ -389,6 +389,20 @@ impl ChatWindow {
         rows
     }
 
+    /// The emotes that everybody may use, on the page they belong to. Those of Kick work in every
+    /// channel (the page of a Kick channel is for its 7TV emotes), those of destiny.gg only there.
+    pub(super) fn free_emotes(&self, tab: EmoteTab) -> Vec<ChatMessage> {
+        let place = if self.emotes_of.is_some() {
+            EmoteTab::Global
+        } else {
+            EmoteTab::Channel
+        };
+        if tab != place {
+            return Vec::new();
+        }
+        self.emote_groups(|entry| entry.access == EmoteAccess::Everyone)
+    }
+
     pub(super) fn fill_emotes(&mut self, cx: &mut Context<Self>) {
         let rows = if self.emote_query.is_empty() {
             match self.emote_tab {
@@ -402,10 +416,7 @@ impl ChatWindow {
                         rows
                     }
                 }
-                EmoteTab::Channel => {
-                    self.emote_groups(|entry| entry.access == EmoteAccess::Everyone)
-                }
-                EmoteTab::Global => Vec::new(),
+                tab @ (EmoteTab::Channel | EmoteTab::Global) => self.free_emotes(tab),
                 EmoteTab::Emojis => emoji_pages(&self.emoji_table()),
             }
         } else {

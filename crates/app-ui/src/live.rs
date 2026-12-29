@@ -1927,8 +1927,8 @@ impl ChatWindow {
         }
         if kick {
             self.emotes = self.kick.emote_entries();
-            // they are free for all, and on that page
-            self.open_emote_tab(lists::EmoteTab::Channel, cx);
+            // the only page with Kick's emotes so far
+            self.open_emote_tab(lists::EmoteTab::Global, cx);
         }
         self.open_popup(PopupKind::List(kind), cx);
     }
