@@ -53,6 +53,10 @@ pub(crate) fn set_on_top(window: &Window, on: bool, _cx: &mut App) {
     use objc2::{msg_send, runtime::AnyObject};
     use raw_window_handle::{HasWindowHandle, RawWindowHandle};
 
+    // `NSWindowCollectionBehavior`
+    const MANAGED: usize = 1 << 2;
+    const TRANSIENT: usize = 1 << 3;
+    const STATIONARY: usize = 1 << 4;
     // `NSFloatingWindowLevel` or `NSNormalWindowLevel`
     let level: isize = if on { 3 } else { 0 };
 
@@ -70,6 +74,13 @@ pub(crate) fn set_on_top(window: &Window, on: bool, _cx: &mut App) {
     unsafe {
         let native: *mut AnyObject = msg_send![view, window];
         let _: () = msg_send![native, setLevel: level];
+        // `setMacOSWindowManaged`: a window kept on top still takes part in Mission Control
+        // and the window cycle, which a raised level would otherwise take it out of.
+        if on && !native.is_null() {
+            let behavior: usize = msg_send![native, collectionBehavior];
+            let behavior = (behavior & !(TRANSIENT | STATIONARY)) | MANAGED;
+            let _: () = msg_send![native, setCollectionBehavior: behavior];
+        }
     }
 }
 

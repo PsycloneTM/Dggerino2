@@ -2796,7 +2796,7 @@ impl ChatWindow {
                 Some(private) => crate::links::open_as(&url, private, cx),
                 None => crate::links::open(&url, cx),
             },
-            Builtin::Copy(text) => cx.write_to_clipboard(ClipboardItem::new_string(text)),
+            Builtin::Copy(text) => crate::clipboard::write(cx, ClipboardItem::new_string(text)),
             Builtin::PopupSplit => self.popup_split(cx),
             Builtin::PopupChannel => self.popup_channel(cx),
             Builtin::ClearMessages => self.view.update(cx, |view, cx| view.clear_messages(cx)),

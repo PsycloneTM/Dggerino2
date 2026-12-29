@@ -1394,7 +1394,9 @@ impl<Img: Clone + PaintImage + 'static, Set: ImageLinks + 'static> ChannelView<I
                 match action {
                     Action::Open(url) => cx.open_url(&url),
                     Action::OpenPrivate(url) => crate::links::open_as(&url, true, cx),
-                    Action::Copy(text) => cx.write_to_clipboard(ClipboardItem::new_string(text)),
+                    Action::Copy(text) => {
+                        crate::clipboard::write(cx, ClipboardItem::new_string(text))
+                    }
                     Action::Submenu(items) => {
                         self.menu = Some(Menu {
                             at,
@@ -1438,6 +1440,7 @@ impl<Img: Clone + PaintImage + 'static, Set: ImageLinks + 'static> ChannelView<I
             self.selecting = false;
             self.pressed_link = None;
             self.pause(PauseReason::DoubleClick, Some(DOUBLE_CLICK_PAUSE), cx);
+            self.select_for_middle_click(window, cx);
         } else {
             self.selection = Selection::new(item, item);
             self.selecting = true;
@@ -1472,7 +1475,7 @@ impl<Img: Clone + PaintImage + 'static, Set: ImageLinks + 'static> ChannelView<I
     pub(crate) fn copy_selection(&mut self, window: &Window, cx: &mut Context<Self>) {
         if !self.selection.is_empty() {
             let text = self.selected_text(window);
-            cx.write_to_clipboard(ClipboardItem::new_string(text));
+            crate::clipboard::write(cx, ClipboardItem::new_string(text));
         }
     }
 
@@ -1725,7 +1728,15 @@ impl<Img: Clone + PaintImage + 'static, Set: ImageLinks + 'static> ChannelView<I
     }
 
     /// A press and release on one link, without selecting anything, follows it.
-    fn mouse_up(&mut self, event: &MouseUpEvent, cx: &mut Context<Self>) {
+    /// What is selected can be pasted with a middle click, where there is such a selection.
+    fn select_for_middle_click(&mut self, window: &Window, cx: &App) {
+        if cfg!(any(target_os = "linux", target_os = "freebsd")) && !self.selection.is_empty() {
+            let text = self.selected_text(window);
+            crate::clipboard::select(cx, || ClipboardItem::new_string(text));
+        }
+    }
+
+    fn mouse_up(&mut self, event: &MouseUpEvent, window: &Window, cx: &mut Context<Self>) {
         if event.button != MouseButton::Left {
             return;
         }
@@ -1741,6 +1752,7 @@ impl<Img: Clone + PaintImage + 'static, Set: ImageLinks + 'static> ChannelView<I
             return;
         }
         self.selecting = false;
+        self.select_for_middle_click(window, cx);
         let Some(pressed) = self.pressed_link.take() else {
             return;
         };
@@ -1757,7 +1769,7 @@ impl<Img: Clone + PaintImage + 'static, Set: ImageLinks + 'static> ChannelView<I
             LinkType::Url => crate::links::open(&link.value, cx),
             LinkType::Reconnect => cx.emit(ViewEvent::Reconnect),
             LinkType::CopyToClipboard => {
-                cx.write_to_clipboard(ClipboardItem::new_string(link.value));
+                crate::clipboard::write(cx, ClipboardItem::new_string(link.value));
             }
             LinkType::InsertText => {
                 // `EmotePopup`: Ctrl makes it a favourite, and with Shift it is also inserted
@@ -1809,7 +1821,7 @@ impl<Img: Clone + PaintImage + 'static, Set: ImageLinks + 'static> ChannelView<I
         }
         if keystroke.key == "c" && keystroke.modifiers.secondary(cx) && !self.selection.is_empty() {
             let text = self.selected_text(window);
-            cx.write_to_clipboard(ClipboardItem::new_string(text));
+            crate::clipboard::write(cx, ClipboardItem::new_string(text));
         }
     }
 
@@ -2271,9 +2283,9 @@ impl<Img: Clone + PaintImage + 'static, Set: ImageLinks + 'static> Render
                     }
                 });
                 let released = view.clone();
-                window.on_mouse_event(move |event: &MouseUpEvent, phase, _, cx| {
+                window.on_mouse_event(move |event: &MouseUpEvent, phase, window, cx| {
                     if phase == DispatchPhase::Bubble {
-                        released.update(cx, |this, cx| this.mouse_up(event, cx));
+                        released.update(cx, |this, cx| this.mouse_up(event, window, cx));
                     }
                 });
             },

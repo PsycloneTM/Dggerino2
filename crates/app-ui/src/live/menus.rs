@@ -654,7 +654,7 @@ impl ChatWindow {
                 let text = self.poll_option.clone();
                 vec![
                     item("Copy option", move |_, _, cx| {
-                        cx.write_to_clipboard(gpui::ClipboardItem::new_string(text.clone()));
+                        crate::clipboard::write(cx, gpui::ClipboardItem::new_string(text.clone()));
                     })
                     .into(),
                 ]

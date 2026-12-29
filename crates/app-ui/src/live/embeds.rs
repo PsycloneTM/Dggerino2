@@ -650,9 +650,10 @@ impl ChatWindow {
                         match &action {
                             Action::Open(url) => crate::links::open(url.as_str(), cx),
                             Action::Streamlink(url) => this.open_streamlink(url, cx),
-                            Action::Copy(url) => cx.write_to_clipboard(ClipboardItem::new_string(
-                                url.as_str().to_owned(),
-                            )),
+                            Action::Copy(url) => crate::clipboard::write(
+                                cx,
+                                ClipboardItem::new_string(url.as_str().to_owned()),
+                            ),
                         }
                         this.close_embed_menu(cx);
                     }))
