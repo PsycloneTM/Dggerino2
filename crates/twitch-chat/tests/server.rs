@@ -468,6 +468,26 @@ async fn sends_messages_and_waits() {
 }
 
 #[tokio::test]
+async fn says_so_when_a_message_cannot_be_sent() {
+    let setup = setup().await;
+    let channel = setup.chat.open_channel("chan");
+    let (_read, write) = log_in(&setup.irc).await;
+    drop(write);
+    // The next connection is there, but Twitch has not let it in yet.
+    let mut write = setup.irc.accept().await;
+    channel.send_message("hi");
+    until_shown(&channel, "Your message was not sent").await;
+
+    while !write.line().await.starts_with("USER ") {}
+    write.send(":tmi.twitch.tv 001 me :Welcome, GLHF!").await;
+    // The wait between two messages
+    tokio::time::sleep(Duration::from_millis(1200)).await;
+    channel.send_message("hi");
+    // Not changed as a repeat would be: the first one never went out.
+    assert_eq!(write.line().await, "PRIVMSG #chan :hi");
+}
+
+#[tokio::test]
 async fn loads_what_it_missed_after_a_reconnect() {
     let setup = setup().await;
     let channel = setup.chat.open_channel("chan");

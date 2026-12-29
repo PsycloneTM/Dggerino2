@@ -116,16 +116,20 @@ impl<Img: Send + Sync + Clone, Set: Send + Sync + Clone + PartialEq> TwitchServe
         } else {
             let tags = reply_to.map(|id| format!("@reply-parent-msg-id={id} "));
             let tags = tags.unwrap_or_default();
-            self.send_raw(&format!("{tags}PRIVMSG #{} :{message}", channel.name()));
+            let line = format!("{tags}PRIVMSG #{} :{message}", channel.name());
+            // Dropped while reconnecting. C++ says nothing then.
+            if !self.send_raw(&line) {
+                channel.add_system_message("Your message was not sent: not connected to Twitch.");
+                return;
+            }
         }
         channel.set_last_sent_message(message);
     }
 
-    /// Sends a line to the IRC server.
-    pub fn send_raw(&self, line: &str) {
-        if let Some(connections) = self.connections.get() {
-            connections.write.send_raw(line);
-        }
+    /// Sends a line to the IRC server. Returns `false` if it was dropped for want of a connection.
+    pub fn send_raw(&self, line: &str) -> bool {
+        let connections = self.connections.get();
+        connections.is_some_and(|connections| connections.write.send_raw(line))
     }
 
     fn send_with_api(

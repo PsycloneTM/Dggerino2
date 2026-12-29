@@ -197,7 +197,9 @@ impl<Img: Send + Sync + Clone, Set: Send + Sync + Clone + PartialEq> TwitchServe
                     ));
                 }
             }
-            "/raw" if place.channel().is_twitch_channel() => self.send_raw(&args.join(" ")),
+            "/raw" if place.channel().is_twitch_channel() => {
+                self.send_raw(&args.join(" "));
+            }
             "/fakemsg" => self.fake_message(place, args),
             "/debug-update-to-no-stream" => match place {
                 Place::Twitch(channel) => self.update_stream(channel, None),
