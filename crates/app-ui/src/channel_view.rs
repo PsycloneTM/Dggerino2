@@ -35,8 +35,8 @@ use emote_providers::seventv::paints::PaintKind;
 use gpui::prelude::*;
 use gpui::{
     App, Bounds, ClipboardItem, Context, DispatchPhase, EventEmitter, FocusHandle, KeyDownEvent,
-    Modifiers, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, ScrollEvent,
-    SharedString, TextAlign, TextRun, Window, canvas, div, fill, point, px, size,
+    Modifiers, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, PathBuilder, Pixels,
+    ScrollEvent, SharedString, TextAlign, TextRun, Window, canvas, div, fill, point, px, size,
 };
 
 use crate::{
@@ -524,6 +524,48 @@ fn tip_layers(layers: usize) -> (usize, bool) {
         (TIP_LAYERS - 1, true)
     } else {
         (layers, false)
+    }
+}
+
+/// Paints `image` into `rect` if it is loaded, over `under`, which waits for it.
+fn paint_frame<Img: PaintImage + Clone>(
+    image: &Img,
+    rect: Bounds<Pixels>,
+    under: Option<gpui::PaintQuad>,
+    moving: &mut Moving<Img>,
+    rendered: &mut RenderCache,
+    window: &mut Window,
+) {
+    let Some(frame) = image.current_bitmap() else {
+        return;
+    };
+    if let Some(under) = under {
+        window.paint_quad(under);
+    }
+    moving.painted(image, &frame);
+    paint_picture(image, frame, rect, rendered, window);
+}
+
+/// Paints the line that leads from a reply up and right to the message it answers.
+fn paint_reply_curve(
+    area: Bounds<Pixels>,
+    thickness: Pixels,
+    radius: Pixels,
+    margin: Pixels,
+    window: &mut Window,
+) {
+    let (left, right) = (area.left() + margin, area.right());
+    let bottom = area.bottom() - margin;
+    // The curve always has room for its radius.
+    let top = (area.top() + margin).min(bottom - radius);
+    let mut path = PathBuilder::stroke(thickness);
+    path.move_to(point(left, bottom));
+    path.line_to(point(left, top + radius));
+    path.curve_to(point(left + radius, top), point(left, top));
+    path.line_to(point(right, top));
+    match path.build() {
+        Ok(path) => window.paint_path(path, color(Rgba::new(0x88, 0x88, 0x88, 0xFF))),
+        Err(error) => tracing::warn!(%error, "could not paint a reply curve"),
     }
 }
 
@@ -1669,7 +1711,12 @@ impl<Img: Clone + PaintImage + 'static, Set: ImageLinks + 'static> ChannelView<I
         let source = layout
             .container()
             .and_then(|container| container.elements().get(element))
-            .filter(|hit| matches!(hit.paint, Paint::Image(_)))
+            .filter(|hit| {
+                matches!(
+                    hit.paint,
+                    Paint::Image(_) | Paint::BackedImage { .. } | Paint::Layered(_)
+                )
+            })
             .and_then(|hit| layout.message().elements.get(hit.source?));
         let (emote, labels) = match source.map(|source| &source.kind) {
             Some(ElementKind::Emote { emote, .. }) => (emote, EMOTE_LABELS),
@@ -2649,32 +2696,67 @@ impl<Img: Clone + PaintImage + 'static, Set: ImageLinks + 'static> ChannelView<I
             {
                 continue;
             }
-            if let Paint::Image(image) = &element.paint {
-                let area = size(
+            let area = Bounds::new(
+                at,
+                size(
                     px(element.rect.width as f32),
                     px(element.rect.height as f32),
-                );
-                if let Some(frame) = image.current_bitmap() {
-                    self.moving.painted(image, &frame);
-                    paint_picture(
-                        image,
-                        frame,
-                        Bounds::new(at, area),
-                        &mut self.rendered,
-                        window,
-                    );
+                ),
+            );
+            let (moving, rendered) = (&mut self.moving, &mut self.rendered);
+            match &element.paint {
+                Paint::Image(image) => {
+                    paint_frame(image, area, None, moving, rendered, window);
+                    continue;
                 }
-                continue;
+                Paint::BackedImage { image, background } => {
+                    let under = fill(area, color(*background));
+                    paint_frame(image, area, Some(under), moving, rendered, window);
+                    continue;
+                }
+                Paint::CircularImage {
+                    image,
+                    image_size,
+                    padding,
+                    background,
+                } => {
+                    let under = fill(area, color(*background)).corner_radii(area.size.width / 2.0);
+                    let inside = Bounds::new(
+                        area.origin + point(px(*padding as f32), px(*padding as f32)),
+                        size(px(image_size.0 as f32), px(image_size.1 as f32)),
+                    );
+                    paint_frame(image, inside, Some(under), moving, rendered, window);
+                    continue;
+                }
+                Paint::Layered(layers) => {
+                    // As on the web, each layer stands in the middle, on the bottom edge.
+                    for (image, (width, height)) in layers {
+                        let layer = size(px(*width as f32), px(*height as f32));
+                        let corner = point(
+                            area.left() + (area.size.width - layer.width) / 2.0,
+                            area.bottom() - layer.height,
+                        );
+                        let layer = Bounds::new(corner, layer);
+                        paint_frame(image, layer, None, moving, rendered, window);
+                    }
+                    continue;
+                }
+                Paint::ReplyCurve {
+                    thickness,
+                    radius,
+                    margin,
+                } => {
+                    let [thickness, radius, margin] =
+                        [*thickness, *radius, *margin].map(|v| px(v as f32));
+                    paint_reply_curve(area, thickness, radius, margin, window);
+                    continue;
+                }
+                Paint::Text { .. } | Paint::Ellipsis | Paint::TextIcon { .. } => {}
             }
             if let Paint::TextIcon { line1, line2 } = &element.paint {
-                let area = size(
-                    px(element.rect.width as f32),
-                    px(element.rect.height as f32),
-                );
                 let (font, font_size) = self.fonts.resolve(FontStyle::Tiny, container.scale());
-                let icon = Bounds::new(at, area);
                 let ink = color(colors.system_text);
-                paint_text_icon([line1, line2], icon, font, px(font_size), ink, window, cx);
+                paint_text_icon([line1, line2], area, font, px(font_size), ink, window, cx);
                 continue;
             }
             let (text, style, text_color) = match (&element.paint, element.shape) {
