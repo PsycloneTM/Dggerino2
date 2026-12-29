@@ -8,8 +8,7 @@ Twitch channel, accounts, badges, emotes, users, colours, channel-point rewards,
 - **Dependencies (plan section 4.2):** twitch-irc, twitch-helix, twitch-eventsub, emote-providers, chat-model, chat-net, chat-rules, chat-util
 - **Status:** channels work without the application: joining, messages with highlights, ignores, replies, cheermotes,
   rewards and shared chat, events, timeouts and notices, whispers, sending, message history, live status, pins, clips,
-  commands and accounts. All 120 snapshots of `IrcMessageHandler` match. Tested against local servers, not Twitch. The application does
-  not use this crate yet.
+  commands and accounts. `app-ui` uses it. All 120 snapshots of `IrcMessageHandler` match. Tested against local servers, not Twitch.
 
 | Module | Contents |
 |---|---|

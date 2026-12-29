@@ -559,7 +559,7 @@ Every C++ test **case** (`TEST/TEST_F/TEST_P`) is in scope for porting unless it
 | `tests/src/NetworkRequest.cpp` | 11 | chat-net | WP-102 | PORTED (with `src/request.rs` tests; no `finally` or multipart cases; written 2026-12-24, not run) |
 | `tests/src/NetworkResult.cpp` | 3 | chat-net | WP-102 | DROPPED (no Qt error codes; `format_error` differs, see `DEVIATIONS.md`) |
 | `tests/src/NotebookTab.cpp` | 9 | app-ui | WP-301 | PORTED (five tab-mark cases as unit tests, four scroll cases as GPUI interaction tests) |
-| `tests/src/NotificationController.cpp` | 2 | chat-rules | WP-306 | 1 of 2 PORTED (passes) |
+| `tests/src/NotificationController.cpp` | 2 | chat-rules | WP-306 | PORTED (passes; `StatusMessagesRespectUsernameStyle` in `twitch-chat`, for the lines, not through a whole channel) |
 | `tests/src/OnceFlag.cpp` | 4 | chat-util | WP-101 | PORTED (written 2026-12-24, not run) |
 | `tests/src/Plugins.cpp` | 36 | — | WP-701 | TODO |
 | `tests/src/QMagicEnum.cpp` | 10 | chat-util | WP-101 | DROPPED (no Rust type: std, serde or bitflags replace it) |
@@ -569,7 +569,7 @@ Every C++ test **case** (`TEST/TEST_F/TEST_P`) is in scope for porting unless it
 | `tests/src/Settings.cpp` | 5 | app-core | WP-308 | PORTED (passes) |
 | `tests/src/SeventvEventAPI.cpp` | 2 | emote-providers | WP-407 | PORTED (`tests/providers.rs`; the test server is written in Rust) |
 | `tests/src/SignalVector.cpp` | 3 | chat-model | WP-103 | DONE |
-| `tests/src/SplitInput.cpp` | 26 | app-ui | WP-302 | PARTIAL (unit tests cover whisper targets, selection and undo, completion undo, popup key routing, multiline and Unicode cycling, and duplicate choices; the popup, send and undo cases also pass through GPUI key delivery. The 11 reply cases moved to WP-410) |
+| `tests/src/SplitInput.cpp` | 26 | app-ui | WP-302 | PARTIAL (unit tests cover whisper targets, selection and undo, completion undo, popup key routing, multiline and Unicode cycling, and duplicate choices; the popup, send and undo cases also pass through GPUI key delivery. The reply cases pass too, with WP-410) |
 | `tests/src/SpriteSheet.cpp` | 14 | chat-images | WP-105 | PORTED (written 2026-12-24, not run) |
 | `tests/src/TabHistory.cpp` | 15 | chat-util | WP-301 | PORTED (all 15 pass in `tests/tab_history_parity.rs`) |
 | `tests/src/TwitchChannel.cpp` | 3 | twitch-chat | WP-404 | DONE |

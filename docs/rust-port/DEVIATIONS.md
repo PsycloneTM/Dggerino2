@@ -89,7 +89,7 @@
 | `src/widgets/settingspages/HighlightingWidget.cpp`, `src/controllers/highlights/ConfigureDialog.cpp` | The list of badges shows their names without their pictures | the lists of the settings hold text only | `chat-rules` `highlights` tests |
 | `src/widgets/dialogs/EditHotkeyDialog.cpp`, `src/widgets/settingspages/KeyboardSettingsPage.cpp` | The key boxes take one key combination, where `QKeySequenceEdit` takes up to four in a row | hotkeys here are single combinations | `live::editors` tests |
 | `src/widgets/helper/EditableModelView.cpp` | Rows are moved with the buttons only, not by dragging | not ported yet | none |
-| `src/widgets/dialogs/EmotePopup.cpp` | The place and size of the window aren't remembered; its tabs share one scroll position | not ported yet | none |
+| `src/widgets/dialogs/EmotePopup.cpp` | Its tabs share one scroll position | not ported yet | none |
 | `src/widgets/ChatterListWidget.cpp` | The scroll bar is the one of the other lists, not the flat one of the style sheet | one scroll bar for all lists | none |
 | `src/providers/links/LinkInfo.cpp`, `LinkResolver.cpp` | What is known about a link is kept by address, for the last 5000 links, not in each message; the same link is only asked about once. The state can't go back, where the C++ asserts | messages hold no `LinkInfo`; fewer requests | `emote-providers/tests/users_and_links.rs` |
 | `src/widgets/TooltipWidget.cpp`, `ChannelView::mouseMoveEvent` | On macOS and Linux the tooltip is drawn inside the chat and can't reach beyond it; the tooltip changes when the chat scrolls under a still pointer | GPUI has no call that moves a window, so Windows is asked directly; link previews wait for WP-408 | `tooltip.rs`, `live/ui_tests.rs` |

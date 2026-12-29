@@ -6,10 +6,9 @@ Twitch IRC client (replaces libcommuni), tag parsing, read-connection pool, `Irc
 - **Owning WP:** WP-401
 - **Tests to port:** `IrcMessageHandler` (+120 snapshots), `TwitchIrc`
 - **Planned dependencies (plan section 4.2):** chat-net, chat-model
-- **Status:** in progress. Done: the line parser, the badge, emote and GIF tags, the connection with
-  login, pings and reconnect, and the read-connection pool. Left: reading the
-  `twitchReadConnectionMode` setting, and `IrcMessageHandler` with its snapshots. Nothing uses the
-  crate yet.
+- **Status:** the line parser, the badge, emote and GIF tags, the connection with login, pings and
+  reconnect, and the read-connection pool. `IrcMessageHandler` is in `twitch-chat`. Tested against a
+  local server, not Twitch.
 
 Core crates must not depend on any UI toolkit (plan section 3.5).
 

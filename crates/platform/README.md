@@ -12,7 +12,7 @@ Operating system services. SPDX-License-Identifier: MIT
 - `streamlink`, `custom_player` and `incognito` cover the external-player and private-browser
   launchers from WP-506; `xdg` provides the freedesktop directory and desktop-file helpers used by
   private-browser discovery.
-- **Status:** compiles. `sound` is used by the application; `toasts` is not yet.
+- **Status:** compiles. The application uses `sound` and `toasts`.
 - **Build:** Linux needs the ALSA headers (`libasound2-dev` or `alsa-lib-devel`).
 
 ## WP-506 follow-up (2026-12-28)
@@ -61,3 +61,4 @@ here covers the implemented version and verbose paths.
 **Unsafe code:** `console.rs` allows the Windows `AttachConsole` call with the documented parent
 process sentinel. It passes no pointers; Rust output uses the OS standard handles rather than the
 C++ CRT's `freopen_s`. Live console behavior has not been verified.
+`windows.rs` makes the start menu shortcut that notifications need, with COM calls.

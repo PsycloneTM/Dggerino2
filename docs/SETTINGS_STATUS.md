@@ -136,7 +136,7 @@ Counts are for Windows.
 
 - [x] Commands: "In message menu" commands appear in the DGG message context menu under "Execute command" (written 2026-12-27, compiles; WP-305).
 
-### Deferred beyond M3 — not part of the DGG beta (NOT DONE)
+### Deferred beyond M3 — not part of the DGG beta
 
 - [x] Ignores: replacements apply to Twitch chat (WP-404). The C++ DGG path does not apply them, so destiny.gg chat does not either.
 - [x] Moderation: moderation buttons are shown in Twitch chat, and Twitch chats are logged (2026-12-29, WP-410, WP-404). The C++ DGG channel does not write chat logs (WP-306 scope note).
@@ -147,18 +147,17 @@ Counts are for Windows.
 - [x] External tools use the image uploader settings for paste, drop, confirmation, ShareX import/export and response links (WP-504).
 - [ ] Plugins: the page only says that plugins aren't part of this version. Running Lua plugins and the real page come last (WP-701).
 
-## General page: not complete (97)
+## General page: the rest
 
-The Windows General page has 97 controls whose effects are not wired. The triage below uses the
-current M3 target (a usable DGG beta), the ownership in Appendix B of `RUST_PORT_PLAN.md`, and
-whether the C++ behaviour has a DGG counterpart. Every checkbox below is still **NOT DONE**; this
-is a scope decision, not a claim that the setting is implemented.
+The settings below were left out of the DGG beta (M3). Those ticked were wired since, most with
+Twitch on 2026-12-29: traced in the code, not tried against real Twitch. The others are
+**NOT DONE**: the overlay, the browser integration and Kick.
 
 ### M3 — required for the DGG beta
 
 None left.
 
-### Deferred beyond M3 — not part of the DGG beta (72 controls, NOT DONE)
+### Deferred beyond M3 — not part of the DGG beta
 
 These settings depend on providers or UI that are explicitly scheduled after M3. They remain in the
 settings inventory, but must not block the DGG beta. The owning work package is shown in each
