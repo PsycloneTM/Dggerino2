@@ -50,16 +50,6 @@ impl Reloaded {
     }
 }
 
-/// The address that a player of the user's opens: their scheme, then the channel's address with
-/// its special characters escaped (`openInCustomPlayer`).
-fn player_address(scheme: &str, channel: &str) -> String {
-    let address = channel_address(channel);
-    let escaped = url::form_urlencoded::byte_serialize(address.as_bytes());
-    let mut player = scheme.to_owned();
-    player.extend(escaped);
-    player
-}
-
 fn channel_address(channel: &str) -> String {
     format!("https://www.twitch.tv/{channel}")
 }
@@ -358,8 +348,8 @@ impl ChatWindow {
     }
 
     pub(super) fn open_custom_player_of(&self, name: &str, cx: &mut Context<Self>) {
-        if self.has_custom_player() {
-            cx.open_url(&player_address(self.custom_player(), name));
+        if let Some(uri) = platform::custom_player::uri(self.custom_player(), name, false) {
+            cx.open_url(&uri);
         }
     }
 
@@ -458,7 +448,7 @@ mod tests {
     #[test]
     fn a_player_gets_the_escaped_address() {
         assert_eq!(
-            player_address("mpv://", "forsen"),
+            platform::custom_player::uri("mpv://", "forsen", false).unwrap(),
             "mpv://https%3A%2F%2Fwww.twitch.tv%2Fforsen"
         );
     }

@@ -44,6 +44,11 @@ const COMMANDS: &[&str] = &[
     "/delete", "/announce",
 ];
 
+/// Whether `word` is a command of a Twitch chat.
+pub(super) fn is_command(word: &str) -> bool {
+    COMMANDS.contains(&word)
+}
+
 fn add_emotes(names: &mut Names, emotes: &EmoteMap<ImageSet>, provider: &'static str) {
     // the C++ map has no order; this one is always the same
     let mut emotes: Vec<_> = emotes.0.iter().collect();
@@ -135,6 +140,30 @@ impl ChatWindow {
             NameKind::Emote => emotes(twitch, chat),
             NameKind::User => users(twitch, chat, self.completion_flag(WITH_BROADCASTER, true)),
         }
+    }
+
+    /// Whether `word` is an emote or a chatter of `chat`, which the spell checker leaves alone
+    /// (`InputHighlighter.cpp`).
+    pub(super) fn is_twitch_name(&self, chat: &Chat, word: &str) -> bool {
+        let Some(twitch) = &self.twitch else {
+            return false;
+        };
+        let server = &twitch.server;
+        let has = |emotes: &EmoteMap<ImageSet>| emotes.0.contains_key(word);
+        if let Chat::Twitch(channel) = chat {
+            let own = channel.emotes();
+            if [&own.twitch, &own.bttv, &own.ffz, &own.seventv]
+                .into_iter()
+                .any(|emotes| has(emotes))
+                || channel.chatters().access_chatters().contains(word)
+                || (channel.names().login.eq_ignore_ascii_case(word)
+                    && self.completion_flag(WITH_BROADCASTER, true))
+            {
+                return true;
+            }
+        }
+        server.providers().global_emotes().iter().any(|e| has(e))
+            || has(&server.account_emotes().emotes)
     }
 
     /// `TabCompletionModel::updateResults`: what the word before `cursor` can complete to.

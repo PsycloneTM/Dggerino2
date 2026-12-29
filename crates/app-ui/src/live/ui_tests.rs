@@ -17,6 +17,8 @@ use tokio::sync::mpsc::UnboundedReceiver;
 
 use super::*;
 
+mod uploader;
+
 struct Chat<'a> {
     window: Entity<ChatWindow>,
     asked: UnboundedReceiver<Command>,
@@ -702,15 +704,21 @@ fn hotkeys_move_tabs_and_go_back_through_them(cx: &mut TestAppContext) {
                 .collect::<Vec<_>>()
         })
     };
-    chat.press("ctrl-m");
+    // `Ctrl` in a saved hotkey means Cmd on macOS, as in Qt
+    let [move_tab, second, back] = if cfg!(target_os = "macos") {
+        ["cmd-m", "cmd-j", "cmd-b"]
+    } else {
+        ["ctrl-m", "ctrl-j", "ctrl-b"]
+    };
+    chat.press(move_tab);
     assert_eq!(titles(&mut chat), ["second", "first"]);
     assert_eq!(chat.selected_tab(), 1);
     // past the end, it stays
-    chat.press("ctrl-m");
+    chat.press(move_tab);
     assert_eq!(titles(&mut chat), ["second", "first"]);
-    chat.press("ctrl-j");
+    chat.press(second);
     assert_eq!(chat.selected_tab(), 0);
-    chat.press("ctrl-b");
+    chat.press(back);
     assert_eq!(chat.selected_tab(), 1);
 }
 
@@ -774,6 +782,65 @@ fn closing_the_chat_forgets_it(cx: &mut TestAppContext) {
         assert!(chat.backlog.is_empty());
         assert_eq!(chat.connection, Connection::Connecting);
         assert!(!chat.stream.is_live);
+    });
+}
+
+/// SpellChecker and SplitInput use the same dictionary for markup and corrections.
+#[gpui::test]
+fn spelling_marks_a_typo_and_the_menu_corrects_it(cx: &mut TestAppContext) {
+    let mut chat = open(cx, json!({}));
+    let dir = std::env::temp_dir().join(format!("dggerino-spell-ui-{}", std::process::id()));
+    std::fs::create_dir(&dir).unwrap();
+    std::fs::write(dir.join("test.aff"), "SET UTF-8\n").unwrap();
+    std::fs::write(dir.join("test.dic"), "2\ncat\ndog\n").unwrap();
+    chat.window.update(chat.cx, |chat, cx| {
+        chat.menu_native_ok = false;
+        chat.spelling.directory = dir.clone();
+        chat.put(pages::DICTIONARY, json!("test"), cx);
+        chat.put(pages::SUGGESTIONS, json!(1), cx);
+        assert!(!chat.spelling_enabled());
+        chat.put(pages::SPELLING, json!(true), cx);
+        assert!(chat.spelling_enabled());
+        chat.toggle_spelling(cx);
+        assert!(!chat.spelling_enabled());
+        chat.toggle_spelling(cx);
+        assert!(chat.spelling_enabled());
+    });
+    chat.cx.run_until_parked();
+    std::fs::remove_dir_all(dir).unwrap();
+    chat.insert("dog cta");
+    chat.window.read_with(chat.cx, |chat, cx| {
+        assert_eq!(chat.input.read(cx).spelling.as_ref().unwrap().2, vec![4..7]);
+    });
+    let row = chat.bounds("input-row");
+    chat.cx
+        .simulate_mouse_down(row.center(), gpui::MouseButton::Right, Modifiers::default());
+    chat.cx.run_until_parked();
+    let at = chat.window.read_with(chat.cx, |chat, _| {
+        assert_eq!(chat.spelling.suggestions.as_ref().unwrap().2, ["cat"]);
+        let Some(chrome::Menu::List { left, top, .. }) = chat.menu else {
+            panic!("missing input menu")
+        };
+        point(left + px(60.), top + chat.bar_height() + px(12.))
+    });
+    chat.cx.simulate_click(at, Modifiers::default());
+    chat.cx.run_until_parked();
+    assert_eq!(chat.text(), "dog cat");
+    chat.press(if cfg!(target_os = "macos") {
+        "cmd-z"
+    } else {
+        "ctrl-z"
+    });
+    assert_eq!(chat.text(), "dog cta");
+    chat.window.update(chat.cx, |chat, cx| {
+        chat.put(pages::SUGGESTIONS, json!(0), cx);
+        chat.prepare_suggestions(row.center(), cx);
+        assert!(chat.spelling.suggestions.is_none());
+        chat.toggle_spelling(cx);
+    });
+    chat.cx.run_until_parked();
+    chat.window.read_with(chat.cx, |chat, cx| {
+        assert!(chat.input.read(cx).spelling.is_none())
     });
 }
 

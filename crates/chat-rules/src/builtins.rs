@@ -295,6 +295,10 @@ mod tests {
             run(&["/usercard", "id:22484632"], None),
             Some(Builtin::Notice(_))
         ));
+        assert_eq!(
+            run(&["/streamlink", "#channel,"], None),
+            Some(Builtin::Streamlink("channel".to_owned()))
+        );
         assert_eq!(run(&["/popup"], None), Some(Builtin::PopupSplit));
         assert_eq!(
             run(&["/popup", "#Destiny.gg,"], None),

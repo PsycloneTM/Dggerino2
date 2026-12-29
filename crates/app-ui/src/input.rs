@@ -59,6 +59,7 @@ pub(crate) struct InputStyle {
 
 pub(crate) struct TextInput {
     chat_draft: bool,
+    pub(crate) spelling: Option<(SharedString, u64, Vec<Range<usize>>)>,
     history: DraftHistory,
     style: InputStyle,
     cursor_visible: bool,
@@ -434,7 +435,7 @@ impl TextInput {
         }
     }
 
-    fn index_for_mouse_position(&self, position: Point<Pixels>) -> usize {
+    pub(crate) fn index_for_mouse_position(&self, position: Point<Pixels>) -> usize {
         if self.content.is_empty() {
             return 0;
         }
@@ -978,10 +979,39 @@ impl Element for TextElement {
                     });
                 }
             } else {
-                runs.push(TextRun {
-                    len: segment.len(),
-                    ..base_run.clone()
-                });
+                let mut start = seg_start;
+                if let Some((checked, _, errors)) = &input.spelling
+                    && checked == &content
+                    && !content.is_empty()
+                {
+                    for error in errors
+                        .iter()
+                        .filter(|r| r.start >= seg_start && r.end <= seg_end)
+                    {
+                        if error.start > start {
+                            runs.push(TextRun {
+                                len: error.start - start,
+                                ..base_run.clone()
+                            });
+                        }
+                        runs.push(TextRun {
+                            len: error.len(),
+                            underline: Some(UnderlineStyle {
+                                color: Some(gpui::rgb(0xff3333).into()),
+                                thickness: px(1.0),
+                                wavy: true,
+                            }),
+                            ..base_run.clone()
+                        });
+                        start = error.end;
+                    }
+                }
+                if start < seg_end || runs.is_empty() {
+                    runs.push(TextRun {
+                        len: seg_end - start,
+                        ..base_run.clone()
+                    });
+                }
             }
             if dimmed_to > seg_start {
                 dim(&mut runs, dimmed_to - seg_start, dimmed_color);
@@ -1327,6 +1357,7 @@ pub(crate) fn new(
         multiline: false,
         masked: false,
         chat_draft: false,
+        spelling: None,
         history: DraftHistory::default(),
     })
 }

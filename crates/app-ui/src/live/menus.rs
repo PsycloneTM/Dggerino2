@@ -700,7 +700,29 @@ impl ChatWindow {
             item.letter = letter;
             item.keys(Some(keys.to_owned())).enabled(enabled).into()
         };
-        vec![
+        let mut entries: Vec<Entry> = Vec::new();
+        if let Some((draft, range, choices)) = &self.spelling.suggestions {
+            for choice in choices {
+                let draft = draft.clone();
+                let range = range.clone();
+                let replacement = choice.clone();
+                entries.push(
+                    item(choice.clone(), move |this, window, cx| {
+                        this.input.update(cx, |input, cx| {
+                            if input.content == draft {
+                                window.focus(&input.focus_handle, cx);
+                                input.replace(range.clone(), &replacement, window, cx);
+                            }
+                        });
+                    })
+                    .into(),
+                );
+            }
+            if !choices.is_empty() {
+                entries.push(Entry::Line);
+            }
+        }
+        entries.extend([
             entry("\u{e7a7}", "&Undo", "Ctrl+Z", can.undo, || {
                 Box::new(input::Undo)
             }),
@@ -725,9 +747,11 @@ impl ChatWindow {
                 Box::new(input::SelectAll)
             }),
             Entry::Line,
-            // this version checks no spelling yet
-            disabled("Check spelling").check(false).into(),
-        ]
+            item("Check spelling", |this, _, cx| this.toggle_spelling(cx))
+                .check(self.spelling_enabled())
+                .into(),
+        ]);
+        entries
     }
 
     fn tab_entries(&self, id: TabId) -> Vec<Entry> {

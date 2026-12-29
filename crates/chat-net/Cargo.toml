@@ -19,7 +19,7 @@ http = "1"
 percent-encoding = "2"
 # Selects the crypto provider explicitly: rustls panics at run time if it cannot pick exactly one.
 rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
-reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls-native-roots", "socks"] }
+reqwest = { version = "0.12", default-features = false, features = ["json", "multipart", "rustls-tls-native-roots", "socks"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 rustls-native-certs = "0.8"

@@ -65,7 +65,7 @@ impl ChatWindow {
         let settings = self.streamlink_settings();
         if !settings.asks_for_quality() {
             self.watch_streamlink(&url, cx, |url, failed| {
-                streamlink::open(&settings, url, failed);
+                streamlink::open(&settings, url, None, failed);
             });
             return;
         }
@@ -134,16 +134,9 @@ impl ChatWindow {
         cx: &mut Context<Self>,
     ) {
         match failure {
-            Failure::NotStarted => {
-                let text = if self.streamlink_settings().custom_directory.is_some() {
-                    "Unable to find Streamlink executable\nMake sure your custom path is pointing \
-                     to the DIRECTORY where the streamlink executable is located"
-                } else {
-                    "Unable to find Streamlink executable.\nIf you have Streamlink installed, you \
-                     might need to enable the custom path option"
-                };
+            Failure::NotStarted(text) => {
                 self.in_main(cx, move |this, window, cx| {
-                    this.tell(NOT_FOUND, text, window, cx);
+                    this.tell(NOT_FOUND, &text, window, cx);
                 });
             }
             Failure::Output(output) => {
@@ -162,7 +155,7 @@ impl ChatWindow {
         if let Some(quality) = qualities.get(self.streamlink.picked) {
             let settings = self.streamlink_settings();
             self.watch_streamlink(&url, cx, |url, failed| {
-                streamlink::open_with(&settings, url, quality, failed);
+                streamlink::open(&settings, url, Some(quality), failed);
             });
         }
     }

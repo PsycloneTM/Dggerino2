@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: MIT
 //! Opening a link in a private window of the default browser. Port of `util/IncognitoBrowser.cpp`.
 //!
-//! The default browser is asked of `reg` on Windows and `xdg-settings` elsewhere, where C++ calls
-//! the system itself. macOS isn't handled, so private windows are not offered there.
+//! Discovery uses the registry on Windows, XDG mimeapps lists on Unix, and LaunchServices
+//! metadata on macOS. See the parity notes for native-platform verification limits.
 
 use std::{
     process::{Command, Stdio},
@@ -88,7 +88,7 @@ fn private_switch(executable: &str) -> Option<&'static str> {
 }
 
 /// The program of a command line such as `"C:\a b\x.exe" -- %1` or `/usr/bin/x %u`.
-#[cfg(not(target_os = "macos"))]
+#[cfg(windows)]
 fn program(command: &str) -> Option<String> {
     let command = command.trim();
     let program = if let Some(quoted) = command.strip_prefix('"') {
@@ -146,45 +146,75 @@ fn default_browser() -> Option<String> {
 
 #[cfg(not(any(windows, target_os = "macos")))]
 fn default_browser() -> Option<String> {
-    use std::{env, fs, path::PathBuf};
-
-    let output = Command::new("xdg-settings")
-        .args(["get", "default-web-browser"])
-        .stdin(Stdio::null())
-        .stderr(Stdio::null())
-        .output()
-        .ok()?;
-    let id = String::from_utf8_lossy(&output.stdout).trim().to_owned();
-    if id.is_empty() {
-        return None;
-    }
-    let home = env::var_os("XDG_DATA_HOME")
-        .map(PathBuf::from)
-        .or_else(|| env::var_os("HOME").map(|home| PathBuf::from(home).join(".local/share")));
-    let shared = env::var_os("XDG_DATA_DIRS")
-        .filter(|dirs| !dirs.is_empty())
-        .unwrap_or_else(|| "/usr/local/share:/usr/share".into());
-    let file = home
-        .into_iter()
-        .chain(env::split_paths(&shared))
-        .find_map(|dir| fs::read_to_string(dir.join("applications").join(&id)).ok())?;
-    let exec = file
-        .lines()
-        .skip_while(|line| line.trim() != "[Desktop Entry]")
-        .skip(1)
-        .take_while(|line| !line.starts_with('['))
-        .find_map(|line| line.strip_prefix("Exec="))?;
-    program(exec)
+    let file = super::xdg::default_browser_desktop_file()?;
+    // desktop_exec already extracts the program; parsing again truncates quoted paths with spaces.
+    super::xdg::desktop_exec(&file)
 }
 
 #[cfg(target_os = "macos")]
 fn default_browser() -> Option<String> {
-    None
+    let handlers = Command::new("defaults")
+        .args([
+            "read",
+            "com.apple.LaunchServices/com.apple.launchservices.secure",
+            "LSHandlers",
+        ])
+        .output()
+        .ok()
+        .filter(|output| output.status.success())?;
+    let text = String::from_utf8_lossy(&handlers.stdout);
+    let bundle = text
+        .lines()
+        .skip_while(|line| !line.contains("LSHandlerURLScheme = http"))
+        .find_map(|line| line.split_once("LSHandlerBundleIdentifier = "))
+        .and_then(|(_, value)| value.split([';', '"']).next())
+        .map(str::trim)
+        .filter(|value| !value.is_empty())?;
+    let app = Command::new("mdfind")
+        .args([
+            "-onlyin",
+            "/Applications",
+            &format!("kMDItemCFBundleIdentifier == '{bundle}'"),
+        ])
+        .output()
+        .ok()
+        .filter(|output| output.status.success())?;
+    let app_output = String::from_utf8_lossy(&app.stdout);
+    let app = app_output.lines().next()?.trim();
+    let executable = Command::new("mdls")
+        .args(["-raw", "-name", "kMDItemCFBundleExecutable", app])
+        .output()
+        .ok()
+        .filter(|output| output.status.success())?;
+    let executable = String::from_utf8_lossy(&executable.stdout)
+        .trim()
+        .to_owned();
+    (!executable.is_empty()).then(|| format!("{app}/Contents/MacOS/{executable}"))
 }
 
 #[cfg(test)]
 mod tests {
     use super::private_switch;
+
+    /// Ported from tests/src/IncognitoBrowser.cpp::getPrivateSwitch (every assertion).
+    #[test]
+    fn get_private_switch() {
+        for (executable, expected) in [
+            ("firefox.exe", Some("-private-window")),
+            ("firefox", Some("-private-window")),
+            ("firefox-forsen-version", Some("-private-window")),
+            ("zen.exe", Some("-private-window")),
+            ("chrome.exe", Some("-incognito")),
+            ("google-chrome-stable", Some("-incognito")),
+            ("Google Chrome", Some("-incognito")),
+            ("opera.exe", Some("-incognito")),
+            ("msedge.exe", Some("-inprivate")),
+            ("Microsoft Edge", Some("-inprivate")),
+            ("unsupportedBrowser.exe", None),
+        ] {
+            assert_eq!(private_switch(executable), expected, "{executable}");
+        }
+    }
 
     #[test]
     fn knows_private_switches_by_executable_name() {

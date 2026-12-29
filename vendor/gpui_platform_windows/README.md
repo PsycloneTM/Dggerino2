@@ -1,0 +1,10 @@
+# Windows GPUI adapter
+
+WP-504 supplies clipboard and native drop images to the split input, corresponding
+to `src/widgets/splits/Split.cpp` and `src/widgets/helper/ResizingTextEdit.cpp`.
+
+In `window.rs`, `image_format` and `dropped_image` call OLE through unsafe
+Windows bindings. The data object is available during synchronous drop dispatch
+on the UI thread. The image is copied before releasing its storage medium.
+In `clipboard.rs`, `read_files` passes the clipboard-owned HDROP directly to
+DragQueryFileW while the clipboard guard is live.
