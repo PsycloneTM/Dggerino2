@@ -437,6 +437,14 @@ impl ChatWindow {
             }
             Event::Emotes(emotes) => self.kick.emotes = emotes,
             Event::Joined { slug } => self.kick_line(&slug, system("connected"), cx),
+            Event::Refused { slug, retrying } => {
+                let text = if retrying {
+                    "Kick refused the chat connection. Trying again..."
+                } else {
+                    "Kick refused the chat connection."
+                };
+                self.kick_line(&slug, system(text), cx);
+            }
             Event::NotFound { slug, reason } => self.kick_line(&slug, system(&reason), cx),
             Event::Lost => {
                 let slugs: Vec<String> = self.kick.chats.keys().cloned().collect();

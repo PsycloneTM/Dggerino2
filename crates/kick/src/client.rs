@@ -48,6 +48,13 @@ pub enum Event {
         /// The channel.
         slug: String,
     },
+    /// Kick refused the subscription that carries its messages.
+    Refused {
+        /// The channel.
+        slug: String,
+        /// Whether it is asked for again.
+        retrying: bool,
+    },
     /// The channel could not be looked up.
     NotFound {
         /// The channel.
@@ -130,6 +137,23 @@ struct Wanted {
     ids: Option<(u64, u64)>,
 }
 
+/// A subscription the server refused on this socket.
+struct Refusal {
+    /// The chatroom and channel it is for.
+    ids: (u64, u64),
+    /// The wait before the latest or next try, which doubles.
+    wait: Duration,
+    /// When to ask again; `None` while the answer is awaited, or for good.
+    again_at: Option<Instant>,
+    /// Asking again can't help.
+    for_good: bool,
+}
+
+/// Whether a refusal with this status stays one: a fault of the request, not of the moment.
+fn for_good(status: Option<u64>) -> bool {
+    status.is_some_and(|status| (400..500).contains(&status) && status != 408 && status != 429)
+}
+
 /// Describes the channel called `name`. `channels` is as in [`Config`].
 pub(crate) async fn look_up(
     network: &NetworkClient,
@@ -208,6 +232,8 @@ pub async fn run(
     let mut wanted: HashMap<String, Wanted> = HashMap::new();
     // the chatrooms the server has acknowledged on this socket
     let mut joined: HashSet<u64> = HashSet::new();
+    // by the name of the socket channel it was refused for
+    let mut refused: HashMap<String, Refusal> = HashMap::new();
     // asked for with the first channel, and again until there is an answer
     let (mut emotes_known, mut emotes_asked) = (false, false);
     let mut handle: Option<WebSocketHandle> = None;
@@ -241,6 +267,10 @@ pub async fn run(
             handle = Some(pool.create_socket(options, listener));
         }
         let wake = retry_at.unwrap_or_else(|| Instant::now() + HEARTBEAT);
+        let again_at = refused
+            .values()
+            .filter_map(|refusal| refusal.again_at)
+            .min();
         tokio::select! {
             command = commands.recv() => match command {
                 None => break,
@@ -264,6 +294,7 @@ pub async fn run(
                     let last = |ids: &(u64, u64)| !wanted.values().any(|other| other.ids == Some(*ids));
                     if let Some((chatroom, channel)) = ids.filter(last) {
                         joined.remove(&chatroom);
+                        refused.retain(|_, refusal| refusal.ids != (chatroom, channel));
                         if open {
                             for channel in socket::channels(chatroom, channel) {
                                 send(handle.as_ref(), &socket::unsubscribe(&channel));
@@ -297,6 +328,10 @@ pub async fn run(
                             subscribe(handle.as_ref(), ids);
                         }
                         report(Event::Found { slug: slug.clone(), info });
+                        if open && let Some(refusal) = refused.get(&socket::chatroom_channel(ids.0)) {
+                            let retrying = !refusal.for_good;
+                            report(Event::Refused { slug: slug.clone(), retrying });
+                        }
                         // the server has answered for this chatroom under another name already
                         if open && joined.contains(&ids.0) {
                             report(Event::Joined { slug });
@@ -318,6 +353,7 @@ pub async fn run(
                         open = true;
                         heard_at = Instant::now();
                         joined.clear();
+                        refused.clear();
                         let ids = wanted.values().filter_map(|wanted| wanted.ids);
                         for ids in ids.collect::<HashSet<_>>() {
                             subscribe(handle.as_ref(), ids);
@@ -339,6 +375,7 @@ pub async fn run(
                             Frame::Joined { chatroom_id } => {
                                 retry = Duration::from_secs(1);
                                 joined.insert(chatroom_id);
+                                refused.remove(&socket::chatroom_channel(chatroom_id));
                                 for slug in slugs_of(Source::Chatroom(chatroom_id)) {
                                     report(Event::Joined { slug });
                                 }
@@ -347,6 +384,32 @@ pub async fn run(
                                 for slug in slugs_of(source) {
                                     let (name, data) = (name.clone(), data.clone());
                                     report(Event::Chat { slug, name, data });
+                                }
+                            }
+                            Frame::SubscriptionError { channel, status } => {
+                                let ids = wanted.values().filter_map(|wanted| wanted.ids).find(
+                                    |&(room, id)| socket::channels(room, id).contains(&channel),
+                                );
+                                // it may have been left in the meantime
+                                let Some(ids) = ids else { continue };
+                                let for_good = for_good(status);
+                                let before = refused.get(&channel);
+                                // said once, and again only if it has become hopeless
+                                let news = before.is_none_or(|before| for_good && !before.for_good);
+                                let wait = before.map_or(Duration::from_secs(1), |before| {
+                                    (before.wait * 2).min(MAX_RETRY)
+                                });
+                                let messages = channel == socket::chatroom_channel(ids.0);
+                                let again_at = (!for_good).then(|| Instant::now() + wait);
+                                refused.insert(channel, Refusal { ids, wait, again_at, for_good });
+                                // the chat is there without the other channels
+                                if messages {
+                                    joined.remove(&ids.0);
+                                }
+                                if messages && news {
+                                    for slug in slugs_of(Source::Chatroom(ids.0)) {
+                                        report(Event::Refused { slug, retrying: !for_good });
+                                    }
                                 }
                             }
                             _ => {}
@@ -374,6 +437,17 @@ pub async fn run(
                 }
             }
             () = tokio::time::sleep_until(wake), if retry_at.is_some() => {}
+            () = tokio::time::sleep_until(again_at.unwrap_or_else(Instant::now)),
+                if open && again_at.is_some() =>
+            {
+                let now = Instant::now();
+                for (channel, refusal) in &mut refused {
+                    if refusal.again_at.is_some_and(|at| at <= now) {
+                        refusal.again_at = None;
+                        send(handle.as_ref(), &socket::subscribe(channel));
+                    }
+                }
+            }
             _ = refresh.tick() => {
                 for (slug, channel) in &wanted {
                     if channel.ids.is_some() {

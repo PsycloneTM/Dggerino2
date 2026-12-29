@@ -72,6 +72,8 @@ pub enum Frame {
     SubscriptionError {
         /// The channel asked for.
         channel: String,
+        /// The HTTP status of the refusal, if it sent one.
+        status: Option<u64>,
     },
     /// Something happened in a chatroom or channel.
     Event {
@@ -126,6 +128,7 @@ pub fn parse(text: &str) -> Frame {
         },
         "pusher:subscription_error" => Frame::SubscriptionError {
             channel: raw.channel,
+            status: data["status"].as_u64(),
         },
         "pusher_internal:subscription_succeeded" => {
             let chat = raw.channel.starts_with("chatrooms.") && raw.channel.ends_with(".v2");

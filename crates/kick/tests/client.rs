@@ -227,3 +227,77 @@ async fn next_frame(frames: &mut UnboundedReceiver<String>) -> String {
         .expect("a frame in time")
         .expect("still connected")
 }
+
+/// Refuses `streamer`'s messages once with a server fault, and `other`'s for good.
+#[tokio::test]
+async fn a_refused_subscription_is_said_and_asked_for_again() {
+    let channels = site().await;
+    let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind");
+    let address = listener.local_addr().expect("address");
+    let (got, mut frames) = unbounded_channel();
+    tokio::spawn(async move {
+        let (stream, _) = listener.accept().await.expect("accept");
+        let mut socket = tokio_tungstenite::accept_async(stream)
+            .await
+            .expect("handshake");
+        let mut asked = 0;
+        while let Some(Ok(Message::Text(text))) = socket.next().await {
+            let answer = if text.contains("chatrooms.22.v2") {
+                asked += 1;
+                if asked == 1 {
+                    r#"{"event":"pusher:subscription_error","data":{"status":500},"channel":"chatrooms.22.v2"}"#
+                } else {
+                    r#"{"event":"pusher_internal:subscription_succeeded","data":"{}","channel":"chatrooms.22.v2"}"#
+                }
+            } else if text.contains("chatrooms.55.v2") {
+                let _ = got.send(());
+                r#"{"event":"pusher:subscription_error","data":{"status":401},"channel":"chatrooms.55.v2"}"#
+            } else {
+                continue;
+            };
+            socket.send(Message::text(answer)).await.expect("send");
+        }
+    });
+
+    let config = Config {
+        socket: Url::parse(&format!("ws://{address}")).expect("url"),
+        emotes: format!("{channels}/emotes"),
+        channels,
+    };
+    let network = NetworkClient::new().expect("network");
+    let (commands, received) = unbounded_channel();
+    let (report, mut events) = unbounded_channel();
+    tokio::spawn(run(config, network, received, move |event| {
+        let _ = report.send(event);
+    }));
+    let join = |slug: &str| commands.send(Command::Join(slug.into())).expect("send");
+    let refused = |slug: &str, retrying| Event::Refused {
+        slug: slug.into(),
+        retrying,
+    };
+
+    join("streamer");
+    assert!(matches!(next(&mut events).await, Event::Found { .. }));
+    assert_eq!(next(&mut events).await, refused("streamer", true));
+    assert_eq!(
+        next(&mut events).await,
+        Event::Joined {
+            slug: "streamer".into()
+        }
+    );
+
+    join("other");
+    assert!(matches!(next(&mut events).await, Event::Found { .. }));
+    assert_eq!(next(&mut events).await, refused("other", false));
+    next_frame_of(&mut frames).await;
+    // longer than the first wait: it isn't asked for again
+    let again = tokio::time::timeout(Duration::from_millis(1500), frames.recv()).await;
+    assert!(again.is_err(), "asked again");
+}
+
+async fn next_frame_of(frames: &mut UnboundedReceiver<()>) {
+    tokio::time::timeout(Duration::from_secs(10), frames.recv())
+        .await
+        .expect("a frame in time")
+        .expect("still connected");
+}
