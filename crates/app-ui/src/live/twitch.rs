@@ -189,7 +189,7 @@ fn mark_for(flags: MessageFlags, may_highlight: bool) -> Option<TabMark> {
 
 impl ChatWindow {
     /// One value of the settings file as it is now.
-    fn saved_value(&self, path: &str) -> Option<serde_json::Value> {
+    pub(super) fn saved_value(&self, path: &str) -> Option<serde_json::Value> {
         let file = self.settings_file.as_ref()?;
         crate::saved::read_value(file, path)
     }

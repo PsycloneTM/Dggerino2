@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: MIT
-//! Completion in the destiny.gg input box: Tab completes a word to an emote or to a user, and
-//! `:` or `@` opens a list of names to pick from.
+//! Completion in the input box: Tab completes a word to an emote, to a user or, on Twitch, to a
+//! command, and `:` or `@` opens a list of names to pick from.
 //!
-//! Ported from the destiny.gg path of `src/controllers/completion/` and the Tab handling of
+//! Ported from `src/controllers/completion/` and the Tab handling of
 //! `src/widgets/helper/ResizingTextEdit.cpp`.
 
 use std::ops::Range;
@@ -22,6 +22,12 @@ pub struct Options {
     pub colon_popup: bool,
     /// `/behaviour/autocompletion/showUsernameCompletionMenu`: `@` opens the list of users.
     pub user_popup: bool,
+    /// `/behaviour/autocompletion/userCompletionOnlyWithAt`: on Twitch, Tab only completes
+    /// names that begin with `@`.
+    pub users_only_with_at: bool,
+    /// `/behaviour/mentionUsersWithComma`: on Twitch, a comma follows a name that starts the
+    /// message.
+    pub mention_with_comma: bool,
 }
 
 impl Default for Options {
@@ -31,8 +37,23 @@ impl Default for Options {
             smart: false,
             colon_popup: true,
             user_popup: true,
+            users_only_with_at: false,
+            mention_with_comma: true,
         }
     }
+}
+
+/// What the words of a chat can complete to, in the order of the C++ sources.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct Lists<'a> {
+    /// The emotes and emojis.
+    pub emotes: &'a [EmoteItem<'a>],
+    /// The users.
+    pub users: &'a [UserItem<'a>],
+    /// The commands, each with its `/`.
+    pub commands: &'a [&'a str],
+    /// A destiny.gg chat: no `@`, commas or commands.
+    pub dgg: bool,
 }
 
 /// A completion in progress: each further Tab swaps in the next candidate.
@@ -47,13 +68,36 @@ pub struct Cycle {
 }
 
 impl Cycle {
-    /// Starts completing the word before `cursor` (a byte offset). `None` if nothing fits.
+    /// Starts completing the word before `cursor` (a byte offset) in destiny.gg's chat. `None`
+    /// if nothing fits.
     #[must_use]
     pub fn start(
         text: &str,
         cursor: usize,
         emotes: &[&str],
         nicks: &[&str],
+        options: Options,
+    ) -> Option<Self> {
+        let mut nicks = nicks.to_vec();
+        nicks.sort_by_cached_key(|nick| nick.to_lowercase());
+        let lower: Vec<String> = nicks.iter().map(|nick| nick.to_lowercase()).collect();
+        let lists = Lists {
+            emotes: &emote_items(emotes),
+            users: &user_items(&lower, &nicks),
+            commands: &[],
+            dgg: true,
+        };
+        Self::start_from(text, cursor, "", lists, options)
+    }
+
+    /// Starts completing the word before `cursor` from `lists`. `reply` is the mention that a
+    /// reply begins with, which doesn't count as the first word.
+    #[must_use]
+    pub fn start_from(
+        text: &str,
+        cursor: usize,
+        reply: &str,
+        lists: Lists<'_>,
         options: Options,
     ) -> Option<Self> {
         let before = text.get(..cursor)?;
@@ -64,8 +108,21 @@ impl Cycle {
             .rev()
             .find(|(_, c)| c.is_whitespace())
             .map_or(0, |(at, c)| at + c.len_utf8());
-        let first_word = !before.contains(char::is_whitespace);
-        let candidates = candidates(&before[start..end], first_word, emotes, nicks, options);
+        let settings = TabSettings {
+            dgg: lists.dgg,
+            prefix_only: options.prefix_only,
+            smart: options.smart,
+            users_only_with_at: options.users_only_with_at,
+            mention_with_comma: options.mention_with_comma,
+        };
+        let candidates = tab_completions(
+            &before[start..end],
+            is_first_word(before, reply),
+            lists.emotes,
+            lists.users,
+            lists.commands,
+            settings,
+        );
         (!candidates.is_empty()).then(|| Self {
             candidates,
             index: 0,
@@ -124,6 +181,14 @@ impl Cycle {
     }
 }
 
+/// `ResizingTextEdit::isFirstWord`: whether the cursor behind `before` is in the first word. An
+/// empty reply still counts the name in its prefix.
+#[must_use]
+pub fn is_first_word(before: &str, reply: &str) -> bool {
+    let written = before.strip_prefix(reply).filter(|rest| !rest.is_empty());
+    !written.unwrap_or(before).contains(char::is_whitespace)
+}
+
 /// What a list of names holds.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum NameKind {
@@ -156,36 +221,42 @@ pub fn name_query(text: &str, cursor: usize, options: Options) -> Option<(NameKi
     None
 }
 
-/// The names to list for `query`, which begins with its `:` or `@`, as positions in `names`.
-/// Emotes that contain the word (`ClassicEmoteStrategy`, `SmartEmoteStrategy`), users whose
-/// name starts with it (`ClassicUserStrategy`).
+/// The names to list for `query`, which begins with its `:` or `@`, as positions in `emotes` or
+/// `users`. Emotes that contain the word (`ClassicEmoteStrategy`, `SmartEmoteStrategy`), users
+/// whose name starts with it (`ClassicUserStrategy`).
 #[must_use]
-pub fn listed_names(kind: NameKind, query: &str, names: &[&str], options: Options) -> Vec<usize> {
-    // Outside the match, as the names found borrow from it.
-    let lower: Vec<String> = match kind {
-        NameKind::User => names.iter().map(|name| name.to_lowercase()).collect(),
-        NameKind::Emote => Vec::new(),
-    };
-    let found: Vec<&str> = match kind {
+pub fn listed_names(
+    kind: NameKind,
+    query: &str,
+    emotes: &[EmoteItem<'_>],
+    users: &[UserItem<'_>],
+    options: Options,
+) -> Vec<usize> {
+    // the strategies return copies of the items, whose names are still the same strings
+    match kind {
         NameKind::Emote => {
-            let items = emote_items(names);
             let found = if options.smart {
-                smart_emotes(&items, query)
+                smart_emotes(emotes, query)
             } else {
-                classic_emotes(&items, query)
+                classic_emotes(emotes, query)
             };
-            found.iter().map(|item| item.search_name).collect()
+            let place = |found: &EmoteItem<'_>| {
+                emotes
+                    .iter()
+                    .position(|item| std::ptr::eq(item.search_name, found.search_name))
+            };
+            found.iter().take(MAX_LISTED).filter_map(place).collect()
         }
-        NameKind::User => matching_users(&user_items(&lower, names), query)
-            .iter()
-            .map(|user| user.display)
-            .collect(),
-    };
-    found
-        .into_iter()
-        .take(MAX_LISTED)
-        .filter_map(|name| names.iter().position(|other| *other == name))
-        .collect()
+        NameKind::User => {
+            let place = |found: &UserItem<'_>| {
+                users
+                    .iter()
+                    .position(|item| std::ptr::eq(item.display, found.display))
+            };
+            let found = matching_users(users, query);
+            found.iter().take(MAX_LISTED).filter_map(place).collect()
+        }
+    }
 }
 
 /// destiny.gg's emotes as the completion strategies take them. It has no emojis or
@@ -209,34 +280,6 @@ fn user_items<'a>(lower: &'a [String], names: &[&'a str]) -> Vec<UserItem<'a>> {
         .zip(names)
         .map(|(lower, &display)| UserItem { lower, display })
         .collect()
-}
-
-/// What `word` can complete to, each with the space that follows it: emotes, then users.
-fn candidates(
-    word: &str,
-    first_word: bool,
-    emotes: &[&str],
-    nicks: &[&str],
-    options: Options,
-) -> Vec<String> {
-    let mut nicks = nicks.to_vec();
-    nicks.sort_by_cached_key(|nick| nick.to_lowercase());
-    let lower: Vec<String> = nicks.iter().map(|nick| nick.to_lowercase()).collect();
-    let settings = TabSettings {
-        dgg: true,
-        prefix_only: options.prefix_only,
-        smart: options.smart,
-        users_only_with_at: false,
-        mention_with_comma: false,
-    };
-    tab_completions(
-        word,
-        first_word,
-        &emote_items(emotes),
-        &user_items(&lower, &nicks),
-        &[],
-        settings,
-    )
 }
 
 #[cfg(test)]
@@ -295,10 +338,33 @@ mod tests {
     #[test]
     fn the_exact_emote_is_listed_first() {
         let options = Options::default();
-        let found = listed_names(NameKind::Emote, ":pepe", &EMOTES, options);
+        let emotes = emote_items(&EMOTES);
+        let found = listed_names(NameKind::Emote, ":pepe", &emotes, &[], options);
         assert_eq!(found, [0, 1, 2, 3]);
-        let found = listed_names(NameKind::Emote, ":monkapepe", &EMOTES, options);
+        let found = listed_names(NameKind::Emote, ":monkapepe", &emotes, &[], options);
         assert_eq!(found, [3]);
+    }
+
+    #[test]
+    fn twitch_completes_commands_and_mentions() {
+        let names = ["pajlada"];
+        let commands = ["/pin", "/ping"];
+        let lower = ["pajlada".to_owned()];
+        let users = user_items(&lower, &names);
+        let complete = |text: &str, reply: &str| {
+            let lists = Lists {
+                users: &users,
+                commands: &commands,
+                ..Lists::default()
+            };
+            Cycle::start_from(text, text.len(), reply, lists, Options::default())
+                .map_or_else(Vec::new, |cycle| cycle.candidates)
+        };
+        assert_eq!(complete("/pi", ""), ["/pin ", "/ping "]);
+        assert_eq!(complete("@paj", ""), ["@pajlada, "]);
+        assert_eq!(complete("hi @paj", ""), ["@pajlada "]);
+        assert_eq!(complete("@forsen @paj", "@forsen "), ["@pajlada, "]);
+        assert_eq!(complete("hi /pi", ""), Vec::<String>::new());
     }
 
     #[test]

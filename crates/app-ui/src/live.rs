@@ -64,6 +64,7 @@ mod tab_look;
 mod tables;
 mod tabs;
 mod twitch;
+mod twitch_names;
 #[cfg(test)]
 mod ui_tests;
 mod update;
@@ -71,7 +72,7 @@ mod user_card;
 
 pub(crate) use tabs::LAYOUT_FILE;
 
-use complete::{NameList, Names};
+use complete::{Name, NameList, Names};
 use embeds::{EmbedMenu, EmbedsView};
 use history_search::HistorySearch;
 use lists::EmoteTab;
@@ -784,12 +785,12 @@ async fn serve(
                             NameKind::Emote => server
                                 .emote_menu()
                                 .into_iter()
-                                .map(|(name, emote)| (name, Some(emote)))
+                                .map(Name::dgg)
                                 .collect(),
                             NameKind::User => {
                                 let mut nicks = server.channel().nicks();
                                 nicks.sort_by_cached_key(|nick| nick.to_lowercase());
-                                nicks.into_iter().map(|nick| (nick, None)).collect()
+                                nicks.into_iter().map(Name::user).collect()
                             }
                         };
                         let _ = updates.send(Update::Names(kind, names));
@@ -2721,8 +2722,11 @@ impl ChatWindow {
             }
             _ => {
                 self.cycle = None;
-                // Fails only if the chat thread is gone.
-                if self.active_twitch().is_none() {
+                if let Some(chat) = self.active_twitch() {
+                    self.cycle = self.twitch_cycle(&chat, &text, cursor);
+                    self.apply_completion(window, cx);
+                } else {
+                    // Fails only if the chat thread is gone.
                     let _ = self.typed.send(Command::Complete { text, cursor });
                 }
             }
@@ -3155,6 +3159,7 @@ pub(crate) fn open_chat(saved: Option<Saved>, replaced: Option<AnyWindowHandle>,
         smart: flag("/experiments/useSmartEmoteCompletion", false),
         colon_popup: flag("/behaviour/autocompletion/emoteCompletionWithColon", true),
         user_popup: flag("/behaviour/autocompletion/showUsernameCompletionMenu", true),
+        ..CompletionOptions::default()
     };
     let rules = Arc::new(saved.as_ref().map(rules).unwrap_or_default());
     // also for a run without saved settings

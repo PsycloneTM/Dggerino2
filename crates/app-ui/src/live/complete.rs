@@ -8,9 +8,10 @@
 
 use std::{cell::RefCell, ops::Range, rc::Rc};
 
-use app_core::completion::{Cycle, NameKind, listed_names, name_query};
+use app_core::completion::{Cycle, NameKind, Options, is_first_word, listed_names, name_query};
 use chat_images::ImageSet;
 use chat_model::emote::EmotePtr;
+use chat_rules::completion::{EmoteItem, UserItem};
 use gpui::prelude::*;
 use gpui::{
     Bounds, ClickEvent, Context, Div, ScrollEvent, Stateful, Window, canvas, div, point, px, rgb,
@@ -18,10 +19,74 @@ use gpui::{
 };
 
 use super::{ChatWindow, Command};
-use crate::images::{PaintImage, RenderCache};
+use crate::{
+    images::{PaintImage, RenderCache},
+    twitch::Chat,
+};
 
-/// The names of one kind, each with the image of an emote.
-pub(super) type Names = Vec<(String, Option<EmotePtr<ImageSet>>)>;
+/// One name that a word can complete to: an emote, an emoji or a user.
+#[derive(Debug, Clone)]
+pub(super) struct Name {
+    /// What the word is compared with.
+    pub(super) search: String,
+    /// What Tab puts in the box.
+    pub(super) tab: String,
+    pub(super) shown: String,
+    /// Whose emote it is.
+    pub(super) provider: &'static str,
+    pub(super) emoji: bool,
+    pub(super) emote: Option<EmotePtr<ImageSet>>,
+}
+
+impl Name {
+    /// An emote of destiny.gg.
+    pub(super) fn dgg((name, emote): (String, EmotePtr<ImageSet>)) -> Self {
+        Self {
+            provider: "Destiny.gg",
+            emote: Some(emote),
+            ..Self::user(name)
+        }
+    }
+
+    pub(super) fn user(name: String) -> Self {
+        Self {
+            search: name.clone(),
+            tab: name.clone(),
+            shown: name,
+            provider: "",
+            emoji: false,
+            emote: None,
+        }
+    }
+
+    pub(super) fn emote_item(&self) -> EmoteItem<'_> {
+        EmoteItem {
+            search_name: &self.search,
+            tab_name: &self.tab,
+            display_name: &self.shown,
+            provider: self.provider,
+            is_emoji: self.emoji,
+            zero_width: self.emote.as_ref().is_some_and(|emote| emote.zero_width),
+        }
+    }
+
+    /// `InputCompletionItem::insertionText`: an emoji is put in as itself.
+    fn inserted(&self) -> &str {
+        match &self.emote {
+            Some(emote) if self.emoji => &emote.name.0,
+            _ => &self.shown,
+        }
+    }
+}
+
+/// The names of one kind.
+pub(super) type Names = Vec<Name>;
+
+/// How Twitch writes the name of a user. destiny.gg uses the bare name.
+#[derive(Debug, Clone, Copy)]
+struct Mention {
+    comma: bool,
+}
 
 /// Rows on screen at once.
 const SHOWN: usize = 4;
@@ -55,21 +120,30 @@ pub(super) struct NameList {
     first: usize,
     /// Rows of wheel movement not yet scrolled.
     wheel: f32,
+    /// `None` on destiny.gg.
+    mention: Option<Mention>,
     images: Rc<RefCell<RenderCache>>,
 }
 
 impl NameList {
-    // SplitInput::insertCompletionText drops the @ on destiny.gg. A click can
-    // arrive before the observer has refreshed the popup for a changed draft.
+    // `SplitInput::insertCompletionText` drops the @ on destiny.gg. A click can arrive before
+    // the observer has refreshed the popup for a changed draft.
     fn choice(&self, text: &str, cursor: Option<usize>, index: usize) -> Option<Cycle> {
         if cursor != Some(self.range.end) || text.get(self.range.clone())? != self.query {
             return None;
         }
         let names = self.names.as_ref()?;
+        let mention = self.mention.filter(|_| self.kind == NameKind::User);
+        let first = is_first_word(text.get(..self.range.end)?, "");
+        let written = |name: &Name| match mention {
+            Some(mention) if mention.comma && first => format!("@{}, ", name.shown),
+            Some(_) => format!("@{} ", name.shown),
+            None => format!("{} ", name.inserted()),
+        };
         let candidates = self
             .found
             .iter()
-            .map(|&at| names.get(at).map(|(name, _)| format!("{name} ")))
+            .map(|&at| names.get(at).map(written))
             .collect::<Option<Vec<_>>>()?;
         Cycle::chosen(text, self.range.clone(), candidates, index)
     }
@@ -92,6 +166,28 @@ impl NameList {
             "enter" | "tab" => Some(PopupAction::Choose(self.selected)),
             "escape" => Some(PopupAction::Dismiss),
             _ => None,
+        }
+    }
+}
+
+/// The positions in `names` that fit `query`.
+fn found(kind: NameKind, query: &str, names: &[Name], options: Options) -> Vec<usize> {
+    match kind {
+        NameKind::Emote => {
+            let emotes: Vec<_> = names.iter().map(Name::emote_item).collect();
+            listed_names(kind, query, &emotes, &[], options)
+        }
+        NameKind::User => {
+            let lower: Vec<_> = names.iter().map(|name| name.shown.to_lowercase()).collect();
+            let users: Vec<_> = names
+                .iter()
+                .zip(&lower)
+                .map(|(name, lower)| UserItem {
+                    lower,
+                    display: &name.shown,
+                })
+                .collect();
+            listed_names(kind, query, &[], &users, options)
         }
     }
 }
@@ -120,7 +216,11 @@ impl ChatWindow {
             .cycle
             .as_ref()
             .is_some_and(|cycle| cycle.continues(&text, cursor));
-        let asked = name_query(&text, cursor, self.completion).filter(|_| !cycling);
+        let twitch = self.active_twitch();
+        let mut options = self.completion;
+        // `/mentions` and the like have no users to list
+        options.user_popup &= !matches!(twitch, Some(Chat::Special(_)));
+        let asked = name_query(&text, cursor, options).filter(|_| !cycling);
         let asked = asked.map(|(kind, range)| (kind, text[range.clone()].to_owned(), range));
         self.names_for = (text, cursor);
         let Some((kind, query, range)) = asked else {
@@ -136,8 +236,13 @@ impl ChatWindow {
                 self.filter_names(cx);
             }
             _ => {
-                // Fails only if the chat thread is gone.
-                let _ = self.typed.send(Command::Names(kind));
+                if twitch.is_none() {
+                    // Fails only if the chat thread is gone.
+                    let _ = self.typed.send(Command::Names(kind));
+                }
+                let mention = twitch.as_ref().map(|_| Mention {
+                    comma: self.mentions_with_comma(),
+                });
                 self.names = Some(NameList {
                     kind,
                     range,
@@ -147,8 +252,13 @@ impl ChatWindow {
                     selected: 0,
                     first: 0,
                     wheel: 0.0,
+                    mention,
                     images: Default::default(),
                 });
+                if let Some(chat) = twitch {
+                    let names = self.twitch_names(kind, &chat);
+                    self.names_arrived(kind, names, cx);
+                }
                 cx.notify();
             }
         }
@@ -168,8 +278,7 @@ impl ChatWindow {
         let Some(names) = &list.names else {
             return;
         };
-        let words: Vec<&str> = names.iter().map(|(name, _)| name.as_str()).collect();
-        list.found = listed_names(list.kind, &list.query, &words, self.completion);
+        list.found = found(list.kind, &list.query, names, self.completion);
         list.selected = 0;
         list.first = 0;
         cx.notify();
@@ -240,10 +349,9 @@ impl ChatWindow {
     /// `InputCompletionItem::paint`.
     fn name_row(&self, list: &NameList, index: usize, cx: &mut Context<Self>) -> Stateful<Div> {
         let names = list.names.as_deref().unwrap_or_default();
-        let (name, emote) = match list.found.get(index).and_then(|&at| names.get(at)) {
-            Some((name, emote)) => (name.as_str(), emote.as_ref()),
-            None => ("", None),
-        };
+        let name = list.found.get(index).and_then(|&at| names.get(at));
+        let emote = name.and_then(|name| name.emote.as_ref());
+        let (name, provider) = name.map_or(("", ""), |name| (&name.shown, name.provider));
         let mut selection = self.color("accent");
         selection.a = 100.0 / 255.0;
         let row = div()
@@ -301,7 +409,7 @@ impl ChatWindow {
         // `topRight` of the picture is its last column
         row.pl(px(MARGIN + width - 1.0 + MARGIN))
             .child(picture)
-            .child(format!("{name} - Destiny.gg"))
+            .child(format!("{name} - {provider}"))
     }
 
     /// The popup, above the middle of the input box.
@@ -376,18 +484,22 @@ impl ChatWindow {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use app_core::completion::Options;
 
     fn popup(text: &str, words: &[&str]) -> NameList {
         let options = Options::default();
         let (kind, range) = name_query(text, text.len(), options).unwrap();
         let query = text[range.clone()].to_owned();
+        let names: Names = words
+            .iter()
+            .map(|name| Name::user((*name).to_owned()))
+            .collect();
         NameList {
             kind,
             range,
-            found: listed_names(kind, &query, words, options),
+            found: found(kind, &query, &names, options),
             query,
-            names: Some(words.iter().map(|name| (name.to_string(), None)).collect()),
+            names: Some(names),
+            mention: None,
             selected: 0,
             first: 0,
             wheel: 0.0,
@@ -417,6 +529,23 @@ mod tests {
                 assert!(cycle.continues(&draft, draft.len()));
                 cycle.step(false);
             }
+        }
+    }
+
+    #[test]
+    fn twitch_mentions_keep_the_at() {
+        for (text, comma, expected) in [
+            ("@paj", true, "@pajlada, "),
+            ("@paj", false, "@pajlada "),
+            ("hi @paj", true, "hi @pajlada "),
+        ] {
+            let mut list = popup(text, &["pajlada"]);
+            list.mention = Some(Mention { comma });
+            let mut cycle = list.choice(text, Some(text.len()), 0).unwrap();
+            let mut draft = text.to_owned();
+            let (range, word) = cycle.apply();
+            draft.replace_range(range, &word);
+            assert_eq!(draft, expected);
         }
     }
 

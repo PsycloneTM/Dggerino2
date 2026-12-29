@@ -140,7 +140,7 @@ impl Chat<'_> {
         );
         let names = names
             .iter()
-            .map(|name| ((*name).to_owned(), None))
+            .map(|name| Name::user((*name).to_owned()))
             .collect();
         self.update(Update::Names(kind, names));
     }
@@ -1010,4 +1010,35 @@ fn a_message_marks_the_tab_of_its_twitch_channel(cx: &mut TestAppContext) {
     twitch.channel().add_message(line, context, flags);
     chat.cx.run_until_parked();
     assert_eq!(marks(&mut chat), 1);
+}
+
+#[gpui::test]
+fn twitch_completes_users_commands_and_emojis(cx: &mut TestAppContext) {
+    let mut chat = open(cx, json!([]));
+    let twitch = show_forsen(&mut chat);
+    let crate::twitch::Chat::Twitch(channel) = &twitch else {
+        panic!("not a Twitch channel");
+    };
+    channel.chatters().add_recent_chatter("Pajlada");
+    for (typed, key, expected) in [
+        ("@paj", "enter", "@Pajlada, "),
+        ("hi @fors", "enter", "hi @forsen "),
+        (":thinking", "enter", "\u{1f914} "),
+        ("/clearmess", "tab", "/clearmessages "),
+        ("paj", "tab", "Pajlada, "),
+    ] {
+        chat.insert(typed);
+        chat.cx.run_until_parked();
+        chat.press(key);
+        assert_eq!(chat.text(), expected, "{typed}");
+        let end = expected.len();
+        let window = chat.window.clone();
+        chat.cx.update(|gpui_window, cx| {
+            let input = window.read(cx).input.clone();
+            input.update(cx, |input, cx| input.replace(0..end, "", gpui_window, cx));
+        });
+        chat.cx.run_until_parked();
+    }
+    // nothing of this is asked of destiny.gg
+    assert!(chat.requests().is_empty());
 }

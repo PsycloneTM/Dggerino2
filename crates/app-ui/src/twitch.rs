@@ -12,7 +12,7 @@ use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError, RwLock};
 use app_core::accounts::twitch as twitch_accounts;
 use chat_images::{
     Bitmap, DecodeOptions, Image, ImagePtr, ImageSet,
-    emoji::{EmojiPart, Emojis},
+    emoji::{EmojiData, EmojiPart, Emojis},
 };
 use chat_model::channel::{Channel, ChannelEvent, ChannelSubscription};
 use chat_model::color::Rgba;
@@ -428,6 +428,11 @@ impl Twitch {
             updates: start.updates,
             runtime: Some(runtime),
         })
+    }
+
+    /// Every emoji.
+    pub(crate) fn emojis(&self) -> &[EmojiData] {
+        self.host.emojis.as_ref().map_or(&[], Emojis::emojis)
     }
 
     /// Connects to Twitch and the emote providers.
