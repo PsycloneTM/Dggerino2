@@ -134,6 +134,16 @@ impl Chat<'_> {
         self.cx.simulate_keystrokes(keys);
     }
 
+    /// Presses a hotkey with `Ctrl`, which means Cmd on macOS, as in Qt.
+    fn press_ctrl(&mut self, key: &str) {
+        let ctrl = if cfg!(target_os = "macos") {
+            "cmd"
+        } else {
+            "ctrl"
+        };
+        self.press(&format!("{ctrl}-{key}"));
+    }
+
     fn update(&mut self, update: Update) {
         let window = self.window.clone();
         self.cx.update(|gpui_window, cx| {
@@ -1384,13 +1394,13 @@ fn twitch_completes_users_commands_and_emojis(cx: &mut TestAppContext) {
 #[gpui::test]
 fn the_general_page_changes_twitch_settings(cx: &mut TestAppContext) {
     use crate::more_settings as more;
-    let mut chat = open(cx, json!([]));
+    let mut chat = open(cx, hotkeys_macos_lacks());
     let hidden = |chat: &mut Chat<'_>| {
         chat.window
             .read_with(chat.cx, |chat, _| chat.hide_settings().similar)
     };
     assert!(!hidden(&mut chat));
-    chat.press("ctrl-h");
+    chat.press_ctrl("h");
     assert!(hidden(&mut chat));
     chat.window.update(chat.cx, |chat, cx| {
         let checked = |chat: &ChatWindow, label| chat.display_check(label).map(|(_, on)| on);
@@ -1428,6 +1438,32 @@ fn write_line(
     line
 }
 
+/// The saved hotkeys for tests of defaults that macOS does not have: there they are bound by
+/// hand, to the keys they have elsewhere.
+fn hotkeys_macos_lacks() -> serde_json::Value {
+    if !cfg!(target_os = "macos") {
+        return json!([]);
+    }
+    let hotkey = |category: &str, keys: &str, action: &str, arguments: &[&str]| {
+        json!({
+            "category": category,
+            "keySequence": keys,
+            "action": action,
+            "arguments": arguments,
+        })
+    };
+    json!({
+        "addedDefaults": [
+            "select older reply target",
+            "select newer reply target",
+            "toggle local r9k",
+        ],
+        "older": hotkey("splitInput", "Ctrl+Up", "selectReplyTarget", &["older"]),
+        "newer": hotkey("splitInput", "Ctrl+Down", "selectReplyTarget", &["newer"]),
+        "r9k": hotkey("window", "Ctrl+H", "toggleLocalR9K", &[]),
+    })
+}
+
 fn reply_to(chat: &mut Chat<'_>, message: &ChatMessage) {
     let window = chat.window.clone();
     let key = crate::channel_view::message_key(message);
@@ -1450,7 +1486,7 @@ fn set_input(chat: &mut Chat<'_>, text: &str) {
 // SelectReplyTarget
 #[gpui::test]
 fn the_reply_hotkeys_go_through_the_messages(cx: &mut TestAppContext) {
-    let mut chat = open(cx, json!([]));
+    let mut chat = open(cx, hotkeys_macos_lacks());
     let twitch = show_forsen(&mut chat);
     write_line(&twitch, "older", "1", |_| ());
     write_line(&twitch, "system", "2", |line| {
@@ -1458,24 +1494,24 @@ fn the_reply_hotkeys_go_through_the_messages(cx: &mut TestAppContext) {
     });
     write_line(&twitch, "newer", "3", |_| ());
     chat.cx.run_until_parked();
-    for (keys, expected) in [
-        ("ctrl-down", ""),
-        ("ctrl-up", "@newer "),
-        ("ctrl-up", "@older "),
-        ("ctrl-up", "@older "),
-        ("ctrl-down", "@newer "),
-        ("ctrl-down", ""),
+    for (key, expected) in [
+        ("down", ""),
+        ("up", "@newer "),
+        ("up", "@older "),
+        ("up", "@older "),
+        ("down", "@newer "),
+        ("down", ""),
     ] {
-        chat.press(keys);
+        chat.press_ctrl(key);
         chat.cx.run_until_parked();
-        assert_eq!(chat.text(), expected, "{keys}");
+        assert_eq!(chat.text(), expected, "{key}");
     }
 }
 
 // ReplyTargetScrolling
 #[gpui::test]
 fn choosing_a_reply_scrolls_the_chat(cx: &mut TestAppContext) {
-    let mut chat = open(cx, json!([]));
+    let mut chat = open(cx, hotkeys_macos_lacks());
     let twitch = show_forsen(&mut chat);
     for number in 0..100 {
         write_line(&twitch, "user", &number.to_string(), |_| ());
@@ -1489,14 +1525,14 @@ fn choosing_a_reply_scrolls_the_chat(cx: &mut TestAppContext) {
     let (start, _, bottom) = state(&mut chat);
     assert!(start >= bottom && bottom > 0.0);
     for _ in 0..80 {
-        chat.press("ctrl-up");
+        chat.press_ctrl("up");
         chat.cx.run_until_parked();
     }
     let (mut now, _, bottom) = state(&mut chat);
     assert!(now < bottom);
     let mut adjusted = false;
     for newer in 21..99 {
-        chat.press("ctrl-down");
+        chat.press_ctrl("down");
         let (next, ..) = state(&mut chat);
         if next > now {
             adjusted = true;
@@ -1512,7 +1548,7 @@ fn choosing_a_reply_scrolls_the_chat(cx: &mut TestAppContext) {
     assert!(now >= bottom);
 
     // scrolled away, it stays there
-    chat.press("ctrl-up");
+    chat.press_ctrl("up");
     chat.cx.run_until_parked();
     chat.window.update(chat.cx, |chat, cx| {
         chat.view
@@ -1595,7 +1631,7 @@ fn cancelling_a_reply_can_have_another_key(cx: &mut TestAppContext) {
     chat.insert("FeelsWeirdMan");
     chat.press("escape");
     assert_eq!(chat.text(), "@forsen FeelsWeirdMan");
-    chat.press("ctrl-alt-y");
+    chat.press_ctrl("alt-y");
     assert_eq!(chat.text(), "FeelsWeirdMan");
 }
 
@@ -2186,7 +2222,7 @@ fn prevent_overflow_only_cuts_messages_for_twitch(cx: &mut TestAppContext) {
     });
     chat.cx.run_until_parked();
     chat.insert("");
-    chat.press("ctrl-a");
+    chat.press_ctrl("a");
     chat.insert(&long);
     assert_eq!(chat.text().chars().count(), 500);
 }
