@@ -3030,8 +3030,10 @@ impl Window {
     }
 
     /// Mark the window as dirty, scheduling it to be redrawn on the next frame.
+    #[track_caller]
     pub fn refresh(&mut self) {
         if self.invalidator.not_drawing() {
+            crate::draw_reasons::note(std::panic::Location::caller());
             self.refreshing = true;
             self.invalidator.set_dirty(true);
         }
@@ -4203,6 +4205,7 @@ impl Window {
         self.invalidate_entities();
         cx.entities.clear_accessed();
         debug_assert!(self.rendered_entity_stack.is_empty());
+        crate::draw_reasons::drawn();
         self.invalidator.set_dirty(false);
         self.requested_autoscroll = None;
 

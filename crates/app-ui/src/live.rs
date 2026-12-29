@@ -16,7 +16,8 @@
 //!
 //! For the performance check, `DGG_PERF=1` shows paint times in that bar, and `DGG_STRESS=200`
 //! also repeats recent messages 200 times a second. With `DGG_STRESS_TEXT` as well, the load is
-//! that text in made-up messages instead (see `live/stress.rs`). The figures are logged too.
+//! that text in made-up messages instead (see `live/stress.rs`). The bar also counts what the
+//! window was drawn for, by name or by the line of code that asked. The figures are logged too.
 
 use std::{
     collections::{HashMap, VecDeque},
@@ -200,6 +201,7 @@ impl Perf {
         if stress.is_none() && std::env::var_os("DGG_PERF").is_none() {
             return None;
         }
+        gpui::record_draw_reasons();
         Some(Self {
             // A made-up load comes from the chat thread, so nothing is repeated here.
             stress: match stress::Load::from_env() {
@@ -1712,10 +1714,25 @@ impl ChatWindow {
             stats.slow,
             stats.animated,
         );
+        let mut reasons = gpui::take_draw_reasons();
+        reasons.sort_by_key(|(_, draws)| std::cmp::Reverse(*draws));
+        for (index, (why, draws)) in reasons.iter().enumerate() {
+            let why: Vec<_> = why.iter().map(ToString::to_string).collect();
+            let why = match &why[..] {
+                [] => "system".to_owned(),
+                why => why.join(" + "),
+            };
+            let start = if index == 0 {
+                "\nWindow drawn for: "
+            } else {
+                ", "
+            };
+            perf.report.push_str(&format!("{start}{draws} {why}"));
+        }
         tracing::info!(target: "perf", "{}", perf.report);
         perf.received = 0;
         perf.since = now;
-        cx.notify();
+        gpui::with_draw_reason("this line", || cx.notify());
     }
 
     fn view_event(&mut self, event: &ViewEvent, window: &mut Window, cx: &mut Context<Self>) {

@@ -35,7 +35,7 @@ use gpui::{
     AnyWindowHandle, App, Bounds, ClipboardItem, Context, DispatchPhase, EventEmitter, FocusHandle,
     Hsla, KeyDownEvent, Modifiers, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent,
     Pixels, ScrollEvent, SharedString, TextAlign, TextRun, Window, canvas, div, fill, point, px,
-    size,
+    size, with_draw_reason,
 };
 
 use crate::{
@@ -951,7 +951,7 @@ impl<Img: Clone + PaintImage + 'static, Set: ImageLinks + 'static> ChannelView<I
     /// Lays the messages out again, after an image arrived with its real size.
     pub fn relayout(&mut self, cx: &mut Context<Self>) {
         self.generation += 1;
-        cx.notify();
+        with_draw_reason("emote loaded", || cx.notify());
     }
 
     /// Whether the view has to be painted again: it is scrolling or, if `animate`, an emote has
@@ -964,7 +964,17 @@ impl<Img: Clone + PaintImage + 'static, Set: ImageLinks + 'static> ChannelView<I
     /// nicks did, the frame on screen gets their new pictures and colours, and nothing is painted.
     pub fn step(&mut self, animate: bool, cx: &mut Context<Self>) {
         if self.needs_paint(animate) && !(self.touch_up(cx)) {
-            cx.notify();
+            let why = if self.scrollbar.is_animating() {
+                "scrolling"
+            } else if self
+                .painted_in
+                .is_some_and(|(_, at)| at.elapsed() >= REPAINTED)
+            {
+                "safety repaint"
+            } else {
+                "emote moved"
+            };
+            with_draw_reason(why, || cx.notify());
         }
     }
 
@@ -1042,7 +1052,7 @@ impl<Img: Clone + PaintImage + 'static, Set: ImageLinks + 'static> ChannelView<I
             self.selection = Selection::default();
             self.selecting = false;
         }
-        cx.notify();
+        with_draw_reason("message changed", || cx.notify());
     }
 
     /// The messages held, oldest first, with those waiting for a pause to end.
@@ -1093,7 +1103,7 @@ impl<Img: Clone + PaintImage + 'static, Set: ImageLinks + 'static> ChannelView<I
         } else {
             self.scrollbar.set_maximum(self.layouts.len() as f64);
         }
-        cx.notify();
+        with_draw_reason("new message", || cx.notify());
     }
 
     /// Lays out message `index` if needed and returns its height.

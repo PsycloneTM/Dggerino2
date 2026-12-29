@@ -1005,3 +1005,30 @@ fn a_combo_has_its_splatter(cx: &mut TestAppContext) {
     chat.cx.run_until_parked();
     assert_eq!(selected(&mut chat).0, 1);
 }
+
+/// The performance check tells what the window was drawn for.
+#[gpui::test]
+fn draws_have_reasons(cx: &mut TestAppContext) {
+    let mut chat = open(cx, json!({}));
+    gpui::record_draw_reasons();
+    chat.update(Update::Add(Arc::new(Messages.system_message("one"))));
+    let reasons = |why: Vec<(Vec<gpui::DrawReason>, u32)>| {
+        let names = |why: Vec<gpui::DrawReason>| why.iter().map(ToString::to_string).collect();
+        why.into_iter()
+            .map(|(why, draws)| (names(why), draws))
+            .collect::<Vec<(Vec<_>, _)>>()
+    };
+    assert_eq!(
+        reasons(gpui::take_draw_reasons()),
+        [(vec!["new message".to_owned()], 1)]
+    );
+
+    // code without a name is given by its place
+    chat.window.update(chat.cx, |_, cx| cx.notify());
+    let line = line!() - 1;
+    chat.cx.run_until_parked();
+    assert_eq!(
+        reasons(gpui::take_draw_reasons()),
+        [(vec![format!("ui_tests.rs:{line}")], 1)]
+    );
+}
