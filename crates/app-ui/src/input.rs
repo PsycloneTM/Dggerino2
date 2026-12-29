@@ -51,6 +51,8 @@ pub(crate) struct InputStyle {
     pub background: Rgba,
     pub caret: Rgba,
     pub placeholder: Rgba,
+    /// Behind selected text.
+    pub selection: Rgba,
     /// The UI scale.
     pub scale: f32,
     /// Characters after this many are drawn red.
@@ -1062,7 +1064,7 @@ impl Element for TextElement {
                         point(bounds.left() + x0, top(index)),
                         point(bounds.left() + x1, top(index) + line_height),
                     ),
-                    rgba(0x3311ff30),
+                    input.style.selection,
                 ));
             }
         }

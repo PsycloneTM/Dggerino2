@@ -507,6 +507,8 @@ pub struct PaintStats {
 fn tooltip_lines(tooltip: &str) -> Vec<String> {
     tooltip
         .replace("<br>", "\n")
+        // as the emoji write it
+        .replace("<br/>", "\n")
         .replace("&lt;", "<")
         .replace("&gt;", ">")
         .replace("&quot;", "\"")
@@ -2991,6 +2993,7 @@ mod tests {
 
     #[test]
     fn tooltip_markup_becomes_lines() {
+        assert_eq!(tooltip_lines(":tada:<br/>Emoji"), [":tada:", "Emoji"]);
         assert_eq!(
             tooltip_lines("A&amp;lt;<br>By: &lt;x&gt;"),
             ["A&lt;", "By: <x>"]

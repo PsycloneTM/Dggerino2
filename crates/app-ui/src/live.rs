@@ -139,7 +139,7 @@ use gpui::{
     Animation, AnimationExt, AnyWindowHandle, App, ClickEvent, ClipboardItem, Context, Div, Entity,
     FocusHandle, FontWeight, KeyDownEvent, ModifiersChangedEvent, MouseButton, MouseDownEvent,
     QuitMode, ScrollHandle, Stateful, Subscription, Task, TitlebarOptions, Window,
-    WindowAppearance, WindowBounds, WindowHandle, WindowOptions, div, px, relative, rgb, svg,
+    WindowAppearance, WindowBounds, WindowHandle, WindowOptions, div, px, relative, rgb, rgba, svg,
 };
 use platform::sound::SoundPlayer;
 use tokio::sync::{
@@ -986,6 +986,7 @@ fn input_style(appearance: &Appearance) -> input::InputStyle {
         background: themed("splits.input.background"),
         caret: themed("messages.textColors.caret"),
         placeholder: themed("messages.textColors.chatPlaceholder"),
+        selection: rgba(0x3311ff30),
         scale: appearance.scale,
         size: 14.0 * appearance.scale,
         limit: None,
@@ -1026,6 +1027,7 @@ fn settings_input_style() -> input::InputStyle {
         background: rgb(0x33_33_33),
         caret: rgb(0xff_ff_ff),
         placeholder: rgb(0x88_88_88),
+        selection: rgba(0x3311ff30),
         // the settings window doesn't zoom
         size: 14.0,
         scale: 1.0,
@@ -1042,7 +1044,14 @@ fn chat_input_style(appearance: &Appearance) -> input::InputStyle {
         chat_model::font_style::FontStyle::ChatMedium,
         appearance.scale,
     );
+    // `SplitInput::updateTextEditPalette`
+    let selection = if appearance.theme.is_light() {
+        rgb(0x68_b1_ff)
+    } else {
+        color(appearance.theme.color("tabs.selected.backgrounds.regular"))
+    };
     input::InputStyle {
+        selection,
         // "Prevent" is for Twitch chats only, see `limit_input`
         limit: (appearance.message_overflow == 0).then_some(MESSAGE_LIMIT),
         size,
