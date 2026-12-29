@@ -51,6 +51,9 @@ pub(super) fn chat_flags(appearance: &Appearance) -> Flags {
     } else {
         Flags::EMOTE_TEXT
     };
+    if appearance.reply_button {
+        flags |= Flags::REPLY_BUTTON;
+    }
     if appearance.vanity_badges {
         flags |= Flags::BADGE_VANITY;
     }

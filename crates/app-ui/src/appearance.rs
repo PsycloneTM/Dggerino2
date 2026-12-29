@@ -201,6 +201,8 @@ pub(crate) struct Appearance {
     pub emote_images: bool,
     /// `/appearance/badges/vanity`: destiny.gg's flairs.
     pub vanity_badges: bool,
+    /// A button at the end of each Twitch message that answers it (`showReplyButton`).
+    pub reply_button: bool,
     /// `/links/doubleClickToOpen`.
     pub double_click_links: bool,
     /// `/behaviour/autoCloseUserPopup`.
@@ -289,6 +291,7 @@ impl Appearance {
                 prefix_only: true,
                 emote_images: true,
                 vanity_badges: true,
+                reply_button: false,
                 double_click_links: false,
                 auto_close_card: true,
                 search_enabled: false,
@@ -344,6 +347,7 @@ impl Appearance {
             prefix_only: flag(settings, PREFIX_ONLY, true),
             emote_images: flag(settings, EMOTE_IMAGES, true),
             vanity_badges: flag(settings, VANITY_BADGES, true),
+            reply_button: flag(settings, "/appearance/showReplyButton", false),
             double_click_links: flag(settings, DOUBLE_CLICK_LINKS, false),
             auto_close_card: flag(settings, AUTO_CLOSE_CARD, true),
             search_enabled: flag(settings, SEARCH_ENABLED, false),

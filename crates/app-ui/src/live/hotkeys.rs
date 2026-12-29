@@ -117,6 +117,14 @@ impl ChatWindow {
                 });
             }
             "openEmotesPopup" => self.open_list(PanelKind::Emotes, cx),
+            "selectReplyTarget" => {
+                let older = match first {
+                    Some("older") => true,
+                    Some("newer") => false,
+                    _ => return false,
+                };
+                self.select_reply_target(older, window, cx);
+            }
             _ => return false,
         }
         true

@@ -16,6 +16,7 @@ use serde_json::json;
 use tokio::sync::mpsc::UnboundedReceiver;
 
 use super::*;
+use crate::channel_view::ReplyTo;
 
 mod uploader;
 
@@ -1031,6 +1032,69 @@ fn a_split_changes_to_a_twitch_channel_and_back(cx: &mut TestAppContext) {
     let late = TwitchUpdate::Add(message("late"));
     chat.update(Update::Twitch("forsen".to_owned(), late));
     assert_eq!(texts(&view, chat.cx), ["from destiny.gg"]);
+}
+
+/// A reply puts the `@` of the one answered in front, which is not sent, and ends once it is.
+#[gpui::test]
+fn a_twitch_message_is_answered(cx: &mut TestAppContext) {
+    let mut chat = open(cx, json!({}));
+    let window = chat.window.clone();
+    chat.cx.update(|gpui_window, cx| {
+        window.update(cx, |chat, cx| {
+            chat.change_channel(cx);
+            chat.channel.set_twitch(true);
+            let input = chat.channel.input();
+            input.update(cx, |input, cx| input.set_text("forsen", gpui_window, cx));
+            chat.confirm_channel(cx);
+        });
+    });
+    chat.cx.run_until_parked();
+    let answer = |chat: &mut Chat| {
+        let target = ReplyTo {
+            id: "abc".to_owned(),
+            name: "Someone".to_owned(),
+            text: "question".to_owned(),
+            key: 0,
+        };
+        chat.cx.update(|gpui_window, cx| {
+            window.update(cx, |chat, cx| {
+                chat.set_reply(Some(target), gpui_window, cx);
+            });
+        });
+        chat.cx.run_until_parked();
+    };
+    let content = |chat: &mut Chat| {
+        let window = window.clone();
+        window.read_with(chat.cx, |chat, cx| chat.input.read(cx).content.clone())
+    };
+
+    answer(&mut chat);
+    assert_eq!(content(&mut chat), "@Someone ");
+    chat.requests();
+    chat.insert("yes");
+    chat.press("enter");
+    let said = chat
+        .requests()
+        .into_iter()
+        .find_map(|command| match command {
+            Command::TwitchReply { line, id, .. } => Some((line, id)),
+            _ => None,
+        });
+    assert_eq!(said, Some(("yes".to_owned(), "abc".to_owned())));
+    assert_eq!(content(&mut chat), "");
+
+    // without the `@` in front, nobody is answered
+    answer(&mut chat);
+    chat.cx.update(|gpui_window, cx| {
+        window.update(cx, |chat, cx| {
+            let input = chat.input.clone();
+            input.update(cx, |input, cx| input.set_text("other", gpui_window, cx));
+        });
+    });
+    chat.cx.run_until_parked();
+    window.read_with(chat.cx, |chat, _| {
+        assert!(chat.reply_of_selected().is_none())
+    });
 }
 
 /// The "Advanced" tab adds a Twitch account and has the chats use it, once all is filled in.

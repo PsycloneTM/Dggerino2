@@ -173,6 +173,16 @@ impl ChatWindow {
             .is_ok()
     }
 
+    /// [`Self::say_in_twitch`], in answer to the message `id`.
+    pub(super) fn reply_in_twitch(&mut self, channel: String, text: &str, id: String) -> bool {
+        let text = self.with_emojis(text);
+        let line = self.expanded_in(&channel, &text);
+        let line = self.with_emojis(&line);
+        self.typed
+            .send(Command::TwitchReply { channel, line, id })
+            .is_ok()
+    }
+
     pub(super) fn apply_twitch(
         &mut self,
         channel: &str,

@@ -592,6 +592,17 @@ impl TwitchChats {
         }
     }
 
+    /// A line that answers the message `id`. A command other than `/me` answers nothing.
+    pub(crate) fn reply(&self, name: &str, line: &str, id: &str) {
+        let command =
+            line.starts_with(['/', '.']) && !line.starts_with("/me ") && !line.starts_with(".me ");
+        if command {
+            self.say(name, line);
+        } else if let Some(server) = &self.server {
+            server.send_message(name, line, Some(id));
+        }
+    }
+
     /// Sends `line` to the chat of `name`, as it is.
     pub(crate) fn send(&self, name: &str, line: &str) {
         if let Some(open) = self.open.get(name) {

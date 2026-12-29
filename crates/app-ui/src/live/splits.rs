@@ -444,6 +444,7 @@ impl ChatWindow {
                     .child(pane.view.clone())
                     .children(active.then(|| self.names_layer(cx)).flatten()),
             )
+            .children(self.reply_bar(pane, cx))
             .child(self.input_row(pane, cx))
     }
 

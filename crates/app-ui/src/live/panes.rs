@@ -20,6 +20,8 @@ pub(super) struct Pane {
     pub(super) filters: SplitFilters,
     /// The Twitch channel it shows; `None` for destiny.gg.
     pub(super) twitch: Option<String>,
+    /// The message that the next line answers.
+    pub(super) reply: Option<crate::channel_view::ReplyTo>,
     /// Swapped into the window while this split is the selected one.
     history: InputHistory,
     _events: [Subscription; 2],
@@ -40,6 +42,12 @@ impl ChatWindow {
         std::iter::once(&self.panes)
             .chain(self.parked.iter().map(|surface| &surface.panes))
             .flat_map(|panes| panes.values().flatten().flatten())
+    }
+
+    pub(super) fn all_panes_mut(&mut self) -> impl Iterator<Item = &mut Pane> {
+        std::iter::once(&mut self.panes)
+            .chain(self.parked.iter_mut().map(|surface| &mut surface.panes))
+            .flat_map(|panes| panes.values_mut().flatten().flatten())
     }
 
     /// Every split's view, on any tab.
@@ -165,6 +173,9 @@ impl ChatWindow {
         view.update(cx, |view, cx| {
             view.set_hide(hide, cx);
             view.set_menu_commands(menu_commands(self.rules.clone()));
+            if twitch.is_some() {
+                view.offer_reply();
+            }
             let backlog = match &twitch {
                 None => Some(&self.backlog),
                 Some(name) => self.twitch.get(name).map(|shown| &shown.backlog),
@@ -185,6 +196,7 @@ impl ChatWindow {
         let hint = placeholder(self.name_in(twitch.as_deref()));
         input.update(cx, |input, cx| input.set_placeholder(hint, cx));
         let input_events = cx.observe(&input, |this: &mut Self, input, cx| {
+            this.check_reply(&input, cx);
             if input == this.input {
                 this.update_names(cx);
             }
@@ -195,6 +207,7 @@ impl ChatWindow {
             filter_ids: filter_ids.to_vec(),
             filters,
             twitch,
+            reply: None,
             history: InputHistory::default(),
             _events: [view_events, input_events],
         }

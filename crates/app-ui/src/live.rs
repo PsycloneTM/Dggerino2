@@ -51,6 +51,7 @@ mod menus;
 mod pages;
 mod panes;
 mod popup;
+mod reply;
 mod resize;
 mod ripple;
 mod search;
@@ -406,6 +407,12 @@ enum Command {
     },
     /// The Twitch accounts changed; `/accounts` as it is saved.
     TwitchAccounts(serde_json::Value),
+    /// [`Command::TwitchSay`], in answer to a message.
+    TwitchReply {
+        channel: String,
+        line: String,
+        id: String,
+    },
     /// Send this to a Twitch chat, as it is.
     TwitchSend {
         channel: String,
@@ -785,6 +792,9 @@ async fn serve(
                     Some(Command::Say(line)) => server.channel().send_message(&line),
                     Some(Command::TwitchShow(names)) => twitch.show(&names),
                     Some(Command::TwitchAccounts(accounts)) => twitch.set_accounts(accounts),
+                    Some(Command::TwitchReply { channel, line, id }) => {
+                        twitch.reply(&channel, &line, &id);
+                    }
                     Some(Command::TwitchEmotes(channel)) => {
                         let (emotes, access) = twitch
                             .emotes(&channel)
@@ -1794,6 +1804,7 @@ impl ChatWindow {
             ViewEvent::MessageCommand(run) => self.run_message_command(run, cx),
             ViewEvent::Favourite(link, add) => self.set_favourite(link, *add, cx),
             ViewEvent::GoToMessage(key) => self.go_to_message(*key, window, cx),
+            ViewEvent::Reply(target) => self.set_reply(Some(target.clone()), window, cx),
         }
     }
 
@@ -2951,8 +2962,13 @@ impl ChatWindow {
         if text.is_empty() {
             return;
         }
+        let reply = self.reply_of_selected();
         // Kept in the box if the chat thread is gone.
         let sent = match self.selected_twitch() {
+            Some(channel) if reply.is_some() => reply.is_some_and(|reply| {
+                let line = reply::without_prefix(&text, &reply.name);
+                self.reply_in_twitch(channel, &line, reply.id)
+            }),
             Some(channel) => self.say_in_twitch(channel, &text),
             None => match self.execute(&text, cx) {
                 Some(line) => self.typed.send(Command::Say(line)).is_ok(),
@@ -2962,6 +2978,7 @@ impl ChatWindow {
         if sent {
             self.history.add(&text);
             if !keep {
+                self.set_reply(None, window, cx);
                 self.input.update(cx, |input, cx| input.reset(window, cx));
             }
         }

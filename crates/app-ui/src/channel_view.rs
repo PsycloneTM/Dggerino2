@@ -10,6 +10,7 @@ use std::{
     collections::VecDeque,
     sync::Arc,
     time::{Duration, Instant},
+    time::{SystemTime, UNIX_EPOCH},
 };
 
 use chat_images::Bitmap;
@@ -26,7 +27,7 @@ use chat_model::{
     flags::MessageFlags,
     font_style::FontStyle,
     link::{Link, LinkType},
-    message::Message,
+    message::{Message, ReplyStatus},
     selection::{Selection, SelectionItem},
 };
 use chat_rules::commands::Command;
@@ -264,6 +265,21 @@ pub enum ViewEvent {
     Favourite(String, Option<bool>),
     /// Show this message where it stands in its chat. It is named by [`message_key`].
     GoToMessage(usize),
+    /// Answer a message.
+    Reply(ReplyTo),
+}
+
+/// The message that the next line answers.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ReplyTo {
+    /// The message's id.
+    pub id: String,
+    /// Who wrote it, as the `@` in front of the line names them.
+    pub name: String,
+    /// What it said.
+    pub text: String,
+    /// Names it among the messages held, see [`message_key`].
+    pub key: usize,
 }
 
 /// Names a message among those held now: views of one chat share their messages.
@@ -367,6 +383,7 @@ enum Action {
     /// Makes the emote a favourite, or not one any more.
     Favourite(String, bool),
     GoTo(usize),
+    Reply(ReplyTo),
 }
 
 /// Open and copy the image, then open and copy the page.
@@ -402,12 +419,30 @@ impl Menu {
     }
 }
 
+/// Now, in milliseconds since the Unix epoch.
+fn now_ms() -> i64 {
+    let since = SystemTime::now().duration_since(UNIX_EPOCH);
+    since.map_or(0, |since| {
+        i64::try_from(since.as_millis()).unwrap_or(i64::MAX)
+    })
+}
+
+fn reply_to<Img, Set>(message: &Arc<Message<Img, Set>>) -> ReplyTo {
+    ReplyTo {
+        id: message.id.clone(),
+        name: message.display_name.clone(),
+        text: message.message_text.clone(),
+        key: message_key(message),
+    }
+}
+
 /// Whether a left click on `link` does anything. `id:` user links are Twitch's.
 fn is_clickable(link: &Link) -> bool {
     match link.kind {
         LinkType::Url => is_web_url(&link.value),
         LinkType::UserInfo => !link.value.starts_with("id:"),
         LinkType::Reconnect | LinkType::CopyToClipboard | LinkType::InsertText => true,
+        LinkType::ReplyToMessage => true,
         _ => false,
     }
 }
@@ -574,6 +609,8 @@ pub struct ChannelView<Img, Set> {
     favourites: Option<Vec<String>>,
     /// Messages here are out of their place, so their menu offers to go to it.
     offers_go_to: bool,
+    /// Messages here can be answered (`canReplyToMessages`).
+    offers_reply: bool,
     /// The message gone to last and when, while it is lit.
     flash: Option<(usize, Instant)>,
     /// Whether the next message added takes the other background.
@@ -683,6 +720,7 @@ impl<Img: Clone + PaintImage + 'static, Set: ImageLinks + 'static> ChannelView<I
             menu_commands: None,
             favourites: None,
             offers_go_to: false,
+            offers_reply: false,
             flash: None,
             next_alternate: false,
             last_read: None,
@@ -732,6 +770,60 @@ impl<Img: Clone + PaintImage + 'static, Set: ImageLinks + 'static> ChannelView<I
     /// Offers these commands in the menu of a message.
     pub fn set_menu_commands(&mut self, commands: MenuCommands) {
         self.menu_commands = Some(commands);
+    }
+
+    /// Offers to answer the messages here.
+    pub fn offer_reply(&mut self) {
+        self.offers_reply = true;
+    }
+
+    /// The message to answer after `current` in the direction of the hotkey
+    /// `selectReplyTarget` (`findReplyTargetInDirection`). `Some(None)` ends the reply; `None` if
+    /// there is nothing to change.
+    pub fn reply_target(
+        &mut self,
+        current: Option<usize>,
+        older: bool,
+        cx: &mut Context<Self>,
+    ) -> Option<Option<ReplyTo>> {
+        if !self.offers_reply {
+            return None;
+        }
+        let now = now_ms();
+        let replyable = |layout: &MessageLayout<Img, Set>| {
+            matches!(
+                layout.message().is_replyable(now),
+                ReplyStatus::Replyable | ReplyStatus::ReplyableWithThread
+            )
+        };
+        let found = match current {
+            None if !older => return None,
+            None => self.layouts.iter().rposition(replyable),
+            Some(key) => {
+                let at = self
+                    .layouts
+                    .iter()
+                    .rposition(|layout| message_key(layout.message()) == key)?;
+                if older {
+                    self.layouts.iter().take(at).rposition(replyable)
+                } else {
+                    let after = self.layouts.iter().skip(at + 1).position(replyable);
+                    after.map(|after| at + 1 + after)
+                }
+            }
+        };
+        let Some(index) = found else {
+            return (!older && current.is_some()).then_some(None);
+        };
+        let target = self
+            .layouts
+            .get(index)
+            .map(|layout| reply_to(layout.message()))?;
+        // one that can't be seen is scrolled to
+        if !self.rows.iter().any(|(row, _)| *row == index) {
+            self.scroll_to_message(target.key, cx);
+        }
+        Some(Some(target))
     }
 
     /// `updateLastReadMessage`: the line goes below what is newest now.
@@ -1408,6 +1500,7 @@ impl<Img: Clone + PaintImage + 'static, Set: ImageLinks + 'static> ChannelView<I
                         cx.emit(ViewEvent::Favourite(link, Some(add)));
                     }
                     Action::GoTo(key) => cx.emit(ViewEvent::GoToMessage(key)),
+                    Action::Reply(reply) => cx.emit(ViewEvent::Reply(reply)),
                 }
             }
             cx.notify();
@@ -1598,6 +1691,31 @@ impl<Img: Clone + PaintImage + 'static, Set: ImageLinks + 'static> ChannelView<I
         if let Some(commands) = commands {
             items.push(("Execute command".into(), Action::Submenu(commands)));
         }
+        if self.offers_reply
+            && let Some((index, _)) = row
+            && let Some(layout) = self.layouts.get(index)
+        {
+            let message = layout.message();
+            let status = message.is_replyable(now_ms());
+            if matches!(
+                status,
+                ReplyStatus::Replyable | ReplyStatus::ReplyableWithThread
+            ) {
+                let reply = Action::Reply(reply_to(message));
+                items.push(("Reply to message".into(), reply));
+            }
+            if matches!(
+                status,
+                ReplyStatus::ReplyableWithThread | ReplyStatus::NotReplyableWithThread
+            ) && let Some(root) = message
+                .reply_thread
+                .as_ref()
+                .and_then(|thread| thread.root())
+            {
+                let reply = Action::Reply(reply_to(root));
+                items.push(("Reply to original thread".into(), reply));
+            }
+        }
         if self.offers_go_to
             && let Some((index, _)) = row
             && let Some(layout) = self.layouts.get(index)
@@ -1770,6 +1888,20 @@ impl<Img: Clone + PaintImage + 'static, Set: ImageLinks + 'static> ChannelView<I
                 cx.emit(ViewEvent::Insert(link.value));
             }
             LinkType::UserInfo => cx.emit(ViewEvent::UserCard(link.value)),
+            // the button at the end of a message
+            LinkType::ReplyToMessage if self.offers_reply => {
+                let found = self
+                    .layouts
+                    .iter()
+                    .rev()
+                    .find(|layout| layout.message().id == link.value);
+                if let Some(layout) = found {
+                    let message = layout.message();
+                    if message.is_replyable(now_ms()) != ReplyStatus::NotReplyable {
+                        cx.emit(ViewEvent::Reply(reply_to(message)));
+                    }
+                }
+            }
             _ => {}
         }
     }
