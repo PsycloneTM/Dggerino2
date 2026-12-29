@@ -42,14 +42,35 @@ impl Render for DragLabel {
     }
 }
 
+/// What chat a split shows: destiny.gg's (`Some(None)`), that of a Twitch channel, or none.
+pub(super) fn chat_of(split: &SplitDescriptor) -> Option<Option<String>> {
+    match split.kind.as_str() {
+        "dgg" => Some(None),
+        "twitch" if !split.channel.is_empty() => Some(Some(split.channel.to_lowercase())),
+        _ => None,
+    }
+}
+
+/// Adds the Twitch channels of the splits below `node`.
+pub(super) fn twitch_channels(node: &LayoutNode, names: &mut Vec<String>) {
+    match &node.node {
+        Node::Split(split) => names.extend(chat_of(split).flatten()),
+        Node::Container { items, .. } => {
+            for item in items {
+                twitch_channels(item, names);
+            }
+        }
+    }
+}
+
 pub(super) fn has_chat(node: &LayoutNode) -> bool {
     match &node.node {
-        Node::Split(split) => split.kind == "dgg",
+        Node::Split(split) => chat_of(split).is_some(),
         Node::Container { items, .. } => items.iter().any(has_chat),
     }
 }
 
-/// How many splits below `node` show the chat.
+/// How many splits below `node` show destiny.gg's chat.
 pub(super) fn count_chats(node: &LayoutNode) -> usize {
     match &node.node {
         Node::Split(split) => usize::from(split.kind == "dgg"),
@@ -292,9 +313,10 @@ impl ChatWindow {
                 let index = *next;
                 *next += 1;
                 let selected = index == self.selected_split();
-                let content = match self.pane(index).filter(|_| split.kind == "dgg") {
+                let content = match self.pane(index).filter(|_| chat_of(split).is_some()) {
                     Some(pane) => {
-                        let banners = !std::mem::replace(banners_placed, true);
+                        let banners =
+                            pane.twitch.is_none() && !std::mem::replace(banners_placed, true);
                         self.check_input(&pane.input, split.spell_check, cx);
                         self.chat_split(pane, selected, banners, cx)
                     }
@@ -394,6 +416,7 @@ impl ChatWindow {
                 selected && self.window_active,
                 pane.filters.is_active(),
                 pane.view.entity_id(),
+                pane.twitch.as_deref(),
                 cx,
             ))
             .child({
@@ -410,7 +433,7 @@ impl ChatWindow {
                 .flex_none()
                 .h(px(0.0))
             })
-            .children(self.status_bar(cx))
+            .children(pane.twitch.is_none().then(|| self.status_bar(cx)).flatten())
             .children(banners.then(|| self.pin_banner(cx)).flatten())
             .children(banners.then(|| self.poll_banner(cx)).flatten())
             .child(
@@ -426,7 +449,7 @@ impl ChatWindow {
 
     /// A split the chat isn't drawn in.
     fn other_split(&self, split: &SplitDescriptor, selected: bool) -> Div {
-        let reason = "Only destiny.gg chat can be shown so far.";
+        let reason = "Only destiny.gg and Twitch chats can be shown so far.";
         div()
             .p(px(1.0))
             .flex()

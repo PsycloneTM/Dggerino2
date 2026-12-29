@@ -966,3 +966,69 @@ fn a_poll_option_votes_and_copies(cx: &mut TestAppContext) {
         assert_eq!(kind, menus::MenuKind::PollOption);
     });
 }
+
+fn texts(view: &Entity<BannerView>, cx: &VisualTestContext) -> Vec<String> {
+    view.read_with(cx, |view, _| {
+        view.messages()
+            .map(|message| message.message_text.clone())
+            .collect()
+    })
+}
+
+/// A split that "Change channel" turns to Twitch joins that channel, shows what it says and
+/// nothing of destiny.gg, and sends what is typed to it. Turned back, the channel is left.
+#[gpui::test]
+fn a_split_changes_to_a_twitch_channel_and_back(cx: &mut TestAppContext) {
+    let mut chat = open(cx, json!({}));
+    let window = chat.window.clone();
+    let change = |chat: &mut Chat, twitch: bool, name: &str| {
+        chat.cx.update(|gpui_window, cx| {
+            window.update(cx, |chat, cx| {
+                chat.change_channel(cx);
+                chat.channel.set_twitch(twitch);
+                let input = chat.channel.input();
+                input.update(cx, |input, cx| input.set_text(name, gpui_window, cx));
+                chat.confirm_channel(cx);
+            });
+        });
+        chat.cx.run_until_parked();
+    };
+    let shown = |chat: &mut Chat| {
+        let asked = chat.requests();
+        asked.into_iter().find_map(|command| match command {
+            Command::TwitchShow(names) => Some(names),
+            _ => None,
+        })
+    };
+
+    chat.requests();
+    change(&mut chat, true, "#Forsen");
+    assert_eq!(shown(&mut chat), Some(vec!["forsen".to_owned()]));
+
+    let message = |text: &str| Arc::new(Messages.system_message(text));
+    let add = TwitchUpdate::Add(message("from twitch"));
+    chat.update(Update::Twitch("forsen".to_owned(), add));
+    chat.update(Update::Add(message("from destiny.gg")));
+    let view = chat.window.read_with(chat.cx, |chat, _| chat.view.clone());
+    assert_eq!(texts(&view, chat.cx), ["from twitch"]);
+
+    chat.insert("hello");
+    chat.press("enter");
+    let said = chat
+        .requests()
+        .into_iter()
+        .find_map(|command| match command {
+            Command::TwitchSay { channel, line } => Some((channel, line)),
+            _ => None,
+        });
+    assert_eq!(said, Some(("forsen".to_owned(), "hello".to_owned())));
+
+    change(&mut chat, false, "");
+    assert_eq!(shown(&mut chat), Some(Vec::new()));
+    let view = chat.window.read_with(chat.cx, |chat, _| chat.view.clone());
+    assert_eq!(texts(&view, chat.cx), ["from destiny.gg"]);
+    // what was still on its way from the channel is dropped
+    let late = TwitchUpdate::Add(message("late"));
+    chat.update(Update::Twitch("forsen".to_owned(), late));
+    assert_eq!(texts(&view, chat.cx), ["from destiny.gg"]);
+}

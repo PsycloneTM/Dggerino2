@@ -468,11 +468,11 @@ impl ChatWindow {
             PopupKind::Hotkey => Some(self.hotkey_editor.name_input()),
             PopupKind::FilterCreator => Some(self.filter_creator.title_input()),
             PopupKind::RenameTab => Some(self.rename.input()),
+            PopupKind::ChangeChannel => Some(self.channel.input()),
             PopupKind::ColorPicker
             | PopupKind::Filters
             | PopupKind::Moving
             | PopupKind::Splitting
-            | PopupKind::ChangeChannel
             | PopupKind::Window(_) => None,
         };
         // filled once there is a window; noted first, so that filling them changes nothing
@@ -487,6 +487,7 @@ impl ChatWindow {
             PopupKind::Hotkey => self.hotkey_texts(),
             PopupKind::FilterCreator => self.filter_texts(),
             PopupKind::RenameTab => self.rename_texts(),
+            PopupKind::ChangeChannel => self.channel_texts(),
             _ => Vec::new(),
         };
         let (width, height) = kind.size();
@@ -554,7 +555,7 @@ impl ChatWindow {
             }
             for (input, text) in &texts {
                 input.update(cx, |input, cx| input.set_text(text, window, cx));
-                if kind == PopupKind::RenameTab {
+                if matches!(kind, PopupKind::RenameTab | PopupKind::ChangeChannel) {
                     input.update(cx, |input, cx| input.select_everything(window, cx));
                 }
             }

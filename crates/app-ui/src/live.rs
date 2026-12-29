@@ -64,6 +64,7 @@ mod switcher;
 mod tab_look;
 mod tables;
 mod tabs;
+mod twitch_chats;
 #[cfg(test)]
 mod ui_tests;
 mod update;
@@ -145,6 +146,7 @@ use crate::{
     restore::{self, Start},
     saved::{Rules, dismissed_pin, rules, save_dismissed_pin},
     topmost,
+    twitch::{self, TwitchChats, TwitchUpdate},
 };
 
 /// Messages kept in the channel and in the view.
@@ -302,6 +304,8 @@ enum Update {
     Users(Vec<DggUser>),
     /// Somebody joined or left since the last one.
     UsersChanged,
+    /// What a Twitch channel tells; the channel's name is empty for news of no channel.
+    Twitch(String, TwitchUpdate),
     Quit,
 }
 
@@ -379,6 +383,18 @@ enum Command {
     Upload(Box<upload::Request>),
     /// A line from the input box.
     Say(String),
+    /// The Twitch channels that splits show now.
+    TwitchShow(Vec<String>),
+    /// A line from the input box of a Twitch split: a command or a message.
+    TwitchSay {
+        channel: String,
+        line: String,
+    },
+    /// Send this to a Twitch chat, as it is.
+    TwitchSend {
+        channel: String,
+        line: String,
+    },
     /// A vote for this option (from 1) of the running poll.
     Vote(usize),
     Reconnect,
@@ -664,6 +680,7 @@ async fn serve(
     chosen: Option<DggAccountData>,
     rules: Arc<Rules>,
     mut chat_shown: bool,
+    twitch: twitch::Setup,
 ) {
     let network = match NetworkClient::new() {
         Ok(network) => network,
@@ -685,6 +702,13 @@ async fn serve(
     let _ = updates.send(Update::Account(name));
     // Starts looking for broadcasting software before the first highlight needs to know.
     let _ = rules.mutes_for_streaming();
+    let mut twitch = TwitchChats::new(
+        twitch,
+        network.clone(),
+        rules.clone(),
+        updates.clone(),
+        Update::Twitch,
+    );
     let next_chat = || new_chat(&account, &network, &emoji_set, &rules, &updates);
     let (mut server, mut chat_updates) = next_chat();
     // Before the connection starts, so that the first pin isn't missed.
@@ -743,6 +767,9 @@ async fn serve(
                         server.channel().reconnect();
                     }
                     Some(Command::Say(line)) => server.channel().send_message(&line),
+                    Some(Command::TwitchShow(names)) => twitch.show(&names),
+                    Some(Command::TwitchSay { channel, line }) => twitch.say(&channel, &line),
+                    Some(Command::TwitchSend { channel, line }) => twitch.send(&channel, &line),
                     Some(Command::Vote(option)) => server.cast_poll_vote(option),
                     Some(Command::Upload(request)) => {
                         tokio::spawn(request.send(network.clone()));
@@ -938,6 +965,7 @@ fn connect(
     account: Option<DggAccountData>,
     rules: Arc<Rules>,
     chat_shown: bool,
+    twitch: twitch::Setup,
 ) {
     std::thread::spawn(move || {
         match tokio::runtime::Builder::new_current_thread()
@@ -945,7 +973,9 @@ fn connect(
             .build()
         {
             Ok(runtime) => {
-                runtime.block_on(serve(typed, updates, emoji_set, account, rules, chat_shown));
+                runtime.block_on(serve(
+                    typed, updates, emoji_set, account, rules, chat_shown, twitch,
+                ));
             }
             Err(error) => notice(&updates, &format!("Could not start the chat: {error}")),
         }
@@ -1095,6 +1125,12 @@ struct ChatWindow {
     panes: HashMap<TabId, Vec<Option<panes::Pane>>>,
     /// The latest messages, for splits added later.
     backlog: VecDeque<ChatMessage>,
+    /// What is known of the Twitch channels that splits show.
+    twitch: HashMap<String, twitch_chats::Shown>,
+    /// The channels the chat thread was last told of.
+    twitch_told: Vec<String>,
+    /// The login name of the Twitch account.
+    twitch_user: Option<String>,
     /// The window's tabs.
     tabs: Notebook<TabDescriptor>,
     closed_splits: ClosedSplits,
@@ -1210,8 +1246,8 @@ struct ChatWindow {
     hotkey_editor: editors::HotkeyEditor,
     filter_creator: editors::FilterCreator,
     rename: tabs::Rename,
-    /// The split "Change channel" was opened for.
-    channel_target: Option<change_channel::Target>,
+    /// The "Change channel" dialog.
+    channel: change_channel::Dialog,
     /// The split header under the pointer, which shows the stream's tooltip.
     header_hovered: Option<gpui::EntityId>,
     timeouts: editors::TimeoutButtons,
@@ -1335,7 +1371,10 @@ impl ChatWindow {
         let rules = self.rules.clone();
         self.chat_shown = self.any_window_shows_chat();
         let shown = self.chat_shown;
-        (self.typed, self._updates) = session(emoji_set, Some(account), rules, shown, window, cx);
+        let setup = self.twitch_setup();
+        (self.typed, self._updates) =
+            session(emoji_set, Some(account), rules, shown, setup, window, cx);
+        self.forget_twitch(cx);
         self.login.interrupted();
         self.forget_chat(cx);
     }
@@ -1358,6 +1397,7 @@ impl ChatWindow {
 
     /// Has the chat connected while a split shows it, and only then. For after the splits change.
     fn update_chat_shown(&mut self) {
+        self.send_twitch_channels();
         let chats = self.count_chats();
         let added = chats > std::mem::replace(&mut self.chats, chats);
         let shown = chats > 0;
@@ -1376,7 +1416,7 @@ impl ChatWindow {
 
     /// Empties what came from the chat, for a new connection.
     fn forget_chat(&mut self, cx: &mut Context<Self>) {
-        for view in self.chat_views() {
+        for view in self.dgg_views() {
             view.update(cx, |view, cx| view.clear_messages(cx));
         }
         self.backlog.clear();
@@ -1429,14 +1469,18 @@ impl ChatWindow {
                         perf.recent.push_back(message.clone());
                     }
                 }
-                self.mark_tabs(&message, cx);
+                self.mark_tabs(None, &message, cx);
                 self.push_message(message, cx);
             }
             Update::Replace {
                 previous,
                 replacement,
             } => self.replace_message(&previous, replacement, cx),
-            Update::Alert(alert) => self.alert(&alert, window, cx),
+            Update::Alert(alert) => {
+                let channel = dgg::channel::DggChannel::<ImagePtr, ImageSet>::channel_name();
+                self.alert(channel, &alert, window, cx);
+            }
+            Update::Twitch(channel, update) => self.apply_twitch(&channel, update, window, cx),
             Update::OpenUrl(url) => {
                 if url.starts_with("https://") {
                     crate::links::open(&url, cx);
@@ -1959,14 +2003,19 @@ impl ChatWindow {
         selected: bool,
         filtered: bool,
         key: gpui::EntityId,
+        twitch: Option<&str>,
         cx: &mut Context<Self>,
     ) -> impl IntoElement + use<> {
         let tint = self.icon_tint();
-        let mut title = header_title(&self.stream, self.appearance.header);
+        let mut title = match twitch {
+            Some(channel) => self.twitch_title(channel),
+            None => header_title(&self.stream, self.appearance.header),
+        };
         if filtered {
             title.push_str(" - filtered");
         }
-        let pin = self.pin.as_ref().map(|_| {
+        let dgg = twitch.is_none();
+        let pin = self.pin.as_ref().filter(|_| dgg).map(|_| {
             let tint = if self.pin_closed {
                 tint
             } else {
@@ -2065,13 +2114,13 @@ impl ChatWindow {
                 self.header_button("header-pin", pin, (2.0, 2.0), 2.0)
                     .on_click(cx.listener(Self::toggle_pin))
             }))
-            .child(
+            .children(dgg.then(|| {
                 self.header_button("header-viewers", viewers, (3.0, 3.0), 4.0)
                     .debug_selector(|| "header-viewers".to_owned())
                     .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
                         this.open_list(PanelKind::Viewers, cx);
-                    })),
-            )
+                    }))
+            }))
             // more to the right, which centres it on the dots
             .child(
                 self.header_button("header-menu", menu, (5.0, 7.0), 0.0)
@@ -2134,7 +2183,7 @@ impl ChatWindow {
                 this.add_split(window, cx);
             }));
         // centred under the header, as `SplitHeader::enterEvent` places it
-        let tip = (self.header_hovered == Some(key)).then(|| {
+        let tip = (dgg && self.header_hovered == Some(key)).then(|| {
             let tip = self.stream_tip();
             gpui::deferred(
                 div()
@@ -2809,9 +2858,14 @@ impl ChatWindow {
 
     /// `text` with the user's own command filled in, if it starts with one.
     fn expanded(&self, text: &str) -> String {
+        self.expanded_in("destiny.gg", text)
+    }
+
+    /// The same, written in `channel`.
+    fn expanded_in(&self, channel: &str, text: &str) -> String {
         let account = self.accounts.current();
         let variables = Variables {
-            channel: "destiny.gg",
+            channel,
             my_name: (!account.is_anonymous()).then(|| account.username()),
             ..Default::default()
         };
@@ -2829,9 +2883,12 @@ impl ChatWindow {
             return;
         }
         // Kept in the box if the chat thread is gone.
-        let sent = match self.execute(&text, cx) {
-            Some(line) => self.typed.send(Command::Say(line)).is_ok(),
-            None => true,
+        let sent = match self.selected_twitch() {
+            Some(channel) => self.say_in_twitch(channel, &text),
+            None => match self.execute(&text, cx) {
+                Some(line) => self.typed.send(Command::Say(line)).is_ok(),
+                None => true,
+            },
         };
         if sent {
             self.history.add(&text);
@@ -2844,23 +2901,37 @@ impl ChatWindow {
 
 /// `formatTitle`: the channel, and for a live stream the parts chosen in the settings.
 fn header_title(stream: &DggStreamInfo, parts: HeaderParts) -> String {
-    let mut title = "destiny.gg".to_owned();
     if !stream.is_live {
-        return title;
+        return "destiny.gg".to_owned();
     }
-    title.push_str(" (live)");
+    header_parts_title(
+        "destiny.gg (live)",
+        parts,
+        [
+            stream.uptime(),
+            grouped(stream.viewers),
+            stream.game.clone(),
+            stream.title.clone(),
+        ],
+    )
+}
+
+/// `name` and, of the uptime, viewers, game and title of a stream, those that `parts` chooses.
+fn header_parts_title(name: &str, parts: HeaderParts, values: [String; 4]) -> String {
+    let [uptime, viewers, game, title] = values;
     let words = |text: &str| text.split_whitespace().collect::<Vec<_>>().join(" ");
     let chosen = [
-        parts.uptime.then(|| stream.uptime()),
-        parts.viewers.then(|| grouped(stream.viewers)),
-        parts.game.then(|| stream.game.clone()),
-        parts.title.then(|| words(&stream.title)),
+        parts.uptime.then_some(uptime),
+        parts.viewers.then_some(viewers),
+        parts.game.then_some(game),
+        parts.title.then(|| words(&title)),
     ];
+    let mut text = name.to_owned();
     for part in chosen.into_iter().flatten() {
-        title.push_str(" - ");
-        title.push_str(&part);
+        text.push_str(" - ");
+        text.push_str(&part);
     }
-    title
+    text
 }
 
 /// `4995` as `4,995`.
@@ -2941,6 +3012,7 @@ fn session(
     account: Option<DggAccountData>,
     rules: Arc<Rules>,
     chat_shown: bool,
+    twitch: twitch::Setup,
     window: &Window,
     cx: &mut Context<ChatWindow>,
 ) -> (UnboundedSender<Command>, Task<()>) {
@@ -2948,7 +3020,15 @@ fn session(
     let (updates, mut received) = unbounded_channel();
     // the interaction tests never go online: they play the chat thread's part themselves
     if !cfg!(test) {
-        connect(typed_lines, updates, emoji_set, account, rules, chat_shown);
+        connect(
+            typed_lines,
+            updates,
+            emoji_set,
+            account,
+            rules,
+            chat_shown,
+            twitch,
+        );
     }
     let task = cx.spawn_in(window, async move |this, cx| {
         while let Some(update) = received.recv().await {
@@ -3276,6 +3356,12 @@ pub(crate) fn open_chat(saved: Option<Saved>, replaced: Option<AnyWindowHandle>,
                     start_account,
                     rules.clone(),
                     chat_shown,
+                    twitch::Setup {
+                        settings_file: settings_file.clone(),
+                        cache_directory: cache_directory.clone(),
+                        emoji_set: appearance.emoji_set.clone(),
+                        scrollback: scrollback(),
+                    },
                     window,
                     cx,
                 );
@@ -3433,6 +3519,9 @@ pub(crate) fn open_chat(saved: Option<Saved>, replaced: Option<AnyWindowHandle>,
                     view,
                     panes: HashMap::new(),
                     backlog: VecDeque::new(),
+                    twitch: HashMap::new(),
+                    twitch_told: Vec::new(),
+                    twitch_user: None,
                     input,
                     typed,
                     chat_shown,
@@ -3497,7 +3586,7 @@ pub(crate) fn open_chat(saved: Option<Saved>, replaced: Option<AnyWindowHandle>,
                     hotkey_editor: editors::HotkeyEditor::new(cx),
                     filter_creator: editors::FilterCreator::new(cx),
                     rename: tabs::Rename::new(cx),
-                    channel_target: None,
+                    channel: change_channel::Dialog::new(cx),
                     header_hovered: None,
                     timeouts: editors::TimeoutButtons::new(cx),
                     current: surfaces::MAIN,

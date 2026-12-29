@@ -309,6 +309,12 @@ const ICONS: &[(&str, &[u8])] = &[
 /// Serves the built-in icons to GPUI.
 pub(crate) struct Icons;
 
+/// The file below `resources/` at `path`.
+pub(crate) fn bytes(path: &str) -> Option<&'static [u8]> {
+    let found = ICONS.iter().find(|(name, _)| *name == path);
+    found.map(|&(_, data)| data)
+}
+
 impl AssetSource for Icons {
     fn load(&self, path: &str) -> Result<Option<Cow<'static, [u8]>>> {
         Ok(ICONS

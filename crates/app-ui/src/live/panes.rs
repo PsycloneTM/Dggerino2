@@ -18,6 +18,8 @@ pub(super) struct Pane {
     /// The ids of the split's filters, as saved.
     pub(super) filter_ids: Vec<String>,
     pub(super) filters: SplitFilters,
+    /// The Twitch channel it shows; `None` for destiny.gg.
+    pub(super) twitch: Option<String>,
     /// Swapped into the window while this split is the selected one.
     history: InputHistory,
     _events: [Subscription; 2],
@@ -34,7 +36,7 @@ pub(super) fn placeholder(name: &str) -> String {
 
 impl ChatWindow {
     /// The panes of every tab of every window.
-    fn all_panes(&self) -> impl Iterator<Item = &Pane> {
+    pub(super) fn all_panes(&self) -> impl Iterator<Item = &Pane> {
         std::iter::once(&self.panes)
             .chain(self.parked.iter().map(|surface| &surface.panes))
             .flat_map(|panes| panes.values().flatten().flatten())
@@ -63,9 +65,19 @@ impl ChatWindow {
         }
         self.backlog.push_back(message.clone());
         self.push_card_message(&message, cx);
+        self.show_message(None, message, cx);
+    }
+
+    /// Adds a message to the splits with this chat.
+    pub(super) fn show_message(
+        &mut self,
+        chat: Option<&str>,
+        message: ChatMessage,
+        cx: &mut Context<Self>,
+    ) {
         let shown: Vec<_> = self
             .all_panes()
-            .filter(|pane| pane.filters.shows(&message))
+            .filter(|pane| pane.twitch.as_deref() == chat && pane.filters.shows(&message))
             .map(|pane| pane.view.clone())
             .collect();
         for view in shown {
@@ -82,23 +94,34 @@ impl ChatWindow {
         self.card_view.update(cx, |view, cx| {
             view.replace(previous, replacement.clone(), cx);
         });
-        // a split whose filters reject the new version keeps the old one
-        let views: Vec<_> = self
-            .all_panes()
-            .filter(|pane| pane.filters.shows(&replacement))
-            .map(|pane| pane.view.clone())
-            .collect();
-        for view in views {
-            view.update(cx, |view, cx| {
-                view.replace(previous, replacement.clone(), cx);
-            });
-        }
+        self.show_replacement(None, previous, &replacement, cx);
         let held = self
             .backlog
             .iter_mut()
             .find(|held| std::sync::Arc::ptr_eq(held, previous));
         if let Some(held) = held {
             *held = replacement;
+        }
+    }
+
+    /// Replaces a message in the splits with this chat.
+    pub(super) fn show_replacement(
+        &mut self,
+        chat: Option<&str>,
+        previous: &ChatMessage,
+        replacement: &ChatMessage,
+        cx: &mut Context<Self>,
+    ) {
+        // a split whose filters reject the new version keeps the old one
+        let views: Vec<_> = self
+            .all_panes()
+            .filter(|pane| pane.twitch.as_deref() == chat && pane.filters.shows(replacement))
+            .map(|pane| pane.view.clone())
+            .collect();
+        for view in views {
+            view.update(cx, |view, cx| {
+                view.replace(previous, replacement.clone(), cx);
+            });
         }
     }
 
@@ -129,14 +152,25 @@ impl ChatWindow {
         }
     }
 
-    fn new_pane(&self, filter_ids: &[String], window: &mut Window, cx: &mut Context<Self>) -> Pane {
+    fn new_pane(
+        &self,
+        twitch: Option<String>,
+        filter_ids: &[String],
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Pane {
         let filters = SplitFilters::new(&self.rules, &self.user_name, filter_ids);
         let (view, view_events) = chat_view(&self.appearance, window, cx);
         let hide = self.hide_settings();
         view.update(cx, |view, cx| {
             view.set_hide(hide, cx);
             view.set_menu_commands(menu_commands(self.rules.clone()));
-            for message in self.backlog.iter().filter(|message| filters.shows(message)) {
+            let backlog = match &twitch {
+                None => Some(&self.backlog),
+                Some(name) => self.twitch.get(name).map(|shown| &shown.backlog),
+            };
+            let backlog = backlog.into_iter().flatten();
+            for message in backlog.filter(|message| filters.shows(message)) {
                 view.push(message.clone(), cx);
             }
         });
@@ -148,7 +182,7 @@ impl ChatWindow {
             cx,
         );
         input.update(cx, |input, _| input.set_chat_draft());
-        let hint = placeholder(&self.user_name);
+        let hint = placeholder(self.name_in(twitch.as_deref()));
         input.update(cx, |input, cx| input.set_placeholder(hint, cx));
         let input_events = cx.observe(&input, |this: &mut Self, input, cx| {
             if input == this.input {
@@ -160,6 +194,7 @@ impl ChatWindow {
             input,
             filter_ids: filter_ids.to_vec(),
             filters,
+            twitch,
             history: InputHistory::default(),
             _events: [view_events, input_events],
         }
@@ -185,8 +220,11 @@ impl ChatWindow {
         let mut panes = self.panes.remove(&tab).unwrap_or_default();
         panes.resize_with(splits.len(), || None);
         for (pane, split) in panes.iter_mut().zip(&splits) {
-            if split.kind == "dgg" && pane.is_none() {
-                *pane = Some(self.new_pane(&split.filters, window, cx));
+            let chat = super::splits::chat_of(split);
+            if let Some(chat) = chat
+                && pane.as_ref().is_none_or(|pane| pane.twitch != chat)
+            {
+                *pane = Some(self.new_pane(chat, &split.filters, window, cx));
             }
         }
         // a pane kept from before may be given other filters
@@ -219,6 +257,7 @@ impl ChatWindow {
 
     /// Makes the panes of the open tab, and turns to that of the selected split.
     pub(super) fn sync_panes(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.send_twitch_channels();
         self.panes.retain(|&tab, _| self.tabs.contains(tab));
         let Some(tab) = self.tabs.selected() else {
             return;

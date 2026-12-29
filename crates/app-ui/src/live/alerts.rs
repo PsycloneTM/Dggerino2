@@ -4,8 +4,7 @@
 
 use std::path::PathBuf;
 
-use chat_images::{ImagePtr, ImageSet};
-use dgg::{builder::chat::HighlightAlert, channel::DggChannel};
+use dgg::builder::chat::HighlightAlert;
 use gpui::{Context, Window};
 use platform::sound::Sound;
 use url::Url;
@@ -30,11 +29,11 @@ impl ChatWindow {
     /// for when no window of the application has the focus, unless the settings say always.
     pub(super) fn alert(
         &self,
+        channel: &str,
         alert: &HighlightAlert,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let channel = DggChannel::<ImagePtr, ImageSet>::channel_name();
         if self.rules.mutes_for_streaming() || self.rules.muted.is_muted(channel) {
             return;
         }

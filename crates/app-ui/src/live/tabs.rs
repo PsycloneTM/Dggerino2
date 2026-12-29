@@ -31,7 +31,7 @@ use super::{
     geometry::Placement,
     popup::PopupKind,
     settings_input_style,
-    splits::{DragLabel, has_chat},
+    splits::{DragLabel, chat_of, has_chat},
     tab_look::TabLook,
 };
 use crate::{appearance::Saved, input};
@@ -533,7 +533,12 @@ impl ChatWindow {
     }
 
     /// Marks the other tabs with chat for a new message.
-    pub(super) fn mark_tabs(&mut self, message: &ChatMessage, cx: &mut Context<Self>) {
+    pub(super) fn mark_tabs(
+        &mut self,
+        chat: Option<&str>,
+        message: &ChatMessage,
+        cx: &mut Context<Self>,
+    ) {
         let flags = message.flags.get();
         // not for the history shown on connecting
         if flags
@@ -551,13 +556,15 @@ impl ChatWindow {
         for id in self.window_ids() {
             self.in_window(id, |this| {
                 let (_, splits) = indexed(this.selected_root().cloned());
-                let chats = splits.into_iter().filter(|split| split.kind == "dgg");
+                let chats = splits
+                    .into_iter()
+                    .filter(|split| chat_of(split).is_some_and(|of| of.as_deref() == chat));
                 on_screen.extend(chats.map(|split| split.filters));
             });
         }
         for id in self.window_ids() {
             self.in_window(id, |this| {
-                this.mark_tabs_here(mark, message, &on_screen, cx);
+                this.mark_tabs_here(mark, chat, message, &on_screen, cx);
             });
         }
     }
@@ -565,6 +572,7 @@ impl ChatWindow {
     fn mark_tabs_here(
         &mut self,
         mark: TabMark,
+        chat: Option<&str>,
         message: &ChatMessage,
         on_screen: &[Vec<String>],
         cx: &mut Context<Self>,
@@ -584,7 +592,7 @@ impl ChatWindow {
             let (_, splits) = indexed(tab.content.root.clone());
             // nor one that is on screen already (`NotebookTab::shouldMessageHighlight`)
             let shown = splits.iter().any(|split| {
-                split.kind == "dgg"
+                chat_of(split).is_some_and(|of| of.as_deref() == chat)
                     && !on_screen.contains(&split.filters)
                     && SplitFilters::new(&self.rules, &self.user_name, &split.filters)
                         .shows(message)
@@ -864,7 +872,15 @@ impl ChatWindow {
     }
 
     fn is_live(&self, tab: &TabDescriptor) -> bool {
-        self.stream.is_live && tab.root.as_ref().is_some_and(has_chat)
+        let Some(root) = tab.root.as_ref() else {
+            return false;
+        };
+        let mut channels = Vec::new();
+        super::splits::twitch_channels(root, &mut channels);
+        (self.stream.is_live && super::splits::count_chats(root) > 0)
+            || channels
+                .iter()
+                .any(|name| self.twitch.get(name).is_some_and(|shown| shown.stream.live))
     }
 
     /// Whether the strip shows the tab. The open one always is.
