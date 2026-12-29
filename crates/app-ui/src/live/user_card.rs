@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 //! The user card: a user's picture, what chat and the site know of them, links to their profile
-//! and logs, whispering, ignoring their highlights, notes on them and their latest messages. Part
-//! of `UserInfoPopup` for destiny.gg.
+//! and logs, whispering, ignoring their highlights, notes on them and their latest messages. Ports
+//! `UserInfoPopup`; `twitch_card.rs` has what is only for Twitch.
 
 use std::cell::Cell;
 use std::rc::Rc;
@@ -14,25 +14,30 @@ use dgg::site::{bigscreen_url, logs_url, profile_url};
 use dgg::{DggProfile, DggUser};
 use gpui::prelude::*;
 use gpui::{
-    AnyElement, ClipboardItem, Context, Div, FontWeight, MouseButton, MouseDownEvent, Pixels,
-    Point, SharedString, Stateful, Window, WindowControlArea, canvas, div, img, px, rgb, rgba,
-    size,
+    AnyElement, ClipboardItem, Context, Div, EntityId, FontWeight, MouseButton, MouseDownEvent,
+    Pixels, Point, SharedString, Stateful, Window, WindowControlArea, canvas, div, img, px, rgb,
+    rgba, size,
 };
 use serde_json::{Value, json};
 
-use super::{ChatMessage, ChatWindow, Command, PopupKind, Tip};
+use super::twitch_card::{self, TwitchCard};
+use super::{ChatMessage, ChatWindow, Command, PopupKind, Tip, change_channel};
 use crate::icons::sharp_svg;
 use crate::saved::{self, BLACKLIST};
 
 const LOGIN_WANTED: &str =
     "destiny.gg did not give out profile details (it wants a login it did not accept).";
 
-const LOADING: &str = "(loading...)";
-const UNAVAILABLE: &str = "(not available)";
+pub(super) const LOADING: &str = "(loading...)";
+pub(super) const UNAVAILABLE: &str = "(not available)";
 
 pub(super) struct UserCard {
     /// As asked for, then as the user spells it.
-    nick: String,
+    pub(super) nick: String,
+    /// Set for users of Twitch.
+    pub(super) twitch: Option<Box<TwitchCard>>,
+    /// The view of the split that it was opened in.
+    pub(super) pane: Option<EntityId>,
     /// `None` until the chat thread has answered, and for a user not seen in chat.
     user: Option<DggUser>,
     /// What the site said; the error is the HTTP status. `None` until it answers.
@@ -40,9 +45,9 @@ pub(super) struct UserCard {
     /// Whether the message list holds anything.
     has_messages: bool,
     /// The picture's address and image.
-    avatar: Option<(String, ImagePtr)>,
+    pub(super) avatar: Option<(String, ImagePtr)>,
     /// Their highlights are ignored.
-    ignored: Ignored,
+    pub(super) ignored: Ignored,
     /// The notes on them; `None` until their id is known.
     notes: Option<Notes>,
     /// The notes box is open.
@@ -57,9 +62,13 @@ pub(super) struct UserCard {
 
 /// What an entry of the picture's menu does with its address.
 #[derive(Debug, Clone, PartialEq, Eq)]
-enum MenuAction {
+pub(super) enum MenuAction {
     Open(String),
     Copy(String),
+    /// Shows a channel of Twitch in a new popup window.
+    Popup(String),
+    /// Shows a channel of Twitch in a new tab.
+    Tab(String),
 }
 
 /// The picture's menu (`UserInfoPopup::onDggProfilePictureClick`); the picture's own entries
@@ -89,10 +98,10 @@ const MESSAGES_HEIGHT: f32 = 275.0;
 const MAX_HEAD_HEIGHT: f32 = 420.0;
 
 /// The width of the picture's menu before the zoom.
-const MENU_WIDTH: f32 = 200.0;
+const MENU_WIDTH: f32 = 230.0;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Ignored {
+pub(super) enum Ignored {
     No,
     /// By an entry with their name.
     ByName,
@@ -107,18 +116,49 @@ struct Notes {
 }
 
 /// The picture's width and height before the zoom, as in C++.
-const AVATAR_SIZE: u16 = 100;
+pub(super) const AVATAR_SIZE: u16 = 100;
 
 /// The file of the notes, beside the settings, as the C++ names it.
 const USER_DATA: &str = "user-data.json";
 
+impl UserCard {
+    /// The picture to show, with its address.
+    pub(super) fn picture(&self) -> Option<&(String, ImagePtr)> {
+        let seventv = self.twitch.as_ref().and_then(|card| card.seventv_picture());
+        seventv.or(self.avatar.as_ref())
+    }
+
+    /// The window's title.
+    pub(super) fn title(&self) -> String {
+        let twitch = self.twitch.as_ref();
+        let name = twitch.and_then(|card| card.display_name());
+        let name = name.unwrap_or(&self.nick);
+        let chat = twitch.map_or("destiny.gg", |card| card.chat_name());
+        format!("{name}'s Usercard - #{chat}")
+    }
+}
+
 impl ChatWindow {
-    /// Shows the card of `nick`. There is one card window, which moves on to the next name.
+    /// Shows the card of `nick` on destiny.gg.
     pub(super) fn open_user_card(&mut self, nick: &str, cx: &mut Context<Self>) {
+        let active = Some(self.view.entity_id());
+        let pane = active
+            .filter(|&view| self.pane_of(view).is_some_and(|pane| pane.is_dgg()))
+            .or_else(|| Some(self.dgg_views().first()?.entity_id()));
+        let card = self.new_card(nick, pane);
+        // Fails only if the chat thread is gone.
+        let _ = self.typed.send(Command::UserCard(nick.to_owned()));
+        self.show_card(card, cx);
+    }
+
+    /// The card of `nick`, opened in the split with the view `pane`.
+    pub(super) fn new_card(&self, nick: &str, pane: Option<EntityId>) -> UserCard {
         let auto_close = self.card_auto_closes();
         let ignored = self.ignored(nick);
-        self.user_card = Some(UserCard {
+        UserCard {
             nick: nick.to_owned(),
+            twitch: None,
+            pane,
             user: None,
             profile: None,
             has_messages: false,
@@ -129,10 +169,14 @@ impl ChatWindow {
             auto_close,
             fitted: Rc::default(),
             menu: None,
-        });
+        }
+    }
+
+    /// Shows a card. There is one card window, which moves on to the next user.
+    pub(super) fn show_card(&mut self, card: UserCard, cx: &mut Context<Self>) {
+        self.user_card = Some(card);
         self.fill_card_messages(cx);
-        // Fails only if the chat thread is gone.
-        let _ = self.typed.send(Command::UserCard(nick.to_owned()));
+        self.load_card_notes();
         self.open_popup(PopupKind::UserCard, cx);
         cx.notify();
     }
@@ -209,7 +253,7 @@ impl ChatWindow {
     pub(super) fn card_avatar_animated(&self) -> bool {
         self.user_card
             .as_ref()
-            .and_then(|card| card.avatar.as_ref())
+            .and_then(UserCard::picture)
             .is_some_and(|(_, image)| image.animated())
     }
 
@@ -229,10 +273,12 @@ impl ChatWindow {
     /// the menu.
     fn avatar_box(&self, card: &UserCard, cx: &mut Context<Self>) -> Stateful<Div> {
         let size = self.scaled(f32::from(AVATAR_SIZE));
-        let profile = profile_url(&card.nick);
+        let profile = match &card.twitch {
+            Some(_) => twitch_card::channel_url(&card.nick),
+            None => profile_url(&card.nick).to_string(),
+        };
         let picture = card
-            .avatar
-            .as_ref()
+            .picture()
             .and_then(|(_, image)| image.bitmap_or_load())
             .and_then(|bitmap| self.card_images.borrow_mut().get(bitmap));
         let hidden = self.rules.is_streaming() && self.appearance.streamer.hide_avatars;
@@ -255,7 +301,7 @@ impl ChatWindow {
                 frame
                     .child(img("streamerMode.png").size(self.scaled(f32::from(AVATAR_SIZE) - 12.0)))
             })
-            .on_click(cx.listener(move |_, _, _, cx| cx.open_url(profile.as_str())))
+            .on_click(cx.listener(move |_, _, _, cx| cx.open_url(&profile)))
             .on_mouse_down(
                 MouseButton::Right,
                 cx.listener(|this, event: &MouseDownEvent, _, cx| {
@@ -270,28 +316,39 @@ impl ChatWindow {
     /// The open menu; a click anywhere else closes it.
     fn card_menu(&self, card: &UserCard, cx: &mut Context<Self>) -> Option<Div> {
         let at = card.menu?;
-        let photo = card.avatar.as_ref().map(|(photo, _)| photo.as_str());
+        let entries = match &card.twitch {
+            Some(_) => twitch_card::avatar_menu(card),
+            None => {
+                let photo = card.avatar.as_ref().map(|(photo, _)| photo.as_str());
+                avatar_menu(&card.nick, photo)
+            }
+        };
+        if entries.is_empty() {
+            return None;
+        }
         let hover = self.color("splits.messageSeperator");
-        let rows = avatar_menu(&card.nick, photo)
-            .into_iter()
-            .map(|(label, action)| {
-                div()
-                    .id(label)
-                    .px(self.scaled(12.0))
-                    .py(self.scaled(3.0))
-                    .cursor_pointer()
-                    .hover(move |style| style.bg(hover))
-                    .child(label)
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        match &action {
-                            MenuAction::Open(url) => cx.open_url(url),
-                            MenuAction::Copy(text) => {
-                                cx.write_to_clipboard(ClipboardItem::new_string(text.clone()));
-                            }
+        let rows = entries.into_iter().map(|(label, action)| {
+            div()
+                .id(label)
+                .px(self.scaled(12.0))
+                .py(self.scaled(3.0))
+                .cursor_pointer()
+                .hover(move |style| style.bg(hover))
+                .child(label)
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    match &action {
+                        MenuAction::Open(url) => cx.open_url(url),
+                        MenuAction::Copy(text) => {
+                            cx.write_to_clipboard(ClipboardItem::new_string(text.clone()));
                         }
-                        this.close_card_menu(cx);
-                    }))
-            });
+                        MenuAction::Popup(name) => {
+                            this.popup_channel(change_channel::named_split(name), cx);
+                        }
+                        MenuAction::Tab(name) => this.open_in_new_tab(name, cx),
+                    }
+                    this.close_card_menu(cx);
+                }))
+        });
         let close =
             |this: &mut Self, _: &MouseDownEvent, _: &mut Window, cx: &mut Context<Self>| {
                 this.close_card_menu(cx);
@@ -325,7 +382,12 @@ impl ChatWindow {
     }
 
     /// A small picture that is clicked, with a tooltip.
-    fn card_icon(&self, id: &'static str, path: &'static str, tip: &'static str) -> Stateful<Div> {
+    pub(super) fn card_icon(
+        &self,
+        id: &'static str,
+        path: &'static str,
+        tip: &'static str,
+    ) -> Stateful<Div> {
         let background = self.color("splits.background");
         let foreground = self.color("messages.textColors.regular");
         div()
@@ -347,7 +409,11 @@ impl ChatWindow {
     }
 
     /// `element` with a tooltip.
-    fn with_tip(&self, element: Stateful<Div>, tip: impl Into<SharedString>) -> Stateful<Div> {
+    pub(super) fn with_tip(
+        &self,
+        element: Stateful<Div>,
+        tip: impl Into<SharedString>,
+    ) -> Stateful<Div> {
         let text = tip.into();
         let background = self.color("splits.background");
         let foreground = self.color("messages.textColors.regular");
@@ -362,7 +428,7 @@ impl ChatWindow {
     }
 
     /// The button that copies `text`.
-    fn copy_button(
+    pub(super) fn copy_button(
         &self,
         id: &'static str,
         tip: &'static str,
@@ -398,14 +464,23 @@ impl ChatWindow {
             "Pin Window"
         };
         self.card_icon("usercard-pin", path, tip)
-            .on_click(cx.listener(|this, _, _, cx| {
-                this.card_pinned = !this.card_pinned;
-                cx.notify();
-            }))
+            .on_click(cx.listener(|this, _, _, cx| this.pin_card(cx)))
+    }
+
+    /// Pins the card, or unpins it.
+    pub(super) fn pin_card(&mut self, cx: &mut Context<Self>) {
+        self.card_pinned = !self.card_pinned;
+        cx.notify();
     }
 
     /// The first line: the name, the id and the buttons for them.
     fn title_line(&self, card: &UserCard, cx: &mut Context<Self>) -> Div {
+        let line = div().flex().items_center().h(self.scaled(18.0));
+        let pin = card.auto_close.then(|| self.pin_button(cx));
+        if let Some(twitch) = &card.twitch {
+            let parts = self.twitch_names_line(card, twitch, cx);
+            return line.children(parts).children(pin);
+        }
         let id = card
             .profile
             .as_ref()
@@ -413,61 +488,76 @@ impl ChatWindow {
             .map(|profile| profile.user.id)
             .or_else(|| card.user.as_ref().map(|user| user.id))
             .filter(|&id| id > 0);
-        div()
-            .flex()
-            .items_center()
-            .h(self.scaled(18.0))
-            .child(
-                div()
-                    .min_w_0()
-                    .truncate()
-                    .mr(self.scaled(8.0))
-                    .font_weight(FontWeight::BOLD)
-                    .child(card.nick.clone()),
-            )
+        line.child(self.card_name(card.nick.clone()))
             .child(self.copy_button("usercard-copy-name", "Copy name", card.nick.clone(), cx))
             .child(div().flex_1())
-            .child(
-                div()
-                    .flex_none()
-                    .mr(self.scaled(8.0))
-                    .text_color(rgb(0xaa_aa_aa))
-                    .child(match id {
-                        Some(id) => format!("ID: {id}"),
-                        None if card.profile.is_none() => format!("ID: {LOADING}"),
-                        None => format!("ID {UNAVAILABLE}"),
-                    }),
-            )
+            .child(self.card_id(match id {
+                Some(id) => format!("ID: {id}"),
+                None if card.profile.is_none() => format!("ID: {LOADING}"),
+                None => format!("ID {UNAVAILABLE}"),
+            }))
             .when_some(id, |line, id| {
                 line.child(self.copy_button("usercard-copy-id", "Copy ID", id.to_string(), cx))
             })
-            .when(card.auto_close, |line| line.child(self.pin_button(cx)))
+            .children(pin)
+    }
+
+    /// A name in the first line.
+    pub(super) fn card_name(&self, name: String) -> Div {
+        div()
+            .min_w_0()
+            .truncate()
+            .mr(self.scaled(8.0))
+            .font_weight(FontWeight::BOLD)
+            .child(name)
+    }
+
+    /// The ID in the first line.
+    pub(super) fn card_id(&self, text: String) -> Div {
+        div()
+            .flex_none()
+            .mr(self.scaled(8.0))
+            .text_color(rgb(0xaa_aa_aa))
+            .child(text)
     }
 
     /// Whether there is someone to whisper: a login, and not one's own card.
-    fn can_whisper(&self, nick: &str) -> bool {
+    fn can_whisper(&self, card: &UserCard) -> bool {
+        if card.twitch.is_some() {
+            // the C++ always offers it there
+            return true;
+        }
         let account = self.accounts.current();
-        !account.is_anonymous() && !account.username().eq_ignore_ascii_case(nick)
+        !account.is_anonymous() && !account.username().eq_ignore_ascii_case(&card.nick)
     }
 
-    /// Starts a whisper to `nick` in the chat's input box.
-    fn whisper(&mut self, nick: String, cx: &mut Context<Self>) {
-        self.in_main(cx, move |this, window, cx| {
+    /// Starts a whisper to the card's user in the input box of the split that it was opened in.
+    fn whisper(&mut self, cx: &mut Context<Self>) {
+        let Some(card) = &self.user_card else {
+            return;
+        };
+        let (nick, pane) = (card.nick.clone(), card.pane);
+        self.in_window_of(pane, cx, move |this, window, cx| {
             window.activate_window();
-            let focus = this.input.read(cx).focus_handle.clone();
+            let pane = pane.and_then(|view| this.pane_of(view));
+            let (view, input) = match pane {
+                Some(pane) => (pane.view.clone(), pane.input.clone()),
+                None => (this.view.clone(), this.input.clone()),
+            };
+            this.select_view(&view, window, cx);
+            let focus = input.read(cx).focus_handle.clone();
             window.focus(&focus, cx);
-            let text = crate::input::whisper_text(&this.input.read(cx).content, &nick);
-            this.input
-                .update(cx, |input, cx| input.set_text(&text, window, cx));
+            let text = crate::input::whisper_text(&input.read(cx).content, &nick);
+            input.update(cx, |input, cx| input.set_text(&text, window, cx));
         });
     }
 
     pub(super) fn card_closes_on_blur(&self) -> bool {
         !self.card_pinned
-            && self
-                .user_card
-                .as_ref()
-                .is_some_and(|card| card.auto_close && !card.editing)
+            && self.user_card.as_ref().is_some_and(|card| {
+                let asking = card.twitch.as_ref().is_some_and(|card| card.asking);
+                card.auto_close && !card.editing && !asking
+            })
     }
 
     fn settings_value(&self, path: &str) -> Option<Value> {
@@ -481,7 +571,7 @@ impl ChatWindow {
         }
     }
 
-    fn ignored(&self, nick: &str) -> Ignored {
+    pub(super) fn ignored(&self, nick: &str) -> Ignored {
         if self
             .blacklist_rows()
             .iter()
@@ -526,7 +616,7 @@ impl ChatWindow {
     }
 
     /// Reads the notes once the user's id is known. They are kept by id, as in C++.
-    fn load_card_notes(&mut self) {
+    pub(super) fn load_card_notes(&mut self) {
         let Some(card) = &self.user_card else {
             return;
         };
@@ -542,10 +632,14 @@ impl ChatWindow {
             .filter(|&id| id > 0)
             .or_else(|| card.user.as_ref().map(|user| user.id))
             .filter(|&id| id > 0);
+        let id = match &card.twitch {
+            Some(card) => card.user_id().map(str::to_owned),
+            None => id.map(|id| format!("dgg:{id}")),
+        };
         let (Some(id), Some(settings)) = (id, &self.settings_file) else {
             return;
         };
-        let path = format!("/users/dgg:{id}/notes");
+        let path = format!("/users/{id}/notes");
         let text = saved::read_value(&settings.with_file_name(USER_DATA), &path)
             .and_then(|value| value.as_str().map(str::to_owned))
             .unwrap_or_default();
@@ -624,10 +718,11 @@ impl ChatWindow {
     }
 
     /// A button without a frame, as `LabelButton` draws it.
-    fn flat_button(&self, id: &'static str, label: &'static str) -> Stateful<Div> {
+    pub(super) fn flat_button(&self, id: &'static str, label: &'static str) -> Stateful<Div> {
         let hover = self.color("splits.messageSeperator");
         div()
             .id(id)
+            .debug_selector(|| id.to_owned())
             .px(self.scaled(6.0))
             .py(self.scaled(2.0))
             .cursor_pointer()
@@ -637,7 +732,13 @@ impl ChatWindow {
 
     /// The centred row between the lines: ignoring, notes, whisper and logs.
     fn actions(&self, card: &UserCard, cx: &mut Context<Self>) -> Div {
-        let logs = logs_url(&card.nick);
+        let logs = card.twitch.is_none().then(|| logs_url(&card.nick));
+        let (before, after) = match &card.twitch {
+            Some(twitch) => self.twitch_actions(card, twitch, cx),
+            None => Default::default(),
+        };
+        // Twitch users come with the checkbox to block them, unless it's the user
+        let may_ignore = card.twitch.is_none() || !before.is_empty();
         let label = match card.ignored {
             Ignored::ByPattern => "Highlights ignored by a pattern",
             Ignored::No | Ignored::ByName => "Ignore highlights",
@@ -653,7 +754,8 @@ impl ChatWindow {
             .items_center()
             .gap(self.scaled(6.0))
             .min_h(self.scaled(27.0))
-            .when(self.settings_file.is_some(), |row| {
+            .children(before)
+            .when(may_ignore && self.settings_file.is_some(), |row| {
                 let ignored = card.ignored != Ignored::No;
                 row.child(
                     self.checkbox("usercard-ignore", label, ignored)
@@ -681,35 +783,34 @@ impl ChatWindow {
                         .on_click(cx.listener(|this, _, window, cx| this.edit_notes(window, cx))),
                 )
             })
-            .when(self.can_whisper(&card.nick), |row| {
-                let nick = card.nick.clone();
+            .when(self.can_whisper(card), |row| {
                 row.child(
                     self.flat_button("usercard-whisper", "Whisper")
-                        .on_click(cx.listener(move |this, _, _, cx| {
-                            this.whisper(nick.clone(), cx);
-                        })),
+                        .on_click(cx.listener(|this, _, _, cx| this.whisper(cx))),
                 )
             })
-            .child(
-                self.with_tip(
-                    self.flat_button("usercard-logs", "Logs"),
-                    "Open the user's logs on RustleSearch",
+            .children(after)
+            .when_some(logs, |row, logs| {
+                row.child(
+                    self.with_tip(
+                        self.flat_button("usercard-logs", "Logs"),
+                        "Open the user's logs on RustleSearch",
+                    )
+                    .on_click(cx.listener(move |_, _, _, cx| cx.open_url(logs.as_str()))),
                 )
-                .on_click(cx.listener(move |_, _, _, cx| cx.open_url(logs.as_str()))),
-            )
+            })
     }
 
     /// Puts the user's messages among the recent ones in the card.
-    fn fill_card_messages(&mut self, cx: &mut Context<Self>) {
+    pub(super) fn fill_card_messages(&mut self, cx: &mut Context<Self>) {
         let Some(card) = &mut self.user_card else {
             return;
         };
-        let found: Vec<_> = self
-            .backlog
-            .iter()
-            .filter(|message| is_about(message, &card.nick))
-            .cloned()
-            .collect();
+        let mut found = match &card.twitch {
+            Some(card) => card.messages(),
+            None => self.backlog.iter().cloned().collect(),
+        };
+        found.retain(|message| is_about(message, &card.nick));
         card.has_messages = !found.is_empty();
         self.card_view.update(cx, |view, cx| {
             view.clear_messages(cx);
@@ -719,8 +820,15 @@ impl ChatWindow {
         });
     }
 
-    /// Adds a new message to the card if it is about its user.
+    /// Adds a new message of destiny.gg to the card if it is about its user.
     pub(super) fn push_card_message(&mut self, message: &ChatMessage, cx: &mut Context<Self>) {
+        let of_twitch = self.user_card.as_ref().map(|card| card.twitch.is_some());
+        if of_twitch == Some(false) {
+            self.add_card_message(message, cx);
+        }
+    }
+
+    pub(super) fn add_card_message(&mut self, message: &ChatMessage, cx: &mut Context<Self>) {
         let Some(card) = &mut self.user_card else {
             return;
         };
@@ -738,17 +846,20 @@ impl ChatWindow {
     /// The chat was emptied for another account.
     pub(super) fn clear_card_messages(&mut self, cx: &mut Context<Self>) {
         if let Some(card) = &mut self.user_card {
+            if card.twitch.is_some() {
+                return;
+            }
             card.has_messages = false;
         }
         self.card_view
             .update(cx, |view, cx| view.clear_messages(cx));
     }
 
-    /// The card, if it still shows `nick`: it may have moved on to someone else.
+    /// The card, if it still shows `nick` of destiny.gg: it may have moved on to someone else.
     fn card_of(&mut self, nick: &str) -> Option<&mut UserCard> {
         self.user_card
             .as_mut()
-            .filter(|card| card.nick.eq_ignore_ascii_case(nick))
+            .filter(|card| card.twitch.is_none() && card.nick.eq_ignore_ascii_case(nick))
     }
 
     pub(super) fn user_card_body(&self, cx: &mut Context<Self>) -> AnyElement {
@@ -782,7 +893,20 @@ impl ChatWindow {
                         })
                     })
             })
-            .child(self.avatar_box(card, cx))
+            .child(
+                div()
+                    .flex_none()
+                    .self_center()
+                    .flex()
+                    .flex_col()
+                    .items_center()
+                    .child(self.avatar_box(card, cx))
+                    .children(
+                        card.twitch
+                            .as_ref()
+                            .and_then(|card| self.switch_picture(card, cx)),
+                    ),
+            )
             .child(
                 div()
                     .flex_1()
@@ -799,11 +923,17 @@ impl ChatWindow {
         // The window is as high as the head needs plus the messages, as C++ sizes it.
         let fitted = card.fitted.clone();
         let below = self.scaled(6.0 + MESSAGES_HEIGHT + 9.0);
+        let moderates = self.card_moderates(card);
+        let least_width = if moderates {
+            self.scaled(twitch_card::MODERATION_WIDTH)
+        } else {
+            px(0.0)
+        };
         let measure = canvas(
             move |bounds, window, cx| {
                 let height = (bounds.bottom() + below).ceil();
                 if fitted.replace(height) != height {
-                    let width = window.viewport_size().width;
+                    let width = window.viewport_size().width.max(least_width);
                     window.defer(cx, move |window, _| window.resize(size(width, height)));
                 }
             },
@@ -829,6 +959,11 @@ impl ChatWindow {
             .child(separator())
             .child(self.actions(card, cx))
             .children(self.notes_section(card, cx))
+            .when(moderates, |about| {
+                about
+                    .child(separator())
+                    .child(self.moderation_row(card, cx))
+            })
             .child(separator());
         let messages = div()
             .flex_1()
@@ -854,6 +989,9 @@ impl ChatWindow {
 
     /// The lines under the name, in the order of the C++ card.
     fn user_card_details(&self, card: &UserCard, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        if let Some(twitch) = &card.twitch {
+            return self.twitch_details(twitch);
+        }
         let line = |text: String| div().child(text).into_any_element();
         let row = self.scaled(16.0);
         let blank = || div().flex_none().h(row).into_any_element();
@@ -945,7 +1083,7 @@ impl ChatWindow {
 }
 
 /// The day of a time, where the user is.
-fn local_date(time: jiff::Timestamp) -> String {
+pub(super) fn local_date(time: jiff::Timestamp) -> String {
     time.to_zoned(jiff::tz::TimeZone::system())
         .date()
         .to_string()

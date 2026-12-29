@@ -45,6 +45,25 @@ fn is_foreground(_window: isize) -> bool {
     true
 }
 
+/// Whether `window` is shown. Windows gives a new one another size until then.
+pub(crate) fn is_shown(window: &Window) -> bool {
+    native_handle(window).is_none_or(is_visible)
+}
+
+#[cfg(windows)]
+#[allow(unsafe_code)]
+fn is_visible(window: isize) -> bool {
+    use windows_sys::Win32::UI::WindowsAndMessaging::IsWindowVisible;
+
+    // SAFETY: the call takes no pointers, and says no for a window that is gone.
+    unsafe { IsWindowVisible(window as _) != 0 }
+}
+
+#[cfg(not(windows))]
+fn is_visible(_window: isize) -> bool {
+    true
+}
+
 /// Gives the window `owned` to `owner`. The window must not be shown yet, or its taskbar
 /// button stays, and this must not be called during a GPUI update, as it sends messages to
 /// the window.

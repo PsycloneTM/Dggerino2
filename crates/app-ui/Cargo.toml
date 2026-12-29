@@ -24,11 +24,15 @@ chat-net = { path = "../chat-net" }
 chat-rules = { path = "../chat-rules" }
 chat-util = { path = "../chat-util" }
 dgg = { path = "../dgg" }
+emote-providers = { path = "../emote-providers" }
 jiff = "0.2"
 platform = { path = "../platform" }
-tokio = { version = "1", features = ["rt", "macros", "sync", "time"] }
+tokio = { version = "1", features = ["rt", "rt-multi-thread", "macros", "sync", "time"] }
 serde_json = "1"
 tracing = "0.1"
+twitch-chat = { path = "../twitch-chat" }
+twitch-helix = { path = "../twitch-helix" }
+twitch-irc = { path = "../twitch-irc" }
 url = "2"
 raw-window-handle = "0.6"
 
@@ -39,7 +43,9 @@ x11rb = "0.13"
 objc2 = "0.6"
 
 [target.'cfg(windows)'.dependencies]
+gpui_platform_windows = "=0.3.0"
 windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Graphics_Dwm", "Win32_Graphics_Gdi", "Win32_UI_HiDpi", "Win32_UI_WindowsAndMessaging"] }
 
 [dev-dependencies]
+tempfile = "3"
 gpui = { version = "=0.3.0", features = ["test-support"] }

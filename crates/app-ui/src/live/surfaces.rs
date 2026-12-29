@@ -151,7 +151,7 @@ impl ChatWindow {
         windows.sort_by_key(|window| window.0);
         // the main window is always there, and sorts first
         if let Some(((_, main, placement), popups)) = windows.split_first() {
-            tabs::save(file, main, *placement, popups);
+            tabs::save(file, main, *placement, popups, self.emote_place);
         }
     }
 
@@ -192,12 +192,8 @@ impl ChatWindow {
         self.new_popup(book, cx);
     }
 
-    /// A new popup window with a destiny.gg split (`NewPopupItem::action`).
-    pub(super) fn popup_channel(&mut self, cx: &mut Context<Self>) {
-        let split = SplitDescriptor {
-            kind: "dgg".to_owned(),
-            ..SplitDescriptor::default()
-        };
+    /// A new popup window with this split (`NewPopupItem::action`).
+    pub(super) fn popup_channel(&mut self, split: SplitDescriptor, cx: &mut Context<Self>) {
         let mut book = Notebook::default();
         let id = book.add(tabs::empty_tab());
         tabs::insert_split(&mut book, id, split);

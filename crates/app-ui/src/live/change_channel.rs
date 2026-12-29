@@ -1,15 +1,140 @@
 // SPDX-License-Identifier: MIT
-//! The "Change channel" dialog of a split (`SelectChannelDialog`). The chat here is
-//! destiny.gg's only, so the tabs of the other services can't be chosen.
+//! The dialog that picks the channel of a split (`SelectChannelDialog`), for "Change channel" and
+//! for new splits. Kick and combined channels can't be shown yet, so their tabs are greyed. A new
+//! split is added once a channel is picked; the C++ adds it empty first.
 
-use app_core::notebook::TabId;
+use app_core::{notebook::TabId, split_tree::Direction, window_layout::SplitDescriptor};
 use gpui::prelude::*;
-use gpui::{ClickEvent, Context, Div, FontWeight, HighlightStyle, StyledText, div, px, rgb};
+use gpui::{
+    ClickEvent, Context, Div, Entity, FocusHandle, FontWeight, HighlightStyle, KeyDownEvent,
+    StyledText, Window, div, px, rgb,
+};
 
-use super::{ChatWindow, popup::PopupKind, tabs};
+use super::{ChatWindow, PanelKind, popup::PopupKind, settings_input_style, tabs};
+use crate::input::{self, TextInput};
 
-/// The window, the tab and the split the dialog was opened for.
-pub(super) type Target = (u64, TabId, usize);
+/// Which split the picked channel goes to, and in which window.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Target {
+    /// The split at this place of the tab.
+    Split(u64, TabId, usize),
+    /// A new one at the right of the open tab.
+    New(u64),
+    /// A new one on this side of the split at this place of the open tab.
+    Beside(u64, usize, Direction),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Page {
+    Twitch,
+    Dgg,
+}
+
+/// The choices of the Twitch tab: the kind of split, its name and what it says about itself.
+const CHOICES: [(&str, &str, &str); 6] = [
+    (
+        "twitch",
+        "Channel",
+        "Join a Twitch channel by its channel name",
+    ),
+    (
+        "whispers",
+        "Whispers",
+        "Shows the whispers that you receive while Chatterino is running",
+    ),
+    (
+        "mentions",
+        "Mentions",
+        "Shows all the messages that highlight you from any channel",
+    ),
+    (
+        "watching",
+        "Watching",
+        "Requires the Chatterino browser extension",
+    ),
+    ("live", "Live", "Shows when channels go live"),
+    (
+        "automod",
+        "AutoMod",
+        "Shows when AutoMod catches a message in any channel you moderate.",
+    ),
+];
+
+/// The state of the dialog.
+pub(super) struct ChannelDialog {
+    target: Option<Target>,
+    page: Page,
+    /// The place in [`CHOICES`].
+    choice: usize,
+    name: Entity<TextInput>,
+    /// The channel that the box starts with.
+    text: String,
+}
+
+impl ChannelDialog {
+    pub(super) fn new(cx: &mut Context<ChatWindow>) -> Self {
+        let name = input::new("", "", "Channel name", settings_input_style(), cx);
+        cx.observe(&name, |_, _, cx| cx.notify()).detach();
+        Self {
+            target: None,
+            page: Page::Twitch,
+            choice: 0,
+            name,
+            text: String::new(),
+        }
+    }
+
+    pub(super) fn title(&self) -> &'static str {
+        match self.target {
+            Some(Target::Split(..)) | None => "Change channel",
+            _ => "Open channel",
+        }
+    }
+
+    /// What the name box starts with.
+    pub(super) fn texts(&self) -> Vec<(Entity<TextInput>, String)> {
+        vec![(self.name.clone(), self.text.clone())]
+    }
+
+    /// The box, if the dialog opens with the choice that has it.
+    pub(super) fn typed_in(&self) -> Option<Entity<TextInput>> {
+        (self.page == Page::Twitch && self.choice == 0).then(|| self.name.clone())
+    }
+}
+
+/// A split that shows the Twitch channel `name`, or the special one that has this name
+/// (`TwitchIrcServer::getOrAddChannel`).
+pub(super) fn twitch_split(name: &str) -> SplitDescriptor {
+    let name = twitch_chat::names::clean_channel_name(name);
+    let special = CHOICES[1..].iter().map(|(kind, _, _)| *kind);
+    let mut special = special.filter(|kind| *kind != "watching");
+    match special.find(|kind| name.strip_prefix('/') == Some(*kind)) {
+        Some(kind) => split_of(kind, String::new()),
+        None => split_of("twitch", name),
+    }
+}
+
+fn split_of(kind: &str, channel: String) -> SplitDescriptor {
+    SplitDescriptor {
+        kind: kind.to_owned(),
+        channel,
+        ..SplitDescriptor::default()
+    }
+}
+
+/// A split with the channel that a command or the quick switcher names.
+pub(super) fn named_split(name: &str) -> SplitDescriptor {
+    if name.eq_ignore_ascii_case("destiny.gg") {
+        dgg_split()
+    } else {
+        twitch_split(name)
+    }
+}
+
+/// A split with destiny.gg.
+pub(super) fn dgg_split() -> SplitDescriptor {
+    split_of("dgg", String::new())
+}
 
 /// What the DGG tab says, in the words of the C++.
 fn about() -> StyledText {
@@ -30,55 +155,222 @@ impl ChatWindow {
         let Some(tab) = self.tabs.selected() else {
             return;
         };
-        self.channel_target = Some((self.current, tab, self.selected_split()));
+        let at = self.selected_split();
+        let (_, splits) = tabs::indexed(self.selected_root().cloned());
+        let Some(split) = splits.get(at) else {
+            return;
+        };
+        let target = Target::Split(self.current, tab, at);
+        self.ask_channel(target, Some(split), cx);
+    }
+
+    /// Asks for the channel of a new split at the right of the open tab.
+    pub(super) fn ask_new_split(&mut self, cx: &mut Context<Self>) {
+        self.ask_channel(Target::New(self.current), None, cx);
+    }
+
+    /// Asks for the channel of a new split on one side of the one at `index` in the open tab.
+    pub(super) fn ask_split_beside(
+        &mut self,
+        index: usize,
+        direction: Direction,
+        cx: &mut Context<Self>,
+    ) {
+        let target = Target::Beside(self.current, index, direction);
+        self.ask_channel(target, None, cx);
+    }
+
+    /// `current` is what the split shows now (`SelectChannelDialog::setSelectedChannel`).
+    fn ask_channel(
+        &mut self,
+        target: Target,
+        current: Option<&SplitDescriptor>,
+        cx: &mut Context<Self>,
+    ) {
+        let kind = current.map_or("twitch", |split| split.kind.as_str());
+        let dialog = &mut self.channel_dialog;
+        dialog.target = Some(target);
+        dialog.page = if kind == "dgg" {
+            Page::Dgg
+        } else {
+            Page::Twitch
+        };
+        let choice = CHOICES.iter().position(|(choice, _, _)| *choice == kind);
+        dialog.choice = choice.unwrap_or(0);
+        let channel = current.filter(|split| split.kind == "twitch");
+        dialog.text = channel.map_or_else(String::new, |split| split.channel.clone());
+        // a dialog that is still open was for another split
+        self.close_popup(PopupKind::ChangeChannel, cx);
         self.open_popup(PopupKind::ChangeChannel, cx);
     }
 
-    /// Joins destiny.gg's chat in the split, which does nothing to one that is in it.
+    /// Shows what was picked in the split that the dialog is for.
     pub(super) fn confirm_channel(&mut self, cx: &mut Context<Self>) {
-        let Some((surface, tab, index)) = self.channel_target.take() else {
+        let Some(target) = self.channel_dialog.target.take() else {
             return;
         };
-        self.in_window(surface, |this| {
-            this.change_tabs(cx, |all| {
+        let picked = match (self.channel_dialog.page, self.channel_dialog.choice) {
+            (Page::Dgg, _) => dgg_split(),
+            (Page::Twitch, 0) => twitch_split(self.channel_dialog.name.read(cx).content.trim()),
+            (Page::Twitch, choice) => split_of(CHOICES[choice].0, String::new()),
+        };
+        let (Target::Split(surface, ..) | Target::New(surface) | Target::Beside(surface, ..)) =
+            target;
+        if matches!(target, Target::Split(..)) {
+            // it is for the channel before
+            self.close_popup(PopupKind::List(PanelKind::Viewers), cx);
+        }
+        self.in_window(surface, |this| match target {
+            Target::Split(_, tab, index) => this.change_tabs(cx, |all| {
                 if let Some(content) = all.content_mut(tab) {
                     let (tree, mut splits) = tabs::indexed(content.root.take());
                     if let Some(split) = splits.get_mut(index) {
-                        split.kind = "dgg".to_owned();
+                        split.kind = picked.kind;
+                        split.channel = picked.channel;
                     }
                     content.root = tree.to_layout(|&at| splits[at].clone());
                 }
-            });
+            }),
+            Target::New(_) => this.add_split(picked, cx),
+            Target::Beside(_, index, direction) => {
+                this.add_split_beside(picked, index, direction, cx);
+            }
         });
         cx.notify();
     }
 
+    fn pick_choice(&mut self, choice: usize, window: &mut Window, cx: &mut Context<Self>) {
+        self.channel_dialog.choice = choice;
+        if choice == 0 {
+            self.channel_dialog.name.update(cx, |name, cx| {
+                window.focus(&name.focus_handle, cx);
+                name.select_everything(window, cx);
+            });
+        }
+        cx.notify();
+    }
+
+    /// Goes through the choices of the Twitch tab (`EventFilter::eventFilter`). `own` takes the
+    /// keys while there is no box. Returns whether the key does that.
+    pub(super) fn channel_dialog_key(
+        &mut self,
+        event: &KeyDownEvent,
+        own: &FocusHandle,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let modifiers = event.keystroke.modifiers;
+        let next = match event.keystroke.key.as_str() {
+            "tab" if modifiers.shift && modifiers.number_of_modifiers() == 1 => false,
+            "tab" | "down" if !modifiers.modified() => true,
+            "up" if !modifiers.modified() => false,
+            _ => return false,
+        };
+        if self.channel_dialog.page == Page::Twitch {
+            let count = CHOICES.len();
+            let step = if next { 1 } else { count - 1 };
+            let choice = (self.channel_dialog.choice + step) % count;
+            if choice != 0 {
+                window.focus(own, cx);
+            }
+            self.pick_choice(choice, window, cx);
+        }
+        true
+    }
+
+    /// The Twitch tab: a round button for each choice, and what the picked one is.
+    fn twitch_choices(&self, cx: &mut Context<Self>) -> Div {
+        let picked = self.channel_dialog.choice;
+        let choices = CHOICES.iter().enumerate();
+        let rows = choices.map(|(index, &(kind, name, about))| {
+            let on = index == picked;
+            let button = div()
+                .flex()
+                .flex_none()
+                .items_center()
+                .justify_center()
+                .size(px(13.0))
+                .rounded_full()
+                .border_1()
+                .border_color(rgb(0x26_26_26))
+                .bg(rgb(0x33_33_33))
+                .children(on.then(|| div().size(px(5.0)).rounded_full().bg(rgb(0xff_ff_ff))));
+            let row = div()
+                .id(("channel-choice", index))
+                .debug_selector(move || format!("choice-{kind}"))
+                .flex()
+                .items_center()
+                .gap(px(6.0))
+                .cursor_pointer()
+                .child(button)
+                .child(name)
+                .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
+                    this.pick_choice(index, window, cx);
+                }));
+            let name_box = (on && index == 0).then(|| {
+                let name = self.channel_dialog.name.clone();
+                self.input_frame(name).flex_none().m(px(1.0))
+            });
+            div()
+                .flex()
+                .flex_col()
+                .gap(px(6.0))
+                .child(row)
+                .children(on.then_some(about))
+                .children(name_box)
+        });
+        div().flex().flex_col().gap(px(6.0)).children(rows)
+    }
+
     pub(super) fn change_channel_body(&self, cx: &mut Context<Self>) -> Div {
         let line = rgb(0x3a_3a_3a);
-        let tab = |label: &'static str| {
-            let chosen = label == "DGG";
+        let open = self.channel_dialog.page;
+        let tabs = [
+            ("Twitch", Some(Page::Twitch)),
+            ("Kick", None),
+            ("DGG", Some(Page::Dgg)),
+            ("Multi", None),
+        ];
+        let tabs = tabs.map(|(label, page)| {
+            let chosen = page == Some(open);
+            let (edge, background) = if chosen {
+                (rgb(0x2a_82_da), rgb(0x3a_3a_3a))
+            } else {
+                (rgb(0x2a_2a_2a), rgb(0x2a_2a_2a))
+            };
+            let text = match page {
+                Some(_) if chosen => rgb(0xff_ff_ff),
+                Some(_) => rgb(0xcc_cc_cc),
+                None => rgb(0x7f_7f_7f),
+            };
             div()
+                .id(label)
+                .debug_selector(move || format!("service-{label}"))
                 .px(px(8.0))
                 .h(px(if chosen { 29.0 } else { 27.0 }))
                 .flex()
                 .items_center()
                 .border_t_2()
-                .border_color(if chosen {
-                    rgb(0x2a_82_da)
-                } else {
-                    rgb(0x2a_2a_2a)
-                })
-                .bg(if chosen {
-                    rgb(0x3a_3a_3a)
-                } else {
-                    rgb(0x2a_2a_2a)
-                })
-                .text_color(if chosen {
-                    rgb(0xff_ff_ff)
-                } else {
-                    rgb(0x9a_9a_9a)
-                })
+                .border_color(edge)
+                .bg(background)
+                .text_color(text)
                 .child(label)
+                .when_some(page, |tab, page| {
+                    tab.cursor_pointer().on_click(cx.listener(
+                        move |this, _: &ClickEvent, window, cx| {
+                            this.channel_dialog.page = page;
+                            let choice = this.channel_dialog.choice;
+                            if page == Page::Twitch && choice == 0 {
+                                this.pick_choice(choice, window, cx);
+                            }
+                            cx.notify();
+                        },
+                    ))
+                })
+        });
+        let page = match open {
+            Page::Twitch => self.twitch_choices(cx),
+            Page::Dgg => div().child(about()),
         };
         div()
             .size_full()
@@ -95,9 +387,9 @@ impl ChatWindow {
                     .gap(px(1.0))
                     .border_b_1()
                     .border_color(line)
-                    .children(["Twitch", "Kick", "DGG", "Multi"].map(tab)),
+                    .children(tabs),
             )
-            .child(div().px(px(9.0)).py(px(11.0)).child(about()))
+            .child(div().px(px(9.0)).py(px(11.0)).child(page))
             .child(div().flex_1())
             .child(
                 div()
@@ -119,5 +411,24 @@ impl ChatWindow {
                             .on_click(|_, window, _| window.remove_window()),
                     ),
             )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn typed_names_become_channels_or_special_splits() {
+        let split = twitch_split("#ForSen");
+        assert_eq!(
+            (split.kind.as_str(), split.channel.as_str()),
+            ("twitch", "forsen")
+        );
+        let split = twitch_split("/mentions");
+        assert_eq!(
+            (split.kind.as_str(), split.channel.as_str()),
+            ("mentions", "")
+        );
     }
 }

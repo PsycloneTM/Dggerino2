@@ -2,18 +2,35 @@
 //! Connects `chat-images` to the layout and to GPUI.
 
 use std::{
+    cell::RefCell,
     collections::HashMap,
     sync::Arc,
     time::{Duration, Instant},
 };
 
 use chat_images::{Bitmap, ImagePtr, ImageSet, image::MarginsF};
-use chat_layout::ImageSource;
+use chat_layout::{ImageSource, ModerationButton};
 use gpui::{Bounds, Pixels, RenderImage, Window};
 
 /// How often unused GPUI copies are looked for, and how long one may stay unused.
 const SWEEP_INTERVAL: Duration = Duration::from_secs(5);
 const UNUSED_LIFETIME: Duration = Duration::from_secs(30);
+
+thread_local! {
+    /// The buttons before the messages of splits in moderation mode. Every view lays them out,
+    /// all on the thread of the windows.
+    static MODERATION_BUTTONS: RefCell<Vec<ModerationButton<ImagePtr>>> = const { RefCell::new(Vec::new()) };
+}
+
+/// Changes the moderation buttons. Views have to lay out their messages again.
+pub(crate) fn set_moderation_buttons(buttons: Vec<ModerationButton<ImagePtr>>) {
+    MODERATION_BUTTONS.set(buttons);
+}
+
+/// Whether there is any moderation button.
+pub(crate) fn has_moderation_buttons() -> bool {
+    MODERATION_BUTTONS.with_borrow(|buttons| !buttons.is_empty())
+}
 
 /// Lays out [`ImageSet`] emotes with `chat-images`.
 #[derive(Debug, Clone, Copy, Default)]
@@ -38,6 +55,10 @@ impl ImageSource<ImagePtr, ImageSet> for ImageSetSource {
             (width - margins.left - margins.right).max(0.0),
             (height - margins.top - margins.bottom).max(0.0),
         )
+    }
+
+    fn moderation_buttons(&self) -> Vec<ModerationButton<ImagePtr>> {
+        MODERATION_BUTTONS.with_borrow(Clone::clone)
     }
 }
 
@@ -137,6 +158,8 @@ pub(crate) struct Moving<Img> {
     images: Vec<(Img, Arc<Bitmap>, Option<Bounds<Pixels>>)>,
     /// Something without frames, a rainbow nick, which is different at every tick.
     always: bool,
+    /// Something that only a new paint can bring up to date, as a 7TV name with a moving picture.
+    repaint: bool,
 }
 
 impl<Img> Default for Moving<Img> {
@@ -144,6 +167,7 @@ impl<Img> Default for Moving<Img> {
         Self {
             images: Vec::new(),
             always: false,
+            repaint: false,
         }
     }
 }
@@ -153,6 +177,7 @@ impl<Img: Clone + PaintImage> Moving<Img> {
     pub(crate) fn clear(&mut self) {
         self.images.clear();
         self.always = false;
+        self.repaint = false;
     }
 
     /// `image` was painted into `area`, if that is known yet, showing `frame`. Still images are not
@@ -168,9 +193,19 @@ impl<Img: Clone + PaintImage> Moving<Img> {
         }
     }
 
-    /// Something that moves all the time was painted.
+    /// A rainbow nick was painted, whose glyphs can get their new colours on screen.
     pub(crate) fn painted_text(&mut self) {
         self.always = true;
+    }
+
+    /// Something was painted that has to be painted anew to change, or that still loads.
+    pub(crate) fn painted_unfinished(&mut self) {
+        self.repaint = true;
+    }
+
+    /// Whether the picture on screen can't be brought up to date without a paint.
+    pub(crate) fn needs_repaint(&self) -> bool {
+        self.repaint
     }
 
     /// How many animated images were painted.
@@ -204,6 +239,7 @@ impl<Img: Clone + PaintImage> Moving<Img> {
     /// Whether painting now would show something else.
     pub(crate) fn outdated(&self) -> bool {
         self.always
+            || self.repaint
             || self.images.iter().any(|(image, painted, _)| {
                 // unused frames can have been freed: that alone is nothing new to show
                 image
@@ -357,6 +393,14 @@ mod tests {
         assert!(!painted.outdated());
         painted.painted_text();
         assert!(painted.outdated(), "a rainbow nick never rests");
+        assert!(!painted.needs_repaint(), "it only gets new colours");
+
+        painted.clear();
+        painted.painted_unfinished();
+        assert!(painted.outdated() && painted.needs_repaint());
+        assert!(!painted.rainbow());
+        painted.clear();
+        assert!(!painted.outdated() && !painted.needs_repaint());
     }
 
     #[test]

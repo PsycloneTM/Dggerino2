@@ -11,6 +11,14 @@ use std::cmp::Ordering;
 
 use unicode_general_category::{GeneralCategory, get_general_category};
 
+/// Escapes text for HTML, like `QString::toHtmlEscaped`.
+pub fn html_escape(text: &str) -> String {
+    text.replace('&', "&amp;")
+        .replace('<', "&lt;")
+        .replace('>', "&gt;")
+        .replace('"', "&quot;")
+}
+
 // ---- duration parsing -------------------------------------------------------------------
 
 /// Is `c` whitespace in the Qt sense (`QChar::isSpace`)?
@@ -221,6 +229,22 @@ pub fn shorten_string(s: &str, max_width: usize) -> String {
     }
 }
 
+/// A number with commas between groups of three digits. C++ uses the system's separators.
+pub fn localize_number(number: i64) -> String {
+    let digits = number.unsigned_abs().to_string();
+    let mut text = String::new();
+    if number < 0 {
+        text.push('-');
+    }
+    for (index, digit) in digits.chars().enumerate() {
+        if index > 0 && (digits.len() - index) % 3 == 0 {
+            text.push(',');
+        }
+        text.push(digit);
+    }
+    text
+}
+
 /// `999` → `999`, `1500` → `1K`.
 pub fn k_format_numbers(number: i32) -> String {
     if number < 1000 {
@@ -336,4 +360,23 @@ pub fn split_once_bytes<'a>(haystack: &'a [u8], needle: &[u8]) -> (&'a [u8], &'a
         Some(i) => (&haystack[..i], &haystack[i + needle.len()..]),
         None => (haystack, &haystack[haystack.len()..]),
     }
+}
+
+/// The Unix time in seconds of an ISO 8601 date with a time zone.
+pub fn unix_seconds(text: &str) -> Option<i64> {
+    text.parse::<jiff::Timestamp>()
+        .ok()
+        .map(jiff::Timestamp::as_second)
+}
+
+/// The Unix time in milliseconds now.
+pub fn now_ms() -> i64 {
+    jiff::Timestamp::now().as_millisecond()
+}
+
+/// The Unix time in milliseconds of an ISO 8601 date with a time zone.
+pub fn unix_ms(text: &str) -> Option<i64> {
+    text.parse::<jiff::Timestamp>()
+        .ok()
+        .map(jiff::Timestamp::as_millisecond)
 }

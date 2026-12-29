@@ -26,6 +26,7 @@ use super::{
 use crate::{
     appearance::{HeaderParts, TabPosition, TabSettings},
     icons::sharp_svg,
+    more_settings::{HISTORY_URL, LINK_TIPS, PERSONAL_EMOTES, PICKS},
     poll_banner::PollSize,
     theme::Theme,
 };
@@ -464,7 +465,7 @@ impl ChatWindow {
             .child(text.into())
     }
 
-    fn check_box(&self, on: bool) -> Div {
+    pub(super) fn check_box(&self, on: bool) -> Div {
         let pixel = self.scaled(1.0);
         let tick = move || {
             canvas(
@@ -1290,7 +1291,10 @@ impl ChatWindow {
                 .py(self.scaled(2.0))
                 .children(labels.iter().map(|&label| self.general_button(label, cx))),
             Row::Combo(label @ "Zoom", _, hint) => self.zoom_row(label, hint, cx),
-            Row::Combo(label, value, hint) if display::COMBOS.contains(&label) => {
+            Row::Combo(label, value, hint) | Row::Field(label, value, hint)
+                if display::COMBOS.contains(&label)
+                    || PICKS.iter().any(|pick| pick.label == label) =>
+            {
                 self.general_pick(label, value, hint, cx)
             }
             Row::Combo(label, value, hint) => self
@@ -1318,6 +1322,18 @@ impl ChatWindow {
                             .child(self.text_field(path, "", enabled, cx)),
                     )
             }
+            Row::Input(label @ "Message history URL", placeholder, hint) => div()
+                .flex()
+                .items_center()
+                .gap(self.scaled(6.0))
+                .py(self.scaled(4.0))
+                .child(self.label(label, hint).flex_none())
+                .child(div().flex().flex_1().min_w_0().child(self.text_field(
+                    HISTORY_URL,
+                    placeholder,
+                    true,
+                    cx,
+                ))),
             Row::Input(label, placeholder, hint) => div()
                 .flex()
                 .items_center()
@@ -1591,13 +1607,29 @@ impl ChatWindow {
                         cx.notify();
                     }))
             }
-            // "Enable" is also the label of the link previews box, which is off by default.
+            // the box of the emotes; that of the link previews is off by default
             "Enable" if default => {
                 let on = self.appearance.emote_images;
                 self.checkbox("emote-images", label, on)
                     .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
                         let key = crate::appearance::EMOTE_IMAGES;
                         this.set_display_option(key, (!on).into(), cx);
+                    }))
+            }
+            "Enable" => {
+                let on = self.appearance.more.is_on(LINK_TIPS.path);
+                self.checkbox("link-tips", label, on).on_click(cx.listener(
+                    move |this, _: &ClickEvent, _, cx| {
+                        this.set_display_option(LINK_TIPS.path, (!on).into(), cx);
+                    },
+                ))
+            }
+            // the second checkbox of this name
+            label if label == PERSONAL_EMOTES.label && hint => {
+                let on = self.appearance.more.is_on(PERSONAL_EMOTES.path);
+                self.checkbox("personal-emotes", label, on)
+                    .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                        this.set_display_option(PERSONAL_EMOTES.path, (!on).into(), cx);
                     }))
             }
             _ => {
@@ -1632,8 +1664,13 @@ impl ChatWindow {
     }
 
     fn accounts_page(&self, cx: &mut Context<Self>) -> Div {
+        // as in `AccountModel`: the accounts of each site below its name
+        let twitch = self.twitch_accounts();
+        let twitch_count = twitch.len();
         let accounts = self.accounts.accounts();
-        let selected = self.table_row.and_then(|row| accounts.get(row));
+        let selected = self.table_row;
+        let of_twitch = selected.and_then(|row| twitch.get(row).cloned());
+        let selected = selected.and_then(|row| accounts.get(row.checked_sub(twitch_count)?));
         let name = selected.map(|account| account.username().to_owned());
         let buttons = div()
             .flex()
@@ -1649,6 +1686,11 @@ impl ChatWindow {
             .child(
                 self.settings_button("remove", "Remove", true)
                     .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                        if let Some(name) = &of_twitch {
+                            this.table_row = None;
+                            this.change_twitch_accounts(cx, |accounts| accounts.remove(name));
+                            return;
+                        }
                         let Some(name) = name.clone() else {
                             return;
                         };
@@ -1659,33 +1701,38 @@ impl ChatWindow {
                     })),
             );
         let accent = self.color("accent");
-        let rows = accounts.iter().enumerate().map(|(index, account)| {
+        let row = |index: usize, name: String| {
             div()
                 .id(("account", index))
                 .px(self.scaled(6.0))
                 .cursor_pointer()
                 .when(self.table_row == Some(index), |row| row.bg(accent))
-                .child(account.display_name().to_owned())
+                .child(name)
                 .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
                     this.table_row = Some(index);
                     cx.notify();
                 }))
+        };
+        let site = |name: &'static str| {
+            div()
+                .px(self.scaled(6.0))
+                .text_size(self.scaled(21.0))
+                .line_height(self.scaled(30.0))
+                .font_weight(FontWeight::LIGHT)
+                .child(name)
+        };
+        let twitch = twitch.into_iter().enumerate();
+        let dgg = accounts.iter().enumerate().map(|(index, account)| {
+            let name = account.display_name().to_owned();
+            row(twitch_count + index, name)
         });
         let list = div()
             .min_h(self.scaled(448.0))
             .bg(rgb(0x33_33_33))
-            // the name of the site above its accounts, as in `AccountModel`
-            .when(!accounts.is_empty(), |list| {
-                list.child(
-                    div()
-                        .px(self.scaled(6.0))
-                        .text_size(self.scaled(21.0))
-                        .line_height(self.scaled(30.0))
-                        .font_weight(FontWeight::LIGHT)
-                        .child("Dgg"),
-                )
-            })
-            .children(rows);
+            .children((twitch_count > 0).then(|| site("Twitch")))
+            .children(twitch.map(|(index, name)| row(index, name)))
+            .children((!accounts.is_empty()).then(|| site("Dgg")))
+            .children(dgg);
         div().child(buttons).child(list)
     }
 

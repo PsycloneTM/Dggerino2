@@ -62,11 +62,40 @@ impl HeaderThumbnail {
     }
 }
 
+/// What is told about a stream, on any platform.
+#[derive(Debug, Clone, Default)]
+pub(super) struct StreamFacts {
+    pub is_live: bool,
+    /// What the header has in brackets, such as `live`.
+    pub state: String,
+    pub is_rerun: bool,
+    pub title: String,
+    pub game: String,
+    pub uptime: String,
+    pub viewers: u64,
+}
+
+impl From<&DggStreamInfo> for StreamFacts {
+    fn from(stream: &DggStreamInfo) -> Self {
+        Self {
+            is_live: stream.is_live,
+            state: "live".to_owned(),
+            is_rerun: false,
+            title: stream.title.clone(),
+            game: stream.game.clone(),
+            uptime: stream.uptime(),
+            viewers: stream.viewers,
+        }
+    }
+}
+
 /// What the tooltip shows, taken when the pointer comes to rest.
 pub(super) struct StreamTip {
-    pub stream: DggStreamInfo,
+    pub stream: StreamFacts,
     /// The number of the size setting, 0 for no picture.
     pub size: u64,
+    /// The height of the picture, unless it is that of the size setting.
+    pub height: Option<f32>,
     pub picture: Option<Arc<Image>>,
     /// Streamer mode hides the uptime and the viewers.
     pub hide_counts: bool,
@@ -93,7 +122,8 @@ impl Render for StreamTip {
                 .child("Offline")
                 .child(div().min_h(px(16.0)).child(title));
         }
-        let height = self.size.min(4) as f32 * SIZE_STEP;
+        let height = self.height;
+        let height = height.unwrap_or(self.size.min(4) as f32 * SIZE_STEP);
         let picture = (self.size > 0).then(|| match self.picture.clone() {
             // cropped to 16:9, as the website shows it
             Some(picture) => img(picture)
@@ -107,8 +137,13 @@ impl Render for StreamTip {
             div().text_color(rgb(0x80_88_92)).child("<Streamer Mode>")
         } else {
             div().child(format!(
-                "Live for {} with {} viewers",
-                stream.uptime(),
+                "{} for {} with {} viewers",
+                if stream.is_rerun {
+                    "Vod-casting"
+                } else {
+                    "Live"
+                },
+                stream.uptime,
                 super::grouped(stream.viewers)
             ))
         };

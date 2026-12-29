@@ -1,12 +1,16 @@
 # twitch-eventsub
 
-Twitch EventSub websocket: serde payload structs (27 types), session and subscription management.
+Twitch EventSub: what moderators and AutoMod do in a channel.
 
 - **Replaces (C++):** `lib/twitch-eventsub-ws/**`, `providers/twitch/eventsub/*`
 - **Owning WP:** WP-405
-- **Tests to port:** `EventSubMessages` (+82 snapshots)
-- **Planned dependencies (plan section 4.2):** chat-net, chat-model
-- **Status:** empty crate from WP-001; nothing implemented yet
+- **Status:** the 7 kinds of events that the application subscribes to, and the connections with their subscriptions,
+  keepalives and reconnects. Tested against a local server, not Twitch.
 
-This crate has no dependencies yet so that `Cargo.lock` stays valid. Add each one with the WP that
-needs it. Core crates must not depend on any UI toolkit (plan section 3.5).
+| Module | What it does |
+| --- | --- |
+| `events` | reads events |
+| `controller` | connections and subscriptions |
+
+The chat lines are built in `twitch-chat` (`eventsub_messages`), whose tests compare them with the 82 snapshots of
+`EventSubMessages`. The other 20 payloads of the C++ library are left out, since the application never asked for them.

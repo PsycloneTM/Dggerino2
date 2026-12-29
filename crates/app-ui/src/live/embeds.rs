@@ -39,11 +39,11 @@ use crate::fonts::GpuiMeasurer;
 const HEADING_ROOM: f32 = 30.0;
 const CELL_ROOM: f32 = 6.0;
 const HEADER_HEIGHT: f32 = 20.0;
-const ROW_HEIGHT: f32 = 30.0;
+pub(super) const ROW_HEIGHT: f32 = 30.0;
 /// `QPalette::Base`, `AlternateBase` and the text of what isn't live, dark in every theme.
-const BASE: u32 = 0x33_33_33;
-const ALTERNATE: u32 = 0x44_44_44;
-const GREYED: u32 = 0x7f_7f_7f;
+pub(super) const BASE: u32 = 0x33_33_33;
+pub(super) const ALTERNATE: u32 = 0x44_44_44;
+pub(super) const GREYED: u32 = 0x7f_7f_7f;
 const MENU_WIDTH: f32 = 220.0;
 /// The tooltip wraps at the width of the C++ one.
 const TIP_WIDTH: f32 = 320.0;
@@ -171,7 +171,7 @@ fn key(embed: &DggLiveEmbed) -> (String, String) {
 }
 
 /// Where `key` moves a selection at `at` in a list of `len` rows, `page` of which show.
-fn moved(at: Option<usize>, len: usize, key: &str, page: usize) -> Option<usize> {
+pub(super) fn moved(at: Option<usize>, len: usize, key: &str, page: usize) -> Option<usize> {
     let last = len.checked_sub(1)?;
     let back = matches!(key, "up" | "pageup");
     let step = if key.starts_with("page") {
@@ -184,6 +184,18 @@ fn moved(at: Option<usize>, len: usize, key: &str, page: usize) -> Option<usize>
         None => 0,
         Some(at) if back => at.saturating_sub(step),
         Some(at) => at.saturating_add(step).min(last),
+    })
+}
+
+/// How many whole rows of a table show.
+pub(super) fn rows_in(scroll: &ScrollHandle) -> usize {
+    scroll.bounds_for_item(0).map_or(1, |row| {
+        let rows = f32::from(scroll.bounds().size.height) / f32::from(row.size.height).max(1.0);
+        // a whole, small number of rows
+        #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+        {
+            rows as usize
+        }
     })
 }
 
@@ -326,7 +338,7 @@ fn status(
 }
 
 /// The width of a column whose heading and widest cell are this wide.
-fn column_width(heading: f32, widest: f32, scale: f32) -> f32 {
+pub(super) fn column_width(heading: f32, widest: f32, scale: f32) -> f32 {
     (heading + HEADING_ROOM * scale)
         .max(widest + CELL_ROOM * scale)
         .ceil()
@@ -353,50 +365,31 @@ impl ChatWindow {
             .enumerate()
             .map(|(index, embed)| self.embed_row(index, embed, widths, cx))
             .collect();
+        let sort = self.embeds_view.sort;
         let headings = COLUMNS.map(|(label, column)| {
-            let sort = self.embeds_view.sort;
-            let pixel = self.scaled(1.0);
-            let arrow = (sort.column == column).then(|| {
-                let glyph = if sort.ascending {
-                    SCROLL_UP
-                } else {
-                    SCROLL_DOWN
-                };
-                canvas(
-                    |_, _, _| (),
-                    move |bounds, (), window, _| {
-                        paint_glyph(window, bounds.origin, pixel, &glyph, 0xc0_c0_c0);
-                    },
-                )
-                .absolute()
-                .right(pixel * 5.0)
-                .top(pixel * 7.0)
-                .w(pixel * 8.0)
-                .h(pixel * 4.0)
-            });
-            div()
-                .id(label)
-                .relative()
-                .size_full()
-                .flex()
-                .items_center()
-                .justify_center()
-                .child(label)
-                .children(arrow)
-                .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+            let arrow = (sort.column == column).then_some(sort.ascending);
+            self.table_heading(label, arrow).on_click(cx.listener(
+                move |this, _: &ClickEvent, _, cx| {
                     this.embeds_view.sort = this.embeds_view.sort.clicked(column);
                     this.embed_menu = None;
                     cx.notify();
-                }))
+                },
+            ))
         });
-        let mut slots = widths.into_iter();
-        let header = header_strip(self.scaled(HEADER_HEIGHT))
-            .border_color(rgb(0x24_24_24))
-            .children(headings.map(|heading| match slots.next() {
-                Some(width) => header_edge(div().flex_none().w(width).h_full()).child(heading),
-                None => div().flex_1().min_w_0().h_full().child(heading),
-            }))
-            .child(header_shine());
+        self.table_window()
+            .child(self.input_box(&self.embeds_search).flex_none())
+            .children(status)
+            .child(self.stream_table(
+                "dgg-embeds-list",
+                self.table_header(headings, widths),
+                &self.embeds_view.scroll,
+                rows,
+            ))
+            .children(self.embed_menu_layer(cx))
+    }
+
+    /// What a window with a table is drawn on.
+    pub(super) fn table_window(&self) -> Div {
         div()
             .relative()
             .size_full()
@@ -408,31 +401,79 @@ impl ChatWindow {
             .text_color(rgb(0xff_ff_ff))
             .text_size(self.scaled(12.0))
             .line_height(self.scaled(16.0))
-            .child(self.input_box(&self.embeds_search).flex_none())
-            .children(status)
+    }
+
+    /// A heading, with an arrow if the table is sorted by it: up if `ascending`.
+    pub(super) fn table_heading(
+        &self,
+        label: &'static str,
+        ascending: Option<bool>,
+    ) -> Stateful<Div> {
+        let pixel = self.scaled(1.0);
+        let arrow = ascending.map(|ascending| {
+            let glyph = if ascending { SCROLL_UP } else { SCROLL_DOWN };
+            canvas(
+                |_, _, _| (),
+                move |bounds, (), window, _| {
+                    paint_glyph(window, bounds.origin, pixel, &glyph, 0xc0_c0_c0);
+                },
+            )
+            .absolute()
+            .right(pixel * 5.0)
+            .top(pixel * 7.0)
+            .w(pixel * 8.0)
+            .h(pixel * 4.0)
+        });
+        div()
+            .id(label)
+            .relative()
+            .size_full()
+            .flex()
+            .items_center()
+            .justify_center()
+            .child(label)
+            .children(arrow)
+    }
+
+    /// The line of headings. The last one takes what is left.
+    pub(super) fn table_header(&self, headings: [Stateful<Div>; 5], widths: [Pixels; 4]) -> Div {
+        let mut slots = widths.into_iter();
+        header_strip(self.scaled(HEADER_HEIGHT))
+            .border_color(rgb(0x24_24_24))
+            .children(headings.map(|heading| match slots.next() {
+                Some(width) => header_edge(div().flex_none().w(width).h_full()).child(heading),
+                None => div().flex_1().min_w_0().h_full().child(heading),
+            }))
+            .child(header_shine())
+    }
+
+    pub(super) fn stream_table(
+        &self,
+        id: &'static str,
+        header: Div,
+        scroll: &ScrollHandle,
+        rows: Vec<Stateful<Div>>,
+    ) -> Div {
+        div()
+            .flex()
+            .flex_col()
+            .flex_1()
+            .min_h_0()
+            .bg(rgb(BASE))
+            .border_1()
+            .border_color(rgb(0x27_27_27))
+            .child(header)
             .child(
                 div()
-                    .flex()
-                    .flex_col()
+                    .id(id)
                     .flex_1()
                     .min_h_0()
-                    .bg(rgb(BASE))
-                    .border_1()
-                    .border_color(rgb(0x27_27_27))
-                    .child(header)
-                    .child(
-                        div()
-                            .id("dgg-embeds-list")
-                            .flex_1()
-                            .min_h_0()
-                            .overflow_y_scroll()
-                            .track_scroll(&self.embeds_view.scroll)
-                            .flex()
-                            .flex_col()
-                            .children(rows),
-                    ),
+                    .overflow_y_scroll()
+                    .track_scroll(scroll)
+                    .flex()
+                    .flex_col()
+                    .children(rows),
             )
-            .children(self.embed_menu_layer(cx))
     }
 
     /// The widths of all columns but the title, which takes what is left.
@@ -453,7 +494,7 @@ impl ChatWindow {
     }
 
     /// One line of the table.
-    fn embed_cells<E: IntoElement>(
+    pub(super) fn embed_cells<E: IntoElement>(
         &self,
         [stream, platform, watchers, viewers, title]: [E; 5],
         widths: [Pixels; 4],
@@ -586,15 +627,7 @@ impl ChatWindow {
             }
             return true;
         }
-        let scroll = &self.embeds_view.scroll;
-        let page = scroll.bounds_for_item(0).map_or(1, |row| {
-            let rows = f32::from(scroll.bounds().size.height) / f32::from(row.size.height).max(1.0);
-            // a whole, small number of rows
-            #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
-            {
-                rows as usize
-            }
-        });
+        let page = rows_in(&self.embeds_view.scroll);
         if let Some(next) = moved(at, found.len(), pressed, page) {
             self.embeds_view.selected = found.get(next).map(|embed| key(embed));
             self.embeds_view.scroll.scroll_to_item(next);
@@ -631,25 +664,15 @@ impl ChatWindow {
             entries.push(("Copy stream link", Action::Copy(page)));
         }
 
-        let hover = self.color("splits.messageSeperator");
         let rows: Vec<_> = entries
             .into_iter()
             .enumerate()
             .map(|(index, (label, action))| {
-                div()
-                    .id(label)
-                    .px(self.scaled(12.0))
-                    .py(self.scaled(3.0))
-                    .cursor_pointer()
-                    .hover(move |style| style.bg(hover))
-                    .when(index == first_copy, |row| {
-                        row.border_t_1().border_color(hover)
-                    })
-                    .child(label)
+                self.table_menu_row(label, index == first_copy)
                     .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
                         match &action {
                             Action::Open(url) => crate::links::open(url.as_str(), cx),
-                            Action::Streamlink(url) => this.open_streamlink(url, cx),
+                            Action::Streamlink(url) => this.open_streamlink(url.as_str(), cx),
                             Action::Copy(url) => cx.write_to_clipboard(ClipboardItem::new_string(
                                 url.as_str().to_owned(),
                             )),
@@ -658,9 +681,34 @@ impl ChatWindow {
                     }))
             })
             .collect();
+        Some(self.table_menu(menu.at, rows, Self::close_embed_menu, cx))
+    }
+
+    /// An entry of the menu of a table, with a line above it if asked for.
+    pub(super) fn table_menu_row(&self, label: &'static str, line: bool) -> Stateful<Div> {
+        let hover = self.color("splits.messageSeperator");
+        div()
+            .id(label)
+            .debug_selector(|| label.to_owned())
+            .px(self.scaled(12.0))
+            .py(self.scaled(3.0))
+            .cursor_pointer()
+            .hover(move |style| style.bg(hover))
+            .when(line, |row| row.border_t_1().border_color(hover))
+            .child(label)
+    }
+
+    /// The menu of a table at `at`. A click anywhere else runs `close`.
+    pub(super) fn table_menu(
+        &self,
+        at: Point<Pixels>,
+        rows: Vec<Stateful<Div>>,
+        close: fn(&mut Self, &mut Context<Self>) -> bool,
+        cx: &mut Context<Self>,
+    ) -> Div {
         let close =
-            |this: &mut Self, _: &MouseDownEvent, _: &mut Window, cx: &mut Context<Self>| {
-                this.close_embed_menu(cx);
+            move |this: &mut Self, _: &MouseDownEvent, _: &mut Window, cx: &mut Context<Self>| {
+                close(this, cx);
             };
         let panel = div()
             .w(self.scaled(MENU_WIDTH))
@@ -669,22 +717,20 @@ impl ChatWindow {
             .flex_col()
             .bg(self.color("splits.header.background"))
             .border_1()
-            .border_color(hover)
+            .border_color(self.color("splits.messageSeperator"))
             .occlude()
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
             .children(rows);
-        Some(
-            div()
-                .absolute()
-                .top_0()
-                .left_0()
-                .size_full()
-                .occlude()
-                .on_mouse_down(MouseButton::Left, cx.listener(close))
-                .on_mouse_down(MouseButton::Right, cx.listener(close))
-                // kept inside the window
-                .child(anchored().position(menu.at).snap_to_window().child(panel)),
-        )
+        div()
+            .absolute()
+            .top_0()
+            .left_0()
+            .size_full()
+            .occlude()
+            .on_mouse_down(MouseButton::Left, cx.listener(close))
+            .on_mouse_down(MouseButton::Right, cx.listener(close))
+            // kept inside the window
+            .child(anchored().position(at).snap_to_window().child(panel))
     }
 }
 

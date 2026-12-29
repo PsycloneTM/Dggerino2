@@ -11,4 +11,10 @@ publish.workspace = true
 workspace = true
 
 [dependencies]
+chat-model = { path = "../chat-model" }
 chat-net = { path = "../chat-net" }
+serde_json = "1"
+url = "2"
+
+[dev-dependencies]
+tokio = { version = "1", features = ["rt", "macros", "net", "io-util"] }

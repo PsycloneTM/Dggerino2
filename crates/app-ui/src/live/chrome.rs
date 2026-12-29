@@ -4,16 +4,11 @@
 //! Windows draws nothing of its frame, so the bar has the minimize, maximize and close buttons.
 //! macOS keeps its traffic lights. Linux keeps the frame of the desktop above this bar.
 
-use app_core::settings::SettingsStore;
 use dgg::{DggAccountData, DggLiveStream};
 use gpui::prelude::*;
 use gpui::{
     ClickEvent, Context, Div, Pixels, SharedString, Stateful, Window, WindowControlArea, div, px,
 };
-
-use platform::streamlink;
-use tokio::sync::oneshot;
-use url::Url;
 
 use super::{
     ChatWindow,
@@ -21,6 +16,7 @@ use super::{
     popup::PopupKind,
     surfaces::MAIN,
 };
+use crate::icons::sharp_svg;
 use crate::saved::{save_accounts, save_value};
 
 /// The bar's height at scale 1.
@@ -84,42 +80,6 @@ impl ChatWindow {
         }
     }
 
-    /// Starts Streamlink as `/external/streamlink` says, read now so that edits to the file
-    /// count. A failure is told in the chat.
-    pub(super) fn open_streamlink(&mut self, url: &Url, cx: &mut Context<Self>) {
-        let store = self
-            .settings_file
-            .as_ref()
-            .and_then(|file| SettingsStore::load(file).ok());
-        let value = |path: &str| store.as_ref().and_then(|store| store.value(path));
-        let text = |path: &str| {
-            let value = value(path);
-            value.and_then(|value| value.as_str().map(str::to_owned))
-        };
-        let custom = value("/external/streamlink/useCustomPath")
-            .and_then(|value| value.as_bool())
-            .unwrap_or(false);
-        let settings = streamlink::Settings {
-            custom_directory: custom
-                .then(|| text("/external/streamlink/customPath").unwrap_or_default()),
-            quality: text("/external/streamlink/quality").unwrap_or_default(),
-            options: text("/external/streamlink/options").unwrap_or_default(),
-        };
-        self.notice(&format!("Opening {url} in Streamlink ..."), cx);
-        let (failed, failure) = oneshot::channel();
-        streamlink::open(&settings, url.as_str(), move |message| {
-            // fails only once the window is gone
-            let _ = failed.send(message);
-        });
-        cx.spawn(async move |this, cx| {
-            // an error means Streamlink ended well
-            if let Ok(message) = failure.await {
-                let _ = this.update(cx, |this: &mut Self, cx| this.notice(&message, cx));
-            }
-        })
-        .detach();
-    }
-
     /// The height of the window's own title bar, which popups don't have.
     pub(super) fn bar_height(&self) -> Pixels {
         if self.current == MAIN {
@@ -140,6 +100,10 @@ impl ChatWindow {
         // the label of the C++ has less room at its left
         let more = self.scaled(4.0);
         let hover = self.hover_fill();
+        // `Notebook.cpp` adds these buttons to the tabs, where they can be hidden, only when it
+        // cannot draw its own window frame: not on Windows. There only the name is shown.
+        let fixed = cfg!(windows);
+        let expired = !fixed && self.login_expired();
         let user = div()
             .id("user")
             .debug_selector(|| "user".to_owned())
@@ -150,7 +114,15 @@ impl ChatWindow {
             .hover(move |style| style.bg(hover))
             .pl(self.scaled(10.0))
             .pr(self.scaled(6.0))
-            .child(self.user_name.clone())
+            .when(expired, |user| {
+                let icon = sharp_svg("buttons/account-expired.svg", self.scaled(24.0));
+                user.flex().items_center().gap(self.scaled(4.0)).child(
+                    div()
+                        .debug_selector(|| "login-expired".to_owned())
+                        .child(icon),
+                )
+            })
+            .child(self.shown_name())
             .child(super::ripple::ripple(self.appearance.theme.is_light()))
             .child(
                 gpui::canvas(move |bounds, _, _| place.set(bounds), |_, (), _, _| ())
@@ -189,10 +161,7 @@ impl ChatWindow {
                 cx.notify();
             }));
         let maximized = window.is_maximized();
-        // `Notebook.cpp` adds these buttons to the tabs, where they can be hidden, only when it
-        // cannot draw its own window frame: not on Windows.
-        let fixed = cfg!(windows);
-        let user_shown = fixed || !self.appearance.hide_user_button;
+        let user_shown = fixed || expired || !self.appearance.hide_user_button;
         // never lock anyone out of the settings
         let settings_shown = fixed
             || super::SAFE_MODE.load(std::sync::atomic::Ordering::Relaxed)
@@ -362,6 +331,7 @@ impl ChatWindow {
     pub(super) fn save(&self, path: &str, value: serde_json::Value) {
         if let Some(file) = &self.settings_file {
             save_value(file, path, value);
+            self.twitch_settings_changed();
         }
     }
 }

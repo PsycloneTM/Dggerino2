@@ -2,13 +2,63 @@
 //! Ignored phrases, from the `/ignore/phrases` setting: a phrase blocks a message or replaces
 //! part of it.
 //!
-//! Ported from `src/controllers/ignores/`. Keeping Twitch emotes in place through a replacement
-//! is left to WP-404, and ignored users are not here yet.
+//! Ported from `src/controllers/ignores/`. `twitch-chat` keeps Twitch emotes in place through a
+//! replacement and asks about blocked users.
+
+use std::ops::Range;
 
 use pcre2::bytes::Regex;
 use serde::{Deserialize, Serialize};
 
 use crate::pattern;
+
+/// When messages of blocked Twitch users are shown (`ShowIgnoredUsersMessages`), as saved in
+/// `/ignore/showBlockedUsers`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum ShowBlockedUsers {
+    /// Never.
+    #[default]
+    Never,
+    /// Where the user is a moderator or the broadcaster.
+    IfModerator,
+    /// In the user's own channel.
+    IfBroadcaster,
+}
+
+impl ShowBlockedUsers {
+    /// The saved value. Unknown ones are never, as the C++ `switch` leaves them.
+    #[must_use]
+    pub fn from_i32(value: i32) -> Self {
+        match value {
+            1 => Self::IfModerator,
+            2 => Self::IfBroadcaster,
+            _ => Self::Never,
+        }
+    }
+
+    /// Whether they are shown in a channel where the user has these roles.
+    #[must_use]
+    pub fn shows(self, is_mod: bool, is_broadcaster: bool) -> bool {
+        match self {
+            Self::Never => false,
+            Self::IfModerator => is_mod || is_broadcaster,
+            Self::IfBroadcaster => is_broadcaster,
+        }
+    }
+}
+
+/// One replacement that was just made.
+#[derive(Debug, Clone, Copy)]
+pub struct Replacement<'a> {
+    /// The phrase that matched.
+    pub phrase: &'a IgnorePhrase,
+    /// The message after the replacement.
+    pub content: &'a str,
+    /// Where the new text is in `content`, in bytes.
+    pub range: (usize, usize),
+    /// The text that was there before.
+    pub removed: &'a str,
+}
 
 /// A pattern that matches this often in one message gives up.
 const MAX_REPLACEMENTS: usize = 128;
@@ -102,8 +152,37 @@ impl IgnorePhrase {
         }
     }
 
+    /// What it is replaced with. A pattern's groups are `\1`, `\2` and so on.
+    #[must_use]
+    pub fn replacement(&self) -> &str {
+        &self.replace
+    }
+
+    fn replace_at(
+        &self,
+        content: &mut String,
+        found: Range<usize>,
+        replacement: &str,
+        on_replace: &mut dyn FnMut(Replacement<'_>),
+    ) -> usize {
+        let removed = content[found.clone()].to_owned();
+        let end = found.start + replacement.len();
+        content.replace_range(found.clone(), replacement);
+        on_replace(Replacement {
+            phrase: self,
+            content,
+            range: (found.start, end),
+            removed: &removed,
+        });
+        end
+    }
+
     /// Replaces every occurrence in `content`. `false` if there were too many to go on.
-    fn replace_in(&self, content: &mut String) -> bool {
+    fn replace_in(
+        &self,
+        content: &mut String,
+        on_replace: &mut dyn FnMut(Replacement<'_>),
+    ) -> bool {
         if self.pattern.is_empty() {
             return true;
         }
@@ -112,8 +191,7 @@ impl IgnorePhrase {
             while let Some(found) =
                 pattern::find_text(content, &self.pattern, self.case_sensitive, from)
             {
-                from = found.start + self.replace.len();
-                content.replace_range(found, &self.replace);
+                from = self.replace_at(content, found, &self.replace, on_replace);
             }
             return true;
         }
@@ -127,8 +205,7 @@ impl IgnorePhrase {
                 return true;
             };
             let replacement = pattern::expand(&self.replace, regex, &locations, content);
-            from = found.start + replacement.len();
-            content.replace_range(found, &replacement);
+            from = self.replace_at(content, found, &replacement, on_replace);
         }
         // As the C++: reaching the limit gives up, whether or not more would have matched.
         false
@@ -145,8 +222,17 @@ pub fn is_blocked(phrases: &[IgnorePhrase], message: &str) -> bool {
 
 /// Applies the replacing phrases to `content`, in order.
 pub fn replace_phrases(phrases: &[IgnorePhrase], content: &mut String) {
+    replace_phrases_with(phrases, content, &mut |_| {});
+}
+
+/// Like [`replace_phrases`], and tells `on_replace` about each replacement.
+pub fn replace_phrases_with(
+    phrases: &[IgnorePhrase],
+    content: &mut String,
+    on_replace: &mut dyn FnMut(Replacement<'_>),
+) {
     for phrase in phrases.iter().filter(|phrase| !phrase.is_block) {
-        if !phrase.replace_in(content) {
+        if !phrase.replace_in(content, on_replace) {
             "Too many replacements - check your ignores!".clone_into(content);
             return;
         }

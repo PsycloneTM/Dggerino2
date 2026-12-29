@@ -35,11 +35,13 @@ mod change_channel;
 mod chrome;
 mod complete;
 mod confirm;
+mod debug;
 mod dialogs;
 mod display;
 mod editors;
 mod embeds;
 mod filters;
+mod followed;
 mod general_rows;
 mod general_tips;
 mod geometry;
@@ -49,36 +51,49 @@ mod hotkeys;
 mod lists;
 mod login;
 mod menus;
+mod moderation;
+mod notifications;
 mod pages;
 mod panes;
 mod parts;
 mod popup;
+mod replies;
 mod resize;
 mod ripple;
 mod search;
 mod settings;
+mod spelling;
 mod splits;
 mod stream_tip;
+mod streamlink;
 mod stress;
 mod surfaces;
 mod switcher;
 mod tab_look;
 mod tables;
 mod tabs;
+mod twitch;
+mod twitch_card;
+mod twitch_lists;
+mod twitch_menu;
+mod twitch_names;
+mod twitch_pin;
 #[cfg(test)]
 mod ui_tests;
 mod update;
+mod upload;
 mod user_card;
 
 pub(crate) use tabs::LAYOUT_FILE;
 
-use complete::{NameList, Names};
+use complete::{Name, NameList, Names};
 use embeds::{EmbedMenu, EmbedsView};
 use history_search::HistorySearch;
 use lists::EmoteTab;
 use menus::MenuKind;
 use popup::PopupKind;
 use settings::{Page, Snapshot};
+use stream_tip::StreamFacts;
 use switcher::Switcher;
 use tables::Cell;
 
@@ -111,21 +126,22 @@ use chat_rules::{
     filters::Subject,
     highlights::{Highlights, Line},
     nicknames::nickname_for,
+    notifications::NotificationController,
 };
 use dgg::{
     AccountManager, DggAccount, DggAccountData, DggChatHost, DggChatServer, DggLiveEmbed, DggPin,
     DggPoll, DggProfile, DggStreamInfo, DggUser, VERIFY_TIMEOUT,
     builder::chat::{ChatHost, Highlight, HighlightAlert, HighlightArgs},
-    channel::DggChannelEvent,
+    channel::{DggChannel, DggChannelEvent},
     socket::DggWebSocketConfig,
     verify_login_key,
 };
 use gpui::prelude::*;
 use gpui::{
-    AnyWindowHandle, App, ClickEvent, ClipboardItem, Context, Div, Entity, FocusHandle, FontWeight,
-    KeyDownEvent, ModifiersChangedEvent, MouseButton, MouseDownEvent, QuitMode, ScrollHandle,
-    Stateful, Subscription, Task, TitlebarOptions, Window, WindowAppearance, WindowBounds,
-    WindowHandle, WindowOptions, div, px, relative, rgb, svg,
+    Animation, AnimationExt, AnyWindowHandle, App, ClickEvent, ClipboardItem, Context, Div, Entity,
+    FocusHandle, FontWeight, KeyDownEvent, ModifiersChangedEvent, MouseButton, MouseDownEvent,
+    QuitMode, ScrollHandle, Stateful, Subscription, Task, TitlebarOptions, Window,
+    WindowAppearance, WindowBounds, WindowHandle, WindowOptions, div, px, relative, rgb, rgba, svg,
 };
 use platform::sound::SoundPlayer;
 use tokio::sync::{
@@ -145,6 +161,7 @@ use crate::{
     restore::{self, Start},
     saved::{Rules, dismissed_pin, rules, save_dismissed_pin},
     topmost,
+    twitch::{Chat, Twitch},
 };
 
 /// Messages kept in the channel and in the view.
@@ -379,6 +396,8 @@ fn banner_text(view: &Entity<BannerView>, cx: &App) -> impl IntoElement + use<> 
 enum Command {
     /// What chat knows of this user, for the user card.
     UserCard(String),
+    /// An image POST, with a reply for the originating input box.
+    Upload(Box<upload::Request>),
     /// A line from the input box.
     Say(String),
     /// A vote for this option (from 1) of the running poll.
@@ -473,7 +492,7 @@ impl ChannelMessages<ImagePtr, ImageSet> for Messages {
 }
 
 /// The local time of day of a Unix time in milliseconds.
-fn local_time(timestamp_ms: i64) -> TimeOfDay {
+pub(crate) fn local_time(timestamp_ms: i64) -> TimeOfDay {
     let Ok(timestamp) = jiff::Timestamp::from_millisecond(timestamp_ms) else {
         return TimeOfDay::default();
     };
@@ -557,6 +576,8 @@ impl ChatHost<ImagePtr, ImageSet> for Host {
             flags: message.flags.get(),
             is_self: args.is_self,
             received_whisper: args.received_whisper,
+            badges: &message.twitch_badges,
+            announcement_color: message.announcement_color,
             subject: Subject::of(message),
         })?;
         Some(Highlight {
@@ -709,11 +730,6 @@ async fn serve(
             if let Some(text) = &greeting {
                 notice(&updates, text);
             }
-            if crate::crash::take_recovered() {
-                let text = "Dggerino unexpectedly crashed and restarted. You can disable \
-                            automatic restarts in the settings.";
-                notice(&updates, text);
-            }
             sockets = Some(server.start());
         } else if !chat_shown && let Some((socket, live_socket)) = sockets.take() {
             socket.stop();
@@ -749,6 +765,9 @@ async fn serve(
                     }
                     Some(Command::Say(line)) => server.channel().send_message(&line),
                     Some(Command::Vote(option)) => server.cast_poll_vote(option),
+                    Some(Command::Upload(request)) => {
+                        tokio::spawn(request.send(network.clone()));
+                    }
                     Some(Command::Thumbnail(url)) => {
                         let network = network.clone();
                         let updates = updates.clone();
@@ -785,12 +804,12 @@ async fn serve(
                             NameKind::Emote => server
                                 .emote_menu()
                                 .into_iter()
-                                .map(|(name, emote)| (name, Some(emote)))
+                                .map(Name::dgg)
                                 .collect(),
                             NameKind::User => {
                                 let mut nicks = server.channel().nicks();
                                 nicks.sort_by_cached_key(|nick| nick.to_lowercase());
-                                nicks.into_iter().map(|nick| (nick, None)).collect()
+                                nicks.into_iter().map(Name::user).collect()
                             }
                         };
                         let _ = updates.send(Update::Names(kind, names));
@@ -973,6 +992,7 @@ fn input_style(appearance: &Appearance) -> input::InputStyle {
         background: themed("splits.input.background"),
         caret: themed("messages.textColors.caret"),
         placeholder: themed("messages.textColors.chatPlaceholder"),
+        selection: rgba(0x3311ff30),
         scale: appearance.scale,
         size: 14.0 * appearance.scale,
         limit: None,
@@ -1013,6 +1033,7 @@ fn settings_input_style() -> input::InputStyle {
         background: rgb(0x33_33_33),
         caret: rgb(0xff_ff_ff),
         placeholder: rgb(0x88_88_88),
+        selection: rgba(0x3311ff30),
         // the settings window doesn't zoom
         size: 14.0,
         scale: 1.0,
@@ -1029,8 +1050,15 @@ fn chat_input_style(appearance: &Appearance) -> input::InputStyle {
         chat_model::font_style::FontStyle::ChatMedium,
         appearance.scale,
     );
+    // `SplitInput::updateTextEditPalette`
+    let selection = if appearance.theme.is_light() {
+        rgb(0x68_b1_ff)
+    } else {
+        color(appearance.theme.color("tabs.selected.backgrounds.regular"))
+    };
     input::InputStyle {
-        // only "Highlight" does anything here; "Prevent" is for Twitch chats in C++
+        selection,
+        // "Prevent" is for Twitch chats only, see `limit_input`
         limit: (appearance.message_overflow == 0).then_some(MESSAGE_LIMIT),
         size,
         ..input_style(appearance)
@@ -1053,6 +1081,8 @@ struct ChatWindow {
     /// Whether the window had the keyboard when it was last drawn.
     window_active: bool,
     /// Where a dismissed pin is remembered.
+    uploader: upload::State,
+    spelling: spelling::State,
     settings_file: Option<PathBuf>,
     /// The update that the title bar has a button for.
     update_state: Option<update::UpdateState>,
@@ -1100,6 +1130,8 @@ struct ChatWindow {
     closed_splits: ClosedSplits,
     /// Where the window was last seen to be; `None` until it moves or is resized.
     placement: Option<geometry::Placement>,
+    /// Where the emote menu is or was, once it was opened.
+    emote_place: Option<app_core::window_layout::Rect>,
     /// The wait before that is saved.
     placement_save: Option<Task<()>>,
     /// Whether each split shows the buttons that add one beside it.
@@ -1128,6 +1160,12 @@ struct ChatWindow {
     embeds_search: Entity<input::TextInput>,
     embeds_query: String,
     embed_menu: Option<EmbedMenu>,
+    followed: followed::FollowedView,
+    streamlink: streamlink::StreamlinkDialogs,
+    /// When the time to wait was last looked at, and whether there was any.
+    wait_tick: (Instant, bool),
+    /// Reads the theme again and again, for its author.
+    theme_reload: Option<Task<()>>,
     /// Sorting, selection, pictures and connection state of the embeds window.
     embeds_view: EmbedsView,
     header_thumbnail: stream_tip::HeaderThumbnail,
@@ -1135,6 +1173,10 @@ struct ChatWindow {
     main: AnyWindowHandle,
     emote_view: Entity<BannerView>,
     user_list: lists::UserList,
+    /// How many lists of chatters were asked of Twitch.
+    chatter_lists: u64,
+    /// The chat of Twitch that the emote menu is for, or `None` for destiny.gg.
+    emote_chat: Option<Chat>,
     /// The lower edge of the header of the split in use.
     header_bottom: std::rc::Rc<std::cell::Cell<gpui::Pixels>>,
     _list_events: [Subscription; 3],
@@ -1156,6 +1198,11 @@ struct ChatWindow {
     users: Vec<DggUser>,
     /// Who the user card shows.
     user_card: Option<user_card::UserCard>,
+    /// How many cards of Twitch users were opened.
+    cards: u64,
+    /// The chat that a command runs in if it isn't that of the split in use; `None` within it
+    /// for destiny.gg.
+    acting_in: Option<Option<Chat>>,
     /// The box the user card's notes are written in.
     note_input: Entity<input::TextInput>,
     /// The user card stays open when another window gets the keyboard.
@@ -1210,8 +1257,12 @@ struct ChatWindow {
     hotkey_editor: editors::HotkeyEditor,
     filter_creator: editors::FilterCreator,
     rename: tabs::Rename,
-    /// The split "Change channel" was opened for.
-    channel_target: Option<change_channel::Target>,
+    mode_question: moderation::ModeQuestion,
+    /// The channels that the user is told about when they go live.
+    notifications: NotificationController,
+    /// Asks every minute which of them are live.
+    _live_checks: Task<()>,
+    channel_dialog: change_channel::ChannelDialog,
     /// The split header under the pointer, which shows the stream's tooltip.
     header_hovered: Option<gpui::EntityId>,
     timeouts: editors::TimeoutButtons,
@@ -1230,7 +1281,16 @@ struct ChatWindow {
     unopened: Vec<surfaces::Unopened>,
     /// The other windows. No handle yet while one is opening.
     popups: Vec<(PopupKind, Option<WindowHandle<popup::Popup>>)>,
+    /// The windows of reply threads.
+    threads: Vec<panes::Pane>,
+    unopened_threads: Vec<replies::UnopenedThread>,
     accounts: AccountManager,
+    /// `None` if it could not start.
+    twitch: Option<Twitch>,
+    /// The Twitch account whose login expired last.
+    expired_login: Option<twitch_chat::accounts::TwitchAccount>,
+    /// Applies what Twitch tells.
+    _twitch_updates: Task<()>,
     /// Who the chat is connected as, for the title bar.
     user_name: String,
     theme_name: String,
@@ -1291,6 +1351,9 @@ impl ChatWindow {
             input.update(cx, |input, cx| input.set_style(style, cx));
         }
         self.embeds_search.update(cx, |input, cx| {
+            input.set_style(embeds_input_style(&self.appearance), cx);
+        });
+        self.followed.search().update(cx, |input, cx| {
             input.set_style(embeds_input_style(&self.appearance), cx);
         });
         // each window has its own history search box
@@ -1385,7 +1448,7 @@ impl ChatWindow {
 
     /// Empties what came from the chat, for a new connection.
     fn forget_chat(&mut self, cx: &mut Context<Self>) {
-        for view in self.chat_views() {
+        for view in self.dgg_views() {
             view.update(cx, |view, cx| view.clear_messages(cx));
         }
         self.backlog.clear();
@@ -1445,7 +1508,11 @@ impl ChatWindow {
                 previous,
                 replacement,
             } => self.replace_message(&previous, replacement, cx),
-            Update::Alert(alert) => self.alert(&alert, window, cx),
+            Update::Alert(alert) => {
+                let channel = DggChannel::<ImagePtr, ImageSet>::channel_name();
+                let sound = alert.sound.as_deref();
+                self.alert(channel, sound, alert.window_alert, window, cx);
+            }
             Update::OpenUrl(url) => {
                 if url.starts_with("https://") {
                     crate::links::open(&url, cx);
@@ -1519,6 +1586,11 @@ impl ChatWindow {
             }
             Update::Thumbnail { url, data } => {
                 self.header_thumbnail.arrived(&url, data.as_deref());
+                for pane in self.panes.values_mut().flatten().flatten() {
+                    if let Some(twitch) = &mut pane.twitch {
+                        twitch.thumbnail.arrived(&url, data.as_deref());
+                    }
+                }
                 self.embeds_view.thumbnail_arrived(&url, data);
                 cx.notify();
             }
@@ -1555,7 +1627,7 @@ impl ChatWindow {
             }
             Update::UsersChanged => {
                 let list = PopupKind::List(PanelKind::Viewers);
-                if self.popup_open(list, cx) {
+                if self.user_list.chatters.is_none() && self.popup_open(list, cx) {
                     // fails only if the chat thread is gone
                     let _ = self.typed.send(Command::List(PanelKind::Viewers));
                 }
@@ -1565,7 +1637,7 @@ impl ChatWindow {
                 self.fill_users(cx);
             }
             Update::Account(name) => {
-                for input in self.chat_inputs() {
+                for input in self.inputs_of(panes::Pane::is_dgg) {
                     let hint = panes::placeholder(&name);
                     input.update(cx, |input, cx| input.set_placeholder(hint, cx));
                 }
@@ -1626,6 +1698,14 @@ impl ChatWindow {
     /// One step of the animation clock.
     fn tick(&mut self, cx: &mut Context<Self>) {
         let now = Instant::now();
+        if now.duration_since(self.wait_tick.0) >= Duration::from_secs(1) {
+            // once more when it is over, so that it goes away
+            let waits = self.all_panes().any(|pane| self.send_wait(pane).is_some());
+            if waits || self.wait_tick.1 {
+                cx.notify();
+            }
+            self.wait_tick = (now, waits);
+        }
         // the clock follows wall time whether or not emotes move
         let step = self.clock.tick(now);
         // no window of ours is active while another application is in front
@@ -1735,18 +1815,41 @@ impl ChatWindow {
         gpui::with_draw_reason("this line", || cx.notify());
     }
 
-    fn view_event(&mut self, event: &ViewEvent, window: &mut Window, cx: &mut Context<Self>) {
+    fn view_event(
+        &mut self,
+        view: &Entity<BannerView>,
+        event: &ViewEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         match event {
             // only a split's own chat takes it, where it subscribes
             ViewEvent::Pressed => {}
             ViewEvent::Insert(text) => {
                 let focus = self.input.read(cx).focus_handle.clone();
                 window.focus(&focus, cx);
-                self.input
+                self.click_input()
                     .update(cx, |input, cx| input.insert(text, window, cx));
             }
+            ViewEvent::Mention(name) => {
+                let focus = self.input.read(cx).focus_handle.clone();
+                window.focus(&focus, cx);
+                self.mention(name, window, cx);
+            }
+            ViewEvent::Reply { message, to_root } => {
+                self.reply_to(*message, *to_root, window, cx);
+            }
+            ViewEvent::ViewThread(message) => self.view_thread(*message, window, cx),
+            ViewEvent::Follow(link, message) => self.follow_link(link, *message, cx),
             ViewEvent::Reconnect => self.request_reconnect(cx),
-            ViewEvent::UserCard(nick) => self.open_user_card(nick, cx),
+            ViewEvent::UserCard {
+                name,
+                channel: None,
+            } => self.open_user_card(name, cx),
+            ViewEvent::UserCard {
+                name,
+                channel: Some(channel),
+            } => self.open_twitch_card(name, channel, view.entity_id(), cx),
             ViewEvent::MessageCommand(run) => self.run_message_command(run, cx),
             ViewEvent::Favourite(link, add) => self.set_favourite(link, *add, cx),
             ViewEvent::GoToMessage(key) => self.go_to_message(*key, window, cx),
@@ -1757,27 +1860,26 @@ impl ChatWindow {
     /// words are its name and then the text, and what it gives is sent.
     fn run_message_command(&mut self, run: &MessageCommand, cx: &mut Context<Self>) {
         let value = {
-            let account = self.accounts.current();
             let input = self.input.read(cx).content.clone();
             let line = format!("{} {}", run.command.name, run.text);
             // Empty words are kept, as in the C++.
             let words: Vec<&str> = line.split(' ').collect();
-            let variables = Variables {
-                channel: "destiny.gg",
-                my_name: (!account.is_anonymous()).then(|| account.username()),
-                user_name: Some(&run.user_name),
-                message_id: Some(&run.message_id),
-                message_text: Some(&run.message_text),
-                context: &[("element.copytext", &run.element_copy_text)],
-                input_text: Some(&input),
-                ..Default::default()
-            };
-            self.commands()
-                .expand(&words, &run.command.func, &variables)
+            self.with_variables(|variables| {
+                let variables = Variables {
+                    user_name: Some(&run.user_name),
+                    message_id: Some(&run.message_id),
+                    message_text: Some(&run.message_text),
+                    context: &[("element.copytext", &run.element_copy_text)],
+                    input_text: Some(&input),
+                    ..variables
+                };
+                self.commands()
+                    .expand(&words, &run.command.func, &variables)
+            })
         };
         if let Some(line) = self.execute(&value, cx)
             && !line.is_empty()
-            && self.typed.send(Command::Say(line)).is_err()
+            && !self.say(line, None)
         {
             tracing::warn!("could not send the command: the chat thread is gone");
         }
@@ -1886,8 +1988,12 @@ impl ChatWindow {
         cx.notify();
     }
 
-    /// A line in the chat from the window itself.
+    /// A line in the split's chat from the window itself.
     fn notice(&mut self, text: &str, cx: &mut Context<Self>) {
+        if let Some(chat) = self.active_twitch() {
+            chat.channel().add_system_message(text);
+            return;
+        }
         let message = Arc::new(Messages.system_message(text));
         self.push_message(message, cx);
     }
@@ -1941,10 +2047,34 @@ impl ChatWindow {
 
     /// Opens the list's window and asks for fresh rows.
     fn open_list(&mut self, kind: PanelKind, cx: &mut Context<Self>) {
-        // Fails only if the chat thread is gone.
-        let _ = self.typed.send(Command::List(kind));
-        if kind == PanelKind::Emotes && !self.popup_open(PopupKind::List(kind), cx) {
-            self.reset_emotes(cx);
+        let twitch = self.active_twitch();
+        if twitch.is_none() {
+            // Fails only if the chat thread is gone.
+            let _ = self.typed.send(Command::List(kind));
+        }
+        match (kind, twitch) {
+            (PanelKind::Emotes, twitch) => {
+                let name = |chat: &Option<Chat>| {
+                    let chat = chat.as_ref();
+                    chat.map(|chat| chat.channel().name().to_owned())
+                };
+                let other = name(&twitch) != name(&self.emote_chat);
+                self.emote_chat = twitch;
+                if !self.popup_open(PopupKind::List(kind), cx) {
+                    self.reset_emotes(cx);
+                } else if other {
+                    self.fill_emotes(cx);
+                }
+            }
+            (PanelKind::Viewers, Some(Chat::Twitch(channel))) => {
+                self.ask_for_chatters(channel, cx);
+            }
+            // nobody is listed in `/mentions` and the like
+            (PanelKind::Viewers, Some(Chat::Special(_))) => return,
+            (PanelKind::Viewers, None) => {
+                self.user_list.chatters = None;
+                self.fill_users(cx);
+            }
         }
         self.open_popup(PopupKind::List(kind), cx);
     }
@@ -2001,11 +2131,22 @@ impl ChatWindow {
     }
 
     /// Makes the tooltip of a split's title.
-    fn stream_tip(&self) -> stream_tip::StreamTip {
+    fn stream_tip(&self, pane: &panes::Pane) -> stream_tip::StreamTip {
+        let size = self.appearance.stream_thumbnails;
+        let twitch = pane.twitch.as_ref();
         stream_tip::StreamTip {
-            stream: self.stream.clone(),
-            size: self.appearance.stream_thumbnails,
-            picture: self.header_thumbnail.image(),
+            stream: if pane.is_dgg() {
+                stream_tip::StreamFacts::from(&self.stream)
+            } else {
+                self.twitch_stream(pane)
+            },
+            size,
+            // Twitch makes them in the size that is asked for
+            height: twitch.map(|_| twitch::thumbnail_height(size)),
+            picture: match twitch {
+                Some(twitch) => twitch.thumbnail.image(),
+                None => self.header_thumbnail.image(),
+            },
             hide_counts: self.streaming && self.appearance.streamer.hide_viewers,
         }
     }
@@ -2014,32 +2155,48 @@ impl ChatWindow {
     fn header(
         &self,
         selected: bool,
-        filtered: bool,
-        key: gpui::EntityId,
+        pane: &panes::Pane,
         cx: &mut Context<Self>,
     ) -> impl IntoElement + use<> {
+        let key = pane.view.entity_id();
         let tint = self.icon_tint();
-        let mut title = header_title(&self.stream, self.appearance.header);
-        if filtered {
+        let mut title = if pane.is_dgg() {
+            let stream = stream_tip::StreamFacts::from(&self.stream);
+            header_title("destiny.gg", &stream, self.appearance.header)
+        } else {
+            self.twitch_title(pane, self.appearance.header)
+        };
+        if pane.filters.is_active() {
             title.push_str(" - filtered");
         }
-        let pin = self.pin.as_ref().map(|_| {
-            let tint = if self.pin_closed {
-                tint
-            } else {
-                self.color("accent")
-            };
+        let pin_shown = if pane.is_dgg() {
+            self.pin.as_ref().map(|_| !self.pin_closed)
+        } else {
+            pane.pinned().map(|_| pane.shows_pin())
+        };
+        let pin = pin_shown.map(|shown| {
+            let tint = if shown { self.color("accent") } else { tint };
             self.sized_icon_button(
                 "toggle-pin",
                 "buttons/pinnedMessage-chat.svg",
-                "Pinned message",
+                if pane.is_dgg() {
+                    "Pinned message"
+                } else {
+                    "Toggle pinned message"
+                },
                 tint,
                 18.0,
             )
             .p(self.scaled(2.0))
         });
-        let viewers = self
-            .sized_icon_button(
+        // Twitch tells only moderators
+        let lists_chatters = match pane.twitch.as_ref().map(|twitch| &twitch.chat) {
+            Some(Chat::Twitch(channel)) => channel.has_mod_rights(),
+            Some(Chat::Special(_)) => false,
+            None => pane.is_dgg(),
+        };
+        let viewers = lists_chatters.then(|| {
+            self.sized_icon_button(
                 "viewers",
                 self.themed_icon(
                     "buttons/chatters-darkMode.svg",
@@ -2050,7 +2207,8 @@ impl ChatWindow {
                 tint,
                 20.0,
             )
-            .p(self.scaled(1.0));
+            .p(self.scaled(1.0))
+        });
         // where the three dots were drawn last, for the menu under them
         let button = std::rc::Rc::new(std::cell::Cell::new(gpui::Bounds::default()));
         let place = button.clone();
@@ -2095,6 +2253,10 @@ impl ChatWindow {
             .child(edge().top_0().left_0().right_0().h(px(1.0)))
             .child(edge().bottom_0().left_0().right_0().h(px(1.0)))
             .child(edge().top_0().bottom_0().left_0().w(px(1.0)))
+            .on_mouse_down(
+                MouseButton::Middle,
+                cx.listener(|this, _: &MouseDownEvent, _, cx| this.open_in_browser(cx)),
+            )
             // `SplitHeader::mousePressEvent` opens the split's menu with the right button too
             .on_mouse_down(
                 MouseButton::Right,
@@ -2118,17 +2280,27 @@ impl ChatWindow {
                         }
                     })),
             )
+            .children(self.room_modes(pane, cx))
             .children(pin.map(|pin| {
+                let twitch = !pane.is_dgg();
                 self.header_button("header-pin", pin, (2.0, 2.0), 2.0)
-                    .on_click(cx.listener(Self::toggle_pin))
+                    .debug_selector(|| "header-pin".to_owned())
+                    .on_click(cx.listener(move |this, event: &ClickEvent, window, cx| {
+                        if twitch {
+                            this.toggle_twitch_pin(key, cx);
+                        } else {
+                            this.toggle_pin(event, window, cx);
+                        }
+                    }))
             }))
-            .child(
+            .children(self.moderation_button(pane, cx))
+            .children(viewers.map(|viewers| {
                 self.header_button("header-viewers", viewers, (3.0, 3.0), 4.0)
                     .debug_selector(|| "header-viewers".to_owned())
                     .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
                         this.open_list(PanelKind::Viewers, cx);
-                    })),
-            )
+                    }))
+            }))
             // more to the right, which centres it on the dots
             .child(
                 self.header_button("header-menu", menu, (5.0, 7.0), 0.0)
@@ -2187,12 +2359,10 @@ impl ChatWindow {
                     ),
             )
             .child(ripple::ripple(self.appearance.theme.is_light()))
-            .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
-                this.add_split(window, cx);
-            }));
+            .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.ask_new_split(cx)));
         // centred under the header, as `SplitHeader::enterEvent` places it
         let tip = (self.header_hovered == Some(key)).then(|| {
-            let tip = self.stream_tip();
+            let tip = self.stream_tip(pane);
             gpui::deferred(
                 div()
                     .absolute()
@@ -2269,6 +2439,7 @@ impl ChatWindow {
         let input_entity = pane.input.clone();
         let menu_view = pane.view.clone();
         let menu_input = pane.input.clone();
+        let paste_input = pane.input.clone();
         // As long as the C++ counts it, in UTF-16 units.
         let length = pane.input.read(cx).content.encode_utf16().count();
         let hidden = !self.appearance.show_empty_input && length == 0 && searching.is_none();
@@ -2279,21 +2450,55 @@ impl ChatWindow {
                 })
                 .child(length.to_string())
         });
+        let wait = self.send_wait(pane);
+        let pulse = pane
+            .pulse
+            .filter(|(_, start)| start.elapsed() < PULSE_LENGTH);
+        let pulse = pulse.map(|(count, _)| {
+            div()
+                .absolute()
+                .size_full()
+                .top_0()
+                .left_0()
+                .bg(self.color("splits.input.backgroundPulse"))
+                .with_animation(
+                    ("input-pulse", count),
+                    Animation::new(PULSE_LENGTH),
+                    |pulse, along| pulse.opacity(pulse_strength(along)),
+                )
+        });
+        let in_thread = pane.thread.is_some();
         let row = div()
             .debug_selector(|| "input-row".to_owned())
+            .capture_action(cx.listener(move |this, _: &input::Paste, window, cx| {
+                if this.upload_enabled()
+                    && paste_input.read(cx).focus_handle.is_focused(window)
+                    && let Some(source) = cx.read_from_clipboard().and_then(upload::clipboard)
+                {
+                    cx.stop_propagation();
+                    this.upload_images(&paste_input, source, window, cx);
+                }
+            }))
             .on_mouse_down(
                 gpui::MouseButton::Right,
                 cx.listener(move |this, event: &gpui::MouseDownEvent, window, cx| {
+                    // the window of a thread draws no menus
+                    if in_thread {
+                        return;
+                    }
                     this.activate(menu_view.clone(), menu_input.clone(), window, cx);
+                    this.prepare_suggestions(event.position, cx);
                     let mut can = this.input.read(cx).editable();
-                    can.paste = cx
-                        .read_from_clipboard()
-                        .and_then(|item| item.text())
-                        .is_some();
+                    can.paste = cx.read_from_clipboard().is_some_and(|item| {
+                        item.text().is_some()
+                            || (this.upload_enabled() && upload::clipboard(item).is_some())
+                    });
                     this.open_menu(menus::MenuKind::Input(can), event.position, window, cx);
                     cx.stop_propagation();
                 }),
             )
+            .relative()
+            .children(pulse)
             .flex()
             .items_center()
             .gap(self.scaled(6.0))
@@ -2341,13 +2546,20 @@ impl ChatWindow {
                     .flex()
                     .flex_col()
                     .items_end()
-                    .children(counter)
+                    .child(
+                        div()
+                            .flex()
+                            .gap(self.scaled(6.0))
+                            .children(counter)
+                            .children(wait),
+                    )
                     .child(emotes),
             );
         // A hidden box stays in the window, without height, so that typing still reaches it.
         div()
             .flex_none()
             .when(hidden, |frame| frame.h(px(0.0)).overflow_hidden())
+            .children(self.reply_box(pane, cx))
             .child(row)
     }
 
@@ -2370,13 +2582,60 @@ impl ChatWindow {
                 &self.appearance.elements.timestamp_format,
             )
         );
+        let footer = self.appearance.timestamps.then(|| {
+            div()
+                .pt(self.scaled(1.0))
+                .text_size(self.scaled(12.0))
+                .text_color(rgb(0xad_ad_b8))
+                .child(footer)
+        });
+        // drawn, as text would get coloured fringes
+        let dismiss = self
+            .explained_button("dismiss-pin", "Hide the pinned message")
+            .child(cross(
+                self.scaled(9.0),
+                self.color("messages.textColors.regular"),
+            ))
+            .on_click(cx.listener(Self::dismiss_pin))
+            .into_any_element();
+        let text = banner_text(&self.pin_view, cx);
+        Some(self.banner_frame(title, Some(dismiss), text, footer))
+    }
+
+    /// A button at the right of a banner's title.
+    fn explained_button(&self, id: &'static str, tip: &'static str) -> Stateful<Div> {
+        let background = self.color("splits.background");
+        let foreground = self.color("messages.textColors.regular");
+        div()
+            .id(id)
+            .flex()
+            .items_center()
+            .justify_center()
+            .size(self.scaled(28.0))
+            .cursor_pointer()
+            .tooltip(move |_, cx| {
+                cx.new(|_| Tip {
+                    text: tip.into(),
+                    background,
+                    foreground,
+                })
+                .into()
+            })
+    }
+
+    /// The banner of a pinned message (`SplitBanner`).
+    fn banner_frame(
+        &self,
+        title: Div,
+        button: Option<gpui::AnyElement>,
+        text: impl IntoElement,
+        footer: Option<Div>,
+    ) -> Div {
         let under = if self.appearance.theme.is_light() {
             self.color("splits.messageSeperator")
         } else {
             rgb(0x28_28_28)
         };
-        let tip_background = self.color("splits.background");
-        let tip_foreground = self.color("messages.textColors.regular");
         let content = div()
             .flex()
             .flex_col()
@@ -2390,49 +2649,17 @@ impl ChatWindow {
                     .justify_between()
                     .text_size(self.scaled(13.0))
                     .child(title)
-                    .child(
-                        div()
-                            .id("dismiss-pin")
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .size(self.scaled(28.0))
-                            .cursor_pointer()
-                            // drawn, as text would get coloured fringes
-                            .child(cross(
-                                self.scaled(9.0),
-                                self.color("messages.textColors.regular"),
-                            ))
-                            .tooltip(move |_, cx| {
-                                cx.new(|_| Tip {
-                                    text: "Hide the pinned message".into(),
-                                    background: tip_background,
-                                    foreground: tip_foreground,
-                                })
-                                .into()
-                            })
-                            .on_click(cx.listener(Self::dismiss_pin)),
-                    ),
+                    .children(button),
             )
-            .child(banner_text(&self.pin_view, cx))
-            .when(self.appearance.timestamps, |content| {
-                content.child(
-                    div()
-                        .pt(self.scaled(1.0))
-                        .text_size(self.scaled(12.0))
-                        .text_color(rgb(0xad_ad_b8))
-                        .child(footer),
-                )
-            });
+            .child(text)
+            .children(footer);
         // the two lines have different colours, so only one can be a border
-        Some(
-            div()
-                .border_t_1()
-                .border_color(self.color("splits.header.border"))
-                .bg(self.color("splits.header.background"))
-                .child(content)
-                .child(div().h(px(1.0)).bg(under)),
-        )
+        div()
+            .border_t_1()
+            .border_color(self.color("splits.header.border"))
+            .bg(self.color("splits.header.background"))
+            .child(content)
+            .child(div().h(px(1.0)).bg(under))
     }
 
     fn toggle_poll(&mut self, _: &ClickEvent, _: &mut Window, cx: &mut Context<Self>) {
@@ -2748,8 +2975,13 @@ impl ChatWindow {
             }
             _ => {
                 self.cycle = None;
-                // Fails only if the chat thread is gone.
-                let _ = self.typed.send(Command::Complete { text, cursor });
+                if let Some(chat) = self.active_twitch() {
+                    self.cycle = self.twitch_cycle(&chat, &text, cursor);
+                    self.apply_completion(window, cx);
+                } else {
+                    // Fails only if the chat thread is gone.
+                    let _ = self.typed.send(Command::Complete { text, cursor });
+                }
             }
         }
     }
@@ -2807,8 +3039,7 @@ impl ChatWindow {
         let own = words
             .first()
             .is_some_and(|name| self.commands().defines(name));
-        if !own && let Some(builtin) = builtins::run(&words) {
-            self.run_builtin(builtin, cx);
+        if !own && self.run_words(&words, cx) {
             return None;
         }
         let line = self.expanded(text);
@@ -2816,12 +3047,23 @@ impl ChatWindow {
         let line = if own { self.with_emojis(&line) } else { line };
         if own {
             let words: Vec<&str> = line.split(' ').filter(|word| !word.is_empty()).collect();
-            if let Some(builtin) = builtins::run(&words) {
-                self.run_builtin(builtin, cx);
+            if self.run_words(&words, cx) {
                 return None;
             }
         }
         Some(line)
+    }
+
+    /// Runs `words` if they are a built-in command. Returns whether they are.
+    fn run_words(&mut self, words: &[&str], cx: &mut Context<Self>) -> bool {
+        if let Some(chat) = self.active_twitch() {
+            return self.run_in_twitch(&chat, words, cx);
+        }
+        let Some(builtin) = builtins::run(words, None) else {
+            return false;
+        };
+        self.run_builtin(builtin, cx);
+        true
     }
 
     fn run_builtin(&mut self, builtin: Builtin, cx: &mut Context<Self>) {
@@ -2833,38 +3075,58 @@ impl ChatWindow {
                 None => crate::links::open(&url, cx),
             },
             Builtin::Copy(text) => cx.write_to_clipboard(ClipboardItem::new_string(text)),
+            Builtin::Streamlink(target) => self.open_streamlink(&target, cx),
             Builtin::PopupSplit => self.popup_split(cx),
-            Builtin::PopupChannel => self.popup_channel(cx),
-            Builtin::ClearMessages => self.view.update(cx, |view, cx| view.clear_messages(cx)),
-            Builtin::UserCard(nick) => self.open_user_card(&nick, cx),
+            Builtin::PopupChannel(name) => {
+                let split = change_channel::named_split(&name);
+                self.popup_channel(split, cx);
+            }
+            Builtin::ClearMessages => match self.active_twitch() {
+                Some(chat) => chat.channel().clear_messages(),
+                None => self.view.update(cx, |view, cx| view.clear_messages(cx)),
+            },
+            Builtin::UserCard { user, channel } => {
+                self.run_user_card(&user, channel.as_deref(), cx)
+            }
+            Builtin::Debug(name, words) => self.run_debug(name, &words, cx),
             Builtin::Nothing => {}
         }
     }
 
     /// `text` with the user's own command filled in, if it starts with one.
     fn expanded(&self, text: &str) -> String {
-        let account = self.accounts.current();
-        let variables = Variables {
-            channel: "destiny.gg",
-            my_name: (!account.is_anonymous()).then(|| account.username()),
-            ..Default::default()
-        };
-        self.commands()
-            .run(text, &variables)
+        self.with_variables(|variables| self.commands().run(text, &variables))
             .unwrap_or_else(|| text.to_owned())
+    }
+
+    /// Sends a line to the split's chat. Returns false if the chat thread is gone.
+    fn say(&self, line: String, reply_to: Option<&str>) -> bool {
+        let Some(chat) = self.active_twitch() else {
+            return self.typed.send(Command::Say(line)).is_ok();
+        };
+        // nothing can be sent to the other ones
+        if let (Chat::Twitch(channel), Some(twitch)) = (chat, &self.twitch) {
+            twitch.server.send_message(channel.name(), &line, reply_to);
+        }
+        true
     }
 
     /// Sends what is in the input box, and empties it unless `keep`.
     fn send(&mut self, keep: bool, window: &mut Window, cx: &mut Context<Self>) {
         self.end_history_search(window, cx);
         // Line breaks are sent as spaces (`SplitInput::handleSendMessage`).
+        let reply = self.reply().cloned();
         let text = self.input.read(cx).content.replace('\n', " ");
-        if text.is_empty() {
+        let text = reply
+            .as_ref()
+            .map_or(text.as_str(), |reply| reply.body(&text));
+        let text = text.to_owned();
+        if text.is_empty() && reply.is_none() {
             return;
         }
         // Kept in the box if the chat thread is gone.
         let sent = match self.execute(&text, cx) {
-            Some(line) => self.typed.send(Command::Say(line)).is_ok(),
+            Some(line) => self.say(line, reply.as_ref().map(replies::Reply::id)),
             None => true,
         };
         if sent {
@@ -2877,18 +3139,18 @@ impl ChatWindow {
 }
 
 /// `formatTitle`: the channel, and for a live stream the parts chosen in the settings.
-fn header_title(stream: &DggStreamInfo, parts: HeaderParts) -> String {
-    let mut title = "destiny.gg".to_owned();
+fn header_title(channel: &str, stream: &StreamFacts, parts: HeaderParts) -> String {
+    let mut title = channel.to_owned();
     if !stream.is_live {
         return title;
     }
-    title.push_str(" (live)");
+    title.push_str(&format!(" ({})", stream.state));
     let words = |text: &str| text.split_whitespace().collect::<Vec<_>>().join(" ");
     let chosen = [
-        parts.uptime.then(|| stream.uptime()),
+        parts.uptime.then(|| stream.uptime.clone()),
         parts.viewers.then(|| grouped(stream.viewers)),
-        parts.game.then(|| stream.game.clone()),
-        parts.title.then(|| words(&stream.title)),
+        (parts.game && !stream.game.is_empty()).then(|| stream.game.clone()),
+        (parts.title && !stream.title.is_empty()).then(|| words(&stream.title)),
     ];
     for part in chosen.into_iter().flatten() {
         title.push_str(" - ");
@@ -2908,6 +3170,18 @@ fn grouped(number: u64) -> String {
         out.push(digit);
     }
     out
+}
+
+/// How long the input box is lit after a message of the user (`backgroundColorAnimation`).
+const PULSE_LENGTH: Duration = Duration::from_millis(500);
+
+/// How much the input box is lit (`highlightEasingFunction`).
+fn pulse_strength(along: f32) -> f32 {
+    if along <= 0.1 {
+        (10.0 * along).powi(3)
+    } else {
+        (10.0 / 9.0 * (1.0 - along)).powi(3)
+    }
 }
 
 /// The chat's own view, and the window's ear on it.
@@ -2949,7 +3223,7 @@ fn chat_view(
                 let typing = this.input.read(cx).focus_handle.clone();
                 window.focus(&typing, cx);
             }
-            this.view_event(event, window, cx);
+            this.view_event(view, event, window, cx);
         },
     );
     (view, events)
@@ -3083,6 +3357,18 @@ impl ChatWindow {
             .line_height(px(18.0 * self.appearance.scale))
             .on_modifiers_changed(cx.listener(Self::modifiers_changed))
             .children(title_bar.then(|| self.part(parts::Part::TitleBar, cx)))
+            // GPUI 0.3 translates FileDrop into mouse movement only *after* updating
+            // keyboard modality. Restore hover for a drop immediately after typing.
+            .on_drag_move::<gpui::ExternalPaths>(|event, window, cx| {
+                if window.last_input_was_keyboard() {
+                    let movement = event.event.clone();
+                    window.defer(cx, move |window, cx| {
+                        if cx.has_active_drag() && window.last_input_was_keyboard() {
+                            window.dispatch_event(gpui::PlatformInput::MouseMove(movement), cx);
+                        }
+                    });
+                }
+            })
             .child(self.notebook(handles, cx))
             .children(self.menu_layer(window, cx))
             .children(self.switcher_layer(cx))
@@ -3104,14 +3390,42 @@ fn window_title() -> String {
 }
 
 /// Opens the chat window, connects to destiny.gg and returns when the application quits.
-pub fn run_chat(start: Start, safe_mode: bool) {
+pub fn run_chat(start: Start, safe_mode: bool, is_installed: bool) {
     SAFE_MODE.store(safe_mode, std::sync::atomic::Ordering::Relaxed);
+    notifications::IS_INSTALLED.store(is_installed, std::sync::atomic::Ordering::Relaxed);
+    // src/RunGui.cpp::initSignalHandler: request normal shutdown so quit observers save.
+    // Keep the registrations alive through the event loop, including recovery windows.
+    #[cfg(unix)]
+    let (_signals, mut shutdown) = {
+        use platform::unix_signal::{SIGINT, SIGTERM, register};
+        let (send, receive) = tokio::sync::mpsc::unbounded_channel();
+        let listeners = [SIGINT, SIGTERM].map(|signal| {
+            let send = send.clone();
+            register(signal, move || {
+                let _ = send.send(signal);
+            })
+        });
+        (listeners, receive)
+    };
     let application = gpui_platform::application().with_assets(Icons);
     application.run(move |cx: &mut App| {
+        cx.set_app_identity(platform::windows::APP_ID, "Dggerino");
+        #[cfg(unix)]
+        cx.spawn(async move |cx| {
+            if let Some(signal) = shutdown.recv().await {
+                tracing::info!(signal, "received signal, requesting application quit");
+                cx.update(|cx| cx.quit());
+            }
+        })
+        .detach();
         input::bind(cx);
         match start {
             Start::Chat(saved) => restore::open_with_layout(saved, None, cx),
             Start::Recover(recovery) => restore::open(recovery, cx),
+        }
+        // `showLastCrashDialog` in src/RunGui.cpp
+        if crate::crash::take_recovered() {
+            crate::crash_dialog::open(cx);
         }
         cx.activate(true);
     });
@@ -3147,6 +3461,12 @@ pub(crate) fn open_chat(saved: Option<Saved>, replaced: Option<AnyWindowHandle>,
     for path in [crate::links::OPEN_PRIVATE, crate::links::SEARCH_PRIVATE] {
         crate::links::configure(path, flag(path, false));
     }
+    let list = |path: &str| match saved.as_ref().and_then(|saved| saved.settings.value(path)) {
+        Some(serde_json::Value::Array(entries)) => entries,
+        _ => Vec::new(),
+    };
+    crate::images::set_moderation_buttons(moderation::buttons(&list(moderation::ACTIONS)));
+    let notified = notifications::controller(list(pages::CHANNELS));
     // `/sound/backend`: "Null" plays nothing.
     let silent = saved
         .as_ref()
@@ -3160,6 +3480,7 @@ pub(crate) fn open_chat(saved: Option<Saved>, replaced: Option<AnyWindowHandle>,
         smart: flag("/experiments/useSmartEmoteCompletion", false),
         colon_popup: flag("/behaviour/autocompletion/emoteCompletionWithColon", true),
         user_popup: flag("/behaviour/autocompletion/showUsernameCompletionMenu", true),
+        ..CompletionOptions::default()
     };
     let rules = Arc::new(saved.as_ref().map(rules).unwrap_or_default());
     // also for a run without saved settings
@@ -3177,7 +3498,10 @@ pub(crate) fn open_chat(saved: Option<Saved>, replaced: Option<AnyWindowHandle>,
                 }
                 _ => saved.themes.parent().map(|root| root.join("Cache")),
             });
-    let settings_file = saved.and_then(|saved| saved.file);
+    let uploader = upload::State::new(saved.as_ref());
+    let upload_settings = upload::settings(saved.as_ref());
+    let mut spelling = spelling::State::new(saved.as_ref());
+    let settings_file = saved.as_ref().and_then(|saved| saved.file.clone());
     let sounds = (!silent)
         .then(|| SoundPlayer::start(rules.keep_sound_open))
         .and_then(|player| {
@@ -3244,6 +3568,7 @@ pub(crate) fn open_chat(saved: Option<Saved>, replaced: Option<AnyWindowHandle>,
                 cx.observe_window_activation(window, |this: &mut ChatWindow, window, cx| {
                     if window.is_window_active() {
                         this.enter(surfaces::MAIN);
+                        this.leave_thread();
                     } else {
                         this.mark_last_read(surfaces::MAIN, cx);
                         this.in_window(surfaces::MAIN, |this| this.close_menus_later(cx));
@@ -3272,6 +3597,14 @@ pub(crate) fn open_chat(saved: Option<Saved>, replaced: Option<AnyWindowHandle>,
                     start_account,
                     rules.clone(),
                     chat_shown,
+                    window,
+                    cx,
+                );
+                let (twitch, twitch_updates) = twitch::start(
+                    saved.as_ref(),
+                    rules.clone(),
+                    &appearance.emoji_set,
+                    cache_directory.clone(),
                     window,
                     cx,
                 );
@@ -3328,6 +3661,7 @@ pub(crate) fn open_chat(saved: Option<Saved>, replaced: Option<AnyWindowHandle>,
                 embeds_search.update(cx, |input, cx| {
                     input.set_style(embeds_input_style(&appearance), cx);
                 });
+                let followed = followed::FollowedView::new(&appearance, cx);
                 let own = list_input_styles(&appearance);
                 for (input, style) in [&emote_search, &user_search].into_iter().zip(own) {
                     input.update(cx, |input, cx| input.set_style(style, cx));
@@ -3387,7 +3721,10 @@ pub(crate) fn open_chat(saved: Option<Saved>, replaced: Option<AnyWindowHandle>,
                     }
                 })
                 .detach();
+                spelling.refresh(cx);
                 ChatWindow {
+                    uploader,
+                    spelling,
                     appearance,
                     streaming: false,
                     shown_tabs: HashMap::new(),
@@ -3401,6 +3738,7 @@ pub(crate) fn open_chat(saved: Option<Saved>, replaced: Option<AnyWindowHandle>,
                     marks: HashMap::new(),
                     tab_wheel_delta: 0.0,
                     placement: None,
+                    emote_place: None,
                     placement_save: None,
                     selections: HashMap::new(),
                     resizing: None,
@@ -3435,11 +3773,17 @@ pub(crate) fn open_chat(saved: Option<Saved>, replaced: Option<AnyWindowHandle>,
                     embeds_search,
                     embeds_query: String::new(),
                     embed_menu: None,
+                    followed,
+                    streamlink: streamlink::StreamlinkDialogs::default(),
+                    wait_tick: (Instant::now(), false),
+                    theme_reload: None,
                     embeds_view: EmbedsView::default(),
                     header_thumbnail: stream_tip::HeaderThumbnail::default(),
                     main: window.window_handle(),
                     emote_view,
                     user_list: lists::UserList::default(),
+                    chatter_lists: 0,
+                    emote_chat: None,
                     header_bottom: Default::default(),
                     _list_events: [emote_events, search_events, card_events],
                     card_view,
@@ -3453,6 +3797,8 @@ pub(crate) fn open_chat(saved: Option<Saved>, replaced: Option<AnyWindowHandle>,
                     emojis: None,
                     users: Vec::new(),
                     user_card: None,
+                    cards: 0,
+                    acting_in: None,
                     card_images: Default::default(),
                     note_input,
                     card_pinned: false,
@@ -3468,7 +3814,7 @@ pub(crate) fn open_chat(saved: Option<Saved>, replaced: Option<AnyWindowHandle>,
                     table_drag: Default::default(),
                     cell_input,
                     cell: None,
-                    tables: HashMap::new(),
+                    tables: upload_settings,
                     table_row: None,
                     settings_tab: 0,
                     settings_page: Page::General,
@@ -3490,7 +3836,10 @@ pub(crate) fn open_chat(saved: Option<Saved>, replaced: Option<AnyWindowHandle>,
                     hotkey_editor: editors::HotkeyEditor::new(cx),
                     filter_creator: editors::FilterCreator::new(cx),
                     rename: tabs::Rename::new(cx),
-                    channel_target: None,
+                    mode_question: moderation::ModeQuestion::new(cx),
+                    notifications: notified,
+                    _live_checks: notifications::start(cx),
+                    channel_dialog: change_channel::ChannelDialog::new(cx),
                     header_hovered: None,
                     timeouts: editors::TimeoutButtons::new(cx),
                     current: surfaces::MAIN,
@@ -3501,7 +3850,12 @@ pub(crate) fn open_chat(saved: Option<Saved>, replaced: Option<AnyWindowHandle>,
                     parked: Vec::new(),
                     unopened: popups,
                     popups: Vec::new(),
+                    threads: Vec::new(),
+                    unopened_threads: Vec::new(),
                     accounts,
+                    twitch,
+                    expired_login: None,
+                    _twitch_updates: twitch_updates,
                     user_name: "anonymous".to_owned(),
                     theme_name,
                     menu: None,

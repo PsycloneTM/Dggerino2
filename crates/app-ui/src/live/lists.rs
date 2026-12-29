@@ -25,7 +25,10 @@ use gpui::{
 };
 use serde_json::Value;
 
-use super::{BannerView, ChatMessage, ChatWindow, PANEL_ROWS};
+use super::{
+    BannerView, ChatMessage, ChatWindow, PANEL_ROWS,
+    twitch_lists::{self, Chatters},
+};
 use crate::{appearance::Appearance, images::ImageSetSource};
 
 pub(super) const FAVOURITE_EMOTES: &str = "/emotes/favouriteEmotes";
@@ -62,7 +65,7 @@ pub(super) enum EmoteTab {
     Favourite,
     Subs,
     Channel,
-    /// Empty: destiny.gg has only its own emotes.
+    /// Empty for destiny.gg, which has only its own emotes.
     Global,
     Emojis,
 }
@@ -110,6 +113,8 @@ pub(super) enum UserRow {
 pub(super) struct UserList {
     rows: std::rc::Rc<Vec<UserRow>>,
     selected: Option<String>,
+    /// The chatters of a channel of Twitch, or `None` for destiny.gg.
+    pub(super) chatters: Option<Chatters>,
     scroll: UniformListScrollHandle,
     drag: std::rc::Rc<std::cell::Cell<Option<gpui::Pixels>>>,
 }
@@ -137,7 +142,7 @@ pub(super) fn list_view(
     let events = cx.subscribe_in(
         &view,
         window,
-        |this: &mut ChatWindow, _, event, window, cx| this.view_event(event, window, cx),
+        |this: &mut ChatWindow, view, event, window, cx| this.view_event(view, event, window, cx),
     );
     (view, events)
 }
@@ -153,6 +158,23 @@ fn line(text: &str, color: MessageColor) -> ChatMessage {
     message.message_text = text.to_owned();
     message.elements.push(text_element(text, color));
     Arc::new(message)
+}
+
+pub(super) fn text_line(text: &str) -> ChatMessage {
+    line(text, MessageColor::Text)
+}
+
+pub(super) fn note(text: &str) -> ChatMessage {
+    line(text, MessageColor::System)
+}
+
+/// Emotes in the order of their names.
+pub(super) fn emote_group(mut emotes: Vec<EmotePtr<ImageSet>>) -> ChatMessage {
+    emotes.sort_by(|a, b| by_name(a.name.as_str(), b.name.as_str()));
+    let items = emotes
+        .iter()
+        .map(|emote| (emote_link(emote.name.as_str()), emote));
+    images(items, Flags::EMOTE_IMAGE)
 }
 
 /// Centered images that insert their link, in one message that wraps where the window ends.
@@ -298,6 +320,17 @@ impl ChatWindow {
         names.map(str::to_owned).collect()
     }
 
+    /// The emote that `name` stands for in the chat of the emote menu.
+    fn menu_emote(&self, name: &str) -> Option<EmotePtr<ImageSet>> {
+        match (&self.emote_chat, &self.twitch) {
+            (Some(chat), Some(twitch)) => twitch_lists::find(twitch, chat, name),
+            _ => {
+                let entry = self.emotes.iter().find(|entry| entry.name == name);
+                entry.map(|entry| entry.emote.clone())
+            }
+        }
+    }
+
     /// `updateFavouriteEmotesAndEmojis`
     fn favourite_page(&mut self) -> Vec<ChatMessage> {
         let names = self.favourites(FAVOURITE_EMOTES);
@@ -305,12 +338,13 @@ impl ChatWindow {
         let mut rows = Vec::new();
         let (mut found, mut missing) = (Vec::new(), Vec::new());
         for name in &names {
-            match self.emotes.iter().find(|entry| entry.name == *name) {
-                Some(entry) => found.push((emote_link(name), &entry.emote)),
+            match self.menu_emote(name) {
+                Some(emote) => found.push((emote_link(name), emote)),
                 None => missing.push(name),
             }
         }
         if !found.is_empty() {
+            let found = found.iter().map(|(link, emote)| (link.clone(), emote));
             rows.push(images(found, Flags::EMOTE_IMAGE));
         }
         if !codes.is_empty() {
@@ -355,14 +389,20 @@ impl ChatWindow {
     /// `filterEmotes`: what is found on every page at once.
     fn found_emotes(&mut self) -> Vec<ChatMessage> {
         let (word, tags) = word_and_tags(&self.emote_query);
-        let mut rows = self.emote_groups(|entry| {
+        let keep = |emote: &EmotePtr<ImageSet>| {
             let tagged = |tag: &String| {
-                let mut own = entry.emote.tags.iter();
+                let mut own = emote.tags.iter();
                 own.any(|own| own.to_lowercase().contains(tag))
             };
-            entry.name.to_lowercase().contains(&word)
+            let base = emote.base_name.as_ref().map(|name| name.as_str());
+            let named = |name: &str| name.to_lowercase().contains(&word);
+            (named(emote.name.as_str()) || base.is_some_and(named))
                 && (tags.is_empty() || tags.iter().any(tagged))
-        });
+        };
+        let mut rows = match (&self.emote_chat, &self.twitch) {
+            (Some(chat), Some(twitch)) => twitch_lists::found(twitch, chat, keep),
+            _ => self.emote_groups(|entry| keep(&entry.emote)),
+        };
         if tags.is_empty() {
             let table = self.emoji_table();
             let found: Vec<_> = table
@@ -385,6 +425,10 @@ impl ChatWindow {
         let rows = if self.emote_query.is_empty() {
             match self.emote_tab {
                 EmoteTab::Favourite => self.favourite_page(),
+                EmoteTab::Emojis => emoji_pages(&self.emoji_table()),
+                tab if let (Some(chat), Some(twitch)) = (&self.emote_chat, &self.twitch) => {
+                    twitch_lists::page(twitch, chat, tab)
+                }
                 EmoteTab::Subs => {
                     let rows = self.emote_groups(|entry| entry.access != EmoteAccess::Everyone);
                     if rows.is_empty() {
@@ -398,7 +442,6 @@ impl ChatWindow {
                     self.emote_groups(|entry| entry.access == EmoteAccess::Everyone)
                 }
                 EmoteTab::Global => Vec::new(),
-                EmoteTab::Emojis => emoji_pages(&self.emoji_table()),
             }
         } else {
             self.found_emotes()
@@ -474,7 +517,11 @@ impl ChatWindow {
     }
 
     pub(super) fn fill_users(&mut self, cx: &mut Context<Self>) {
-        self.user_list.rows = std::rc::Rc::new(user_rows(&self.users, &self.user_query));
+        let rows = match &self.user_list.chatters {
+            Some(chatters) => chatters.rows(&self.user_query),
+            None => user_rows(&self.users, &self.user_query),
+        };
+        self.user_list.rows = std::rc::Rc::new(rows);
         cx.notify();
     }
 
@@ -581,7 +628,7 @@ impl ChatWindow {
                     .on_click(cx.listener(move |this, event: &ClickEvent, _, cx| {
                         this.user_list.selected = Some(nick.clone());
                         if event.click_count() == 2 {
-                            this.open_user_card(&nick, cx);
+                            this.open_card_of_chatter(&nick, cx);
                         }
                         cx.notify();
                     }))
@@ -591,6 +638,8 @@ impl ChatWindow {
 
     pub(super) fn user_body(&self, cx: &mut Context<Self>) -> Div {
         let rows = self.user_list.rows.clone();
+        let chatters = self.user_list.chatters.as_ref();
+        let loading = chatters.map_or(self.users.is_empty(), Chatters::are_loading);
         let scroll = self.user_list.scroll.0.borrow().base_handle.clone();
         // known from the last frame, so watched for a change
         let scrolls = scroll.max_offset().y > px(0.0);
@@ -617,7 +666,7 @@ impl ChatWindow {
             .bg(self.color("splits.input.background"))
             .child(div().flex_none().child(self.user_search.clone()))
             .child(self.bar_watch(&scroll, scrolls, cx))
-            .when(self.users.is_empty(), |body| body.child("Loading..."))
+            .when(loading, |body| body.child("Loading..."))
             .child(div().flex().flex_1().min_h_0().child(list).children(bar))
     }
 }

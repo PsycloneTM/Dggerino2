@@ -8,6 +8,7 @@
 
 use std::{
     collections::VecDeque,
+    rc::Rc,
     sync::Arc,
     time::{Duration, Instant},
 };
@@ -19,28 +20,31 @@ use chat_layout::{
     message_layout::{HideSettings, MessageLayoutFlags},
 };
 use chat_model::{
-    color::Rgba,
+    color::{MessageColor, Rgba},
     common::CopyMode,
     element::ElementKind,
     element_flags::MessageElementFlags as Flags,
     flags::MessageFlags,
     font_style::FontStyle,
     link::{Link, LinkType},
-    message::Message,
+    message::{Message, MessagePlatform, ReplyStatus},
     selection::{Selection, SelectionItem},
 };
 use chat_rules::commands::Command;
+use emote_providers::seventv::paints::PaintKind;
 use gpui::prelude::*;
 use gpui::{
     AnyWindowHandle, App, Bounds, ClipboardItem, Context, DispatchPhase, EventEmitter, FocusHandle,
-    Hsla, KeyDownEvent, Modifiers, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent,
-    Pixels, ScrollEvent, SharedString, TextAlign, TextRun, Window, canvas, div, fill, point, px,
-    size, with_draw_reason,
+    Hsla, KeyDownEvent, Modifiers, MouseButton, MouseDownEvent, MouseExitEvent, MouseMoveEvent,
+    MouseUpEvent, PathBuilder, Pixels, ScrollEvent, SharedString, TextAlign, TextRun, Window,
+    canvas, div, fill, point, px, size, with_draw_reason,
 };
 
 use crate::{
     fonts::{FontSettings, GpuiMeasurer},
     images::{ImageLinks, Moving, PaintImage, RenderCache},
+    online::Online,
+    painted_name::{self, Look, Name},
     rainbow,
     scrollbar::Scrollbar,
     theme::Theme,
@@ -254,10 +258,28 @@ pub enum ViewEvent {
     Pressed,
     /// Put this text into the input box.
     Insert(String),
+    /// Mention this user in the input box.
+    Mention(String),
+    /// Reply to this message, named by [`message_key`], or to the first one of its thread.
+    Reply {
+        /// The message.
+        message: usize,
+        /// Whether the reply goes to the first message of the thread.
+        to_root: bool,
+    },
+    /// Show the thread of this message, named by [`message_key`].
+    ViewThread(usize),
+    /// A link that only Twitch's messages have was clicked, in the message with this key.
+    Follow(Link, usize),
     /// Connect again.
     Reconnect,
     /// Show the user card of this name.
-    UserCard(String),
+    UserCard {
+        /// Their name, or `id:` and their ID on Twitch.
+        name: String,
+        /// Where the message was sent. `None` for destiny.gg.
+        channel: Option<String>,
+    },
     /// Run a command of the user's, chosen in the menu of a message.
     MessageCommand(Box<MessageCommand>),
     /// Make the emote with this link a favourite, or not one any more; `None` for a click with
@@ -270,6 +292,50 @@ pub enum ViewEvent {
 /// Names a message among those held now: views of one chat share their messages.
 pub fn message_key<Img, Set>(message: &Arc<Message<Img, Set>>) -> usize {
     Arc::as_ptr(message) as usize
+}
+
+/// Paints a moderation button without an image (`TextIconLayoutElement::paint`): one line at the
+/// top, in the middle, or two lines from the left.
+fn paint_text_icon(
+    [line1, line2]: [&str; 2],
+    area: Bounds<Pixels>,
+    font: gpui::Font,
+    font_size: Pixels,
+    ink: gpui::Rgba,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    let mut paint = |text: &str, baseline: Option<Pixels>| {
+        let run = TextRun {
+            len: text.len(),
+            font: font.clone(),
+            color: ink.into(),
+            background_color: None,
+            underline: None,
+            strikethrough: None,
+        };
+        let text = SharedString::from(text.replace('\n', " "));
+        let line = window
+            .text_system()
+            .shape_line(text, font_size, &[run], None);
+        let at = match baseline {
+            Some(baseline) => point(area.left(), baseline - line.ascent),
+            None => point(
+                area.left() + (area.size.width - line.width) / 2.0,
+                area.top(),
+            ),
+        };
+        let height = line.ascent + line.descent;
+        if let Err(error) = line.paint(at, height, TextAlign::Left, None, window, cx) {
+            tracing::warn!(%error, "could not paint a moderation button");
+        }
+    };
+    if line2.is_empty() {
+        paint(line1, None);
+    } else {
+        paint(line1, Some(area.center().y));
+        paint(line2, Some(area.bottom()));
+    }
 }
 
 /// How long a message that was gone to stays lit (`highlightAnimation_`).
@@ -368,6 +434,13 @@ enum Action {
     /// Makes the emote a favourite, or not one any more.
     Favourite(String, bool),
     GoTo(usize),
+    Reply {
+        message: usize,
+        to_root: bool,
+    },
+    ViewThread(usize),
+    /// Shown but can't be chosen.
+    Disabled,
 }
 
 /// Open and copy the image, then open and copy the page.
@@ -403,13 +476,12 @@ impl Menu {
     }
 }
 
-/// Whether a left click on `link` does anything. `id:` user links are Twitch's.
+/// Whether a left click on `link` does anything.
 fn is_clickable(link: &Link) -> bool {
     match link.kind {
         LinkType::Url => is_web_url(&link.value),
-        LinkType::UserInfo => !link.value.starts_with("id:"),
-        LinkType::Reconnect | LinkType::CopyToClipboard | LinkType::InsertText => true,
-        _ => false,
+        LinkType::None => false,
+        _ => true,
     }
 }
 
@@ -440,6 +512,8 @@ pub struct PaintStats {
 fn tooltip_lines(tooltip: &str) -> Vec<String> {
     tooltip
         .replace("<br>", "\n")
+        // as the emoji write it
+        .replace("<br/>", "\n")
         .replace("&lt;", "<")
         .replace("&gt;", ">")
         .replace("&quot;", "\"")
@@ -458,6 +532,50 @@ fn tip_layers(layers: usize) -> (usize, bool) {
         (TIP_LAYERS - 1, true)
     } else {
         (layers, false)
+    }
+}
+
+/// Paints `image` into `rect` if it is loaded, over `under`, which waits for it.
+fn paint_frame<Img: PaintImage + Clone>(
+    image: &Img,
+    rect: Bounds<Pixels>,
+    under: Option<gpui::PaintQuad>,
+    moving: &mut Moving<Img>,
+    rendered: &mut RenderCache,
+    window: &mut Window,
+) {
+    let Some(frame) = image.current_bitmap() else {
+        return;
+    };
+    // As in C++, only a still image gets its background.
+    if let Some(under) = under.filter(|_| !image.animated()) {
+        window.paint_quad(under);
+    }
+    let area = picture_area(image, rect);
+    moving.painted(image, &frame, Some(area));
+    paint_picture(frame, area, rendered, window);
+}
+
+/// Paints the line that leads from a reply up and right to the message it answers.
+fn paint_reply_curve(
+    area: Bounds<Pixels>,
+    thickness: Pixels,
+    radius: Pixels,
+    margin: Pixels,
+    window: &mut Window,
+) {
+    let (left, right) = (area.left() + margin, area.right());
+    let bottom = area.bottom() - margin;
+    // The curve always has room for its radius.
+    let top = (area.top() + margin).min(bottom - radius);
+    let mut path = PathBuilder::stroke(thickness);
+    path.move_to(point(left, bottom));
+    path.line_to(point(left, top + radius));
+    path.curve_to(point(left + radius, top), point(left, top));
+    path.line_to(point(right, top));
+    match path.build() {
+        Ok(path) => window.paint_path(path, color(Rgba::new(0x88, 0x88, 0x88, 0xFF))),
+        Err(error) => tracing::warn!(%error, "could not paint a reply curve"),
     }
 }
 
@@ -539,6 +657,16 @@ pub struct ChannelView<Img, Set> {
     rendered: RenderCache,
     /// The kinds of element shown.
     flags: Flags,
+    /// Whether its messages can be replied to (`canReplyToMessages`).
+    replies: bool,
+    /// Shows one reply thread, so what a message replies to is left out.
+    thread: bool,
+    /// Shows the moderation buttons.
+    moderation: bool,
+    /// Shows which channel each message is from.
+    channel_names: bool,
+    /// The message chosen with the hotkeys to reply to.
+    reply_target: Option<ReplyTarget<Img, Set>>,
     /// The painted messages: index and top edge, relative to the view.
     rows: Vec<(usize, f64)>,
     selection: Selection,
@@ -578,8 +706,14 @@ pub struct ChannelView<Img, Set> {
     emote_height: Option<f32>,
     /// Messages left out.
     hide: HideSettings,
+    /// The lines kept of a long message, 0 for all.
+    collapse: i32,
     look: MessageLook,
     clicks: Clicks,
+    /// `None` where nothing is asked of the internet.
+    online: Option<Rc<Online>>,
+    /// `/misc/displaySevenTVPaints`, which is also for the rainbow of destiny.gg.
+    paints: bool,
     /// `None` where messages have no command entry.
     menu_commands: Option<MenuCommands>,
     /// The links of the favourite emotes, in the emote menu only.
@@ -644,6 +778,113 @@ fn scrolled(
     position.clamp(0.0, end)
 }
 
+/// The colour of interface text over the chat.
+const LABEL_COLOR: Rgba = Rgba::new(0xEE, 0xEE, 0xEE, 0xFF);
+
+/// The message chosen with the hotkeys to reply to (`replyNavigationTarget_`).
+struct ReplyTarget<Img, Set> {
+    message: Arc<Message<Img, Set>>,
+    /// It is to be scrolled into view at the next paint.
+    reveal: bool,
+    /// The newest message is shown again once there is no target anymore.
+    follow: bool,
+}
+
+/// `findReplyTargetInDirection`.
+fn reply_target<'a, Img, Set>(
+    messages: &[&'a Arc<Message<Img, Set>>],
+    current: Option<&Arc<Message<Img, Set>>>,
+    older: bool,
+    now_ms: i64,
+) -> Option<&'a Arc<Message<Img, Set>>> {
+    let at = current.and_then(|current| {
+        messages
+            .iter()
+            .rposition(|message| Arc::ptr_eq(message, current))
+    });
+    let replyable = |message: &&&Arc<Message<Img, Set>>| {
+        matches!(
+            message.is_replyable(now_ms),
+            ReplyStatus::Replyable | ReplyStatus::ReplyableWithThread
+        )
+    };
+    if older {
+        let above = &messages[..at.unwrap_or(messages.len())];
+        return above.iter().rev().find(replyable).copied();
+    }
+    messages[at? + 1..].iter().find(replyable).copied()
+}
+
+/// Where the chat has to stand, in messages, for the message `target` to be seen, or `None` if
+/// it is. The chat stands at `position` now. `visible` is the height that nothing covers.
+fn revealed_position(
+    position: f64,
+    target: usize,
+    visible: f64,
+    height: f64,
+    mut row_height: impl FnMut(usize) -> f64,
+) -> Option<f64> {
+    let first = position.floor() as usize;
+    let mut y = -(row_height(first) * position.fract());
+    for index in first..target {
+        y += row_height(index);
+        if y > height {
+            break;
+        }
+    }
+    let own = row_height(target);
+    // above or out of sight below, or too tall to fit
+    if target < first || y > height || y < 0.0 || (own > visible && y != 0.0) {
+        return Some(target as f64);
+    }
+    if own > visible || y + own <= visible {
+        return None;
+    }
+    // `scrollPositionForReplyTarget`: its end at the end of what is visible
+    let mut left = visible;
+    let mut index = target;
+    while index > 0 {
+        let row = row_height(index).max(1.0);
+        if left < row {
+            break;
+        }
+        left -= row;
+        index -= 1;
+    }
+    let row = row_height(index).max(1.0);
+    Some(index as f64 + (1.0 - left / row).clamp(0.0, 1.0))
+}
+
+/// The entries for replying to `message` in its menu.
+fn reply_items<Img, Set>(message: &Arc<Message<Img, Set>>) -> Vec<(SharedString, Action)> {
+    let key = message_key(message);
+    let entry = |on: bool, to_root: bool| match on {
+        true => Action::Reply {
+            message: key,
+            to_root,
+        },
+        false => Action::Disabled,
+    };
+    let (own, root) = match message.is_replyable(now_ms()) {
+        ReplyStatus::Replyable => (true, None),
+        ReplyStatus::NotReplyable => (false, None),
+        ReplyStatus::ReplyableWithThread => (true, Some(true)),
+        ReplyStatus::NotReplyableWithThread => (false, Some(true)),
+        ReplyStatus::NotReplyableDueToThread => (false, Some(false)),
+    };
+    let mut items = vec![("Reply to message".into(), entry(own, false))];
+    items.extend(root.map(|on| ("Reply to original thread".into(), entry(on, true))));
+    if message.reply_thread.is_some() {
+        items.push(("View thread".into(), Action::ViewThread(key)));
+    }
+    items
+}
+
+/// The time now, as messages have theirs.
+pub(crate) fn now_ms() -> i64 {
+    jiff::Timestamp::now().as_millisecond()
+}
+
 impl<Img: Clone + PaintImage + 'static, Set: ImageLinks + 'static> ChannelView<Img, Set> {
     /// An empty view keeping at most `limit` messages.
     pub fn new(limit: usize, theme: Theme, images: Box<dyn ImageSource<Img, Set>>) -> Self {
@@ -669,6 +910,11 @@ impl<Img: Clone + PaintImage + 'static, Set: ImageLinks + 'static> ChannelView<I
                 | Flags::EMOTE_IMAGE
                 | Flags::EMOJI_TEXT
                 | Flags::ALWAYS_SHOW,
+            replies: false,
+            thread: false,
+            moderation: false,
+            channel_names: false,
+            reply_target: None,
             rows: Vec::new(),
             selection: Selection::default(),
             selecting: false,
@@ -691,8 +937,11 @@ impl<Img: Clone + PaintImage + 'static, Set: ImageLinks + 'static> ChannelView<I
             banner: false,
             emote_height: None,
             hide: HideSettings::default(),
+            collapse: 0,
             look: MessageLook::default(),
             clicks: Clicks::default(),
+            online: None,
+            paints: true,
             menu_commands: None,
             favourites: None,
             offers_go_to: false,
@@ -742,6 +991,55 @@ impl<Img: Clone + PaintImage + 'static, Set: ImageLinks + 'static> ChannelView<I
         self.clicks = clicks;
     }
 
+    /// Sets what is shown about links and names.
+    pub(crate) fn set_online(&mut self, online: Option<Rc<Online>>, paints: bool) {
+        self.online = online;
+        self.paints = paints;
+    }
+
+    /// Where a link leads now.
+    fn target(&self, url: &str) -> String {
+        let online = self.online.as_ref();
+        online.map_or_else(|| url.to_owned(), |online| online.target(url))
+    }
+
+    /// Paints a name as 7TV has it. Returns whether that was done.
+    fn paint_name(
+        online: Option<&Online>,
+        moving: &mut Moving<Img>,
+        rendered: &mut RenderCache,
+        (login, name): (&str, &Name<'_>),
+        window: &mut Window,
+        cx: &mut App,
+    ) -> bool {
+        let Some((online, paint)) =
+            online.and_then(|online| online.paint(login).map(|paint| (online, paint)))
+        else {
+            return false;
+        };
+        let picture = match &paint.kind {
+            PaintKind::Image(url) => {
+                let picture = online.picture(url);
+                if picture.moves || picture.frame.is_none() {
+                    moving.painted_unfinished();
+                }
+                picture.frame
+            }
+            _ => None,
+        };
+        let look = Look {
+            paint: &paint,
+            picture,
+            shadows: online.settings.shadows,
+        };
+        let painted = painted_name::paint(name, &look, rendered, window, cx);
+        if !painted {
+            // the fonts are still loading
+            moving.painted_unfinished();
+        }
+        painted
+    }
+
     /// Offers these commands in the menu of a message.
     pub fn set_menu_commands(&mut self, commands: MenuCommands) {
         self.menu_commands = Some(commands);
@@ -761,6 +1059,11 @@ impl<Img: Clone + PaintImage + 'static, Set: ImageLinks + 'static> ChannelView<I
         self.relayout(cx);
     }
 
+    /// Chooses how many lines are kept of a long message, 0 for all.
+    pub fn set_collapse(&mut self, lines: i32) {
+        self.collapse = lines;
+    }
+
     /// Draws all emotes this high.
     pub fn set_emote_height(&mut self, height: f32) {
         self.emote_height = Some(height);
@@ -775,6 +1078,28 @@ impl<Img: Clone + PaintImage + 'static, Set: ImageLinks + 'static> ChannelView<I
     /// Chooses the kinds of element shown.
     pub fn set_flags(&mut self, flags: Flags) {
         self.flags = flags;
+    }
+
+    /// Whether the messages can be replied to.
+    pub fn set_replies(&mut self, replies: bool) {
+        self.replies = replies;
+    }
+
+    /// Whether the moderation buttons are shown.
+    pub fn set_moderation(&mut self, on: bool, cx: &mut Context<Self>) {
+        self.moderation = on;
+        self.relayout(cx);
+    }
+
+    /// Whether each message names its channel, as in a list of messages from several.
+    pub fn set_channel_names(&mut self, on: bool, cx: &mut Context<Self>) {
+        self.channel_names = on;
+        self.relayout(cx);
+    }
+
+    /// Makes this the view of a reply thread.
+    pub fn set_thread(&mut self) {
+        self.thread = true;
     }
 
     /// Makes this the text of a banner.
@@ -850,10 +1175,101 @@ impl<Img: Clone + PaintImage + 'static, Set: ImageLinks + 'static> ChannelView<I
         true
     }
 
+    fn message_with_id(&self, id: &str) -> Option<usize> {
+        let mut layouts = self.layouts.iter().rev();
+        let found = layouts.find(|layout| layout.message().id == id);
+        found.map(|layout| message_key(layout.message()))
+    }
+
+    /// `navigateReplyTarget`: chooses the next message above or below `current` that can be
+    /// replied to, and outlines it. `None` leaves things as they are, unless `current` was the
+    /// newest one: then `Some(None)` ends the reply.
+    pub fn next_reply_target(
+        &mut self,
+        current: Option<&Arc<Message<Img, Set>>>,
+        older: bool,
+        now_ms: i64,
+        cx: &mut Context<Self>,
+    ) -> Option<Option<Arc<Message<Img, Set>>>> {
+        if !self.replies {
+            return None;
+        }
+        let messages: Vec<_> = self.layouts.iter().map(MessageLayout::message).collect();
+        let Some(target) = reply_target(&messages, current, older, now_ms).cloned() else {
+            return (!older && current.is_some()).then_some(None);
+        };
+        let follow = match &self.reply_target {
+            Some(target) => target.follow,
+            None => self.scrollbar.is_at_bottom() || !self.scrolls,
+        };
+        self.reply_target = Some(ReplyTarget {
+            message: target.clone(),
+            reveal: true,
+            follow,
+        });
+        cx.notify();
+        Some(Some(target))
+    }
+
+    /// Ends the outline of the message chosen with the hotkeys. With `go_back` the chat returns
+    /// to the newest message, if it was there before.
+    pub fn clear_reply_target(&mut self, go_back: bool, cx: &mut Context<Self>) {
+        if let Some(target) = self.reply_target.take() {
+            if go_back && target.follow {
+                let animate = self.scrolling.smooth_new_messages;
+                self.scrollbar.scroll_to_bottom(animate);
+            }
+            cx.notify();
+        }
+    }
+
+    /// The user scrolled, so the chosen message may leave the view
+    /// (`updateReplyNavigationScrollState`).
+    fn scrolled_by_hand(&mut self) {
+        let follow = self.scrollbar.is_at_bottom();
+        if let Some(target) = &mut self.reply_target {
+            target.reveal = false;
+            target.follow = follow;
+        }
+    }
+
+    /// Scrolls as far as it takes to show the message just chosen to reply to.
+    fn reveal_reply_target(&mut self, window: &Window) {
+        let Some(target) = &mut self.reply_target else {
+            return;
+        };
+        if !std::mem::take(&mut target.reveal) {
+            return;
+        }
+        let message = target.message.clone();
+        let found = self
+            .layouts
+            .iter()
+            .position(|layout| Arc::ptr_eq(layout.message(), &message));
+        let Some(index) = found else {
+            return;
+        };
+        let height = f64::from(f32::from(self.bounds.size.height));
+        let covered = if self.scrollbar.is_at_bottom() || !self.scrolls {
+            0.0
+        } else {
+            f64::from(f32::from(self.jump_height()))
+        };
+        let position = self.scrollbar.relative_current_value();
+        let place = revealed_position(position, index, height - covered, height, |row| {
+            self.layout(row, window)
+        });
+        if let Some(place) = place {
+            let value = self.scrollbar.minimum() + place;
+            self.scrollbar.set_desired_value(value, false);
+        }
+    }
+
     /// Scrolls up or down by as many messages as fit, like the `scrollPage` hotkey.
     pub fn scroll_page(&mut self, up: bool, cx: &mut Context<Self>) {
         let page = self.scrollbar.page_size();
         self.scrollbar.offset(if up { -page } else { page });
+        self.scrolled_by_hand();
         cx.notify();
     }
 
@@ -865,6 +1281,7 @@ impl<Img: Clone + PaintImage + 'static, Set: ImageLinks + 'static> ChannelView<I
         } else {
             self.scrollbar.scroll_to_bottom(animate);
         }
+        self.scrolled_by_hand();
         cx.notify();
     }
 
@@ -982,7 +1399,8 @@ impl<Img: Clone + PaintImage + 'static, Set: ImageLinks + 'static> ChannelView<I
         let Some((window, at)) = self.painted_in else {
             return false;
         };
-        if self.scrollbar.is_animating() || at.elapsed() >= REPAINTED {
+        if self.scrollbar.is_animating() || self.moving.needs_repaint() || at.elapsed() >= REPAINTED
+        {
             return false;
         }
         let mut swaps = Vec::new();
@@ -1110,8 +1528,22 @@ impl<Img: Clone + PaintImage + 'static, Set: ImageLinks + 'static> ChannelView<I
     fn layout(&mut self, index: usize, window: &Window) -> f64 {
         let scale = self.scale;
         let measurer = GpuiMeasurer::new(window.text_system().clone(), self.fonts.clone());
+        let mut flags = self.flags;
+        flags.set(
+            Flags::REPLY_BUTTON,
+            self.replies && flags.contains(Flags::REPLY_BUTTON),
+        );
+        flags.set(
+            Flags::REPLIED_MESSAGE,
+            !self.thread && flags.contains(Flags::REPLIED_MESSAGE),
+        );
+        flags.set(Flags::MODERATOR_TOOLS, self.moderation);
+        if self.channel_names {
+            flags |= Flags::CHANNEL_NAME;
+            flags -= Flags::CHANNEL_POINT_REWARD;
+        }
         let context = LayoutContext {
-            flags: self.flags,
+            flags,
             width: (f32::from(self.bounds.size.width) - self.bar_room()).max(0.0) as i32,
             scale,
             image_scale: scale,
@@ -1119,7 +1551,7 @@ impl<Img: Clone + PaintImage + 'static, Set: ImageLinks + 'static> ChannelView<I
             selected_platform: None,
             fixed_emote_height: self.emote_height,
             config: LayoutConfig {
-                max_collapsed_lines: 0,
+                max_collapsed_lines: self.collapse,
                 remove_spaces_between_emotes: self.settings.remove_emote_spaces,
             },
             settings: &self.settings,
@@ -1163,6 +1595,7 @@ impl<Img: Clone + PaintImage + 'static, Set: ImageLinks + 'static> ChannelView<I
             self.layout(i, window)
         });
         self.scrollbar.set_desired_value(target, true);
+        self.scrolled_by_hand();
         cx.notify();
     }
 
@@ -1201,6 +1634,18 @@ impl<Img: Clone + PaintImage + 'static, Set: ImageLinks + 'static> ChannelView<I
         Some(SelectionItem::new(index, char_index))
     }
 
+    /// The collapsed message under `position`.
+    fn collapsed_at(&self, position: gpui::Point<Pixels>) -> Option<usize> {
+        if self.collapse == 0 || !self.bounds.contains(&position) || self.over_jump(position) {
+            return None;
+        }
+        let y = self.local(position).y;
+        let &(index, _) = self.rows.iter().rev().find(|(_, top)| y >= *top)?;
+        let layout = self.layouts.get(index)?;
+        let collapsed = layout.flags.contains(MessageLayoutFlags::COLLAPSED);
+        collapsed.then_some(index)
+    }
+
     /// The link of any kind under `position`: message and element.
     fn link_hit(&self, position: gpui::Point<Pixels>) -> Option<(usize, usize)> {
         let (index, element) = self.element_at(position)?;
@@ -1233,6 +1678,7 @@ impl<Img: Clone + PaintImage + 'static, Set: ImageLinks + 'static> ChannelView<I
     fn link_at(&self, position: gpui::Point<Pixels>) -> Option<(usize, usize)> {
         self.link_hit(position)
             .filter(|&hit| self.link(hit).is_some_and(is_clickable))
+            .filter(|_| self.collapsed_at(position).is_none())
     }
 
     fn over_scrollbar(&self, position: gpui::Point<Pixels>) -> bool {
@@ -1244,6 +1690,13 @@ impl<Img: Clone + PaintImage + 'static, Set: ImageLinks + 'static> ChannelView<I
     #[cfg(test)]
     pub(crate) fn has_tooltip(&self) -> bool {
         self.hovered.is_some()
+    }
+
+    /// Where the chat goes to, and where its first and its newest message are shown.
+    #[cfg(test)]
+    pub(crate) fn scroll_state(&self) -> (f64, f64, f64) {
+        let bar = &self.scrollbar;
+        (bar.desired_value(), bar.minimum(), bar.bottom())
     }
 
     #[cfg(test)]
@@ -1299,8 +1752,13 @@ impl<Img: Clone + PaintImage + 'static, Set: ImageLinks + 'static> ChannelView<I
                 | ElementKind::LayeredEmote { .. }
                 | ElementKind::TwitchGif { .. }
         );
-        (!container.is_collapsed() && !source.tooltip.is_empty() && (emote || !hit.link.is_valid()))
-            .then_some((index, element))
+        let about_link = matches!(source.kind, ElementKind::Link { .. })
+            && self
+                .online
+                .as_ref()
+                .is_some_and(|online| online.settings.links);
+        let has_tip = about_link || !source.tooltip.is_empty() && (emote || !hit.link.is_valid());
+        (!container.is_collapsed() && has_tip).then_some((index, element))
     }
 
     /// The context menu entries for the emote or badge under `position`.
@@ -1315,7 +1773,15 @@ impl<Img: Clone + PaintImage + 'static, Set: ImageLinks + 'static> ChannelView<I
         let source = layout
             .container()
             .and_then(|container| container.elements().get(element))
-            .filter(|hit| matches!(hit.paint, Paint::Image(_)))
+            .filter(|hit| {
+                matches!(
+                    hit.paint,
+                    Paint::Image(_)
+                        | Paint::BackedImage { .. }
+                        | Paint::CircularImage { .. }
+                        | Paint::Layered(_)
+                )
+            })
             .and_then(|hit| layout.message().elements.get(hit.source?));
         let (emote, labels) = match source.map(|source| &source.kind) {
             Some(ElementKind::Emote { emote, .. }) => (emote, EMOTE_LABELS),
@@ -1372,6 +1838,8 @@ impl<Img: Clone + PaintImage + 'static, Set: ImageLinks + 'static> ChannelView<I
         let hit = container.elements().get(element)?;
         let source = layout.message().elements.get(hit.source?)?;
         let mut moving = Vec::new();
+        // a thumbnail moves or still loads
+        let mut waits = false;
         let mut picture = |set: &Set, scale: f32| {
             let image = shown.then(|| self.images.exact(set, scale)).flatten()?;
             // starts the load; until then there is only the text
@@ -1387,10 +1855,9 @@ impl<Img: Clone + PaintImage + 'static, Set: ImageLinks + 'static> ChannelView<I
         };
         let lines = tooltip_lines(&source.tooltip);
         let entries = match &source.kind {
-            ElementKind::Emote { emote, .. } | ElementKind::Badge { emote, .. } => vec![Entry {
-                picture: picture(&emote.images, 3.0),
-                lines,
-            }],
+            ElementKind::Emote { emote, .. } | ElementKind::Badge { emote, .. } => {
+                vec![Entry::new(picture(&emote.images, 3.0), lines)]
+            }
             ElementKind::LayeredEmote { emotes, .. } => {
                 let (kept, cut) = tip_layers(emotes.len());
                 let mut entries: Vec<_> = emotes
@@ -1402,31 +1869,42 @@ impl<Img: Clone + PaintImage + 'static, Set: ImageLinks + 'static> ChannelView<I
                         // with their names.
                         let emote = &emote.ptr;
                         if layer == 0 {
-                            Entry {
-                                picture: picture(&emote.images, 3.0),
-                                lines: tooltip_lines(emote.tooltip.as_str()),
-                            }
+                            let lines = tooltip_lines(emote.tooltip.as_str());
+                            Entry::new(picture(&emote.images, 3.0), lines)
                         } else {
-                            Entry {
-                                picture: picture(&emote.images, 1.0),
-                                lines: vec![emote.name.as_str().to_owned()],
-                            }
+                            let lines = vec![emote.name.as_str().to_owned()];
+                            Entry::new(picture(&emote.images, 1.0), lines)
                         }
                     })
                     .collect();
                 if cut {
-                    entries.push(Entry {
-                        picture: None,
-                        lines: vec!["...".to_owned()],
-                    });
+                    entries.push(Entry::new(None, vec!["...".to_owned()]));
                 }
                 entries
             }
-            _ => vec![Entry {
-                picture: None,
-                lines,
-            }],
+            ElementKind::Link { .. } => {
+                let online = self.online.as_ref()?;
+                let found = online.link(&hit.link.value)?;
+                let picture = found.picture.and_then(|picture| {
+                    waits = picture.moves || picture.frame.is_none();
+                    let frame = picture.frame?;
+                    let side = online.settings.thumbnail_size as f32;
+                    let (width, height) = (frame.width() as f32, frame.height() as f32);
+                    let room = tooltip::fitted(width, height, size(side, side));
+                    Some((frame, room))
+                });
+                vec![Entry {
+                    picture,
+                    lines: found.lines,
+                    left: found.left,
+                    wraps: true,
+                }]
+            }
+            _ => vec![Entry::new(None, lines)],
         };
+        if waits {
+            self.moving.painted_unfinished();
+        }
         for (image, frame) in &moving {
             // it is placed later
             self.moving.painted(image, frame, None);
@@ -1446,7 +1924,12 @@ impl<Img: Clone + PaintImage + 'static, Set: ImageLinks + 'static> ChannelView<I
         // A click with the menu open chooses an entry or closes it, nothing else.
         if let Some(menu) = self.menu.take() {
             let at = menu.at;
-            if let Some(item) = menu.item_at(event.position)
+            let item = menu.item_at(event.position);
+            if item.is_some_and(|item| matches!(menu.items[item].1, Action::Disabled)) {
+                self.menu = Some(menu);
+                return;
+            }
+            if let Some(item) = item
                 && let Some((_, action)) = menu.items.into_iter().nth(item)
             {
                 match action {
@@ -1466,6 +1949,11 @@ impl<Img: Clone + PaintImage + 'static, Set: ImageLinks + 'static> ChannelView<I
                         cx.emit(ViewEvent::Favourite(link, Some(add)));
                     }
                     Action::GoTo(key) => cx.emit(ViewEvent::GoToMessage(key)),
+                    Action::Reply { message, to_root } => {
+                        cx.emit(ViewEvent::Reply { message, to_root });
+                    }
+                    Action::ViewThread(key) => cx.emit(ViewEvent::ViewThread(key)),
+                    Action::Disabled => {}
                 }
             }
             cx.notify();
@@ -1474,12 +1962,14 @@ impl<Img: Clone + PaintImage + 'static, Set: ImageLinks + 'static> ChannelView<I
         cx.emit(ViewEvent::Pressed);
         if self.over_jump(event.position) {
             self.scrollbar.jump_to_bottom();
+            self.scrolled_by_hand();
             cx.notify();
             return;
         }
         if self.over_scrollbar(event.position) {
             let (y, height) = self.bar_position(event.position);
             self.scrollbar.press(y, height);
+            self.scrolled_by_hand();
             self.dragging_bar = true;
             return;
         }
@@ -1560,13 +2050,13 @@ impl<Img: Clone + PaintImage + 'static, Set: ImageLinks + 'static> ChannelView<I
         if let Some(link) = &link
             && link.kind == LinkType::UserInfo
         {
-            let author = self
+            let message = self
                 .link_hit(event.position)
                 .and_then(|(row, _)| self.layouts.get(row))
-                .is_some_and(|layout| {
-                    link.value
-                        .eq_ignore_ascii_case(&layout.message().login_name)
-                });
+                .map(|layout| layout.message().clone());
+            let author = message
+                .as_ref()
+                .is_some_and(|message| link.value.eq_ignore_ascii_case(&message.login_name));
             // The settings are for the author's name; a name in the text is always mentioned.
             let action = if !author {
                 NameClick::Mention
@@ -1575,9 +2065,17 @@ impl<Img: Clone + PaintImage + 'static, Set: ImageLinks + 'static> ChannelView<I
             } else {
                 self.clicks.name_click
             };
-            // destiny.gg has no `@`: the bare name, as in the C++.
             if action == NameClick::Mention && !link.value.starts_with("id:") {
-                cx.emit(ViewEvent::Insert(format!("{} ", link.value)));
+                cx.emit(ViewEvent::Mention(link.value.clone()));
+            }
+            if action == NameClick::Reply
+                && self.replies
+                && let Some(message) = message
+            {
+                cx.emit(ViewEvent::Reply {
+                    message: message_key(&message),
+                    to_root: false,
+                });
             }
             return;
         }
@@ -1598,14 +2096,15 @@ impl<Img: Clone + PaintImage + 'static, Set: ImageLinks + 'static> ChannelView<I
         if let Some(link) = link
             && link.is_url()
         {
-            if is_web_url(&link.value) {
-                items.push(("Open link".into(), Action::Open(link.value.clone())));
+            let target = self.target(&link.value);
+            if is_web_url(&target) {
+                items.push(("Open link".into(), Action::Open(target.clone())));
                 if platform::incognito::is_supported() {
-                    let private = Action::OpenPrivate(link.value.clone());
+                    let private = Action::OpenPrivate(target.clone());
                     items.push(("Open link incognito".into(), private));
                 }
             }
-            items.push(("Copy link".into(), Action::Copy(link.value)));
+            items.push(("Copy link".into(), Action::Copy(target)));
         }
         if !self.selection.is_empty() {
             let text = self.selected_text(window);
@@ -1627,12 +2126,17 @@ impl<Img: Clone + PaintImage + 'static, Set: ImageLinks + 'static> ChannelView<I
         {
             for (label, mode) in [
                 ("Copy message", CopyMode::OnlyTextAndEmotes),
-                ("Copy full message", CopyMode::Everything),
+                ("Copy full message", CopyMode::EverythingButReplies),
             ] {
                 let mut text = String::new();
                 container.add_selection_text(&mut text, 0, container.last_character_index(), mode);
                 items.push((label.into(), Action::Copy(text)));
             }
+        }
+        if self.replies
+            && let Some(layout) = row.and_then(|(index, _)| self.layouts.get(index))
+        {
+            items.extend(reply_items(layout.message()));
         }
         // as in C++, only a right click with Shift offers these
         let shift = gpui::Modifiers {
@@ -1741,6 +2245,7 @@ impl<Img: Clone + PaintImage + 'static, Set: ImageLinks + 'static> ChannelView<I
             if event.dragging() {
                 let (y, height) = self.bar_position(event.position);
                 self.scrollbar.drag(y, height);
+                self.scrolled_by_hand();
                 cx.notify();
                 return;
             }
@@ -1775,7 +2280,9 @@ impl<Img: Clone + PaintImage + 'static, Set: ImageLinks + 'static> ChannelView<I
             self.on_jump = on_jump;
             cx.notify();
         }
-        let over_link = on_jump || self.link_at(event.position).is_some();
+        let over_link = on_jump
+            || self.link_at(event.position).is_some()
+            || self.collapsed_at(event.position).is_some();
         if over_link != self.over_link {
             self.over_link = over_link;
             cx.notify();
@@ -1799,6 +2306,16 @@ impl<Img: Clone + PaintImage + 'static, Set: ImageLinks + 'static> ChannelView<I
             return;
         }
         self.selecting = false;
+        if let Some(index) = self
+            .collapsed_at(event.position)
+            .filter(|_| self.selection.is_empty())
+        {
+            if let Some(layout) = self.layouts.get_mut(index) {
+                layout.expand();
+            }
+            cx.notify();
+            return;
+        }
         let Some(pressed) = self.pressed_link.take() else {
             return;
         };
@@ -1812,7 +2329,7 @@ impl<Img: Clone + PaintImage + 'static, Set: ImageLinks + 'static> ChannelView<I
             return;
         };
         match link.kind {
-            LinkType::Url => crate::links::open(&link.value, cx),
+            LinkType::Url => crate::links::open(&self.target(&link.value), cx),
             LinkType::Reconnect => cx.emit(ViewEvent::Reconnect),
             LinkType::CopyToClipboard => {
                 cx.write_to_clipboard(ClipboardItem::new_string(link.value));
@@ -1827,8 +2344,49 @@ impl<Img: Clone + PaintImage + 'static, Set: ImageLinks + 'static> ChannelView<I
                 }
                 cx.emit(ViewEvent::Insert(link.value));
             }
-            LinkType::UserInfo => cx.emit(ViewEvent::UserCard(link.value)),
-            _ => {}
+            LinkType::UserInfo | LinkType::UserWhisper => {
+                let message = self.layouts.get(pressed.0).map(MessageLayout::message);
+                let message = message.filter(|message| message.platform != MessagePlatform::Dgg);
+                cx.emit(ViewEvent::UserCard {
+                    name: link.value,
+                    channel: message.map(|message| message.channel_name.clone()),
+                });
+            }
+            LinkType::JumpToMessage => match self.message_with_id(&link.value) {
+                // the search has the chat go there
+                Some(key) if self.offers_go_to => cx.emit(ViewEvent::GoToMessage(key)),
+                Some(key) => {
+                    self.scroll_to_message(key, cx);
+                }
+                None => {}
+            },
+            LinkType::ReplyToMessage | LinkType::ViewThread => {
+                let Some(layout) = self.layouts.get(pressed.0) else {
+                    return;
+                };
+                let message = message_key(layout.message());
+                if link.kind == LinkType::ViewThread {
+                    cx.emit(ViewEvent::ViewThread(message));
+                } else if self.replies
+                    && layout.message().is_replyable(now_ms()) != ReplyStatus::NotReplyable
+                {
+                    cx.emit(ViewEvent::Reply {
+                        message,
+                        to_root: false,
+                    });
+                }
+            }
+            LinkType::UserAction
+            | LinkType::AutoModAllow
+            | LinkType::AutoModDeny
+            | LinkType::OpenAccountsPage
+            | LinkType::JumpToChannel => {
+                if let Some(layout) = self.layouts.get(pressed.0) {
+                    let message = message_key(layout.message());
+                    cx.emit(ViewEvent::Follow(link, message));
+                }
+            }
+            LinkType::None => {}
         }
     }
 
@@ -1874,11 +2432,16 @@ impl<Img: Clone + PaintImage + 'static, Set: ImageLinks + 'static> ChannelView<I
     /// The pointer left the view, maybe out of the window.
     fn hover_changed(&mut self, inside: &bool, _: &mut Window, cx: &mut Context<Self>) {
         if !*inside {
-            self.pointer = None;
-            self.over_bar = self.dragging_bar;
-            self.unpause(PauseReason::Mouse, cx);
-            cx.notify();
+            self.pointer_left(cx);
         }
+    }
+
+    fn pointer_left(&mut self, cx: &mut Context<Self>) {
+        self.pointer = None;
+        self.over_bar = self.dragging_bar;
+        tooltip::hide(cx.entity_id(), cx);
+        self.unpause(PauseReason::Mouse, cx);
+        cx.notify();
     }
 
     fn paint(&mut self, bounds: Bounds<Pixels>, window: &mut Window, cx: &mut Context<Self>) {
@@ -1891,7 +2454,8 @@ impl<Img: Clone + PaintImage + 'static, Set: ImageLinks + 'static> ChannelView<I
         } else {
             self.scroll_frame = None;
         }
-        let follow = self.scrollbar.is_at_bottom();
+        // the chat stands still while a message to reply to is chosen
+        let follow = self.scrollbar.is_at_bottom() && self.reply_target.is_none();
         let mut page = self.page_size(window);
         let scrolls = page < self.layouts.len() as f64;
         if scrolls != self.scrolls {
@@ -1909,6 +2473,7 @@ impl<Img: Clone + PaintImage + 'static, Set: ImageLinks + 'static> ChannelView<I
             self.scrollbar
                 .scroll_to_bottom(moved && self.scrolling.smooth_new_messages);
         }
+        self.reveal_reply_target(window);
 
         let regular = self.theme.color("messages.backgrounds.regular");
         // A banner shows what its owner draws behind it.
@@ -2025,12 +2590,21 @@ impl<Img: Clone + PaintImage + 'static, Set: ImageLinks + 'static> ChannelView<I
 
     /// One line of interface text, not part of a message.
     fn label(&self, text: impl Into<SharedString>, window: &Window) -> gpui::ShapedLine {
+        self.colored_label(text, LABEL_COLOR, window)
+    }
+
+    fn colored_label(
+        &self,
+        text: impl Into<SharedString>,
+        text_color: Rgba,
+        window: &Window,
+    ) -> gpui::ShapedLine {
         let text: SharedString = text.into();
         let (font, font_size) = self.fonts.resolve(FontStyle::ChatMedium, self.scale);
         let run = TextRun {
             len: text.len(),
             font,
-            color: color(Rgba::new(0xEE, 0xEE, 0xEE, 0xFF)).into(),
+            color: color(text_color).into(),
             background_color: None,
             underline: None,
             strikethrough: None,
@@ -2086,7 +2660,13 @@ impl<Img: Clone + PaintImage + 'static, Set: ImageLinks + 'static> ChannelView<I
         let lines: Vec<_> = menu
             .items
             .iter()
-            .map(|(label, _)| self.label(label.clone(), window))
+            .map(|(label, action)| {
+                let color = match action {
+                    Action::Disabled => Rgba::new(0x80, 0x80, 0x80, 0xFF),
+                    _ => LABEL_COLOR,
+                };
+                self.colored_label(label.clone(), color, window)
+            })
             .collect();
         let (_, font_size) = self.fonts.resolve(FontStyle::ChatMedium, self.scale);
         let row = px(font_size * 1.8);
@@ -2206,16 +2786,67 @@ impl<Img: Clone + PaintImage + 'static, Set: ImageLinks + 'static> ChannelView<I
             {
                 continue;
             }
-            if let Paint::Image(image) = &element.paint {
-                let area = size(
+            let area = Bounds::new(
+                at,
+                size(
                     px(element.rect.width as f32),
                     px(element.rect.height as f32),
-                );
-                if let Some(frame) = image.current_bitmap() {
-                    let area = picture_area(image, Bounds::new(at, area));
-                    self.moving.painted(image, &frame, Some(area));
-                    paint_picture(frame, area, &mut self.rendered, window);
+                ),
+            );
+            let (moving, rendered) = (&mut self.moving, &mut self.rendered);
+            match &element.paint {
+                Paint::Image(image) => {
+                    paint_frame(image, area, None, moving, rendered, window);
+                    continue;
                 }
+                Paint::BackedImage { image, background } => {
+                    let under = fill(area, color(*background));
+                    paint_frame(image, area, Some(under), moving, rendered, window);
+                    continue;
+                }
+                Paint::CircularImage {
+                    image,
+                    image_size,
+                    padding,
+                    background,
+                } => {
+                    let under = fill(area, color(*background)).corner_radii(area.size.width / 2.0);
+                    let inside = Bounds::new(
+                        area.origin + point(px(*padding as f32), px(*padding as f32)),
+                        size(px(image_size.0 as f32), px(image_size.1 as f32)),
+                    );
+                    paint_frame(image, inside, Some(under), moving, rendered, window);
+                    continue;
+                }
+                Paint::Layered(layers) => {
+                    // As on the web, each layer stands in the middle, on the bottom edge.
+                    for (image, (width, height)) in layers {
+                        let layer = size(px(*width as f32), px(*height as f32));
+                        let corner = point(
+                            area.left() + (area.size.width - layer.width) / 2.0,
+                            area.bottom() - layer.height,
+                        );
+                        let layer = Bounds::new(corner, layer);
+                        paint_frame(image, layer, None, moving, rendered, window);
+                    }
+                    continue;
+                }
+                Paint::ReplyCurve {
+                    thickness,
+                    radius,
+                    margin,
+                } => {
+                    let [thickness, radius, margin] =
+                        [*thickness, *radius, *margin].map(|v| px(v as f32));
+                    paint_reply_curve(area, thickness, radius, margin, window);
+                    continue;
+                }
+                Paint::Text { .. } | Paint::Ellipsis | Paint::TextIcon { .. } => {}
+            }
+            if let Paint::TextIcon { line1, line2 } = &element.paint {
+                let (font, font_size) = self.fonts.resolve(FontStyle::Tiny, container.scale());
+                let ink = color(colors.system_text);
+                paint_text_icon([line1, line2], area, font, px(font_size), ink, window, cx);
                 continue;
             }
             let (text, style, text_color) = match (&element.paint, element.shape) {
@@ -2232,7 +2863,7 @@ impl<Img: Clone + PaintImage + 'static, Set: ImageLinks + 'static> ChannelView<I
             // `shape_line` takes a single line.
             let text = SharedString::from(text.replace('\n', " "));
             let (font, font_size) = self.fonts.resolve(style, container.scale());
-            if element.flags.contains(Flags::DGG_RAINBOW_USERNAME) {
+            if self.paints && element.flags.contains(Flags::DGG_RAINBOW_USERNAME) {
                 // It scrolls, so the view has to keep painting.
                 self.moving.painted_text();
                 let area = size(
@@ -2242,6 +2873,41 @@ impl<Img: Clone + PaintImage + 'static, Set: ImageLinks + 'static> ChannelView<I
                 let area = Bounds::new(at, area);
                 rainbow::paint(&text, &font, px(font_size), area, window, cx);
                 continue;
+            }
+            let is_name = matches!(
+                element.link.kind,
+                LinkType::UserInfo | LinkType::UserWhisper
+            ) && !matches!(
+                element.paint,
+                Paint::Text {
+                    color: MessageColor::System,
+                    ..
+                }
+            );
+            if is_name {
+                let area = size(
+                    px(element.rect.width as f32),
+                    px(element.rect.height as f32),
+                );
+                let name = Name {
+                    text: &text,
+                    font: &font,
+                    font_size,
+                    area: Bounds::new(at, area),
+                    base: text_color,
+                    colon: colors.regular_text,
+                    scale: container.scale(),
+                };
+                if Self::paint_name(
+                    self.online.as_deref(),
+                    &mut self.moving,
+                    &mut self.rendered,
+                    (&element.link.value, &name),
+                    window,
+                    cx,
+                ) {
+                    continue;
+                }
             }
             let run = TextRun {
                 len: text.len(),
@@ -2282,6 +2948,16 @@ impl<Img: Clone + PaintImage + 'static, Set: ImageLinks + 'static> ChannelView<I
             let area = size(self.bounds.size.width, px(1.0));
             let line = color(self.theme.color("splits.messageSeperator"));
             window.paint_quad(fill(Bounds::new(origin, area), line));
+        }
+        if let Some(target) = &self.reply_target
+            && Arc::ptr_eq(&target.message, layout.message())
+        {
+            let width = f32::from(self.bounds.size.width) - self.bar_room();
+            let area = size(px(width), px(layout.height() as f32));
+            let accent = color(self.theme.color("accent"));
+            let border = px((2.0 * self.scale).max(1.0));
+            let outline = gpui::outline(Bounds::new(origin, area), accent, Default::default());
+            window.paint_quad(outline.border_widths(border));
         }
         let read = self
             .last_read
@@ -2335,6 +3011,14 @@ impl<Img: Clone + PaintImage + 'static, Set: ImageLinks + 'static> Render
                         moved.update(cx, |this, cx| this.mouse_moved(event, window, cx));
                     }
                 });
+                // The view can have the pointer without being hovered for GPUI, as while a button is
+                // down.
+                let left = view.clone();
+                window.on_mouse_event(move |_: &MouseExitEvent, phase, _, cx| {
+                    if phase == DispatchPhase::Bubble {
+                        left.update(cx, |this, cx| this.pointer_left(cx));
+                    }
+                });
                 // The view itself hears only of clicks in it.
                 let pressed = view.clone();
                 window.on_mouse_event(move |event: &MouseDownEvent, phase, _, cx| {
@@ -2369,7 +3053,7 @@ impl<Img: Clone + PaintImage + 'static, Set: ImageLinks + 'static> Render
 
 #[cfg(test)]
 mod tests {
-    use super::{is_web_url, scrolled, tip_layers, tooltip_lines};
+    use super::{is_web_url, revealed_position, scrolled, tip_layers, tooltip_lines};
 
     #[test]
     fn only_web_addresses_open() {
@@ -2387,10 +3071,28 @@ mod tests {
 
     #[test]
     fn tooltip_markup_becomes_lines() {
+        assert_eq!(tooltip_lines(":tada:<br/>Emoji"), [":tada:", "Emoji"]);
         assert_eq!(
             tooltip_lines("A&amp;lt;<br>By: &lt;x&gt;"),
             ["A&lt;", "By: <x>"]
         );
+    }
+
+    #[test]
+    fn a_reply_target_scrolls_no_further_than_it_has_to() {
+        let revealed = |position: f64, target: usize, visible: f64| {
+            let rows = |row: usize| if row == 3 { 300.0 } else { 20.0 };
+            revealed_position(position, target, visible, 100.0, rows)
+        };
+        // in sight, above, cut off above, cut off below, far below
+        assert_eq!(revealed(10.0, 12, 100.0), None);
+        assert_eq!(revealed(10.0, 8, 100.0), Some(8.0));
+        assert_eq!(revealed(10.5, 10, 100.0), Some(10.0));
+        assert_eq!(revealed(10.0, 14, 80.0), Some(11.0));
+        assert_eq!(revealed(10.0, 20, 100.0), Some(20.0));
+        // too tall for the view: from its top
+        assert_eq!(revealed(2.0, 3, 100.0), Some(3.0));
+        assert_eq!(revealed(3.0, 3, 100.0), None);
     }
 
     #[test]

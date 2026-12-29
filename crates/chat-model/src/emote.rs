@@ -34,7 +34,7 @@ pub struct Emote<I> {
     pub tags: Vec<String>,
 }
 
-impl<I: Default> Emote<I> {
+impl<I> Emote<I> {
     /// An emote with the given name and images and everything else empty.
     pub fn new(name: impl Into<EmoteName>, images: I) -> Self {
         Self {
@@ -49,9 +49,7 @@ impl<I: Default> Emote<I> {
             tags: Vec::new(),
         }
     }
-}
 
-impl<I> Emote<I> {
     /// The text copied when the emote is copied (`getCopyString`).
     pub fn copy_string(&self) -> &str {
         self.name.as_str()

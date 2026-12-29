@@ -239,6 +239,7 @@ dependencies = [
  "serde_json",
  "tracing",
  "tracing-subscriber",
+ "twitch-chat",
 ]
 
 [[package]]
@@ -254,16 +255,22 @@ dependencies = [
  "chat-util",
  "cosmic-text",
  "dgg",
+ "emote-providers",
  "gpui",
  "gpui_platform",
+ "gpui_platform_windows",
  "image",
  "jiff",
  "objc2 0.6.5",
  "platform",
  "raw-window-handle",
  "serde_json",
+ "tempfile",
  "tokio",
  "tracing",
+ "twitch-chat",
+ "twitch-helix",
+ "twitch-irc",
  "unicode-segmentation",
  "url",
  "windows-sys 0.61.2",
@@ -1370,7 +1377,7 @@ dependencies = [
  "wasm-bindgen",
  "wasm-bindgen-futures",
  "web-sys",
- "windows 0.61.3",
+ "windows 0.62.2",
 ]
 
 [[package]]
@@ -1721,7 +1728,16 @@ version = "0.0.0"
 name = "emote-providers"
 version = "0.0.0"
 dependencies = [
+ "chat-model",
  "chat-net",
+ "chat-util",
+ "flate2",
+ "futures-util",
+ "percent-encoding",
+ "serde_json",
+ "tokio",
+ "tokio-tungstenite",
+ "tracing",
 ]
 
 [[package]]
@@ -1809,7 +1825,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "e35d6e78f4cebb90e51d543db8fe41528851d6deeef6ef21ebd4bfdc1e784776"
 dependencies = [
  "libc",
- "windows-sys 0.52.0",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -1886,6 +1902,25 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "1e6853b52649d4ac5c0bd02320cddc5ba956bdb407c4b75a2c6b75bf51500f8c"
 dependencies = [
  "simd-adler32",
+]
+
+[[package]]
+name = "ferrolex-core"
+version = "0.6.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "8e2c4849e1eef58cfe2ffa8824fa78e8cd2064efe205cb4a4cb23786bb5448b4"
+dependencies = [
+ "unicode-normalization",
+]
+
+[[package]]
+name = "ferrolex-hunspell"
+version = "0.6.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "669457b96a973fa25193462ee6057bab10b5cd5da86c7a7f32b2a7b620739d31"
+dependencies = [
+ "ferrolex-core",
+ "rustc-hash 2.1.5",
 ]
 
 [[package]]
@@ -2282,7 +2317,7 @@ dependencies = [
  "log",
  "presser",
  "thiserror 2.0.21",
- "windows 0.61.3",
+ "windows 0.62.2",
 ]
 
 [[package]]
@@ -3651,6 +3686,22 @@ dependencies = [
 ]
 
 [[package]]
+name = "mime"
+version = "0.3.18"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "d5848f5a9e8117cf94f2f90faac24a87ff81600ff8628c1e3deaab572e76bfa1"
+
+[[package]]
+name = "mime_guess"
+version = "2.0.5"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "f7c44f8e672c00fe5308fa235f821cb4198414e1c77935c1ab6948d3fd78550e"
+dependencies = [
+ "mime",
+ "unicase",
+]
+
+[[package]]
 name = "minimal-lexical"
 version = "0.2.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -4704,10 +4755,26 @@ checksum = "f6b464fbc74e149a392436b17d523f769e057cb6877f6a5c4618bc6f11800548"
 name = "platform"
 version = "0.0.0"
 dependencies = [
+ "chat-images",
+ "chat-net",
+ "chat-util",
+ "ferrolex-hunspell",
+ "image",
  "nanomp3",
  "notify-rust",
+ "percent-encoding",
+ "regex",
+ "resvg",
  "rodio",
+ "serde",
+ "serde_json",
+ "signal-hook",
+ "tauri-winrt-notification",
+ "tempfile",
+ "tokio",
  "tracing",
+ "windows 0.62.2",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -5007,7 +5074,7 @@ dependencies = [
  "once_cell",
  "socket2",
  "tracing",
- "windows-sys 0.52.0",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -5390,6 +5457,7 @@ dependencies = [
  "base64 0.22.1",
  "bytes",
  "futures-core",
+ "futures-util",
  "http",
  "http-body",
  "http-body-util",
@@ -5398,6 +5466,7 @@ dependencies = [
  "hyper-util",
  "js-sys",
  "log",
+ "mime_guess",
  "percent-encoding",
  "pin-project-lite",
  "quinn",
@@ -5530,7 +5599,7 @@ dependencies = [
  "errno",
  "libc",
  "linux-raw-sys",
- "windows-sys 0.52.0",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -5851,6 +5920,16 @@ name = "shlex"
 version = "2.0.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "f8fadd59c855ef2080decdef8ff161eb6661b86933c9d82e5ba29dc602a55aba"
+
+[[package]]
+name = "signal-hook"
+version = "0.3.18"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "d881a16cf4426aa584979d30bd82cb33429027e42122b169753d6ef1085ed6e2"
+dependencies = [
+ "libc",
+ "signal-hook-registry",
+]
 
 [[package]]
 name = "signal-hook-registry"
@@ -6221,10 +6300,10 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "32497e9a4c7b38532efcdebeef879707aa9f794296a4f0244f6f69e9bc8574bd"
 dependencies = [
  "fastrand",
- "getrandom 0.3.4",
+ "getrandom 0.4.4",
  "once_cell",
  "rustix",
- "windows-sys 0.52.0",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -6686,7 +6765,22 @@ dependencies = [
 name = "twitch-chat"
 version = "0.0.0"
 dependencies = [
+ "chat-images",
+ "chat-model",
  "chat-net",
+ "chat-rules",
+ "chat-util",
+ "emote-providers",
+ "futures-util",
+ "pcre2",
+ "serde_json",
+ "tokio",
+ "tokio-tungstenite",
+ "tracing",
+ "twitch-eventsub",
+ "twitch-helix",
+ "twitch-irc",
+ "url",
 ]
 
 [[package]]
@@ -6694,20 +6788,36 @@ name = "twitch-eventsub"
 version = "0.0.0"
 dependencies = [
  "chat-net",
+ "chat-util",
+ "futures-util",
+ "serde_json",
+ "tokio",
+ "tokio-tungstenite",
+ "tracing",
+ "url",
 ]
 
 [[package]]
 name = "twitch-helix"
 version = "0.0.0"
 dependencies = [
+ "chat-model",
  "chat-net",
+ "serde_json",
+ "tokio",
+ "url",
 ]
 
 [[package]]
 name = "twitch-irc"
 version = "0.0.0"
 dependencies = [
+ "chat-model",
  "chat-net",
+ "chat-util",
+ "serde_json",
+ "tokio",
+ "tracing",
 ]
 
 [[package]]
@@ -6734,6 +6844,12 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "eaea85b334db583fe3274d12b4cd1880032beab409c0d774be044d4480ab9a94"
 
 [[package]]
+name = "unicase"
+version = "2.10.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "357cc3acc6a036009fd6c973ed009037c732d60d0b4f6c673e9041497482a28f"
+
+[[package]]
 name = "unicode-bidi"
 version = "0.3.18"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -6756,6 +6872,15 @@ name = "unicode-linebreak"
 version = "0.1.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "3b09c83c3c29d37506a3e260c08c03743a6bb66a9cd432c6934ab501a190571f"
+
+[[package]]
+name = "unicode-normalization"
+version = "0.1.26"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "75cd3fb03d5288b3ba9a1ee103ac7e9cbb59f0b03d64f8ddfcc04dd42758a85d"
+dependencies = [
+ "tinyvec",
+]
 
 [[package]]
 name = "unicode-properties"
@@ -7382,7 +7507,7 @@ version = "0.1.11"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "c2a7b1c03c876122aa43f3020e6c3c3ee5c05081c9a00739faf7503aeba10d22"
 dependencies = [
- "windows-sys 0.52.0",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]

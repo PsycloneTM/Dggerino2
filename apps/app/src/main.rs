@@ -34,7 +34,12 @@ fn start(args: &Args) -> Option<Start> {
         // as in C++, a file that is gone while its backups are there counts as a failure
         Ok(_) if has_backups && !file.exists() => "the file is missing".to_owned(),
         Ok(settings) => {
-            let saved = Saved::new(settings, file, paths.themes, may_save);
+            if let Some(login) = &args.initial_login {
+                log_in_as(login, &settings, may_save);
+            }
+            let mut saved = Saved::new(settings, file, paths.themes, may_save);
+            saved.channels.clone_from(&args.channels);
+            saved.activate.clone_from(&args.activate);
             return Some(Start::Chat(Some(saved)));
         }
         Err(error) if has_backups => error.to_string(),
@@ -52,23 +57,48 @@ fn start(args: &Args) -> Option<Start> {
     }))
 }
 
+/// Whether this copy is neither portable nor from a package manager.
+fn is_installed(args: &Args) -> bool {
+    let executable = std::env::current_exe().ok();
+    let modes = executable.and_then(|file| Some(Modes::load(file.parent()?, args.portable)));
+    modes.is_some_and(|modes| !modes.portable && !modes.externally_packaged)
+}
+
+/// Uses the Twitch account with this name, also from now on, as the C++ does
+/// (`TwitchAccountManager::load`).
+fn log_in_as(login: &str, settings: &SettingsStore, may_save: bool) {
+    let chosen = settings.set_value("/accounts/current", login.into());
+    let result = chosen.and_then(|()| if may_save { settings.save() } else { Ok(false) });
+    if let Err(error) = result {
+        tracing::warn!(%error, "could not choose the Twitch account");
+    }
+}
+
 fn main() {
     let args = Args::parse(
         std::env::args_os()
             .skip(1)
             .map(|arg| arg.to_string_lossy().into_owned()),
     );
-    // as in the C++, the version is printed and nothing opens; a release build on Windows
-    // has no console, so there it shows only when the output is piped or redirected
+    // Ported from src/main.cpp: attach before version output or verbose logging.
+    if args.print_version || args.verbose {
+        let _ = app_ui::attach_to_parent_console();
+    }
+    // As in C++, printing the version does not open the application.
     if args.print_version {
         let version = app_core::version::full_version();
         let _ = writeln!(std::io::stdout(), "{version}");
         return;
+    }
+    // after `/debug-relaunch-with-console`; Qt names it so
+    if std::env::var("QT_WIN_DEBUG_CONSOLE").is_ok_and(|kind| kind == "new") {
+        let _ = app_ui::open_console();
     }
     let log_file = Env::from_process().log_to_file;
     if logging::init(args.verbose, log_file.as_deref()).is_err() {
         // The log file can't be opened: log without it. Fails only if logging is set up.
         let _ = logging::init(args.verbose, None);
     }
-    app_ui::run_chat(start(&args).unwrap_or(Start::Chat(None)), args.safe_mode);
+    let start = start(&args).unwrap_or(Start::Chat(None));
+    app_ui::run_chat(start, args.safe_mode, is_installed(&args));
 }

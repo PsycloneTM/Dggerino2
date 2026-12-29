@@ -169,11 +169,11 @@ impl WebSocketHandle {
 
 /// The byte stream a WebSocket runs over: plain TCP, or TLS to an HTTPS
 /// proxy. TLS to a `wss://` target is layered on top of it.
-trait Transport: AsyncRead + AsyncWrite + Unpin + Send {}
+pub(crate) trait Transport: AsyncRead + AsyncWrite + Unpin + Send {}
 
 impl<T: AsyncRead + AsyncWrite + Unpin + Send> Transport for T {}
 
-type BoxedTransport = Box<dyn Transport>;
+pub(crate) type BoxedTransport = Box<dyn Transport>;
 
 /// A pool of WebSocket connections.
 ///
@@ -612,7 +612,7 @@ async fn connect_with_balanced_resolver(
 /// Establishes a tunnel through an HTTP CONNECT or SOCKS5 proxy. For an
 /// `https://` proxy the CONNECT exchange and everything after it run inside a
 /// TLS session with the proxy.
-async fn connect_via_proxy(
+pub(crate) async fn connect_via_proxy(
     proxy: &NetworkProxyConfig,
     proxy_tls: Option<Arc<ClientConfig>>,
     target_host: &str,
@@ -632,7 +632,7 @@ async fn connect_via_proxy(
     let mut stream: BoxedTransport = if proxy.kind() == ProxyKind::Https {
         let config = match proxy_tls {
             Some(config) => config,
-            None => native_proxy_tls_config()?,
+            None => native_tls_config()?,
         };
         let server_name = ServerName::try_from(proxy.host().to_owned()).map_err(|_| {
             NetworkError::ConnectionError("HTTPS proxy host is not a valid TLS name".to_owned())
@@ -663,19 +663,19 @@ fn ring_provider() -> Arc<tokio_rustls::rustls::crypto::CryptoProvider> {
     Arc::new(tokio_rustls::rustls::crypto::ring::default_provider())
 }
 
-/// TLS configuration for an HTTPS proxy, trusting the operating-system roots.
-fn native_proxy_tls_config() -> Result<Arc<ClientConfig>, NetworkError> {
+/// TLS configuration for an HTTPS proxy or a plain TLS stream, trusting the operating-system roots.
+pub(crate) fn native_tls_config() -> Result<Arc<ClientConfig>, NetworkError> {
     let mut roots = RootCertStore::empty();
     roots.add_parsable_certificates(rustls_native_certs::load_native_certs().certs);
     if roots.is_empty() {
         return Err(NetworkError::ConnectionError(
-            "no system root certificates available for the HTTPS proxy".to_owned(),
+            "no system root certificates available".to_owned(),
         ));
     }
     let config = ClientConfig::builder_with_provider(ring_provider())
         .with_safe_default_protocol_versions()
         .map_err(|error| {
-            NetworkError::ConnectionError(format!("proxy TLS configuration failed: {error}"))
+            NetworkError::ConnectionError(format!("TLS configuration failed: {error}"))
         })?
         .with_root_certificates(roots)
         .with_no_client_auth();

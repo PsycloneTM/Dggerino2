@@ -279,7 +279,7 @@ impl TimeoutButtons {
 }
 
 /// The saved buttons, each a unit and a count.
-fn timeouts(saved: Option<&Value>) -> [(String, u32); 8] {
+pub(super) fn timeouts(saved: Option<&Value>) -> [(String, u32); 8] {
     let mut buttons = DEFAULT_TIMEOUTS.map(|(unit, count)| (unit.to_owned(), count));
     let rows = saved.and_then(Value::as_array).into_iter().flatten();
     for (button, row) in buttons.iter_mut().zip(rows) {

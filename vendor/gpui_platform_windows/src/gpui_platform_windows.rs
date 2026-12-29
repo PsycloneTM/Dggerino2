@@ -31,6 +31,7 @@ pub(crate) use system_settings::*;
 pub(crate) use util::*;
 pub(crate) use vsync::*;
 pub(crate) use window::*;
+pub use window::dropped_image;
 pub(crate) use wrapper::*;
 
 pub use platform::WindowsPlatform;

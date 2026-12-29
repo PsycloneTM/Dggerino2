@@ -178,6 +178,32 @@ impl NetworkClient {
     }
 }
 
+/// How often a request is sent again if the server drops the connection.
+const DROPPED_RETRIES: usize = 2;
+
+/// Sends `request`, again if the server drops the connection before it answers. Servers do that
+/// with connections that were idle, and Qt does the same. Only for `GET`: another request may have
+/// been carried out already.
+async fn send_again_if_dropped(
+    request: reqwest::RequestBuilder,
+    method: NetworkRequestType,
+) -> Result<reqwest::Response, reqwest::Error> {
+    if method == NetworkRequestType::Get {
+        for _ in 0..DROPPED_RETRIES {
+            let Some(copy) = request.try_clone() else {
+                break;
+            };
+            match copy.send().await {
+                Err(error) if error.is_request() && !error.is_connect() && !error.is_timeout() => {
+                    tracing::debug!(%error, "the connection was dropped, asking again");
+                }
+                answer => return answer,
+            }
+        }
+    }
+    request.send().await
+}
+
 /// Reads the response body, giving up as soon as it is known to exceed `max` bytes.
 async fn read_body(response: &mut reqwest::Response, max: usize) -> Result<Bytes, NetworkError> {
     // Refuse a declared size up front; a chunked response declares none.
@@ -231,6 +257,7 @@ pub struct RequestBuilder {
     url: String,
     headers: HeaderMap,
     body: Option<Vec<u8>>,
+    multipart: Option<reqwest::multipart::Form>,
     timeout: Option<Duration>,
     json_body: Option<Result<serde_json::Value, String>>,
     diagnostics: NetworkDiagnostics,
@@ -250,6 +277,7 @@ impl RequestBuilder {
             url,
             headers: HeaderMap::new(),
             body: None,
+            multipart: None,
             timeout: None,
             json_body: None,
             diagnostics,
@@ -277,6 +305,29 @@ impl RequestBuilder {
     pub fn body(mut self, body: Vec<u8>) -> Self {
         self.body = Some(body);
         self
+    }
+
+    /// Adds a single file as multipart/form-data, including its part length as in
+    /// `src/singletons/ImageUploader.cpp`. Reqwest supplies the boundary and escapes names.
+    pub fn multipart_file(
+        mut self,
+        field: &str,
+        filename: &str,
+        mime: &str,
+        bytes: Vec<u8>,
+    ) -> Result<Self, NetworkError> {
+        use reqwest::multipart::{Form, Part};
+        let mut headers = HeaderMap::new();
+        headers.insert(reqwest::header::CONTENT_LENGTH, bytes.len().into());
+        let part = Part::bytes(bytes)
+            .file_name(filename.to_owned())
+            .mime_str(mime)
+            .map_err(|_| NetworkError::ParseError("Invalid multipart MIME type".into()))?
+            .headers(headers);
+        self.headers.remove(reqwest::header::CONTENT_TYPE);
+        self.headers.remove(reqwest::header::CONTENT_LENGTH);
+        self.multipart = Some(Form::new().part(field.to_owned(), part));
+        Ok(self)
     }
 
     /// Sets the request body as JSON, automatically setting the
@@ -317,7 +368,9 @@ impl RequestBuilder {
         }
 
         // Apply body
-        if let Some(json) = &self.json_body {
+        if let Some(form) = self.multipart {
+            req = req.multipart(form);
+        } else if let Some(json) = &self.json_body {
             match json {
                 Ok(json) => req = req.json(json),
                 Err(e) => {
@@ -336,7 +389,7 @@ impl RequestBuilder {
         }
 
         self.diagnostics.http_started();
-        let mut response = match req.send().await {
+        let mut response = match send_again_if_dropped(req, self.method).await {
             Ok(response) => response,
             Err(error) => {
                 let mapped = map_reqwest_error(error);
@@ -548,6 +601,32 @@ mod tests {
         assert_eq!(snapshot.http_requests_started, 1);
         assert_eq!(snapshot.http_requests_succeeded, 1);
         assert_eq!(snapshot.http_requests_failed, 0);
+    }
+
+    /// Drops the first connection after the request, and answers on the later ones.
+    async fn serve_after_a_drop() -> String {
+        let l = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}/", l.local_addr().unwrap());
+        tokio::spawn(async move {
+            let mut dropped = false;
+            while let Ok((mut s, _)) = l.accept().await {
+                let _ = s.read(&mut [0; 2048]).await;
+                if std::mem::replace(&mut dropped, true) {
+                    let r = b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\n{}";
+                    let _ = s.write_all(r).await;
+                }
+            }
+        });
+        url
+    }
+
+    #[tokio::test]
+    async fn only_get_is_sent_again_after_a_dropped_connection() {
+        let c = NetworkClient::new().unwrap();
+        let answer = c.get(&serve_after_a_drop().await).await;
+        assert!(answer.unwrap().is_success());
+        let answer = c.post(&serve_after_a_drop().await).await;
+        assert!(matches!(answer, Err(NetworkError::ConnectionError(_))));
     }
 
     #[tokio::test]

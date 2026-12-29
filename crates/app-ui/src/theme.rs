@@ -149,7 +149,7 @@ impl Theme {
 }
 
 /// `#RGB`, `#RRGGBB`, `#AARRGGBB` or `transparent`.
-fn parse_color(text: &str) -> Option<Rgba> {
+pub(crate) fn parse_color(text: &str) -> Option<Rgba> {
     if text == "transparent" {
         return Some(Rgba::new(0, 0, 0, 0));
     }

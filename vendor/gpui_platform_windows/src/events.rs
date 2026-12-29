@@ -408,6 +408,15 @@ impl WindowsWindowInner {
                 .hovered_status_change
                 .set(Some(callback));
         }
+        // As on the other platforms: without it nothing in the window knows that the pointer is gone.
+        if let Some(mut callback) = self.state.callbacks.input.take() {
+            callback(PlatformInput::MouseExited(MouseExitEvent {
+                position: self.state.mouse_position.get(),
+                pressed_button: None,
+                modifiers: current_modifiers(),
+            }));
+            self.state.callbacks.input.set(Some(callback));
+        }
 
         Some(0)
     }

@@ -16,7 +16,7 @@
 - [10. Risks](#10-risks-and-mitigations) · [11. Open decisions](#11-open-decisions-and-assumptions) · [12. Reference](#12-reference)
 - [13. Coverage map and parity inventory](#13-coverage-map-and-parity-inventory-nothing-missed) · Appendices: [A files](#appendix-a--file-ownership-rules-complete) · [B settings](#appendix-b--settings-inventory-249) · [C commands](#appendix-c--built-in-command-inventory-96-registrations) · [D hotkeys](#appendix-d--hotkey-action-inventory-76) · [E DGG](#appendix-e--dgg-protocol-inventory-wp-106--wp-107) · [F tests](#appendix-f--test-inventory-549-cases-and-where-each-is-ported) · [G checker](#appendix-g--coverage-checker)
 
-**Decisions at a glance:** scope = everything, Lua plugins last (M7) · order = DGG → Twitch → Kick/long tail · UI and text = GPUI 0.3.0 (ADR-014, supersedes 001/002), **no hybrid** (ADR-013) · licence = MIT (ADR-010) · WP-004 signed off 2026-12-21 · M0 still has WP-003 open · other open decisions: Twitch PubSub (ADR-007), credential storage (ADR-008), `chatterino-embed` (ADR-009, assumed dropped).
+**Decisions at a glance:** scope = everything, Lua plugins last (M7) · order = DGG → Twitch → Kick/long tail · UI and text = GPUI 0.3.0 (ADR-014, supersedes 001/002), **no hybrid** (ADR-013) · licence = MIT (ADR-010) · WP-004 signed off 2026-12-21 · M0 still has WP-003 open · other open decisions: Twitch PubSub (ADR-007, kept for now), credential storage (ADR-008), `chatterino-embed` (ADR-009, assumed dropped).
 
 ---
 
@@ -143,7 +143,7 @@ Write the blocker into the WP's notes, mark the WP `BLOCKED`, and move to anothe
     chat-layout/               # message layout engine behind a TextMeasurer trait
     emote-css/                 # DGG emotes.css engine + animation baking
     dgg/                       # Destiny.gg provider
-    twitch-irc/  twitch-helix/  twitch-eventsub/  twitch-pubsub/?  twitch-chat/
+    twitch-irc/  twitch-helix/  twitch-eventsub/  twitch-chat/
     kick/
     emote-providers/           # 7TV, BTTV, FFZ, pronouns, recent-messages, link resolver, badges
     chat-rules/                # highlights, filters(+lang), ignores, nicknames, hotkeys, commands, completion, notifications logic
@@ -164,15 +164,16 @@ Current path dependencies, read from each `Cargo.toml` (dev-dependencies exclude
 
 | Crate | Depends on |
 |---|---|
-| `chat-util`, `emote-css`, `platform` | nothing in the workspace |
-| `chat-model`, `chat-net` | `chat-util` |
+| `chat-util`, `emote-css` | nothing in the workspace |
+| `chat-model`, `chat-net`, `platform` | `chat-util` |
 | `chat-layout`, `chat-rules` | `chat-model`, `chat-util` |
 | `chat-images` | `chat-model`, `chat-util`, `emote-css` |
 | `dgg` | `chat-model`, `chat-net`, `chat-util`, `emote-css` |
 | `app-core` | `chat-layout`, `chat-model`, `chat-rules`, `chat-util`, `dgg` |
 | `app-ui` | `app-core`, `chat-images`, `chat-layout`, `chat-model`, `chat-net`, `chat-rules`, `chat-util`, `dgg`, `platform` |
 | `dgg-cli` | `chat-model`, `chat-net`, `dgg` |
-| `kick`, `emote-providers`, `twitch-*` | `chat-net` (placeholders) |
+| `emote-providers` | `chat-net`, `chat-model`, `chat-util` |
+| `kick` | `chat-net` (placeholder) |
 
 `dgg` does not depend on `chat-images`: the application supplies images through factory traits. Every crate except `app-ui` must build and test with **no GUI**. `chat-layout` knows only the `TextMeasurer` trait; its GPUI implementation lives in `app-ui`.
 
@@ -190,7 +191,7 @@ Current path dependencies, read from each `Cargo.toml` (dev-dependencies exclude
 | `twitch-irc` | `providers/twitch/{IrcMessageHandler,TwitchIrc,TwitchIrcServer,TwitchReadConnectionPool}`, `providers/irc/*` | `IrcMessageHandler` (+120 snapshots), `TwitchIrc` |
 | `twitch-helix` | `providers/twitch/api/*` | `Helix` |
 | `twitch-eventsub` | `lib/twitch-eventsub-ws/**`, `providers/twitch/eventsub/*` | `EventSubMessages` (+82 snapshots) |
-| `twitch-pubsub` (conditional) | `providers/twitch/{PubSub*,pubsubmessages/*}` | `TwitchPubSubClient` |
+| `twitch-chat` (module `pubsub`, ADR-007) | `providers/twitch/{PubSub*,pubsubmessages/*}` | `TwitchPubSubClient` |
 | `twitch-chat` | `providers/twitch/{TwitchChannel,TwitchAccount*,TwitchBadge*,TwitchEmotes,TwitchUser*,UserColor,ChannelPointReward,TwitchHelpers,TwitchCommon,EmoteValue}`, `controllers/twitch/*`, `controllers/commands/builtin/twitch/*` | `TwitchChannel, TwitchUserColor, Commands (twitch parts)` |
 | `kick` | `providers/kick/**`, `controllers/commands/builtin/kick/*` | *(none exist — write new tests)* |
 | `emote-providers` | `providers/{seventv,bttv,ffz,pronouns,recentmessages,links,chatterino,colors}/*` | `SeventvEventAPI, BttvLiveUpdates, LinkInfo` |
@@ -199,8 +200,7 @@ Current path dependencies, read from each `Cargo.toml` (dev-dependencies exclude
 | `platform` | `controllers/sound/*`, `singletons/{Toasts,Updates,CrashHandler,NativeMessaging,ImageUploader}`, `util/{Clipboard,StreamLink,IncognitoBrowser,IpcQueue,XDG*,UnixSignalHandler,WindowsHelper,MacOsHelpers,AttachToConsole,SelfCheck,Backup,RenameThread}`, `controllers/spellcheck/*`, `BrowserExtension.*` | `NativeMessaging, ImageUploader` (+16 snapshots), `IncognitoBrowser, XDGDesktopFile, XDGDirectory, XDGHelper, Updates` |
 | `app-ui` | `widgets/**`, `singletons/{Theme,Fonts,Resources}`, `providers/dgg/DggRainbowPaint` (painting part) | `Scrollbar, NotebookTab, SplitInput, InputHighlighter` (UI-level) |
 
-Not yet a workspace member: `twitch-pubsub`, which waits for ADR-007. (`platform` was added by
-WP-306.)
+`platform` was added by WP-306. PubSub is a module of `twitch-chat`, not a crate of its own.
 
 Qt-only utilities with **no Rust equivalent needed**: `FunctionEventFilter`, `LayoutCreator`, `StandardItemHelper`, `RemoveScrollAreaBackground`, `Q*Hash/QCompareTransparent/QMagicEnum*`, `RapidJson*Serialize*`, `BoostJsonWrap`, `PostToThread`, `SignalListener`, `ThreadGuard`.
 
@@ -229,7 +229,7 @@ Legend: **DECIDED** (by the project owner), **PROPOSED** (default; deviate only 
 | Notifications | `notify-rust` + platform glue (replaces WinToast/libnotify) | PROPOSED |
 | Clipboard | `arboard` | PROPOSED |
 | Paths | `directories` + XDG logic ported from `util/XDG*` | PROPOSED |
-| Spellcheck | pure-Rust Hunspell-compatible crate (e.g. `spellbook`) or `hunspell` FFI | PROPOSED, needs evaluation |
+| Spellcheck | `ferrolex-hunspell` (pure Rust, Apache-2.0) | Implemented in WP-502 |
 | Snapshot/property tests | `insta`, `proptest` | PROPOSED |
 | Secrets | `secrecy` | PROPOSED |
 | **UI toolkit** | **GPUI** and `gpui_platform` `=0.3.0`, see §5.1 | **DECIDED** (ADR-014) |
@@ -340,7 +340,7 @@ that day's settings compiles. Test code and behaviour on screen are not covered 
 | WP | Title | Size | Deps | Scope | Tests to port | Status |
 |---|---|---|---|---|---|---|
 | WP-101 | `chat-util` | M | WP-001 | Pure helpers listed in §4.3. | see §4.3 | DONE (ten C++ test files ported; `AccessGuard`, `FlagsEnum`, `FunctionRef`, `QMagicEnum` and `UtilSerializeList` dropped, as std, serde and bitflags replace their types. The ported cases have not been recorded as run) |
-| WP-102 | `chat-net` | L | WP-001 | HTTP client wrapper (`NetworkRequest/Result`, retrying GET), websocket pool with balanced DNS results, exponential backoff + jitter, generic live-update pub/sub client. | `NetworkCommon, NetworkRequest, NetworkResult, WebSocketPool, BalancedResolverResults, BasicPubSub` | DONE (HTTP, WebSocket with balanced DNS and proxies, backoff and pub/sub. C++ cases ported or covered by crate tests; new tests written 2026-12-24, not compiled or run. Not checked against a real proxy. Multipart bodies move to WP-504; binary WebSocket sends are only used by plugins) |
+| WP-102 | `chat-net` | L | WP-001 | HTTP client wrapper (`NetworkRequest/Result`, retrying GET), websocket pool with balanced DNS results, exponential backoff + jitter, generic live-update pub/sub client. | `NetworkCommon, NetworkRequest, NetworkResult, WebSocketPool, BalancedResolverResults, BasicPubSub` | DONE (HTTP, WebSocket with balanced DNS and proxies, backoff and pub/sub. C++ cases ported or covered by crate tests; new tests written 2026-12-24, not compiled or run. Not checked against a real proxy. Multipart image bodies are implemented in WP-504; binary WebSocket sends are only used by plugins) |
 | WP-103 | `chat-model` | L | WP-101 | `Message`, all `MessageElement` kinds, flags, colours, links, `Emote`, `MessageThread`, similarity, `Channel`, chatters, `LimitedQueue`, selection model, change-notifying collection. No painting. | see §4.3 | DONE |
 | WP-104 | `emote-css` | XL | WP-101 | Parse DGG `emotes.css`; evaluate per-emote style in context (`DggEmoteContext`); the animation engine (keyframes, timing functions, `calc()`, transforms, filters, `clip-path`); "bake" frames. Qt-free. Port in two steps: (a) `DggCssAnimation` (no Qt), (b) `DggEmoteCss`. Preserve the documented *unsupported* list and its reporting. | `DggEmoteCss` (51) | DONE |
 | WP-105 | `chat-images` (headless) | L | WP-103 | Image decode (PNG, JPEG, GIF, WebP, AVIF), **built-in APNG decoder** (C++ does not rely on Qt's APNG), `ImageSet` (1x/2x/3x), shared animation clock, frame scheduling, cache with memory cap (`Image::maxBytesRam`), sprite-sheet/“pose” specs, emoji set. | `Image, ApngDecoder, SpriteSheet, Emojis` | DONE (decode incl. AVIF, confirmed complete and working by the owner 2026-12-24; APNG, sprite sheets, emoji, image loader. `Image`, `SpriteSheet` and `Emojis` cases ported; new tests written 2026-12-24, not compiled or run. `grid` AVIF is a recorded gap) |
@@ -363,11 +363,11 @@ that day's settings compiles. Test code and behaviour on screen are not covered 
 | WP | Title | Size | Deps | Scope | Tests to port | Status |
 |---|---|---|---|---|---|---|
 | WP-301 | Notebook, tabs, splits, windows | XL | WP-204 | `Notebook`, `NotebookTab`, `SplitContainer`, `Split`, `SplitHeader`, `DraggedSplit`, `ClosedSplits`, multi-window, drag-and-drop, `WindowDescriptors` persistence, tab history. `SearchPopup` (from WP-203). | `NotebookTab, TabHistory` | IN PROGRESS (reading and writing `window-layout.json`; tab history is in `chat-util` (all 15 C++ `TabHistory` cases are ported and pass, beside 17 regression tests); the split tree and the tab list are in `app-core`; the `Notebook` model now has 13 unit tests covering add/defaults, selection, history branches, close cleanup, stable sorting and reordering (pass). The four scroll cases of `NotebookTab.cpp` run as GPUI interaction tests in `live/ui_tests.rs` and pass; the five tab-mark cases were covered before. All compile. The main window's saved tabs show in a strip and can be clicked (compiles); they can be added, closed and renamed by double-click, which saves `window-layout.json`. Selecting a tab saves at once (compiles). The selected tab's splits are laid out as saved, and each destiny.gg split has its own chat view, input box and input history (compiles). New tabs are empty; a click or Ctrl+T adds a destiny.gg split, and Ctrl+W closes the chat split (compiles). Window hotkeys work from any focus: new split, close split, reopen the closed split (Ctrl+G), new tab, close tab, and switching tabs by number, last, next and previous (compiles). A split is selected by a click or Alt+arrows, and Ctrl+W closes that one (compiles). With Ctrl held, the dividers between splits can be dragged, and a right or double click evens them out (compiles). The main window's position, size and maximized state are restored and saved (compiles). A window saved off every screen asks before it is moved (compiles; not checked on screen). A tab's × and a middle click ask before closing it (compiles). With Ctrl+Alt held, each split has four arrows that add a destiny.gg split beside it (written 2026-12-24, compiles). A split can be moved by dragging it, and tabs can be reordered by dragging; tabs have highlight and live marks (compiles). Search on a split opens `SearchPopup`, where text and the C++ filters (`from:`, `has:link`, `is:`, `regex:`, `badge:`, `subtier:`, `in:`, negated with `-` or `!`) pick from the recent messages (filters written 2026-12-26, compiles). The split menu has Add Split, Popup, Search, Set filters, Viewer List, DGG Embeds, Open in Browser, the bigscreen, stream page and Streamlink links, Reconnect, Clear Messages and Close Split. DGG Embeds is a separate popup backed by the live socket's current embed list; a click opens the destiny.gg bigscreen player. It is a searchable table, most watched first, with offline embeds greyed, a right-click menu to open or copy the links, a tooltip with the thumbnail, sorting by a clicked column, keyboard row selection and a connection status line (compiles; not checked on screen). The tab menu has Rename, Close, Close Multiple Tabs, Duplicate, Popup Tab, highlights, Show tab while offline, Lock Tab Layout, Top most window (every window), Sort Tabs Alphabetically and Tab visibility (all, only live, or none, also on Ctrl+U); empty tab-strip space has its last four (compiles; not checked on screen). Popup windows are whole chat windows with their own tabs, saved in `window-layout.json`. Ctrl+K opens the quick switcher inside the window, which scrolls past ten rows and can open destiny.gg in a new tab or popup (compiles; not checked on screen). Split filters: "Set filters" (and the `pickFilters` hotkey) picks saved filters for a split; they apply to new messages, so to its search and its tab's marks too, add " - filtered" to the header, and `excludeUserMessagesFromFilter` has its checkbox on the Filters page (written 2026-12-27, compiles). Streamlink reads `/external/streamlink` from `settings.json`; its quality popup is missing, so `Choose` plays the best quality. Missing: popup overlay (WP-503)) |
-| WP-302 | Input + completion | L | WP-301 | `SplitInput`, `InputCompletionPopup/Item`, `InputHighlighter`, tab-completion sources/strategies. | `SplitInput, InputCompletion, InputHighlighter` | DONE (the 11 reply cases of `SplitInput` moved to WP-410, owner, 2026-12-28. Tab and Shift+Tab complete emotes and users who are online, in `app-core` and the chat input; compiles. Up and Down recall sent messages. `:` and `@` at the start of a word open a list of emotes or users, picked with Up, Down, Enter, Tab or a click (written 2026-12-22, compiles). Shift+Enter starts a new line, and line breaks are sent as spaces; long lines don't wrap, and Up, Down, Home and End don't move by line (compiles; not checked on screen). History search (`incremental-search-history`) is ported (written 2026-12-24, compiles), without the highlight of the match in the input box. Input highlighting (spellcheck, needs WP-502) and the rest of the listed tests are missing. The C++ does not keep the history across restarts) |
+| WP-302 | Input + completion | L | WP-301 | `SplitInput`, `InputCompletionPopup/Item`, `InputHighlighter`, tab-completion sources/strategies. | `SplitInput, InputCompletion, InputHighlighter` | DONE (the 11 reply cases of `SplitInput` moved to WP-410, owner, 2026-12-28. Tab and Shift+Tab complete emotes and users who are online, in `app-core` and the chat input; compiles. Up and Down recall sent messages. `:` and `@` at the start of a word open a list of emotes or users, picked with Up, Down, Enter, Tab or a click (written 2026-12-22, compiles). Shift+Enter starts a new line, and line breaks are sent as spaces; long lines don't wrap, and Up, Down, Home and End don't move by line (compiles; not checked on screen). History search (`incremental-search-history`) is ported (written 2026-12-24, compiles), without the highlight of the match in the input box. Spell checking and the InputHighlighter tests are covered by WP-502. The C++ does not keep the history across restarts) |
 | WP-303 | Settings UI | XL | WP-301, WP-108 | `SettingsDialog` + pages (General, Accounts, Commands, Filters, Highlighting, Ignores, Keyboard, Moderation, Nicknames, Notification, External tools, About…) and the editable-table infrastructure. The Plugins page is WP-701. Make every setting that applies to common application behaviour or DGG chat reachable and functional for the DGG beta. Provider-specific, Twitch/Kick, browser-integration, overlay, updater and upload settings are deferred to their owning post-M3 packages; see `docs/SETTINGS_STATUS.md` for the exhaustive item-by-item triage. Applying changes to open windows (from WP-202). Settings pages and list models for sounds, notifications and logging (from WP-306). | — | — | DONE (compiles; owner sign-off 2026-12-27. Pages and M3 settings are written; `docs/SETTINGS_STATUS.md` lists what later packages own. Last gaps, the Highlighting page checkboxes, the two tab-bar button settings on macOS and Linux and a wrong right-click key, are fixed, not tried on screen) |
 | WP-304 | `chat-rules` I | L | WP-103 | Highlights (all types incl. DGG event highlights), ignores, nicknames, user data, **filter expression language** (`controllers/filters/lang`) as its own module with exhaustive tests. Playing highlight sounds and flashing the taskbar (from WP-306). | `Filters, Highlight*, IgnoreController` | IN PROGRESS (nicknames and ignored phrases, blocking and replacing, are in `chat-rules` with PCRE2; they compile. The chat shows nicknames, read from `/nicknames` when the window opens (written 2026-12-22, compiles). Ignored phrases are not connected: the C++ does not apply them to destiny.gg chat, so that belongs to WP-404. Highlights for the username, phrases, senders, whispers, own messages and the seven destiny.gg events (colour, mentions flag, blacklist, sound, window alert, muted channel) are connected (written 2026-12-22, compiles). Filter highlights, the filter language (with filter records and sets), the user data model and streamer mode muting are written (compiles; only the filter language has ported tests). `cargo deny` passes. The `Filters` `Validity`, `TypeSynthesis` and `Evaluation` cases are ported and pass. The DGG cases of the `HighlightCommon`, `HighlightController`, `HighlightOutcome` and `IgnoreController` tests are ported. Long alerts work on Windows; elsewhere GPUI decides how long an alert lasts. Moved on: blocked users and badge highlights are Twitch only (WP-404); user data and filter sets have no UI yet (WP-303)) |
-| WP-305 | `chat-rules` II | L | WP-304 | Hotkeys (model + dispatch), command framework + `Misc` builtins, moderation actions, completion models. | `Hotkeys, Commands, ModerationAction, InputCompletion` | IN PROGRESS (the user's own commands, with their variables, are in `chat-rules` (compiles); `commands.json` is read at start and the chat input runs them. Hotkeys are dispatched: `/hotkeys` and the C++ defaults, in the chat window and its popups (written 2026-12-23, compiles). Not handled, as the application lacks the feature or it is not wired: see `live/hotkeys.rs`. Built-in commands of `Misc` that act in a destiny.gg chat are in `chat-rules` (`builtins`) and connected (written 2026-12-24, compiles); `/usercard` by name is now wired to the DGG user-card window; `/popup` is connected too (written 2026-12-27, compiles); `/streamlink <target>` and the debug commands are not. Moderation actions, message search predicates and channel action parsing are in `chat-rules` and nothing calls them. The completion strategies and the Tab model are in `chat-rules` (`completion`), and destiny.gg completion in `app-core` uses them (written 2026-12-24, compiles). Command completion awaits Twitch chat. As in `EmoteSource.cpp`, destiny.gg only lists its own emotes. The shared strategies are tested with the embedded emoji table. The C++ `EmoteController`'s emoji table and shared animation clock are covered by WP-105; Twitch emotes remain in WP-410. Live provider integration is pending. The `parse…Actions` and `ModerationAction` tests are ported (2026-12-23) and pass; the 15 completion strategy cases pass with the popup Enter case covered at the key-routing level. `Commands` E2E needs Helix (WP-409), custom commands now accept caller context, including the trimmed copy text under the pointer in the message menu) |
-| WP-306 | Sound, notifications, logging | M | WP-108 | `platform` sound (rodio), toasts, `NotificationController` logic, channel logging to disk. | `HighlightSounds, NotificationController` | DONE (compiles; owner sign-off. `platform`: sound (rodio) and notifications (notify-rust). `chat-rules`: notification logic, built-in sounds, muted channels. `app-core`: chat logs. The application now plays highlight sounds; desktop notifications and chat logging are still not called. C++ does not log destiny.gg chat (`Channel.cpp` sets no platform name for it), so logging is not needed for M3. Connecting them moved to WP-303, WP-304, WP-402, WP-404 and WP-411) |
+| WP-305 | `chat-rules` II | L | WP-304 | Hotkeys (model + dispatch), command framework + `Misc` builtins, moderation actions, completion models. | `Hotkeys, Commands, ModerationAction, InputCompletion` | IN PROGRESS (the user's own commands, with their variables, are in `chat-rules` (compiles); `commands.json` is read at start and the chat input runs them. Hotkeys are dispatched: `/hotkeys` and the C++ defaults, in the chat window and its popups (written 2026-12-23, compiles). Not handled, as the application lacks the feature or it is not wired: see `live/hotkeys.rs`. Built-in commands of `Misc` that act in a destiny.gg chat are in `chat-rules` (`builtins`) and connected (written 2026-12-24, compiles); `/usercard` by name is now wired to the DGG user-card window; `/popup` is connected too (written 2026-12-27, compiles); `/streamlink <target>` came with WP-506 and the debug commands with WP-409. Moderation actions, message search predicates and channel action parsing are in `chat-rules`; `app-ui` uses them. The completion strategies and the Tab model are in `chat-rules` (`completion`), and destiny.gg completion in `app-core` uses them (written 2026-12-24, compiles). Commands are completed too. As in `EmoteSource.cpp`, destiny.gg only lists its own emotes. The shared strategies are tested with the embedded emoji table. The C++ `EmoteController`'s emoji table and shared animation clock are covered by WP-105; Twitch emotes came with WP-410. The `parse…Actions` and `ModerationAction` tests are ported (2026-12-23) and pass; the 15 completion strategy cases pass with the popup Enter case covered at the key-routing level. `Commands` E2E came with WP-409, custom commands now accept caller context, including the trimmed copy text under the pointer in the message menu) |
+| WP-306 | Sound, notifications, logging | M | WP-108 | `platform` sound (rodio), toasts, `NotificationController` logic, channel logging to disk. | `HighlightSounds, NotificationController` | DONE (compiles; owner sign-off. `platform`: sound (rodio) and notifications (notify-rust). `chat-rules`: notification logic, built-in sounds, muted channels. `app-core`: chat logs. The application now plays highlight sounds; desktop notifications (WP-411) and logging Twitch chats (WP-404) are connected since 2026-12-29. C++ does not log destiny.gg chat (`Channel.cpp` sets no platform name for it), so logging is not needed for M3.) |
 | WP-307 | DGG UI | XL | WP-204, WP-303 | `DggLoginPage`, `DggAccountSwitchWidget`, `DggViewerListWidget`, user card, `DggPollBanner` (1.0k lines), `DggPinnedBanner`, `DggEmbedsWindow` (0.6k), rainbow-nick painting, `dggPollSize` setting, “no HTTP/2” setting. The user card was also listed under WP-203. | — | IN PROGRESS (a viewer list in its own window, grouped by flair, with search; clicking a name puts it in the input. A DGG emote menu with Subs, Channel and Emojis tabs also exists, although `EmotePopup` is listed under WP-410. The account menu, adding an account by login key, the poll banner, rainbow nicks and `dggPollSize` are in (compile; not compared with C++ on screen). The pinned banner is under WP-204. The "no HTTP/2" setting needs no code while HTTP/2 is not built in (`h2` is not a dependency). The user card is implemented in `live/user_card.rs`: name and ID, profile details and bio, watcher link, avatar with open/copy menu, Profile and Logs, Whisper, ignore highlights, notes, pinning and recent messages. The site-image parser now has a regression test for the Buddy, Alien and MMMM stock-photo URLs. A DGG Embeds popup is also implemented: it displays the live socket's embed list and opens selected entries in the site's bigscreen player. Compared on screen with the C++ on 2026-12-28, without an account: both windows hold the same content in the same order. The differences found (the embeds table's rows, headers, frame and column widths; the user card's spacing, icons and scrollbar; the split menu opening at the pointer) are fixed in code from measured captures, with tests in `live/ui_tests.rs`, `live/embeds.rs` and `live/menus.rs`; they have not been looked at on screen since. The login dialog was compared on 2026-12-28 with captures of the C++ one, drawn off-screen; a real login was not tried) |
 | WP-308 | Settings migration + backups | M | WP-005, WP-303 | Read existing `settings.json`, window layout, accounts, hotkeys, commands; preserve unknown keys; backup/restore. Validate against `tests/snapshots/Settings`, comparing all 26 `output` values (WP-108 only checks that inputs survive a save). | `Settings` (26 snapshots) | DONE (all written; workspace tests pass on Linux. `app-core`: the version 0 to 1 highlight migration, highlight clean-up and the unlisted-emote rename, run at start-up. The 26 snapshots are ported and pass. Backups and restoring are in `SettingsStore` (WP-108). Hotkeys and commands are read and can be edited (WP-305, WP-303). `app-ui`: the restore-backups dialog, asked before the chat opens (written 2026-12-22, builds). It covers `settings.json` and, since 2026-12-28, `window-layout.json` (the owner clicked through that prompt on Windows on 2026-12-28: Restore Backup, reopening, Abort, Ignore with Back and Discard all behaved as expected; its Show button was not tried, and Linux and macOS are untested). Checked 2026-12-28 against a login-free copy of the owner's installed C++ settings, window layout and commands: they load, and settings and layout are written back without loss. That ran the loading and saving code only, not the application, and the data had no nicknames, ignored phrases, filters, popup windows or upgrade from an old version) |
 | WP-309 | DGG beta packaging | M | WP-308 | Installable build for Windows/macOS/Linux; beta channel. | — | IN PROGRESS (Build workflow has separate beta artifacts for Inno Setup, macOS pkg and Debian packages. The Debian package asks for the glibc and libgcc it was built against. CI builds and publishes, as nightlies, the Windows installers and portable zips (x86-64, ARM64), the Debian packages (Ubuntu 22.04, 24.04, 26.04), an AppImage and a Flatpak; the macOS disk image often fails for want of a runner. The Windows installer has been installed by the owner (2026-12-28). An installed copy has updated itself to a newer nightly, and the owner has tried the Linux build (2026-12-28). Updating a portable copy, a release from a version tag, and installing on macOS have not been tried.) |
@@ -395,7 +395,7 @@ Checked against the code. A tick means it is written and compiles, not that it w
 - [x] WP-305 hotkeys and commands
   - [x] Hotkeys, user commands, destiny.gg built-ins
   - [x] `EmoteController` startup responsibilities (emoji table and shared animation clock) are covered by WP-105
-  - [x] Tests: `Hotkeys`, `ModerationAction`, `InputCompletion` strategies and 4 of 5 `Commands` cases pass; the fifth, `E2E`, needs Helix (WP-409). `/streamlink <target>` moved to WP-506, debug commands to WP-409 (`/usercard` by name is wired in the current tree; custom commands in the message menu compile)
+  - [x] Tests: `Hotkeys`, `ModerationAction`, `InputCompletion` strategies and all 5 `Commands` cases pass. `/streamlink <target>` moved to WP-506, debug commands to WP-409 (`/usercard` by name is wired in the current tree; custom commands in the message menu compile)
 - [x] Event headers: header timestamps, announcement headers and subscription headers are wired to their settings and rendering flags (written 2026-12-27, compiles)
 - [x] WP-307 destiny.gg UI
   - [x] Viewer list, emote menu, account menu, poll banner, rainbow nicks, poll size, no HTTP/2
@@ -410,28 +410,28 @@ Checked against the code. A tick means it is written and compiles, not that it w
 
 | WP | Title | Size | Deps | Scope | Tests to port | Status |
 |---|---|---|---|---|---|---|
-| WP-401 | `twitch-irc` | L | WP-102, WP-103 | IRC client (replacing libcommuni), Twitch tag parsing, read-connection pool, reconnect logic, `IrcMessageHandler` incl. USERNOTICE/CLEARCHAT/etc., UTF-16/code-point emote ranges. | `IrcMessageHandler` (120 snapshots), `TwitchIrc` | TODO |
-| WP-402 | `twitch-helix` | L | WP-102 | Typed client for ~78 Helix methods, rate limiting, error mapping. `StatusMessagesRespectUsernameStyle` (from WP-306). | `Helix` | TODO |
-| WP-403 | Twitch accounts + login | M | WP-108, WP-402 | OAuth/token flow, account manager, `LoginDialog` backend. | — | TODO |
-| WP-404 | `twitch-chat` | XL | WP-401, WP-402, WP-105 | `TwitchChannel` (~2.8k lines of behaviour incl. roomstate, chatters, live status, reply threads), badges, emotes, users, colours, channel-point rewards, Twitch `MessageBuilder` (~3.1k lines shared with the generic builder). Logging Twitch channels (from WP-306). Expanding collapsed messages (from WP-303; only Twitch sets `Collapsed`). Keeping emotes in place through ignore replacements, and badge and subscribed-thread highlight tests (from WP-304). | `TwitchChannel, TwitchUserColor, UtilTwitch` | TODO |
-| WP-405 | `twitch-eventsub` | L | WP-102 | Replace the Python AST codegen with hand-written/derived serde structs for the 27 payload types; session, subscription management, message handlers/builders. | `EventSubMessages` (82 snapshots) | TODO |
-| WP-406 | PubSub (conditional) | M | WP-102, ADR-007 | Only if ADR-007 says keep. | `TwitchPubSubClient` | TODO |
-| WP-407 | `emote-providers` | XL | WP-102, WP-105 | 7TV (REST, EventAPI, paints, badges, personal emotes), BTTV (+live), FFZ (+badges), shared live-update plumbing. | `SeventvEventAPI, BttvLiveUpdates` | TODO |
-| WP-408 | Misc providers | M | WP-102 | Pronouns, recent-messages API, link resolver/`LinkInfo`, Chatterino badges, colour provider. | `LinkInfo` | TODO |
-| WP-409 | Twitch commands | L | WP-305, WP-402 | ~30 builtins in `controllers/commands/builtin/twitch/*`. Debug commands and the `Commands` end-to-end test (from WP-305). | `Commands` | TODO |
-| WP-410 | Twitch UI | XL | WP-404, WP-303 | `SelectChannelDialog` (0.8k), `UserInfoPopup` (2.3k), `EmotePopup` (1.4k), `ReplyThreadPopup`, `FollowedChannelsWindow`, `QualityPopup`, moderation buttons/UI, `ChatterListWidget`, split header live indicators, banners/predictions/polls. The 11 reply cases of the `SplitInput` tests (from WP-302). | — | TODO |
-| WP-411 | Twitch live notifications | S | WP-404, WP-306 | `TwitchLiveController`, notification hooks. Connecting notifications, stream polling and avatar download; notification clicks on Windows and macOS (from WP-306). Acting on the Live Notifications settings (from WP-303). | — | TODO |
+| WP-401 | `twitch-irc` | L | WP-102, WP-103 | IRC client (replacing libcommuni), Twitch tag parsing, read-connection pool, reconnect logic, `IrcMessageHandler` incl. USERNOTICE/CLEARCHAT/etc., UTF-16/code-point emote ranges. | `IrcMessageHandler` (120 snapshots), `TwitchIrc` | DONE (2026-12-29: line parser, badge, emote and GIF tags, the connection with login, pings and reconnect, the read-connection pool with the `twitchReadConnectionMode` setting, and `IrcMessageHandler` in `twitch-chat`. The `TwitchIrc` tests and all 120 snapshots pass. Tested against a local server, not Twitch) |
+| WP-402 | `twitch-helix` | L | WP-102 | Typed client for ~78 Helix methods, error mapping. | `Helix` | DONE (2026-12-28, `twitch-helix`: all methods of `Helix.cpp` with their error kinds, paging and the token check, tested against a local server. Not tried against real Twitch. Like the C++, it reports rate limits but does not wait for them) |
+| WP-403 | Twitch accounts + login | M | WP-108, WP-402 | OAuth/token flow, account manager, `LoginDialog` backend. | — | DONE (2026-12-29: accounts and login info as in C++, in the same settings, with the check for missing permissions, blocked users and the emotes an account can send in `twitch-chat`; the login window, the account lists, the list of blocked users and `--login` in `app-ui` and `apps/app`. The owner logged in on real Twitch on Windows) |
+| WP-404 | `twitch-chat` | XL | WP-401, WP-402, WP-105 | `TwitchChannel` (~2.8k lines of behaviour incl. roomstate, chatters, live status, reply threads), badges, emotes, users, colours, channel-point rewards, Twitch `MessageBuilder` (~3.1k lines shared with the generic builder). Logging Twitch channels (from WP-306). Expanding collapsed messages (from WP-303; only Twitch sets `Collapsed`). Keeping emotes in place through ignore replacements, and badge and subscribed-thread highlight tests (from WP-304). | `TwitchChannel, TwitchUserColor, UtilTwitch` | DONE (2026-12-29, `twitch-chat`: the messages of `IrcMessageHandler`, whose 120 snapshots match, the channel, the server, whispers, replies, history, live status, chatters, shared chat, pins, clips and badge highlights, and the emotes and badges of other providers. Twitch chats are logged. Tested against local servers, not Twitch) |
+| WP-405 | `twitch-eventsub` | L | WP-102 | Replace the Python AST codegen with hand-written/derived serde structs for the 27 payload types; session, subscription management, message handlers/builders. | `EventSubMessages` (82 snapshots) | DONE (2026-12-28; only the 7 events that the application subscribes to, and all 82 snapshots match. Connections and subscriptions were tested against a local server, not Twitch) |
+| WP-406 | PubSub (conditional) | M | WP-102, ADR-007 | Only if ADR-007 says keep. | `TwitchPubSubClient` | DONE (2026-12-28, `twitch-chat`, tested against a local server, not Twitch) |
+| WP-407 | `emote-providers` | XL | WP-102, WP-105 | 7TV (REST, EventAPI, paints, badges, personal emotes), BTTV (+live), FFZ (+badges), shared live-update plumbing. | `SeventvEventAPI, BttvLiveUpdates` | DONE (2026-12-29: loading with the C++ app's cache files, live updates, badges, personal emotes and activity; paints are drawn and the settings are read in `app-ui`. Tested against local servers, not the real ones) |
+| WP-408 | Misc providers | M | WP-102 | Pronouns, recent-messages API, link resolver/`LinkInfo`, Chatterino badges, colour provider. | `LinkInfo` | DONE (2026-12-29: Chatterino badges, pronouns, subscription age and link info in `emote-providers`, message history in `twitch-chat`; link previews, unshortened links and pronouns are shown in `app-ui`. Tested against local servers, not the real ones) |
+| WP-409 | Twitch commands | L | WP-305, WP-402 | ~30 builtins in `controllers/commands/builtin/twitch/*`. Debug commands and the `Commands` end-to-end test (from WP-305). | `Commands` | DONE (2026-12-29: all commands of `builtin/twitch/` and those of `Misc` that need Twitch, in `twitch-chat` (`server::commands`), with the end-to-end test against a local server; the chat input runs them, and the debug commands (`live/debug.rs`). `/debug-test set-watching` waits for WP-503 and `/debug-kick-raw-event` for WP-501) |
+| WP-410 | Twitch UI | XL | WP-404, WP-303 | `SelectChannelDialog` (0.8k), `UserInfoPopup` (2.3k), `EmotePopup` (1.4k), `ReplyThreadPopup`, `FollowedChannelsWindow`, `QualityPopup`, moderation buttons/UI, `ChatterListWidget`, split header live indicators, banners/predictions/polls. The 11 reply cases of the `SplitInput` tests (from WP-302). | — | DONE (2026-12-29 in `app-ui`: Twitch channels, whispers, mentions, AutoMod and the live list in splits, sending and commands, the channel dialog, split header, live tabs, highlights, login, user card, emote menu, completion, replies and threads, chatter list, followed channels, stream quality, moderation buttons, room modes, pins and the Twitch settings. The reply cases of `SplitInput` pass; the GPUI tests stay offline. Differences are in `DEVIATIONS.md`. The owner used login, chat, emotes, badges and the emote menu with real Twitch on Windows; the other parts, and Linux and macOS, were not tried one by one) |
+| WP-411 | Twitch live notifications | S | WP-404, WP-306 | `TwitchLiveController`, notification hooks. Connecting notifications, stream polling and avatar download; notification clicks on Windows and macOS (from WP-306). Acting on the Live Notifications settings (from WP-303). `StatusMessagesRespectUsernameStyle` (from WP-306). | — | DONE (2026-12-29: `live/notifications.rs` and `twitch/streams.rs` in `app-ui`, `toasts` in `platform`, with avatars, clicks on Windows, Linux and macOS, sounds, the taskbar and `/live`. `StatusMessagesRespectUsernameStyle` is ported in `twitch-chat` for the lines, not through a whole channel. The owner saw a notification on Windows; not seen on Linux and macOS) |
 
 ### M5 — Kick and long tail
 
 | WP | Title | Size | Deps | Scope | Status |
 |---|---|---|---|---|---|
 | WP-501 | `kick` | XL | WP-102, WP-404 (patterns) | API, websocket (`providers/kick/ws`), accounts + `KickLoginPage`, channel, emotes, badges, live updates, predictions + `KickPredictionWidget`, message builder, moderation commands, `KickRawEvent`. **No C++ tests exist — write new ones from recorded payloads.** | TODO |
-| WP-502 | Spellcheck | M | WP-302 | Hunspell-compatible spellcheck in the input box; dictionary handling. Input highlighting and the `InputHighlighter` tests (from WP-302). | TODO |
+| WP-502 | Spellcheck | M | WP-302 | Hunspell-compatible spellcheck in the input box; dictionary handling. Input highlighting and the `InputHighlighter` tests (from WP-302). | Implemented. Offline GPUI tests cover split overrides, underlines, menu corrections and undo. Manual checks with installed dictionaries remain. |
 | WP-503 | Native messaging + single instance | M | WP-108 | `NativeMessaging`, `BrowserExtension`, IPC queue/single-instance, `AttachedWindow`/`FramelessEmbedWindow`/`OverlayWindow` behaviours where the platform allows. | TODO |
-| WP-504 | Image uploader | S | WP-102 | `ImageUploader` + paste/drag integration. Snapshots in fixtures. Acting on the image uploader settings (from WP-303). | TODO |
-| WP-505 | Updater + crash handler | M | WP-108 | Update check/apply (`Updates`), crash reporting (replaces Crashpad), `LastRunCrashDialog`. | IN PROGRESS (the update check, its button and the Windows installer are done, in `app-ui`; the crash handler covers Rust panics only: a report in `Crashes`, and a restart if "Restart on crash" is ticked, see `DEVIATIONS.md`; Crashpad minidumps and `LastRunCrashDialog` are not ported) |
-| WP-506 | Platform extras | M | WP-101 | Stream-link launching, incognito browser, XDG desktop file/directory helpers, Windows/macOS helpers, Unix signal handler, console attach. Acting on the custom player URI setting, and `/streamlink <target>` (from WP-303, WP-305). | TODO |
+| WP-504 | Image uploader | S | WP-102 | `ImageUploader` + paste/drag integration. Snapshots in fixtures. Acting on the image uploader settings (from WP-303). | IN PROGRESS. Implemented and tested on Windows with 16 fixture snapshots, loopback HTTP and offline GPUI events. Native clipboard and drop checks and three-OS CI remain. See `DEVIATIONS.md` for differences. |
+| WP-505 | Updater + crash handler | M | WP-108 | Update check/apply (`Updates`), crash reporting (replaces Crashpad), `LastRunCrashDialog`. | IN PROGRESS (the update check, its button and the Windows installer are done, in `app-ui`; the crash handler covers Rust panics only: a report in `Crashes`, a restart if "Restart on crash" is ticked, and the "last run crashed" window after it, see `DEVIATIONS.md`; Crashpad minidumps are not ported) |
+| WP-506 | Platform extras | M | WP-101 | Stream-link launching, incognito browser, XDG desktop file/directory helpers, Windows/macOS helpers, Unix signal handler, console attach. Acting on the custom player URI setting, and `/streamlink <target>` (from WP-303, WP-305). | IN PROGRESS. Console attach is wired before version/verbose output; Unix SIGINT/SIGTERM request normal GUI shutdown. Windows startup uses one platform implementation. All 15 listed C++ test cases are ported; XDG MIME lookup, escaping and custom-player encoding gaps are fixed. The Streamlink quality and error windows and the Flatpak launch are written but not run with Streamlink. Native three-OS verification, X11 PRIMARY mirroring and the macOS window helpers remain. See `crates/platform/README.md` for checks and limits. |
 | WP-507 | Packaging for all OSes | L | WP-309 | AppImage, deb, Flatpak (`.CI/com.chatterino.chatterino.yml`), Windows installer (Inno), portable bundle, macOS DMG + signing/notarisation, nightly build. Port `.CI/*` and `.github/workflows/*` equivalents. | TODO |
 
 ### Settings explicitly deferred beyond M3
@@ -477,7 +477,6 @@ Found by reading the code. None was reproduced in the running app. R1 (emote ove
 | # | Finding | Where | Owner | Suggested fix |
 |---|---|---|---|---|
 | R3 | Fixed, compiles: HTTP bodies had no size cap. Every request now stops at 32 MiB unless it sets `max_body_bytes`. C++ (`NetworkTask.cpp`) reads the whole reply, so this is a deviation. | `chat-net/src/request.rs` | WP-102 | Run the tests. |
-| R4 | Moderation actions, search predicates and channel action parsing have no caller; desktop notifications and chat logging are not connected. | `chat-rules`, `platform`, `app-core` | WP-305, WP-306 | Connect as the owning UI lands. |
 | R5 | `app-ui` is about 11k lines with 22 tests, and the WP-205 pixel harness does not exist, so UI rows marked `DONE` rest on compiling and owner sign-off. | `app-ui` | WP-205 | Accepted until M6 (owner, 2026-12-25): differences are found and fixed there. |
 | R6 | `app-core` depends on `dgg`, `chat-layout` and `chat-rules`, which the original diagram did not allow (§4.2 now shows the real edges). | `app-core/Cargo.toml` | project owner | Accept, or move the DGG-specific parts out. |
 | R7 | Tab rename is an inline box, which §8.6 does not allow without a deviation. The old name is selected and the placeholder is the default title, as in `NotebookTab::showRenameDialog`; it is still not a dialog. | `app-ui/src/live/tabs.rs` | WP-301 | Port the dialog, or record a deviation. |
@@ -604,7 +603,7 @@ Patch file: <name>.patch
 | ADR-004 | Regex engine | **DECIDED** — PCRE2 semantics with per-feature UTF/UCP/caseless flags; see `docs/rust-port/ADRs/ADR-004-regex.md` | project owner | WP-304 |
 | ADR-005 | State/concurrency model (§6.3) | PROPOSED | project owner | WP-103+ |
 | ADR-006 | Repo layout (Cargo workspace at the repository root) | **DECIDED** — reusable libraries in flat `crates/`; executable packages in `apps/`; shared tools/docs/fixtures at workspace root | project owner | WP-001 |
-| ADR-007 | Keep Twitch PubSub? | **OPEN** — verify Twitch's current service status and whether the C++ path is still live; if dead, drop `twitch-pubsub` and WP-406 | project owner | WP-406 |
+| ADR-007 | Keep Twitch PubSub? | PROPOSED: keep it for channel point rewards and pinned messages, the only things that the C++ app still uses it for, without a login. It is one small module and easy to remove. Not checked: whether Twitch still runs the service | project owner | WP-406 |
 | ADR-008 | Credential storage (mirror C++ vs OS keychain) | **OPEN** | project owner | WP-108, WP-403 |
 | ADR-009 | `tools/chatterino-embed` | **ASSUMED dropped (needs confirmation)** | project owner | — |
 | ADR-010 | Licensing: the Rust port stays **MIT**, original copyright/SPDX headers kept; dependencies must be MIT-compatible (enforced by `deny.toml`) | **DECIDED** | project owner | WP-001 |
@@ -945,8 +944,8 @@ Ordered; first matching row wins. Parsed by the checker between the markers. `Fi
 | `src/providers/dgg/**` | dgg | WP-107 | PORT | 10 |  |
 | `src/providers/twitch/api/**` | twitch-helix | WP-402 | PORT | 4 |  |
 | `src/providers/twitch/eventsub/**` | twitch-eventsub | WP-405 | PORT | 12 |  |
-| `src/providers/twitch/{PubSub*,pubsubmessages}/**` | twitch-pubsub | WP-406 | PORT | 11 | conditional on ADR-007 |
-| `src/providers/twitch/PubSub*` | twitch-pubsub | WP-406 | PORT | 5 | conditional on ADR-007 |
+| `src/providers/twitch/{PubSub*,pubsubmessages}/**` | twitch-chat | WP-406 | PORT | 11 | conditional on ADR-007 |
+| `src/providers/twitch/PubSub*` | twitch-chat | WP-406 | PORT | 5 | conditional on ADR-007 |
 | `src/providers/twitch/{IrcMessageHandler,TwitchIrc,TwitchIrcServer,TwitchReadConnectionPool}.*` | twitch-irc | WP-401 | PORT | 8 |  |
 | `src/providers/twitch/TwitchAccount*` | twitch-chat | WP-403 | PORT | 4 |  |
 | `src/providers/twitch/**` | twitch-chat | WP-404 | PORT | 21 |  |
@@ -1008,7 +1007,7 @@ Ordered; first matching row wins. Parsed by the checker between the markers. `Fi
 | `tests/src/{IrcMessageHandler,TwitchIrc}.cpp` | twitch-irc | WP-401 | TEST | 2 |  |
 | `tests/src/Helix.cpp` | twitch-helix | WP-402 | TEST | 1 |  |
 | `tests/src/EventSubMessages.cpp` | twitch-eventsub | WP-405 | TEST | 1 |  |
-| `tests/src/TwitchPubSubClient.cpp` | twitch-pubsub | WP-406 | TEST | 1 | conditional on ADR-007 |
+| `tests/src/TwitchPubSubClient.cpp` | twitch-chat | WP-406 | TEST | 1 | conditional on ADR-007 |
 | `tests/src/{SeventvEventAPI,BttvLiveUpdates}.cpp` | emote-providers | WP-407 | TEST | 2 |  |
 | `tests/src/LinkInfo.cpp` | emote-providers | WP-408 | TEST | 1 |  |
 | `tests/src/{Filters,HighlightCommon,HighlightController,HighlightOutcome,IgnoreController}.cpp` | chat-rules | WP-304 | TEST | 5 |  |
@@ -1198,9 +1197,9 @@ Extracted from `src/singletons/Settings.hpp`. **Path** is the on-disk JSON path 
 | 104 | `showUsernameCompletionMenu` | `/behaviour/autocompletion/showUsernameCompletionMenu` | `BoolSetting` | `true` | WP-302 (+UI: GeneralPage) | TODO |
 | 105 | `alwaysIncludeBroadcasterInUserCompletions` | `/behaviour/autocompletion/alwaysIncludeBroadcasterInUserCompletions` | `BoolSetting` | `true` | WP-305, WP-302 (+UI: GeneralPage) | TODO |
 | 106 | `useSmartEmoteCompletion` | `/experiments/useSmartEmoteCompletion` | `BoolSetting` | `false` | WP-305, WP-302 (+UI: GeneralPage) | TODO |
-| 107 | `enableSpellChecking` | `/behaviour/spellChecking/enabled` | `BoolSetting` | `false` | WP-302 (+UI: ExternalToolsPage) | TODO |
-| 108 | `spellCheckingDefaultDictionary` | `/behaviour/spellChecking/defaultDictionary` | `QStringSetting` | `""` | WP-502 (+UI: ExternalToolsPage) | TODO |
-| 109 | `nSpellCheckingSuggestions` | `/behaviour/spellChecking/suggestions/count` | `IntSetting` | `-1` | WP-302 (+UI: ExternalToolsPage) | TODO |
+| 107 | `enableSpellChecking` | `/behaviour/spellChecking/enabled` | `BoolSetting` | `false` | WP-302 (+UI: ExternalToolsPage) | DONE |
+| 108 | `spellCheckingDefaultDictionary` | `/behaviour/spellChecking/defaultDictionary` | `QStringSetting` | `""` | WP-502 (+UI: ExternalToolsPage) | DONE |
+| 109 | `nSpellCheckingSuggestions` | `/behaviour/spellChecking/suggestions/count` | `IntSetting` | `-1` | WP-302 (+UI: ExternalToolsPage) | DONE |
 | 110 | `pauseOnHoverDuration` | `/behaviour/pauseOnHoverDuration` | `FloatSetting` | `0` | WP-203 (+UI: GeneralPage) | TODO |
 | 111 | `pauseChatModifier` | `/behaviour/pauseChatModifier` | `EnumSetting<Qt::KeyboardModifier>` | `Qt::KeyboardModifier::NoModifier` | WP-301 (+UI: GeneralPage) | TODO |
 | 112 | `autorun` | `/behaviour/autorun` | `BoolSetting` | `false` | WP-108 (no direct reader found; verify when porting) (+UI: GeneralPage) | TODO |
@@ -1264,7 +1263,7 @@ Extracted from `src/singletons/Settings.hpp`. **Path** is the on-disk JSON path 
 | 170 | `separatelyStoreStreamLogs` | `/logging/separatelyStoreStreamLogs` | `BoolSetting` | `false` | WP-306 (+UI: ModerationPage) | TODO |
 | 171 | `logTimestampFormat` | `/logging/logTimestampFormat` | `QStringSetting` | `"hh:mm:ss"` | WP-306 (+UI: ModerationPage) | TODO |
 | 172 | `tryUseTwitchTimestamps` | `/logging/tryUseTwitchTimestamps` | `BoolSetting` | `false` | WP-306 (+UI: ModerationPage) | TODO |
-| 173 | `logPath` | `/logging/path` | `QStringSetting` | `""` | WP-504, WP-306 (+UI: ModerationPage) | TODO |
+| 173 | `logPath` | `/logging/path` | `QStringSetting` | `""` | WP-504, WP-306 (+UI: ModerationPage) | Implemented, CI pending |
 | 174 | `highlightAlwaysPlaySound` | `/highlighting/alwaysPlaySound` | `BoolSetting` | `false` | WP-404 (+UI: HighlightingPage) | TODO |
 | 175 | `inlineWhispers` | `/whispers/enableInlineWhispers` | `BoolSetting` | `true` | WP-409, WP-401 (+UI: GeneralPage) | TODO |
 | 176 | `notificationFlashTaskbar` | `/notifications/enableFlashTaskbar` | `BoolSetting` | `false` | WP-306 (+UI: NotificationPage) | TODO |
@@ -1275,18 +1274,18 @@ Extracted from `src/singletons/Settings.hpp`. **Path** is the on-disk JSON path 
 | 181 | `suppressInitialLiveNotification` | `/notifications/suppressInitialLive` | `BoolSetting` | `false` | WP-306 (+UI: NotificationPage) | TODO |
 | 182 | `notificationToast` | `/notifications/enableToast` | `BoolSetting` | `false` | WP-306 (+UI: NotificationPage) | TODO |
 | 183 | `openFromToast` | `/notifications/openFromToast` | `IntSetting` | `static_cast<int>(ToastReaction::Ope…` | WP-306 (+UI: NotificationPage) | TODO |
-| 184 | `streamlinkUseCustomPath` | `/external/streamlink/useCustomPath` | `BoolSetting` | `false` | WP-506 (+UI: ExternalToolsPage) | TODO |
-| 185 | `streamlinkPath` | `/external/streamlink/customPath` | `QStringSetting` | `""` | WP-506 (+UI: ExternalToolsPage) | TODO |
-| 186 | `preferredQuality` | `/external/streamlink/quality` | `EnumStringSetting<StreamLinkPreferredQuality>` | `StreamLinkPreferredQuality::Choose` | WP-506 (+UI: ExternalToolsPage) | TODO |
-| 187 | `streamlinkOpts` | `/external/streamlink/options` | `QStringSetting` | `""` | WP-506 (+UI: ExternalToolsPage) | TODO |
+| 184 | `streamlinkUseCustomPath` | `/external/streamlink/useCustomPath` | `BoolSetting` | `false` | WP-506 (+UI: ExternalToolsPage) | Implemented, CI pending |
+| 185 | `streamlinkPath` | `/external/streamlink/customPath` | `QStringSetting` | `""` | WP-506 (+UI: ExternalToolsPage) | Implemented, CI pending |
+| 186 | `preferredQuality` | `/external/streamlink/quality` | `EnumStringSetting<StreamLinkPreferredQuality>` | `StreamLinkPreferredQuality::Choose` | WP-506 (+UI: ExternalToolsPage) | Implemented, CI pending |
+| 187 | `streamlinkOpts` | `/external/streamlink/options` | `QStringSetting` | `""` | WP-506 (+UI: ExternalToolsPage) | Implemented, CI pending |
 | 188 | `customURIScheme` | `/external/urischeme` | `QStringSetting` | `` | WP-306, WP-506, WP-410, WP-203 (+UI: ExternalToolsPage) | TODO |
-| 189 | `imageUploaderEnabled` | `/external/imageUploader/enabled` | `BoolSetting` | `false` | WP-302, WP-504, WP-301 (+UI: ExternalToolsPage) | TODO |
-| 190 | `imageUploaderUrl` | `/external/imageUploader/url` | `QStringSetting` | `""` | WP-504 (+UI: ExternalToolsPage) | TODO |
-| 191 | `imageUploaderFormField` | `/external/imageUploader/formField` | `QStringSetting` | `""` | WP-504 (+UI: ExternalToolsPage) | TODO |
-| 192 | `imageUploaderHeaders` | `/external/imageUploader/headers` | `QStringSetting` | `""` | WP-504 (+UI: ExternalToolsPage) | TODO |
-| 193 | `imageUploaderLink` | `/external/imageUploader/link` | `QStringSetting` | `""` | WP-504 (+UI: ExternalToolsPage) | TODO |
-| 194 | `imageUploaderDeletionLink` | `/external/imageUploader/deletionLink` | `QStringSetting` | `""` | WP-504 (+UI: ExternalToolsPage) | TODO |
-| 195 | `betaUpdates` | `/misc/beta` | `BoolSetting` | `false` | WP-505 (+UI: GeneralPage) | TODO |
+| 189 | `imageUploaderEnabled` | `/external/imageUploader/enabled` | `BoolSetting` | `false` | WP-302, WP-504, WP-301 (+UI: ExternalToolsPage) | Implemented, CI pending |
+| 190 | `imageUploaderUrl` | `/external/imageUploader/url` | `QStringSetting` | `""` | WP-504 (+UI: ExternalToolsPage) | Implemented, CI pending |
+| 191 | `imageUploaderFormField` | `/external/imageUploader/formField` | `QStringSetting` | `""` | WP-504 (+UI: ExternalToolsPage) | Implemented, CI pending |
+| 192 | `imageUploaderHeaders` | `/external/imageUploader/headers` | `QStringSetting` | `""` | WP-504 (+UI: ExternalToolsPage) | Implemented, CI pending |
+| 193 | `imageUploaderLink` | `/external/imageUploader/link` | `QStringSetting` | `""` | WP-504 (+UI: ExternalToolsPage) | Implemented, CI pending |
+| 194 | `imageUploaderDeletionLink` | `/external/imageUploader/deletionLink` | `QStringSetting` | `""` | WP-504 (+UI: ExternalToolsPage) | Implemented, CI pending |
+| 195 | `betaUpdates` | `/misc/beta` | `BoolSetting` | `false` | WP-505 (+UI: GeneralPage) | DONE |
 | 196 | `startUpNotification` | `/misc/startUpNotification` | `IntSetting` | `0` | WP-108 (no direct reader found; verify when porting) | TODO |
 | 197 | `currentVersion` | `/misc/currentVersion` | `QStringSetting` | `""` | WP-108 | TODO |
 | 198 | `overlayKnowledgeLevel` | `/misc/overlayKnowledgeLevel` | `IntSetting` | `0` | WP-503 | TODO |
@@ -1304,7 +1303,7 @@ Extracted from `src/singletons/Settings.hpp`. **Path** is the on-disk JSON path 
 | 210 | `emotesTooltipPreview` | `/misc/emotesTooltipPreview` | `EnumSetting<ThumbnailPreviewMode>` | `ThumbnailPreviewMode::AlwaysShow` | WP-203 (+UI: GeneralPage) | TODO |
 | 211 | `cachePath` | `/cache/path` | `QStringSetting` | `""` | WP-108 (no direct reader found; verify when porting) (+UI: GeneralPage) | TODO |
 | 212 | `attachExtensionToAnyProcess` | `/misc/attachExtensionToAnyProcess` | `BoolSetting` | `false` | WP-503 (+UI: GeneralPage) | TODO |
-| 213 | `askOnImageUpload` | `/misc/askOnImageUpload` | `BoolSetting` | `true` | WP-302 (+UI: ExternalToolsPage) | TODO |
+| 213 | `askOnImageUpload` | `/misc/askOnImageUpload` | `BoolSetting` | `true` | WP-302 (+UI: ExternalToolsPage) | Implemented, CI pending |
 | 214 | `informOnTabVisibilityToggle` | `/misc/askOnTabVisibilityToggle` | `BoolSetting` | `true` | WP-301 | TODO |
 | 215 | `lockNotebookLayout` | `/misc/lockNotebookLayout` | `BoolSetting` | `false` | WP-301 | TODO |
 | 216 | `showPronouns` | `/misc/showPronouns` | `BoolSetting` | `false` | WP-410 (+UI: GeneralPage) | TODO |
@@ -1352,74 +1351,74 @@ From `CommandController.cpp` (`registerCommand`). Plus: `/w` and `.w` (the `TWIT
 <!-- commands:start -->
 | # | Command | Handler | Defined in | Owner WP | Debug | Status |
 |---|---|---|---|---|---|---|
-| 1 | `/ignore` | `ignoreUser` | `builtin/twitch/Block.cpp` | WP-409 |  | TODO |
-| 2 | `/unignore` | `unignoreUser` | `builtin/twitch/Block.cpp` | WP-409 |  | TODO |
+| 1 | `/ignore` | `ignoreUser` | `builtin/twitch/Block.cpp` | WP-409 |  | PORTED |
+| 2 | `/unignore` | `unignoreUser` | `builtin/twitch/Block.cpp` | WP-409 |  | PORTED |
 | 3 | `/follow` | `follow` | `builtin/Misc.cpp` | WP-305 |  | PORTED |
 | 4 | `/unfollow` | `unfollow` | `builtin/Misc.cpp` | WP-305 |  | PORTED |
 | 5 | `/debug-args` | `listArgs` | `builtin/chatterino/Debugging.cpp` | WP-305 | yes | TODO |
 | 6 | `/debug-env` | `listEnvironmentVariables` | `builtin/chatterino/Debugging.cpp` | WP-305 | yes | TODO |
 | 7 | `/uptime` | `uptime` | `builtin/Misc.cpp` | WP-305 |  | PORTED |
-| 8 | `/block` | `blockUser` | `builtin/twitch/Block.cpp` | WP-409 |  | TODO |
-| 9 | `/unblock` | `unblockUser` | `builtin/twitch/Block.cpp` | WP-409 |  | TODO |
+| 8 | `/block` | `blockUser` | `builtin/twitch/Block.cpp` | WP-409 |  | PORTED |
+| 9 | `/unblock` | `unblockUser` | `builtin/twitch/Block.cpp` | WP-409 |  | PORTED |
 | 10 | `/user` | `user` | `builtin/Misc.cpp` | WP-305 |  | PORTED |
 | 11 | `/usercard` | `openUsercard` | `builtin/Misc.cpp` | WP-305 |  | PORTED |
 | 12 | `/requests` | `requests` | `builtin/Misc.cpp` | WP-305 |  | PORTED |
 | 13 | `/lowtrust` | `lowtrust` | `builtin/Misc.cpp` | WP-305 |  | PORTED |
-| 14 | `/chatters` | `chatters` | `builtin/twitch/Chatters.cpp` | WP-409 |  | TODO |
-| 15 | `/test-chatters` | `testChatters` | `builtin/twitch/Chatters.cpp` | WP-409 | yes | TODO |
-| 16 | `/mods` | `getModerators` | `builtin/twitch/GetModerators.cpp` | WP-409 |  | TODO |
+| 14 | `/chatters` | `chatters` | `builtin/twitch/Chatters.cpp` | WP-409 |  | PORTED |
+| 15 | `/test-chatters` | `testChatters` | `builtin/twitch/Chatters.cpp` | WP-409 | yes | PORTED |
+| 16 | `/mods` | `getModerators` | `builtin/twitch/GetModerators.cpp` | WP-409 |  | PORTED |
 | 17 | `/clip` | `clip` | `builtin/Misc.cpp` | WP-305 |  | PORTED |
 | 18 | `/marker` | `marker` | `builtin/Misc.cpp` | WP-305 |  | PORTED |
-| 19 | `/streamlink` | `streamlink` | `builtin/Misc.cpp` | WP-506 |  | TODO |
+| 19 | `/streamlink` | `streamlink` | `builtin/Misc.cpp` | WP-506 |  | Implemented, CI pending |
 | 20 | `/popout` | `popout` | `builtin/Misc.cpp` | WP-305 |  | PORTED |
 | 21 | `/popup` | `popup` | `builtin/Misc.cpp` | WP-305 |  | PORTED |
 | 22 | `/clearmessages` | `clearmessages` | `builtin/Misc.cpp` | WP-305 |  | PORTED |
-| 23 | `/settitle` | `setTitle` | `builtin/twitch/UpdateChannel.cpp` | WP-409 |  | TODO |
-| 24 | `/setgame` | `setGame` | `builtin/twitch/UpdateChannel.cpp` | WP-409 |  | TODO |
+| 23 | `/settitle` | `setTitle` | `builtin/twitch/UpdateChannel.cpp` | WP-409 |  | PORTED |
+| 24 | `/setgame` | `setGame` | `builtin/twitch/UpdateChannel.cpp` | WP-409 |  | PORTED |
 | 25 | `/openurl` | `openURL` | `builtin/Misc.cpp` | WP-305 |  | PORTED |
-| 26 | `/raw` | `sendRawMessage` | `builtin/Misc.cpp` | WP-305 |  | TODO |
-| 27 | `/reply` | `sendReply` | `builtin/twitch/SendReply.cpp` | WP-409 |  | TODO |
+| 26 | `/raw` | `sendRawMessage` | `builtin/Misc.cpp` | WP-305 |  | PORTED |
+| 27 | `/reply` | `sendReply` | `builtin/twitch/SendReply.cpp` | WP-409 |  | PORTED |
 | 28 | `/fakemsg` | `injectFakeMessage` | `builtin/Misc.cpp` | WP-305 | yes | PORTED |
 | 29 | `/debug-update-to-no-stream` | `injectStreamUpdateNoStream` | `builtin/Misc.cpp` | WP-305 | yes | PORTED |
 | 30 | `/copy` | `copyToClipboard` | `builtin/Misc.cpp` | WP-305 |  | PORTED |
-| 31 | `/color` | `updateUserColor` | `builtin/twitch/UpdateColor.cpp` | WP-409 |  | TODO |
-| 32 | `/clear` | `deleteAllMessages` | `builtin/twitch/DeleteMessages.cpp` | WP-409 |  | TODO |
-| 33 | `/delete` | `deleteOneMessage` | `builtin/twitch/DeleteMessages.cpp` | WP-409 |  | TODO |
-| 34 | `/mod` | `addModerator` | `builtin/twitch/AddModerator.cpp` | WP-409 |  | TODO |
-| 35 | `/unmod` | `removeModerator` | `builtin/twitch/RemoveModerator.cpp` | WP-409 |  | TODO |
-| 36 | `/announce` | `sendAnnouncement` | `builtin/twitch/Announce.cpp` | WP-409 |  | TODO |
-| 37 | `/announceblue` | `sendAnnouncementBlue` | `builtin/twitch/Announce.cpp` | WP-409 |  | TODO |
-| 38 | `/announcegreen` | `sendAnnouncementGreen` | `builtin/twitch/Announce.cpp` | WP-409 |  | TODO |
-| 39 | `/announceorange` | `sendAnnouncementOrange` | `builtin/twitch/Announce.cpp` | WP-409 |  | TODO |
-| 40 | `/announcepurple` | `sendAnnouncementPurple` | `builtin/twitch/Announce.cpp` | WP-409 |  | TODO |
-| 41 | `/vip` | `addVIP` | `builtin/twitch/AddVIP.cpp` | WP-409 |  | TODO |
-| 42 | `/unvip` | `removeVIP` | `builtin/twitch/RemoveVIP.cpp` | WP-409 |  | TODO |
-| 43 | `/unban` | `unbanUser` | `builtin/twitch/Unban.cpp` | WP-409 |  | TODO |
-| 44 | `/untimeout` | `unbanUser` | `builtin/twitch/Unban.cpp` | WP-409 |  | TODO |
-| 45 | `/raid` | `startRaid` | `builtin/twitch/Raid.cpp` | WP-409 |  | TODO |
-| 46 | `/unraid` | `cancelRaid` | `builtin/twitch/Raid.cpp` | WP-409 |  | TODO |
-| 47 | `/emoteonly` | `emoteOnly` | `builtin/twitch/ChatSettings.cpp` | WP-409 |  | TODO |
-| 48 | `/emoteonlyoff` | `emoteOnlyOff` | `builtin/twitch/ChatSettings.cpp` | WP-409 |  | TODO |
-| 49 | `/subscribers` | `subscribers` | `builtin/twitch/ChatSettings.cpp` | WP-409 |  | TODO |
-| 50 | `/subscribersoff` | `subscribersOff` | `builtin/twitch/ChatSettings.cpp` | WP-409 |  | TODO |
-| 51 | `/slow` | `slow` | `builtin/twitch/ChatSettings.cpp` | WP-409 |  | TODO |
-| 52 | `/slowoff` | `slowOff` | `builtin/twitch/ChatSettings.cpp` | WP-409 |  | TODO |
-| 53 | `/followers` | `followers` | `builtin/twitch/ChatSettings.cpp` | WP-409 |  | TODO |
-| 54 | `/followersoff` | `followersOff` | `builtin/twitch/ChatSettings.cpp` | WP-409 |  | TODO |
-| 55 | `/uniquechat` | `uniqueChat` | `builtin/twitch/ChatSettings.cpp` | WP-409 |  | TODO |
-| 56 | `/r9kbeta` | `uniqueChat` | `builtin/twitch/ChatSettings.cpp` | WP-409 |  | TODO |
-| 57 | `/uniquechatoff` | `uniqueChatOff` | `builtin/twitch/ChatSettings.cpp` | WP-409 |  | TODO |
-| 58 | `/r9kbetaoff` | `uniqueChatOff` | `builtin/twitch/ChatSettings.cpp` | WP-409 |  | TODO |
-| 59 | `/timeout` | `sendTimeout` | `builtin/twitch/Ban.cpp` | WP-409 |  | TODO |
-| 60 | `/ban` | `sendBan` | `builtin/twitch/Ban.cpp` | WP-409 |  | TODO |
-| 61 | `/banid` | `sendBanById` | `builtin/twitch/Ban.cpp` | WP-409 |  | TODO |
-| 62 | `/warn` | `sendWarn` | `builtin/twitch/Warn.cpp` | WP-409 |  | TODO |
-| 63 | `/monitor` | `monitorUser` | `builtin/twitch/LowTrust.cpp` | WP-409 |  | TODO |
-| 64 | `/restrict` | `restrictUser` | `builtin/twitch/LowTrust.cpp` | WP-409 |  | TODO |
-| 65 | `/unmonitor` | `unmonitorUser` | `builtin/twitch/LowTrust.cpp` | WP-409 |  | TODO |
-| 66 | `/unrestrict` | `unrestrictUser` | `builtin/twitch/LowTrust.cpp` | WP-409 |  | TODO |
-| 67 | `/vips` | `getVIPs` | `builtin/twitch/GetVIPs.cpp` | WP-409 |  | TODO |
-| 68 | `/commercial` | `startCommercial` | `builtin/twitch/StartCommercial.cpp` | WP-409 |  | TODO |
+| 31 | `/color` | `updateUserColor` | `builtin/twitch/UpdateColor.cpp` | WP-409 |  | PORTED |
+| 32 | `/clear` | `deleteAllMessages` | `builtin/twitch/DeleteMessages.cpp` | WP-409 |  | PORTED |
+| 33 | `/delete` | `deleteOneMessage` | `builtin/twitch/DeleteMessages.cpp` | WP-409 |  | PORTED |
+| 34 | `/mod` | `addModerator` | `builtin/twitch/AddModerator.cpp` | WP-409 |  | PORTED |
+| 35 | `/unmod` | `removeModerator` | `builtin/twitch/RemoveModerator.cpp` | WP-409 |  | PORTED |
+| 36 | `/announce` | `sendAnnouncement` | `builtin/twitch/Announce.cpp` | WP-409 |  | PORTED |
+| 37 | `/announceblue` | `sendAnnouncementBlue` | `builtin/twitch/Announce.cpp` | WP-409 |  | PORTED |
+| 38 | `/announcegreen` | `sendAnnouncementGreen` | `builtin/twitch/Announce.cpp` | WP-409 |  | PORTED |
+| 39 | `/announceorange` | `sendAnnouncementOrange` | `builtin/twitch/Announce.cpp` | WP-409 |  | PORTED |
+| 40 | `/announcepurple` | `sendAnnouncementPurple` | `builtin/twitch/Announce.cpp` | WP-409 |  | PORTED |
+| 41 | `/vip` | `addVIP` | `builtin/twitch/AddVIP.cpp` | WP-409 |  | PORTED |
+| 42 | `/unvip` | `removeVIP` | `builtin/twitch/RemoveVIP.cpp` | WP-409 |  | PORTED |
+| 43 | `/unban` | `unbanUser` | `builtin/twitch/Unban.cpp` | WP-409 |  | PORTED |
+| 44 | `/untimeout` | `unbanUser` | `builtin/twitch/Unban.cpp` | WP-409 |  | PORTED |
+| 45 | `/raid` | `startRaid` | `builtin/twitch/Raid.cpp` | WP-409 |  | PORTED |
+| 46 | `/unraid` | `cancelRaid` | `builtin/twitch/Raid.cpp` | WP-409 |  | PORTED |
+| 47 | `/emoteonly` | `emoteOnly` | `builtin/twitch/ChatSettings.cpp` | WP-409 |  | PORTED |
+| 48 | `/emoteonlyoff` | `emoteOnlyOff` | `builtin/twitch/ChatSettings.cpp` | WP-409 |  | PORTED |
+| 49 | `/subscribers` | `subscribers` | `builtin/twitch/ChatSettings.cpp` | WP-409 |  | PORTED |
+| 50 | `/subscribersoff` | `subscribersOff` | `builtin/twitch/ChatSettings.cpp` | WP-409 |  | PORTED |
+| 51 | `/slow` | `slow` | `builtin/twitch/ChatSettings.cpp` | WP-409 |  | PORTED |
+| 52 | `/slowoff` | `slowOff` | `builtin/twitch/ChatSettings.cpp` | WP-409 |  | PORTED |
+| 53 | `/followers` | `followers` | `builtin/twitch/ChatSettings.cpp` | WP-409 |  | PORTED |
+| 54 | `/followersoff` | `followersOff` | `builtin/twitch/ChatSettings.cpp` | WP-409 |  | PORTED |
+| 55 | `/uniquechat` | `uniqueChat` | `builtin/twitch/ChatSettings.cpp` | WP-409 |  | PORTED |
+| 56 | `/r9kbeta` | `uniqueChat` | `builtin/twitch/ChatSettings.cpp` | WP-409 |  | PORTED |
+| 57 | `/uniquechatoff` | `uniqueChatOff` | `builtin/twitch/ChatSettings.cpp` | WP-409 |  | PORTED |
+| 58 | `/r9kbetaoff` | `uniqueChatOff` | `builtin/twitch/ChatSettings.cpp` | WP-409 |  | PORTED |
+| 59 | `/timeout` | `sendTimeout` | `builtin/twitch/Ban.cpp` | WP-409 |  | PORTED |
+| 60 | `/ban` | `sendBan` | `builtin/twitch/Ban.cpp` | WP-409 |  | PORTED |
+| 61 | `/banid` | `sendBanById` | `builtin/twitch/Ban.cpp` | WP-409 |  | PORTED |
+| 62 | `/warn` | `sendWarn` | `builtin/twitch/Warn.cpp` | WP-409 |  | PORTED |
+| 63 | `/monitor` | `monitorUser` | `builtin/twitch/LowTrust.cpp` | WP-409 |  | PORTED |
+| 64 | `/restrict` | `restrictUser` | `builtin/twitch/LowTrust.cpp` | WP-409 |  | PORTED |
+| 65 | `/unmonitor` | `unmonitorUser` | `builtin/twitch/LowTrust.cpp` | WP-409 |  | PORTED |
+| 66 | `/unrestrict` | `unrestrictUser` | `builtin/twitch/LowTrust.cpp` | WP-409 |  | PORTED |
+| 67 | `/vips` | `getVIPs` | `builtin/twitch/GetVIPs.cpp` | WP-409 |  | PORTED |
+| 68 | `/commercial` | `startCommercial` | `builtin/twitch/StartCommercial.cpp` | WP-409 |  | PORTED |
 | 69 | `/unstable-set-user-color` | `unstableSetUserClientSideColor` | `builtin/Misc.cpp` | WP-305 | yes | PORTED |
 | 70 | `/debug-force-image-gc` | `forceImageGarbageCollection` | `builtin/chatterino/Debugging.cpp` | WP-305 | yes | TODO |
 | 71 | `/debug-force-image-unload` | `forceImageUnload` | `builtin/chatterino/Debugging.cpp` | WP-305 | yes | TODO |
@@ -1433,19 +1432,19 @@ From `CommandController.cpp` (`registerCommand`). Plus: `/w` and `.w` (the `TWIT
 | 79 | `/debug-disable-logfile` | `disableLogfile` | `builtin/chatterino/Debugging.cpp` | WP-305 | yes | TODO |
 | 80 | `/debug-enable-logfile` | `enableLogfile` | `builtin/chatterino/Debugging.cpp` | WP-305 | yes | TODO |
 | 81 | `/debug-relaunch-with-logfile` | `relaunchWithLogfile` | `builtin/chatterino/Debugging.cpp` | WP-305 | yes | TODO |
-| 82 | `/debug-seventv-presence` | `seventvPresence` | `builtin/chatterino/Debugging.cpp` | WP-305 | yes | TODO |
-| 83 | `/shield` | `shieldModeOn` | `builtin/twitch/ShieldMode.cpp` | WP-409 |  | TODO |
-| 84 | `/shieldoff` | `shieldModeOff` | `builtin/twitch/ShieldMode.cpp` | WP-409 |  | TODO |
-| 85 | `/shoutout` | `sendShoutout` | `builtin/twitch/Shoutout.cpp` | WP-409 |  | TODO |
-| 86 | `/poll` | `createPoll` | `builtin/twitch/Poll.cpp` | WP-409 |  | TODO |
-| 87 | `/cancelpoll` | `cancelPoll` | `builtin/twitch/Poll.cpp` | WP-409 |  | TODO |
-| 88 | `/endpoll` | `endPoll` | `builtin/twitch/Poll.cpp` | WP-409 |  | TODO |
-| 89 | `/prediction` | `createPrediction` | `builtin/twitch/Prediction.cpp` | WP-409 |  | TODO |
-| 90 | `/lockprediction` | `lockPrediction` | `builtin/twitch/Prediction.cpp` | WP-409 |  | TODO |
-| 91 | `/cancelprediction` | `cancelPrediction` | `builtin/twitch/Prediction.cpp` | WP-409 |  | TODO |
-| 92 | `/completeprediction` | `completePrediction` | `builtin/twitch/Prediction.cpp` | WP-409 |  | TODO |
-| 93 | `/pin` | `pin` | `builtin/twitch/Pin.cpp` | WP-409 |  | TODO |
-| 94 | `/unpin` | `unpin` | `builtin/twitch/Pin.cpp` | WP-409 |  | TODO |
+| 82 | `/debug-seventv-presence` | `seventvPresence` | `builtin/chatterino/Debugging.cpp` | WP-305 | yes | PORTED |
+| 83 | `/shield` | `shieldModeOn` | `builtin/twitch/ShieldMode.cpp` | WP-409 |  | PORTED |
+| 84 | `/shieldoff` | `shieldModeOff` | `builtin/twitch/ShieldMode.cpp` | WP-409 |  | PORTED |
+| 85 | `/shoutout` | `sendShoutout` | `builtin/twitch/Shoutout.cpp` | WP-409 |  | PORTED |
+| 86 | `/poll` | `createPoll` | `builtin/twitch/Poll.cpp` | WP-409 |  | PORTED |
+| 87 | `/cancelpoll` | `cancelPoll` | `builtin/twitch/Poll.cpp` | WP-409 |  | PORTED |
+| 88 | `/endpoll` | `endPoll` | `builtin/twitch/Poll.cpp` | WP-409 |  | PORTED |
+| 89 | `/prediction` | `createPrediction` | `builtin/twitch/Prediction.cpp` | WP-409 |  | PORTED |
+| 90 | `/lockprediction` | `lockPrediction` | `builtin/twitch/Prediction.cpp` | WP-409 |  | PORTED |
+| 91 | `/cancelprediction` | `cancelPrediction` | `builtin/twitch/Prediction.cpp` | WP-409 |  | PORTED |
+| 92 | `/completeprediction` | `completePrediction` | `builtin/twitch/Prediction.cpp` | WP-409 |  | PORTED |
+| 93 | `/pin` | `pin` | `builtin/twitch/Pin.cpp` | WP-409 |  | PORTED |
+| 94 | `/unpin` | `unpin` | `builtin/twitch/Pin.cpp` | WP-409 |  | PORTED |
 | 95 | `/c2-set-logging-rules` | `setLoggingRules` | `builtin/chatterino/Debugging.cpp` | WP-305 |  | TODO |
 | 96 | `/c2-theme-autoreload` | `toggleThemeReload` | `builtin/chatterino/Debugging.cpp` | WP-305 |  | TODO |
 <!-- commands:end -->
@@ -1591,13 +1590,13 @@ Every C++ test **case** (`TEST/TEST_F/TEST_P`) is in scope for porting unless it
 | `tests/src/AsciiArt.cpp` | 3 | chat-util | WP-101 | PORTED (written 2026-12-24, not run) |
 | `tests/src/BalancedResolverResults.cpp` | 14 | chat-net | WP-102 | PORTED (covered by crate tests) |
 | `tests/src/BasicPubSub.cpp` | 3 | chat-net | WP-102 | PORTED (covered by `chat-net/src/pubsub.rs` tests) |
-| `tests/src/BttvLiveUpdates.cpp` | 1 | emote-providers | WP-407 | TODO |
+| `tests/src/BttvLiveUpdates.cpp` | 1 | emote-providers | WP-407 | PORTED (`tests/providers.rs`; the test server is written in Rust) |
 | `tests/src/CancellationToken.cpp` | 11 | chat-util | WP-101 | PORTED (written 2026-12-24, not run) |
 | `tests/src/ChannelChatters.cpp` | 5 | chat-model | WP-103 | DONE |
 | `tests/src/ChannelHelpers.cpp` | 2 | chat-model | WP-103 | DONE |
 | `tests/src/ChatterSet.cpp` | 3 | chat-model | WP-103 | DONE |
 | `tests/src/ColorInput.cpp` | 1 | app-ui | WP-303 | PORTED (the case as a unit test in `live/dialogs.rs`) |
-| `tests/src/Commands.cpp` | 5 | chat-rules | WP-305 | 4 of 5 PORTED (ban, timeout, unban and custom commands pass. Helix E2E remains in WP-409) |
+| `tests/src/Commands.cpp` | 5 | chat-rules | WP-305 | PORTED (`E2E` is `commands::end_to_end` in `twitch-chat/tests/server.rs`) |
 | `tests/src/Contributors.cpp` | 1 | app-ui | WP-303 | TODO |
 | `tests/src/DggAccount.cpp` | 2 | dgg | WP-106 | DONE |
 | `tests/src/DggEmoteCss.cpp` | 51 | emote-css | WP-104 | DONE |
@@ -1608,29 +1607,29 @@ Every C++ test **case** (`TEST/TEST_F/TEST_P`) is in scope for porting unless it
 | `tests/src/DggMessage.cpp` | 55 | dgg | WP-107 | DONE |
 | `tests/src/DggStream.cpp` | 14 | dgg | WP-106 | DONE |
 | `tests/src/Emojis.cpp` | 2 | chat-images | WP-105 | PORTED (written 2026-12-24, not run) |
-| `tests/src/EventSubMessages.cpp` | 2 | twitch-eventsub | WP-405 | TODO |
+| `tests/src/EventSubMessages.cpp` | 2 | twitch-eventsub | WP-405 | DONE |
 | `tests/src/ExponentialBackoff.cpp` | 3 | chat-util | WP-101 | PORTED (written 2026-12-24, not run) |
 | `tests/src/Filters.cpp` | 5 | chat-rules | WP-304 | TODO (3/5 matched by name; the 3 pass) |
 | `tests/src/FlagsEnum.cpp` | 12 | chat-util | WP-101 | DROPPED (no Rust type: std, serde or bitflags replace it) |
 | `tests/src/FormatTime.cpp` | 6 | chat-util | WP-101 | PORTED (written 2026-12-24, not run) |
 | `tests/src/FunctionRef.cpp` | 6 | chat-util | WP-101 | DROPPED (no Rust type: std, serde or bitflags replace it) |
-| `tests/src/Helix.cpp` | 1 | twitch-helix | WP-402 | TODO |
+| `tests/src/Helix.cpp` | 1 | twitch-helix | WP-402 | DONE |
 | `tests/src/Helpers.cpp` | 15 | chat-util | WP-101 | PORTED (written 2026-12-24, not run) |
 | `tests/src/HighlightCommon.cpp` | 3 | chat-rules | WP-304 | TODO |
-| `tests/src/HighlightController.cpp` | 3 | chat-rules | WP-304 | TODO |
+| `tests/src/HighlightController.cpp` | 3 | chat-rules | WP-304 | DONE |
 | `tests/src/HighlightOutcome.cpp` | 6 | chat-rules | WP-304 | TODO |
 | `tests/src/HighlightSounds.cpp` | 1 | chat-rules | WP-306 | PORTED (passes) |
 | `tests/src/Hotkeys.cpp` | 1 | chat-rules | WP-305 | PORTED (all 12 argument examples pass) |
-| `tests/src/IgnoreController.cpp` | 1 | chat-rules | WP-304 | TODO |
+| `tests/src/IgnoreController.cpp` | 1 | chat-rules | WP-304 | DONE |
 | `tests/src/Image.cpp` | 4 | chat-images | WP-105 | PORTED (written 2026-12-24, not run) |
-| `tests/src/ImageUploader.cpp` | 9 | platform | WP-504 | TODO |
-| `tests/src/IncognitoBrowser.cpp` | 1 | platform | WP-506 | TODO |
+| `tests/src/ImageUploader.cpp` | 9 | platform | WP-504 | Implemented, CI pending |
+| `tests/src/IncognitoBrowser.cpp` | 1 | platform | WP-506 | DONE (Windows unit tests, 2026-12-28) |
 | `tests/src/InputCompletion.cpp` | 16 | chat-rules | WP-302 | 15 strategy cases covered by chat-rules and app-ui tests. EmptyPopupDoesNotConsumeEnter is covered through GPUI key delivery in app-ui |
-| `tests/src/InputHighlighter.cpp` | 3 | app-ui | WP-302 | TODO |
+| `tests/src/InputHighlighter.cpp` | 3 | app-ui | WP-302 | DONE |
 | `tests/src/IrcHelpers.cpp` | 1 | chat-util | WP-101 | PORTED (written 2026-12-24, not run) |
-| `tests/src/IrcMessageHandler.cpp` | 4 | twitch-irc | WP-401 | TODO |
+| `tests/src/IrcMessageHandler.cpp` | 4 | twitch-irc | WP-401 | DONE in twitch-chat (all 120 snapshots match) |
 | `tests/src/LimitedQueue.cpp` | 6 | chat-model | WP-103 | DONE |
-| `tests/src/LinkInfo.cpp` | 3 | emote-providers | WP-408 | TODO |
+| `tests/src/LinkInfo.cpp` | 3 | emote-providers | WP-408 | PORTED |
 | `tests/src/LinkParser.cpp` | 4 | chat-util | WP-101 | PORTED (written 2026-12-24, not run) |
 | `tests/src/MessageLayout.cpp` | 1 | chat-layout | WP-201 | PORTED |
 | `tests/src/MessageLayoutContainer.cpp` | 4 | chat-layout | WP-201 | TODO (3/4 matched by name) |
@@ -1641,7 +1640,7 @@ Every C++ test **case** (`TEST/TEST_F/TEST_P`) is in scope for porting unless it
 | `tests/src/NetworkRequest.cpp` | 11 | chat-net | WP-102 | PORTED (with `src/request.rs` tests; no `finally` or multipart cases; written 2026-12-24, not run) |
 | `tests/src/NetworkResult.cpp` | 3 | chat-net | WP-102 | DROPPED (no Qt error codes; `format_error` differs, see `DEVIATIONS.md`) |
 | `tests/src/NotebookTab.cpp` | 9 | app-ui | WP-301 | PORTED (five tab-mark cases as unit tests, four scroll cases as GPUI interaction tests) |
-| `tests/src/NotificationController.cpp` | 2 | chat-rules | WP-306 | 1 of 2 PORTED (passes) |
+| `tests/src/NotificationController.cpp` | 2 | chat-rules | WP-306 | PORTED (passes; `StatusMessagesRespectUsernameStyle` in `twitch-chat`, for the lines, not through a whole channel) |
 | `tests/src/OnceFlag.cpp` | 4 | chat-util | WP-101 | PORTED (written 2026-12-24, not run) |
 | `tests/src/Plugins.cpp` | 36 | — | WP-701 | TODO |
 | `tests/src/QMagicEnum.cpp` | 10 | chat-util | WP-101 | DROPPED (no Rust type: std, serde or bitflags replace it) |
@@ -1649,22 +1648,22 @@ Every C++ test **case** (`TEST/TEST_F/TEST_P`) is in scope for porting unless it
 | `tests/src/Scrollbar.cpp` | 2 | app-ui | WP-203 | PORTED |
 | `tests/src/Selection.cpp` | 10 | chat-model | WP-103 | DONE |
 | `tests/src/Settings.cpp` | 5 | app-core | WP-308 | PORTED (passes) |
-| `tests/src/SeventvEventAPI.cpp` | 2 | emote-providers | WP-407 | TODO |
+| `tests/src/SeventvEventAPI.cpp` | 2 | emote-providers | WP-407 | PORTED (`tests/providers.rs`; the test server is written in Rust) |
 | `tests/src/SignalVector.cpp` | 3 | chat-model | WP-103 | DONE |
-| `tests/src/SplitInput.cpp` | 26 | app-ui | WP-302 | PARTIAL (unit tests cover whisper targets, selection and undo, completion undo, popup key routing, multiline and Unicode cycling, and duplicate choices; the popup, send and undo cases also pass through GPUI key delivery. The 11 reply cases moved to WP-410) |
+| `tests/src/SplitInput.cpp` | 26 | app-ui | WP-302 | PARTIAL (unit tests cover whisper targets, selection and undo, completion undo, popup key routing, multiline and Unicode cycling, and duplicate choices; the popup, send and undo cases also pass through GPUI key delivery. The reply cases pass too, with WP-410) |
 | `tests/src/SpriteSheet.cpp` | 14 | chat-images | WP-105 | PORTED (written 2026-12-24, not run) |
 | `tests/src/TabHistory.cpp` | 15 | chat-util | WP-301 | PORTED (all 15 pass in `tests/tab_history_parity.rs`) |
-| `tests/src/TwitchChannel.cpp` | 3 | twitch-chat | WP-404 | TODO |
-| `tests/src/TwitchIrc.cpp` | 3 | twitch-irc | WP-401 | TODO |
-| `tests/src/TwitchPubSubClient.cpp` | 4 | twitch-pubsub | WP-406 | TODO |
-| `tests/src/TwitchUserColor.cpp` | 5 | twitch-chat | WP-404 | TODO |
-| `tests/src/Updates.cpp` | 3 | platform | WP-505 | TODO |
+| `tests/src/TwitchChannel.cpp` | 3 | twitch-chat | WP-404 | DONE |
+| `tests/src/TwitchIrc.cpp` | 3 | twitch-irc | WP-401 | DONE |
+| `tests/src/TwitchPubSubClient.cpp` | 4 | twitch-chat | WP-406 | PORTED (`tests/pubsub.rs`; the test server is written in Rust) |
+| `tests/src/TwitchUserColor.cpp` | 5 | twitch-chat | WP-404 | DONE |
+| `tests/src/Updates.cpp` | 3 | platform | WP-505 | DONE (in `app-core`, Windows unit tests, 2026-12-28) |
 | `tests/src/UtilSerializeList.cpp` | 3 | chat-util | WP-101 | DROPPED (no Rust type: std, serde or bitflags replace it) |
-| `tests/src/UtilTwitch.cpp` | 6 | twitch-chat | WP-404 | TODO |
+| `tests/src/UtilTwitch.cpp` | 6 | twitch-chat | WP-404 | DONE |
 | `tests/src/WebSocketPool.cpp` | 2 | chat-net | WP-102 | PORTED (with `src/websocket.rs` echo tests; written 2026-12-24, not run) |
-| `tests/src/XDGDesktopFile.cpp` | 1 | platform | WP-506 | TODO |
-| `tests/src/XDGDirectory.cpp` | 12 | platform | WP-506 | TODO |
-| `tests/src/XDGHelper.cpp` | 1 | platform | WP-506 | TODO |
+| `tests/src/XDGDesktopFile.cpp` | 1 | platform | WP-506 | DONE (Windows unit tests, 2026-12-28) |
+| `tests/src/XDGDirectory.cpp` | 12 | platform | WP-506 | DONE (Windows unit tests, 2026-12-28) |
+| `tests/src/XDGHelper.cpp` | 1 | platform | WP-506 | DONE (Windows unit tests, 2026-12-28) |
 | `tests/src/controllers/plugins/LuaUtilitiesTest.cpp` | 6 | — | WP-701 | TODO |
 <!-- tests:end -->
 

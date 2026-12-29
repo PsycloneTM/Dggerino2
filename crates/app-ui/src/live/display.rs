@@ -2,6 +2,8 @@
 //! The controls of the General page for how chat looks and moves: scrolling, pausing, emote
 //! size, timestamps, links, names and the send button. A change reaches open chats at once.
 
+use std::rc::Rc;
+
 use app_core::notebook::TabId;
 use gpui::{Context, Div, Entity, Modifiers};
 use serde_json::Value;
@@ -9,6 +11,9 @@ use serde_json::Value;
 use super::{BannerView, ChatWindow};
 use crate::appearance::{self as keys, Appearance};
 use crate::channel_view::{Clicks, NameClick, Preview, Search};
+use crate::more_settings as more;
+use crate::online::{Online, OnlineSettings};
+use crate::painted_name::Shadows;
 use chat_layout::message_layout::HideSettings;
 use chat_model::element_flags::MessageElementFlags as Flags;
 
@@ -51,8 +56,34 @@ pub(super) fn chat_flags(appearance: &Appearance) -> Flags {
     } else {
         Flags::EMOTE_TEXT
     };
+    flags |= Flags::MENTION | Flags::BITS_AMOUNT | Flags::COLLAPSED;
+    if !appearance.more.is_on(more::REPLY_CONTEXT) {
+        flags |= Flags::REPLIED_MESSAGE;
+    }
+    flags |= Flags::CHANNEL_POINT_REWARD | Flags::TWITCH_GIF | Flags::BADGE_SHARED_CHANNEL;
+    flags |= if appearance.animate {
+        Flags::BITS_ANIMATED
+    } else {
+        Flags::BITS_STATIC
+    };
     if appearance.vanity_badges {
         flags |= Flags::BADGE_VANITY;
+    }
+    for (path, shown) in [
+        (more::AUTHORITY_BADGES, Flags::BADGE_GLOBAL_AUTHORITY),
+        (more::PREDICTION_BADGES, Flags::BADGE_PREDICTIONS),
+        (more::CHANNEL_BADGES, Flags::BADGE_CHANNEL_AUTHORITY),
+        (more::SUBSCRIPTION_BADGES, Flags::BADGE_SUBSCRIPTION),
+        (more::CHATTERINO_BADGES, Flags::BADGE_CHATTERINO),
+        (more::FFZ_BADGES, Flags::BADGE_FFZ),
+        (more::SEVENTV_BADGES, Flags::BADGE_SEVEN_TV),
+        (more::BTTV_BADGES, Flags::BADGE_BTTV),
+        (more::WATCH_STREAK_HEADER, Flags::WATCH_STREAK_HEADER),
+        (more::REPLY_BUTTON, Flags::REPLY_BUTTON),
+    ] {
+        if appearance.more.is_on(path) {
+            flags |= shown;
+        }
     }
     if appearance.timestamps && !(appearance.hide_live_timestamps && appearance.live) {
         flags |= Flags::TIMESTAMP;
@@ -217,12 +248,37 @@ impl ChatWindow {
 
     /// Which messages chats leave out now.
     pub(super) fn hide_settings(&self) -> HideSettings {
+        let more = &self.appearance.more;
         HideSettings {
             moderated: self.appearance.hide_deleted,
             moderation_actions: self.appearance.hide_moderation
                 || (self.streaming && self.appearance.streamer.hide_mod_actions),
-            ..HideSettings::default()
+            blocked_term_automod: more.chosen_name(more::BLOCKED_TERM_MESSAGES) == Some("Never"),
+            similar: more.is_on(more::HIDE_SIMILAR),
+            restricted: self.streaming && more.is_on(more::HIDE_RESTRICTED),
         }
+    }
+
+    /// Where chats look up links and paints, and whether paints are shown.
+    pub(super) fn online(&self) -> (Option<Rc<Online>>, bool) {
+        let more = &self.appearance.more;
+        let paints = more.is_on(more::PAINTS);
+        let size = more.number(more::THUMBNAIL_SIZE).unwrap_or(0);
+        let settings = OnlineSettings {
+            links: more.is_on(more::LINK_TIPS.path),
+            thumbnail_size: size.clamp(0, 1000).unsigned_abs() as u32,
+            hide_thumbnails: self.streaming && more.is_on(more::HIDE_THUMBNAILS),
+            paints,
+            shadows: Shadows {
+                shown: more.is_on(more::PAINT_SHADOWS),
+                large: more.is_on(more::LARGE_SHADOWS),
+            },
+        };
+        let online = self.twitch.as_ref().map(|twitch| {
+            let providers = twitch.server.providers().clone();
+            Rc::new(Online::new(settings, twitch.links.clone(), providers))
+        });
+        (online, paints)
     }
 
     /// Looks whether streamer mode is on and shows its effect in every chat.
@@ -232,6 +288,11 @@ impl ChatWindow {
         let chats = self.chat_views();
         for view in chats.iter().chain([&self.search_view, &self.card_view]) {
             view.update(cx, |view, cx| view.set_hide(hide, cx));
+        }
+        let (online, paints) = self.online();
+        let others = [&self.search_view, &self.card_view, &self.pin_view];
+        for view in chats.iter().chain(others) {
+            view.update(cx, |view, _| view.set_online(online.clone(), paints));
         }
         cx.notify();
     }
@@ -248,6 +309,10 @@ impl ChatWindow {
         let elements = self.appearance.elements.clone();
         let scrolling = self.appearance.scrolling;
         let flags = chat_flags(&self.appearance);
+        let collapse = self.appearance.more.number(more::COLLAPSE_LINES);
+        let collapse = collapse
+            .and_then(|lines| lines.try_into().ok())
+            .unwrap_or(0);
         let look = self.appearance.look;
         let clicks = chat_clicks(&self.appearance);
         let pause = (
@@ -265,6 +330,7 @@ impl ChatWindow {
                 view.set_elements(elements.clone());
                 view.set_scrolling(scrolling);
                 view.set_flags(flags);
+                view.set_collapse(collapse);
                 view.set_look(look, cx);
                 view.set_clicks(clicks.clone());
                 view.relayout(cx);
@@ -358,7 +424,10 @@ impl ChatWindow {
             "Draw a line below the most recent message before switching applications." => {
                 (keys::LAST_LINE, appearance.look.last_line)
             }
-            _ => return None,
+            _ => {
+                let flag = more::FLAGS.iter().find(|flag| flag.label == label)?;
+                (flag.path, appearance.more.is_on(flag.path) != flag.inverted)
+            }
         })
     }
 
@@ -654,7 +723,21 @@ impl ChatWindow {
                 };
                 self.dropdown(label, hint, value, choices, choose, cx)
             }
-            _ => return None,
+            _ => {
+                let place = more::PICKS.iter().position(|pick| pick.label == label)?;
+                let pick = &more::PICKS[place];
+                let names = pick.values().into_iter().enumerate();
+                let choices = names.map(|(at, (name, _))| (name, (place, at))).collect();
+                let choose =
+                    |this: &mut Self, (place, at): (usize, usize), cx: &mut Context<Self>| {
+                        let pick = &more::PICKS[place];
+                        if let Some((_, value)) = pick.values().into_iter().nth(at) {
+                            this.set_display_option(pick.path, value, cx);
+                        }
+                    };
+                let value = appearance.more.chosen(pick);
+                self.dropdown(label, hint, value, choices, choose, cx)
+            }
         })
     }
 }

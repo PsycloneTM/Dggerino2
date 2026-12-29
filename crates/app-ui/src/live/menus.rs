@@ -23,8 +23,9 @@ use tokio::sync::oneshot;
 use url::Url;
 
 use super::{
-    ChatWindow, PanelKind,
+    ChatWindow,
     chrome::Menu,
+    panes::Pane,
     popup::PopupKind,
     tabs::{CloseTabs, Visibility},
 };
@@ -39,6 +40,7 @@ const LABEL_LEFT: f32 = 28.0;
 const TAB_WIDTH: f32 = 325.0;
 const STRIP_WIDTH: f32 = 190.0;
 const SPLIT_WIDTH: f32 = 253.0;
+const MODES_WIDTH: f32 = 170.0;
 /// Whether a menu is a window of its own, as a `QMenu` is, so that it can reach beyond the
 /// window it was opened in. Elsewhere it is drawn in that window.
 const OWN_WINDOWS: bool = cfg!(windows);
@@ -54,6 +56,10 @@ pub(super) enum MenuKind {
     Strip,
     /// The menu of the selected split.
     Split,
+    /// The modes of the selected split's chat.
+    RoomModes,
+    /// The menu of the message that is pinned in the selected split.
+    Pin,
     /// The right-click menu of the box one types in, as it was when opened.
     Input(input::Editable),
     /// What there is to say about an update (see `update`).
@@ -70,6 +76,7 @@ pub(super) enum Submenu {
     HowTo,
     More,
     Stream(StreamLink),
+    UnpinAfter,
 }
 
 impl Submenu {
@@ -79,6 +86,7 @@ impl Submenu {
             Self::Visibility => 170.0,
             Self::HowTo => 120.0,
             Self::More => 250.0,
+            Self::UnpinAfter => 140.0,
             Self::Stream(_) => 130.0,
         }
     }
@@ -150,7 +158,7 @@ enum Does {
     Opens(Submenu),
 }
 
-struct Item {
+pub(super) struct Item {
     label: String,
     keys: Option<String>,
     check: Option<bool>,
@@ -161,7 +169,7 @@ struct Item {
     does: Does,
 }
 
-enum Entry {
+pub(super) enum Entry {
     Line,
     Item(Item),
 }
@@ -175,7 +183,7 @@ impl Entry {
     }
 }
 
-fn item(
+pub(super) fn item(
     label: impl Into<String>,
     run: impl Fn(&mut ChatWindow, &mut Window, &mut Context<ChatWindow>) + 'static,
 ) -> Item {
@@ -201,7 +209,7 @@ fn disabled(label: impl Into<String>) -> Item {
     }
 }
 
-fn opens(label: impl Into<String>, submenu: Submenu) -> Item {
+pub(super) fn opens(label: impl Into<String>, submenu: Submenu) -> Item {
     Item {
         does: Does::Opens(submenu),
         ..disabled(label)
@@ -209,17 +217,17 @@ fn opens(label: impl Into<String>, submenu: Submenu) -> Item {
 }
 
 impl Item {
-    fn keys(mut self, keys: Option<String>) -> Self {
+    pub(super) fn keys(mut self, keys: Option<String>) -> Self {
         self.keys = keys;
         self
     }
 
-    fn check(mut self, on: bool) -> Self {
+    pub(super) fn check(mut self, on: bool) -> Self {
         self.check = Some(on);
         self
     }
 
-    fn enabled(mut self, enabled: bool) -> Self {
+    pub(super) fn enabled(mut self, enabled: bool) -> Self {
         if !enabled {
             self.does = Does::Nothing;
         }
@@ -231,6 +239,20 @@ impl From<Item> for Entry {
     fn from(item: Item) -> Self {
         Self::Item(item)
     }
+}
+
+/// Leaves out the lines that have nothing between them, as `QMenu` does.
+fn without_double_lines(entries: Vec<Entry>) -> Vec<Entry> {
+    let mut kept: Vec<Entry> = Vec::with_capacity(entries.len());
+    for entry in entries {
+        if !matches!(
+            (kept.last(), &entry),
+            (None | Some(Entry::Line), Entry::Line)
+        ) {
+            kept.push(entry);
+        }
+    }
+    kept
 }
 
 fn height(entries: &[Entry]) -> f32 {
@@ -500,6 +522,7 @@ impl ChatWindow {
         let options = WindowOptions {
             titlebar: None,
             window_bounds: Some(WindowBounds::Windowed(at)),
+            display_id: super::geometry::display_of(at, cx),
             kind: WindowKind::PopUp,
             focus: false,
             is_movable: false,
@@ -604,7 +627,7 @@ impl ChatWindow {
 
     /// The key bound to `action`, with these arguments if any are given
     /// (`HotkeyController::getDisplaySequence`).
-    fn keys_of(
+    pub(super) fn keys_of(
         &self,
         category: HotkeyCategory,
         action: &str,
@@ -619,8 +642,23 @@ impl ChatWindow {
         Some(found.key_sequence.clone())
     }
 
-    fn split_keys(&self, action: &str) -> Option<String> {
+    pub(super) fn split_keys(&self, action: &str) -> Option<String> {
         self.keys_of(HotkeyCategory::Split, action, None)
+    }
+
+    /// How the entries of a menu read, the ticked ones with a `*`, and lines as `-`.
+    #[cfg(test)]
+    pub(super) fn labels(&self, kind: MenuKind, submenu: Option<Submenu>) -> Vec<String> {
+        let entries = match submenu {
+            Some(submenu) => self.submenu_entries(kind, submenu),
+            None => self.menu_entries(kind),
+        };
+        let labels = entries.into_iter().map(|entry| match entry {
+            Entry::Line => "-".to_owned(),
+            Entry::Item(item) if item.check == Some(true) => format!("*{}", item.label),
+            Entry::Item(item) => item.label,
+        });
+        labels.collect()
     }
 
     fn menu_entries(&self, kind: MenuKind) -> Vec<Entry> {
@@ -635,6 +673,8 @@ impl ChatWindow {
             MenuKind::Account | MenuKind::Update => Vec::new(),
             MenuKind::Strip => self.strip_entries(),
             MenuKind::Split => self.split_entries(),
+            MenuKind::RoomModes => self.mode_entries(),
+            MenuKind::Pin => self.pin_entries(),
             MenuKind::Input(can) => self.input_entries(can),
             MenuKind::PollOption => {
                 let text = self.poll_option.clone();
@@ -661,7 +701,29 @@ impl ChatWindow {
             item.letter = letter;
             item.keys(Some(keys.to_owned())).enabled(enabled).into()
         };
-        vec![
+        let mut entries: Vec<Entry> = Vec::new();
+        if let Some((draft, range, choices)) = &self.spelling.suggestions {
+            for choice in choices {
+                let draft = draft.clone();
+                let range = range.clone();
+                let replacement = choice.clone();
+                entries.push(
+                    item(choice.clone(), move |this, window, cx| {
+                        this.input.update(cx, |input, cx| {
+                            if input.content == draft {
+                                window.focus(&input.focus_handle, cx);
+                                input.replace(range.clone(), &replacement, window, cx);
+                            }
+                        });
+                    })
+                    .into(),
+                );
+            }
+            if !choices.is_empty() {
+                entries.push(Entry::Line);
+            }
+        }
+        entries.extend([
             entry("\u{e7a7}", "&Undo", "Ctrl+Z", can.undo, || {
                 Box::new(input::Undo)
             }),
@@ -686,9 +748,11 @@ impl ChatWindow {
                 Box::new(input::SelectAll)
             }),
             Entry::Line,
-            // this version checks no spelling yet
-            disabled("Check spelling").check(false).into(),
-        ]
+            item("Check spelling", |this, _, cx| this.toggle_spelling(cx))
+                .check(self.spelling_enabled())
+                .into(),
+        ]);
+        entries
     }
 
     fn tab_entries(&self, id: TabId) -> Vec<Entry> {
@@ -748,9 +812,7 @@ impl ChatWindow {
     }
 
     fn split_entries(&self) -> Vec<Entry> {
-        let streams = self.live_streams();
         let mut entries = vec![
-            // there is only one channel to choose until Twitch chat is ported
             item("Change channel", |this, _, cx| this.change_channel(cx))
                 .keys(self.split_keys("changeChannel"))
                 .into(),
@@ -775,26 +837,29 @@ impl ChatWindow {
                 .into(),
             Entry::Line,
         ];
-        entries.extend(
-            StreamLink::ALL
-                .into_iter()
-                .map(|link| stream_item(link, streams).into()),
-        );
-        entries.extend([
-            item("DGG embeds", |this, _, cx| {
+        if self.split_pane().is_some_and(Pane::is_dgg) {
+            let streams = self.live_streams();
+            let links = StreamLink::ALL.into_iter();
+            entries.extend(links.map(|link| stream_item(link, streams).into()));
+            let embeds = item("DGG embeds", |this, _, cx| {
                 this.open_popup(PopupKind::Embeds, cx);
-            })
-            .into(),
-            Entry::Line,
-            item("Reconnect", |this, _, cx| this.request_reconnect(cx))
-                .keys(self.split_keys("reconnect"))
-                .into(),
+            });
+            entries.push(embeds.into());
+        } else {
+            entries.extend(self.open_entries());
+            let keys = self.keys_of(HotkeyCategory::Window, "openFollowedChannels", None);
+            let followed = item("Followed channels", |this, _, cx| this.open_followed(cx));
+            entries.push(followed.keys(keys).into());
+        }
+        entries.push(Entry::Line);
+        entries.extend(self.channel_entries());
+        entries.extend([
             Entry::Line,
             opens("How to...", Submenu::HowTo).into(),
             Entry::Line,
             opens("More", Submenu::More).into(),
         ]);
-        entries
+        without_double_lines(entries)
     }
 
     fn submenu_entries(&self, kind: MenuKind, submenu: Submenu) -> Vec<Entry> {
@@ -839,25 +904,8 @@ impl ChatWindow {
                 })
                 .into(),
             ],
-            Submenu::More => vec![
-                item("Toggle moderation mode", |this, _, cx| {
-                    this.toggle_moderation_mode(cx);
-                })
-                .enabled(self.selected_root().is_some())
-                .keys(self.split_keys("setModerationMode"))
-                .into(),
-                item("Show viewer list", |this, _, cx| {
-                    this.open_list(PanelKind::Viewers, cx);
-                })
-                .keys(self.split_keys("openViewerList"))
-                .into(),
-                Entry::Line,
-                item("Clear messages", |this, _, cx| {
-                    this.view.update(cx, |view, cx| view.clear_messages(cx));
-                })
-                .keys(self.split_keys("clearMessages"))
-                .into(),
-            ],
+            Submenu::More => self.more_entries(),
+            Submenu::UnpinAfter => self.unpin_entries(),
             Submenu::Stream(link) => link
                 .targets(self.live_streams())
                 .into_iter()
@@ -1071,6 +1119,7 @@ fn menu_width(kind: MenuKind) -> f32 {
         MenuKind::Tab(_) => TAB_WIDTH,
         MenuKind::Strip => STRIP_WIDTH,
         MenuKind::Split => SPLIT_WIDTH,
+        MenuKind::RoomModes | MenuKind::Pin => MODES_WIDTH,
         MenuKind::Input(_) => INPUT_WIDTH,
         MenuKind::PollOption => POLL_WIDTH,
     }
@@ -1223,7 +1272,7 @@ fn submenu_arrow(enabled: bool) -> Div {
 fn stream_target(label: String, link: StreamLink, url: Url) -> Item {
     item(label, move |this, _, cx| {
         if link == StreamLink::Streamlink {
-            this.open_streamlink(&url, cx);
+            this.open_streamlink(url.as_str(), cx);
         } else {
             crate::links::open(url.as_str(), cx);
         }
@@ -1267,7 +1316,7 @@ impl Render for MenuPopup {
             })
         });
         if body.is_none() {
-            window.defer(cx, |window, _| window.remove_window());
+            super::popup::close_after_frame(window, cx);
         }
         let chat = self.chat.clone();
         div()

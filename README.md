@@ -8,7 +8,8 @@ Dggerino is a chat client for [destiny.gg](https://destiny.gg), written in Rust 
 rewrite of [Chatterino DGG](https://github.com/PsycloneTM/Dggerino), a fork of Chatterino 7, itself
 a fork of [Chatterino 2](https://github.com/Chatterino/chatterino2).
 
-It is in beta: destiny.gg chat works, and Twitch and Kick are not ported yet.
+It is in beta: destiny.gg chat works. Twitch is written but was only tried
+against test servers, and Kick is not ported yet.
 
 ## Features
 

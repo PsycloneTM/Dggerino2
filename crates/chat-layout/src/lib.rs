@@ -20,4 +20,4 @@ pub use geometry::{Point, Rect};
 pub use measure::TextMeasurer;
 pub use message_layout::{LayoutContext, MessageLayout, MessageLayoutFlags};
 pub use paint::Paint;
-pub use source::{ElementSettings, ImageSource};
+pub use source::{ElementSettings, ImageSource, ModerationButton};

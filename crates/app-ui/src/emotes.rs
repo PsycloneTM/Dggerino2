@@ -4,9 +4,10 @@
 
 use std::{
     collections::HashMap,
+    num::NonZero,
     path::PathBuf,
     sync::{
-        Arc, OnceLock,
+        Arc, Mutex, OnceLock, PoisonError,
         atomic::{AtomicBool, Ordering},
     },
     time::{Duration, SystemTime},
@@ -18,7 +19,8 @@ use chat_images::{
     install_runtime, runtime,
 };
 use chat_model::emote::{Emote, EmotePtr};
-use chat_net::NetworkClient;
+use chat_net::types::NetworkError;
+use chat_net::{NetworkClient, NetworkRequestType, NetworkResult};
 use chat_util::aliases::{Tooltip, Url};
 use dgg::{
     assets::{BadgeAsset, EmoteAsset, EmoteImage},
@@ -28,15 +30,23 @@ use dgg::{
         words::{EmoteFactory, WordPart},
     },
 };
-use tokio::sync::{
-    Semaphore,
-    mpsc::{UnboundedSender, unbounded_channel},
+use tokio::{
+    sync::{
+        Semaphore,
+        mpsc::{UnboundedSender, unbounded_channel},
+    },
+    task::JoinError,
 };
 
 use crate::{image_cache::ImageCache, overlay_text::OverlayText};
 
-/// Images fetched and decoded at the same time.
-const PARALLEL_LOADS: usize = 8;
+/// Images fetched from one server at the same time.
+const PARALLEL_LOADS: usize = 16;
+
+/// A server that doesn't answer must not keep its place for ever.
+const TIMEOUT_MS: u64 = 30_000;
+
+const RETRY_DELAYS: [Duration; 2] = [Duration::from_millis(200), Duration::from_secs(2)];
 
 /// How long after the start the old cached images are removed, as in C++.
 const CLEANUP_DELAY: Duration = Duration::from_secs(60);
@@ -56,38 +66,101 @@ impl ImageLoader for Loader {
     }
 }
 
-async fn fetch(network: &NetworkClient, url: &str) -> Option<Vec<u8>> {
-    match network.get(url).await {
-        Ok(result) if result.is_success() => Some(result.get_data().to_vec()),
-        Ok(result) => {
-            tracing::warn!(%url, error = %result.format_error(), "could not load an image");
-            None
-        }
-        Err(error) => {
-            tracing::warn!(%url, %error, "could not load an image");
-            None
-        }
-    }
+/// Threads that read and decode images. C++ uses as many as the computer has cores; half of them
+/// keep it usable while an emote menu with hundreds of emotes opens.
+fn worker_count() -> usize {
+    let cores = std::thread::available_parallelism().map_or(1, NonZero::get);
+    (cores / 2).max(1)
 }
 
-/// The image at `url`, from the cache or else from the network.
-async fn load(network: &NetworkClient, cache: Option<ImageCache>, url: String) -> Option<Vec<u8>> {
-    let Some(cache) = cache else {
-        return fetch(network, &url).await;
-    };
-    let (reader, wanted) = (cache.clone(), url.clone());
-    let cached = tokio::task::spawn_blocking(move || reader.read(&wanted)).await;
-    if let Ok(Some(data)) = cached {
-        return Some(data);
-    }
-    let data = fetch(network, &url).await?;
-    let written = tokio::task::spawn_blocking(move || {
-        if let Err(error) = cache.write(&url, &data) {
-            tracing::warn!(%error, "could not cache an image");
+/// Downloads images. Each server has its own room, so that a slow one holds up only its own images.
+struct Downloads {
+    network: NetworkClient,
+    cache: Option<ImageCache>,
+    workers: Semaphore,
+    servers: Mutex<HashMap<String, Arc<Semaphore>>>,
+}
+
+impl Downloads {
+    fn new(network: NetworkClient, cache: Option<ImageCache>) -> Self {
+        Self {
+            network,
+            cache,
+            workers: Semaphore::new(worker_count()),
+            servers: Mutex::default(),
         }
-        data
-    });
-    written.await.ok()
+    }
+
+    /// Runs `work` on its own thread, when one of the workers is free.
+    async fn run<T: Send + 'static>(
+        &self,
+        work: impl FnOnce() -> T + Send + 'static,
+    ) -> Result<T, JoinError> {
+        // The semaphore is never closed.
+        let _worker = self.workers.acquire().await;
+        tokio::task::spawn_blocking(work).await
+    }
+
+    fn slots(&self, url: &str) -> Arc<Semaphore> {
+        let server = url.split('/').nth(2).unwrap_or_default().to_owned();
+        let mut servers = self.servers.lock().unwrap_or_else(PoisonError::into_inner);
+        let slots = servers.entry(server);
+        slots
+            .or_insert_with(|| Arc::new(Semaphore::new(PARALLEL_LOADS)))
+            .clone()
+    }
+
+    async fn request(&self, url: &str) -> Result<NetworkResult, NetworkError> {
+        // The semaphore is never closed.
+        let _slot = self.slots(url).acquire_owned().await;
+        let request = self.network.request(NetworkRequestType::Get, url);
+        request.timeout(TIMEOUT_MS).send().await
+    }
+
+    /// Asks again if the connection broke, which servers do with one that was idle: an image that
+    /// failed isn't asked for again until the next start.
+    async fn fetch(&self, url: &str) -> Option<Vec<u8>> {
+        let mut answer = self.request(url).await;
+        for delay in RETRY_DELAYS {
+            let Err(NetworkError::ConnectionError(error)) = &answer else {
+                break;
+            };
+            tracing::debug!(%url, %error, "asking for an image again");
+            tokio::time::sleep(delay).await;
+            answer = self.request(url).await;
+        }
+        match answer {
+            Ok(result) if result.is_success() => Some(result.get_data().to_vec()),
+            Ok(result) => {
+                tracing::warn!(%url, error = %result.format_error(), "could not load an image");
+                None
+            }
+            Err(error) => {
+                tracing::warn!(%url, %error, "could not load an image");
+                None
+            }
+        }
+    }
+
+    /// The image at `url`, from the cache or else from the network.
+    async fn load(&self, url: String) -> Option<Vec<u8>> {
+        let Some(cache) = self.cache.clone() else {
+            return self.fetch(&url).await;
+        };
+        let (reader, wanted) = (cache.clone(), url.clone());
+        let cached = self.run(move || reader.read(&wanted)).await;
+        if let Ok(Some(data)) = cached {
+            return Some(data);
+        }
+        let data = self.fetch(&url).await?;
+        let written = self.run(move || {
+            if let Err(error) = cache.write(&url, &data) {
+                tracing::warn!(%error, "could not cache an image");
+            }
+            data
+        });
+        written.await.ok()
+    }
 }
 
 /// The cache the image thread uses, for a change of `/cache/path`.
@@ -133,8 +206,8 @@ pub(crate) fn start(
                     return;
                 }
             };
-            let slots = Arc::new(Semaphore::new(PARALLEL_LOADS));
-            if let Some(cache) = cache.clone() {
+            let downloads = Arc::new(Downloads::new(network, cache.clone()));
+            if let Some(cache) = cache {
                 tokio::spawn(async move {
                     tokio::time::sleep(CLEANUP_DELAY).await;
                     let removed =
@@ -148,18 +221,14 @@ pub(crate) fn start(
             // then find it in the cache.
             let mut fetching: HashMap<String, Arc<tokio::sync::Mutex<()>>> = HashMap::new();
             while let Some((url, done)) = received.recv().await {
-                let network = network.clone();
-                let slots = slots.clone();
-                let cache = cache.clone();
+                let downloads = downloads.clone();
                 let turn = fetching.entry(url.clone()).or_default().clone();
                 tokio::spawn(async move {
                     let turn = turn.lock_owned().await;
-                    // The semaphore is never closed.
-                    let _slot = slots.acquire_owned().await;
-                    let data = load(&network, cache, url).await;
+                    let data = downloads.load(url).await;
                     drop(turn);
                     // `done` decodes, which must not hold up the other downloads.
-                    if let Err(error) = tokio::task::spawn_blocking(move || done(data)).await {
+                    if let Err(error) = downloads.run(move || done(data)).await {
                         tracing::warn!(%error, "decoding an image failed");
                     }
                 });
@@ -282,5 +351,84 @@ impl ImageFactory<ImagePtr> for Factory {
                     })
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::time::Duration;
+
+    use chat_net::NetworkClient;
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    use tokio::net::{TcpListener, TcpStream};
+
+    use super::{Downloads, PARALLEL_LOADS, worker_count};
+
+    async fn server() -> (TcpListener, String) {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}/image", listener.local_addr().unwrap());
+        (listener, url)
+    }
+
+    async fn answer(mut stream: TcpStream) {
+        let _ = stream.read(&mut [0; 1024]).await.unwrap();
+        let answer = b"HTTP/1.1 200 OK\r\nContent-Length: 3\r\nConnection: close\r\n\r\nabc";
+        stream.write_all(answer).await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn a_server_that_hangs_holds_up_only_its_own_images() {
+        let downloads = Arc::new(Downloads::new(NetworkClient::new().unwrap(), None));
+        // takes connections, but never answers
+        let (_hanging, slow) = server().await;
+        let (listener, fast) = server().await;
+        tokio::spawn(async move { answer(listener.accept().await.unwrap().0).await });
+        let mut hanging = tokio::task::JoinSet::new();
+        for _ in 0..PARALLEL_LOADS {
+            let (downloads, slow) = (downloads.clone(), slow.clone());
+            hanging.spawn(async move { downloads.load(slow).await });
+        }
+        let load = async {
+            while downloads.slots(&slow).available_permits() > 0 {
+                tokio::task::yield_now().await;
+            }
+            downloads.load(fast).await
+        };
+        let data = tokio::time::timeout(Duration::from_secs(20), load).await;
+        assert_eq!(data.unwrap().as_deref(), Some(&b"abc"[..]));
+    }
+
+    #[tokio::test]
+    async fn only_a_few_images_are_decoded_at_once() {
+        let downloads = Arc::new(Downloads::new(NetworkClient::new().unwrap(), None));
+        let running = Arc::new(AtomicUsize::new(0));
+        let mut images = tokio::task::JoinSet::new();
+        for _ in 0..worker_count() * 4 {
+            let (downloads, running) = (downloads.clone(), running.clone());
+            images.spawn(async move {
+                let decode = move || {
+                    let others = running.fetch_add(1, Ordering::SeqCst);
+                    std::thread::sleep(Duration::from_millis(5));
+                    running.fetch_sub(1, Ordering::SeqCst);
+                    others + 1
+                };
+                downloads.run(decode).await.unwrap()
+            });
+        }
+        let at_once = images.join_all().await.into_iter().max();
+        assert!(at_once.unwrap() <= worker_count());
+    }
+
+    #[tokio::test]
+    async fn asks_again_after_a_broken_connection() {
+        let downloads = Downloads::new(NetworkClient::new().unwrap(), None);
+        let (listener, url) = server().await;
+        tokio::spawn(async move {
+            drop(listener.accept().await.unwrap());
+            answer(listener.accept().await.unwrap().0).await;
+        });
+        assert_eq!(downloads.load(url).await.as_deref(), Some(&b"abc"[..]));
     }
 }

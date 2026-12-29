@@ -127,6 +127,12 @@ impl<Img: Clone, Set> MessageLayout<Img, Set> {
         self.container.as_ref().map_or(0, |c| c.width() as i32)
     }
 
+    /// Shows all of a collapsed message from the next [`Self::layout`] on.
+    pub fn expand(&mut self) {
+        self.flags
+            .insert(MessageLayoutFlags::EXPANDED | MessageLayoutFlags::REQUIRES_LAYOUT);
+    }
+
     /// Lays out if anything changed; returns whether it did.
     pub fn layout(&mut self, ctx: &LayoutContext<'_, Img, Set>) -> bool {
         let key = CacheKey {

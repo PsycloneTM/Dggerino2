@@ -2,27 +2,30 @@
 //! The Live Notifications, External tools, Plugins and About pages, laid out as C++ has them.
 
 use gpui::prelude::*;
-use gpui::{ClickEvent, ClipboardItem, Context, Div, PathPromptOptions, Stateful, div, img, rgb};
-use serde_json::{Map, Value};
+use gpui::{ClickEvent, Context, Div, PathPromptOptions, Stateful, div, img, rgb};
+use serde_json::Value;
 
 use super::ChatWindow;
+use super::notifications::{SHORTCUT, creates_shortcut};
 use super::settings::explained;
 
 pub(super) const CHANNELS: &str = "/notifications/twitch";
 pub(super) const CACHE_PATH: &str = "/cache/path";
 pub(super) const SOUND_BACKEND: &str = "/sound/backend";
-const UPLOAD_STATUS: &str = "upload-status";
-const CUSTOM_SOUND: &str = "/notifications/highlightSoundPath";
-const DEFAULT_SOUND: &str = "qrc:/sounds/ping3.wav";
-const REACTION: &str = "/notifications/openFromToast";
+pub(super) const UPLOAD_ENABLED: &str = "/external/imageUploader/enabled";
+pub(super) const UPLOAD_ASK: &str = "/misc/askOnImageUpload";
+pub(super) const CUSTOM_SOUND: &str = "/notifications/highlightSoundPath";
+pub(super) const DEFAULT_SOUND: &str = "qrc:/sounds/ping3.wav";
+pub(super) const REACTION: &str = "/notifications/openFromToast";
 const QUALITY: &str = "/external/streamlink/quality";
-const UPLOAD_URL: &str = "/external/imageUploader/url";
-const UPLOAD_FIELD: &str = "/external/imageUploader/formField";
-const UPLOAD_HEADERS: &str = "/external/imageUploader/headers";
-const UPLOAD_LINK: &str = "/external/imageUploader/link";
-const UPLOAD_DELETE: &str = "/external/imageUploader/deletionLink";
-const SPELLING: &str = "/behaviour/spellChecking/enabled";
-const SUGGESTIONS: &str = "/behaviour/spellChecking/suggestions/count";
+pub(super) const UPLOAD_URL: &str = "/external/imageUploader/url";
+pub(super) const UPLOAD_FIELD: &str = "/external/imageUploader/formField";
+pub(super) const UPLOAD_HEADERS: &str = "/external/imageUploader/headers";
+pub(super) const UPLOAD_LINK: &str = "/external/imageUploader/link";
+pub(super) const UPLOAD_DELETE: &str = "/external/imageUploader/deletionLink";
+pub(super) const DICTIONARY: &str = "/behaviour/spellChecking/defaultDictionary";
+pub(super) const SPELLING: &str = "/behaviour/spellChecking/enabled";
+pub(super) const SUGGESTIONS: &str = "/behaviour/spellChecking/suggestions/count";
 
 /// The values these pages edit, and what C++ starts them at.
 pub(super) fn defaults() -> Vec<(&'static str, Value)> {
@@ -32,10 +35,9 @@ pub(super) fn defaults() -> Vec<(&'static str, Value)> {
         "/notifications/onAnyChannel",
         "/notifications/suppressInitialLive",
         "/notifications/enableToast",
-        "/notifications/createShortcutForToasts",
         "/notifications/customPlaySound",
         "/external/streamlink/useCustomPath",
-        "/external/imageUploader/enabled",
+        UPLOAD_ENABLED,
         SPELLING,
         // on the General page
         crate::links::OPEN_PRIVATE,
@@ -44,6 +46,7 @@ pub(super) fn defaults() -> Vec<(&'static str, Value)> {
         super::update::BETAS,
     ];
     let empty = [
+        crate::more_settings::HISTORY_URL,
         "/external/streamlink/customPath",
         "/external/streamlink/options",
         "/external/urischeme",
@@ -57,32 +60,15 @@ pub(super) fn defaults() -> Vec<(&'static str, Value)> {
     let mut values: Vec<(&'static str, Value)> =
         off.iter().map(|&path| (path, false.into())).collect();
     values.extend(empty.iter().map(|&path| (path, "".into())));
-    values.push(("/misc/askOnImageUpload", true.into()));
+    values.push((UPLOAD_ASK, true.into()));
+    values.push((SHORTCUT, creates_shortcut().into()));
     values.push((CUSTOM_SOUND, DEFAULT_SOUND.into()));
     values.push((REACTION, 0.into()));
     values.push((QUALITY, "Choose".into()));
+    values.push((DICTIONARY, "".into()));
     values.push((SUGGESTIONS, (-1).into()));
     values.push((SOUND_BACKEND, "Miniaudio".into()));
     values
-}
-
-/// A ShareX link pattern (`{json:data.link}`) as Chatterino writes it (`{data.link}`).
-fn link_pattern(url: &str) -> String {
-    if url.eq_ignore_ascii_case("{response}") {
-        return String::new();
-    }
-    let mut parts = url.split("{json:");
-    let mut out = parts.next().unwrap_or_default().to_owned();
-    for part in parts {
-        let (inner, rest) = part.split_once('}').unwrap_or((part, ""));
-        let inner = inner.rsplit('|').next().unwrap_or(inner);
-        let inner = inner.trim().replace('[', ".").replace(']', "");
-        out.push('{');
-        out.push_str(inner.trim_start_matches('.'));
-        out.push('}');
-        out.push_str(rest);
-    }
-    out
 }
 
 impl ChatWindow {
@@ -210,7 +196,7 @@ impl ChatWindow {
             .child(self.flag("/notifications/enableToast", "Show notification", cx))
             .when(cfg!(windows), |options| {
                 options.child(self.flag(
-                    "/notifications/createShortcutForToasts",
+                    SHORTCUT,
                     "Create start menu shortcut (requires restart)",
                     cx,
                 ))
@@ -230,8 +216,7 @@ impl ChatWindow {
                         },
                         cx,
                     )),
-            )
-            .child(self.note("These are saved, but this version doesn't send live alerts yet."));
+            );
         let content = if self.settings_tab == 0 {
             options
         } else {
@@ -262,66 +247,6 @@ impl ChatWindow {
         self.table_frame()
             .child(self.tab_pages(&TABS, content, cx))
             .child(sound_row)
-    }
-
-    fn import_uploader(&mut self, cx: &mut Context<Self>) {
-        let text = cx.read_from_clipboard().and_then(|item| item.text());
-        let json: Value = serde_json::from_str(text.unwrap_or_default().trim()).unwrap_or_default();
-        let valid = json.get("Version").is_some()
-            && ["RequestURL", "FileFormName", "URL"]
-                .iter()
-                .all(|&key| json.get(key).is_some_and(Value::is_string));
-        let status = if valid {
-            let text = |key: &str| json.get(key).and_then(Value::as_str).unwrap_or_default();
-            let headers = json.get("Headers").and_then(Value::as_object);
-            let headers: Vec<String> = headers
-                .into_iter()
-                .flatten()
-                .filter_map(|(name, value)| Some(format!("{name}: {}", value.as_str()?)))
-                .collect();
-            self.put(UPLOAD_URL, text("RequestURL").into(), cx);
-            self.put(UPLOAD_FIELD, text("FileFormName").into(), cx);
-            self.put(UPLOAD_LINK, link_pattern(text("URL")).into(), cx);
-            self.put(UPLOAD_DELETE, link_pattern(text("DeletionURL")).into(), cx);
-            self.put(UPLOAD_HEADERS, headers.join(";").into(), cx);
-            self.put("/external/imageUploader/enabled", true.into(), cx);
-            "Settings imported. Cancel puts the old ones back."
-        } else {
-            "Import failed: the clipboard doesn't hold image uploader settings as JSON."
-        };
-        self.cell = None;
-        self.tables.insert(UPLOAD_STATUS, status.into());
-        cx.notify();
-    }
-
-    fn export_uploader(&mut self, cx: &mut Context<Self>) {
-        let mut json = Map::new();
-        for (key, value) in [
-            ("Version", "1.0.0".to_owned()),
-            ("Name", "Chatterino Image Uploader Settings".to_owned()),
-            ("RequestMethod", "POST".to_owned()),
-            ("RequestURL", self.text_value(UPLOAD_URL)),
-            ("Body", "MultipartFormData".to_owned()),
-            ("FileFormName", self.text_value(UPLOAD_FIELD)),
-            ("URL", self.text_value(UPLOAD_LINK)),
-            ("DeletionURL", self.text_value(UPLOAD_DELETE)),
-        ] {
-            json.insert(key.to_owned(), value.into());
-        }
-        let headers: Map<String, Value> = self
-            .text_value(UPLOAD_HEADERS)
-            .split(';')
-            .filter_map(|line| line.split_once(':'))
-            .map(|(name, value)| (name.trim().to_owned(), value.trim().into()))
-            .collect();
-        if !headers.is_empty() {
-            json.insert("Headers".to_owned(), headers.into());
-        }
-        let text = serde_json::to_string_pretty(&json).unwrap_or_default();
-        cx.write_to_clipboard(ClipboardItem::new_string(text));
-        let status = "Image uploader settings have been copied to clipboard as JSON.";
-        self.tables.insert(UPLOAD_STATUS, status.into());
-        cx.notify();
     }
 
     pub(super) fn external_tools_page(&self, cx: &mut Context<Self>) -> Div {
@@ -412,7 +337,7 @@ impl ChatWindow {
             .child(self.note(
                 "You can open Twitch streams directly in any video player that has built-in \
                  Twitch support and its own URI Scheme.\nE.g.: IINA for macOS and PotPlayer (with \
-                 extension) for Windows.\n\nThe split menu of this version doesn't offer it yet.",
+                 extension) for Windows.",
             ))
             .child(self.field_row(
                 None,
@@ -424,21 +349,18 @@ impl ChatWindow {
             ))
             .child(room())
             .child(self.heading("Image Uploader:"))
-            .child(self.note(
-                "You can set custom host for uploading images, like imgur.com or s-ul.eu. This \
-                 version saves these but doesn't upload yet.",
-            ))
+            .child(
+                self.note(
+                    "You can set custom host for uploading images, like imgur.com or s-ul.eu.",
+                ),
+            )
             .child(links(self.link(
                 "Check this guide for help",
                 "https://chatterino.com/help/image-uploader",
             )))
+            .child(self.flag(UPLOAD_ENABLED, "Enable image uploader", cx))
             .child(self.flag(
-                "/external/imageUploader/enabled",
-                "Enable image uploader",
-                cx,
-            ))
-            .child(self.flag(
-                "/misc/askOnImageUpload",
+                UPLOAD_ASK,
                 "Ask for confirmation when uploading an image",
                 cx,
             ))
@@ -458,29 +380,24 @@ impl ChatWindow {
                     .py(self.scaled(6.0))
                     .child(
                         self.settings_button("import", "Import Settings from Clipboard", true)
-                            .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
-                                this.import_uploader(cx);
+                            .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
+                                this.import_uploader(window, cx);
                             })),
                     )
                     .child(
                         self.settings_button("export", "Export Settings to Clipboard", true)
-                            .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
-                                this.export_uploader(cx);
+                            .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
+                                this.export_uploader(window, cx);
                             })),
                     ),
             )
-            .child(self.text_value(UPLOAD_STATUS))
             .child(room())
             .child(self.spelling_section(cx))
     }
 
     fn spelling_section(&self, cx: &mut Context<Self>) -> Div {
         // beside the settings' folder, as `Paths::dictionariesDirectory`
-        let dictionaries = self
-            .settings_file
-            .as_ref()
-            .and_then(|file| Some(file.parent()?.parent()?.join("Dictionaries")))
-            .unwrap_or_default();
+        let dictionaries = self.spelling.directory.clone();
         let shown = dictionaries.display().to_string().replace('\\', "/");
         let count = self
             .tables
@@ -504,9 +421,35 @@ impl ChatWindow {
                 "Check the spelling of words in the input box of splits. Chatterino does not \
                  include dictionaries - they have to be downloaded or created manually. \
                  Chatterino expects Hunspell dictionaries in this folder. Dictionaries are pairs \
-                 of .aff (affixes) and .dic (dictionary) files. This version saves these settings \
-                 but doesn't check spelling yet.",
+                 of .aff (affixes) and .dic (dictionary) files.",
             ))
+            .child(
+                self.settings_button("refresh-dictionaries", "Refresh dictionaries", true)
+                    .on_click(cx.listener(|this, _, _, cx| this.spelling.refresh(cx))),
+            )
+            .child("Default dictionary")
+            .children(
+                std::iter::once(std::path::PathBuf::new())
+                    .chain(self.spelling.available.iter().cloned())
+                    .enumerate()
+                    .map(|(i, path)| {
+                        let name = path.to_string_lossy().into_owned();
+                        let label = if name.is_empty() { "None" } else { &name };
+                        let mark = if name == self.spelling.name {
+                            "●"
+                        } else {
+                            "○"
+                        };
+                        div()
+                            .id(("dictionary", i))
+                            .cursor_pointer()
+                            .child(format!("{mark} {label}"))
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                this.put(DICTIONARY, name.clone().into(), cx)
+                            }))
+                    }),
+            )
+            .children(self.spelling.status.as_ref().map(|s| self.note(s.clone())))
             .child(
                 div().flex().child(
                     div()

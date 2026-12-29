@@ -230,19 +230,21 @@ impl ChatWindow {
         Some(match part {
             Part::TitleBar => self.title_bar(window, cx).into_any_element(),
             Part::Tabs => self.tab_strip(window, cx).into_any_element(),
-            Part::Header {
-                view,
-                selected,
-                filtered,
-            } => self.header(selected, filtered, view, cx).into_any_element(),
+            Part::Header { view, selected, .. } => {
+                let pane = self.shown_pane(view)?;
+                self.header(selected, pane, cx).into_any_element()
+            }
             Part::Input(view) => {
-                let panes = self.panes.get(&self.tabs.selected()?)?;
-                let pane = panes
-                    .iter()
-                    .flatten()
-                    .find(|pane| pane.view.entity_id() == view)?;
+                let pane = self.shown_pane(view)?;
                 self.input_row(pane, cx).into_any_element()
             }
         })
+    }
+
+    /// The split of the open tab with this view.
+    fn shown_pane(&self, view: EntityId) -> Option<&panes::Pane> {
+        let panes = self.panes.get(&self.tabs.selected()?)?;
+        let mut panes = panes.iter().flatten();
+        panes.find(|pane| pane.view.entity_id() == view)
     }
 }

@@ -21,6 +21,7 @@ use serde_json::{Map, Value, json};
 
 use super::ChatWindow;
 use super::lists::{FAVOURITE_EMOJIS, FAVOURITE_EMOTES};
+use super::moderation::ACTIONS;
 use super::pages::{self, CACHE_PATH, CHANNELS};
 use super::settings::Page;
 use crate::appearance::{FONT_FAMILY, LINE_COLOR, SEARCH_NAME, SEARCH_URL};
@@ -40,10 +41,9 @@ pub(super) const FILTERS_PATH: &str = FILTERS;
 const BLACKLIST: &str = "/highlighting/blacklist";
 const IGNORES: &str = "/ignore/phrases";
 pub(super) const HOTKEYS: &str = "/hotkeys";
-const ACTIONS: &str = "/moderation/actions";
 const LOG_CHANNELS: &str = "/logging/channels";
 const LOG_ENABLED: &str = "/logging/enabled";
-const LOG_PATH: &str = "/logging/path";
+pub(super) const LOG_PATH: &str = "/logging/path";
 const LOG_FORMAT: &str = "/logging/logTimestampFormat";
 const LOG_ONLY_LISTED: &str = "/logging/onlyLogListedChannels";
 const LOG_SEPARATE: &str = "/logging/separatelyStoreStreamLogs";
@@ -395,16 +395,34 @@ impl ChatWindow {
         for path in [SEARCH_URL, SEARCH_NAME] {
             tables.insert(path, value(path).unwrap_or_else(|| "".into()));
         }
-        // a list of names, edited as rows
-        let channels = list(CHANNELS)
-            .into_iter()
-            .map(|name| json!({ "name": name }))
-            .collect();
-        tables.insert(CHANNELS, Value::Array(channels));
+        tables.insert(CHANNELS, self.notified_rows());
         let family = value(FONT_FAMILY).unwrap_or_else(|| crate::fonts::DEFAULT_FAMILY.into());
         tables.insert(FONT_FAMILY, family);
+        // Session-only uploads also work with --dont-save-settings.
+        if self.settings_file.is_none() {
+            for key in super::upload::KEYS {
+                if let Some(v) = self.tables.get(key) {
+                    tables.insert(key, v.clone());
+                }
+            }
+        }
         self.tables = tables;
         self.table_row = None;
+    }
+
+    /// The channels that the user is told about, a list of names, as rows to edit.
+    fn notified_rows(&self) -> Value {
+        let names = self.notifications.channels().iter();
+        names.map(|name| json!({ "name": name })).collect()
+    }
+
+    /// Saves the channels that the user is told about, and shows them if the settings are open.
+    pub(super) fn save_notified(&mut self, cx: &mut Context<Self>) {
+        self.save(CHANNELS, self.notifications.channels().into());
+        if self.tables.contains_key(CHANNELS) {
+            self.tables.insert(CHANNELS, self.notified_rows());
+        }
+        cx.notify();
     }
 
     pub(super) fn rows(&self, path: &str) -> &[Value] {
@@ -416,6 +434,7 @@ impl ChatWindow {
 
     /// Saves a value and puts it in use.
     pub(super) fn put(&mut self, path: &'static str, value: Value, cx: &mut Context<Self>) {
+        self.spelling.changed(path, &value, cx);
         self.tables.insert(path, value.clone());
         let rows = value.as_array().map_or(&[][..], Vec::as_slice);
         match path {
@@ -431,9 +450,20 @@ impl ChatWindow {
                 self.save(path, object);
             }
             CHANNELS => {
-                let names: Vec<Value> =
-                    rows.iter().map(|row| text_of(row, "name").into()).collect();
-                self.save(path, names.into());
+                let names = rows.iter().map(|row| text_of(row, "name").into());
+                self.notifications.set_channels(names.collect());
+                self.save(path, self.notifications.channels().into());
+            }
+            ACTIONS => {
+                crate::images::set_moderation_buttons(super::moderation::buttons(rows));
+                self.save(path, value);
+                for view in self.chat_views() {
+                    view.update(cx, |view, cx| view.relayout(cx));
+                }
+            }
+            crate::more_settings::CUSTOM_PLAYER => {
+                self.appearance.set_option(path, &value);
+                self.save(path, value);
             }
             LINE_COLOR | SEARCH_URL | SEARCH_NAME => {
                 self.appearance.set_option(path, &value);
@@ -1200,7 +1230,7 @@ impl ChatWindow {
         let link = "Logs are saved at\u{a0}".len();
         let text = format!(
             "Logs are saved at\u{a0}{shortened} They are saved as plain text files per channel, \
-             containing the messages with timestamps. This version doesn't write them yet."
+             containing the messages with timestamps."
         );
         let path = link..link + shortened.len();
         let underlined = HighlightStyle {
@@ -1282,8 +1312,7 @@ impl ChatWindow {
             .child(self.table(LOG_CHANNELS, cx).mt(self.scaled(2.0)))
     }
 
-    /// The "Users" tab of the ignores. Twitch's list of blocked users is empty for a guest,
-    /// which everybody is until Twitch accounts are ported.
+    /// The "Users" tab of the ignores. Twitch's list of blocked users is empty for a guest.
     fn ignored_users_tab(&self, cx: &mut Context<Self>) -> Div {
         let shown = self
             .tables
@@ -1304,6 +1333,8 @@ impl ChatWindow {
             |this, place: u8, cx| this.put(SHOW_BLOCKED, place.into(), cx),
             cx,
         );
+        let twitch = self.twitch.as_ref();
+        let blocked = twitch.map_or_else(Vec::new, |twitch| twitch.server.blocks().logins());
         div()
             .gap(self.scaled(6.0))
             .child(
@@ -1324,11 +1355,14 @@ impl ChatWindow {
             .child("List of blocked users:")
             .child(
                 div()
+                    .id("blocked-users")
                     .flex_1()
                     .min_h_0()
+                    .overflow_y_scroll()
                     .bg(rgb(0x33_33_33))
                     .border_1()
-                    .border_color(rgb(0x11_11_11)),
+                    .border_color(rgb(0x11_11_11))
+                    .children(blocked),
             )
     }
 
@@ -1446,10 +1480,7 @@ impl ChatWindow {
                              !report {user.name} was bad in channel {channel.name}\" or any other \
                              custom text commands.",
                         ))
-                        .child(note(
-                            "For deleting messages use /delete {msg.id}. This version doesn't \
-                             show the buttons in chat yet.",
-                        ))
+                        .child(note("For deleting messages use /delete {msg.id}."))
                         .child(self.table(ACTIONS, cx)),
                     _ => self.timeouts_tab(cx),
                 };

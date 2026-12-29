@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: MIT
 //! The quick switcher (`widgets/dialogs/switcher/QuickSwitcherPopup`), drawn over the window.
 //! With nothing typed it lists the tabs visited before, the latest first, followed by New tab;
-//! otherwise it lists matching tabs. Text that is part of "destiny.gg" also offers that channel
-//! in a new tab or popup. There are no other channels yet.
+//! otherwise it lists matching tabs, and offers the Twitch channel of that name in a new tab or
+//! popup. Text that is part of "destiny.gg" offers that channel too.
 
 use app_core::{notebook::TabId, window_layout::TabDescriptor};
 use gpui::prelude::*;
@@ -11,7 +11,7 @@ use gpui::{
     Subscription, Window, div,
 };
 
-use super::{ChatWindow, input_style, tabs};
+use super::{ChatWindow, change_channel::named_split, input_style, tabs};
 use crate::input;
 
 /// The box's width at scale 1.
@@ -36,15 +36,16 @@ pub(super) struct Switcher {
 
 /// One entry in the quick switcher. The new-tab action is always available when the search is
 /// empty, and appears for queries that mention a new tab.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 enum Entry {
     Tab {
         tab: TabId,
         split: Option<usize>,
     },
     NewTab,
-    /// destiny.gg in a new tab, or in a popup window.
+    /// A channel in a new tab, or in a popup window.
     NewChannel {
+        name: String,
         popup: bool,
     },
 }
@@ -75,10 +76,18 @@ fn entries(tabs: &[Searched], visited: &[TabId], query: &str) -> Vec<Entry> {
     };
 
     let asked = query.trim().to_lowercase();
-    if !asked.is_empty() && CHANNEL.contains(&asked) {
-        found.extend([false, true].map(|popup| Entry::NewChannel { popup }));
-    } else if "new tab".contains(&asked) {
+    if "new tab".contains(&asked) {
         found.push(Entry::NewTab);
+    }
+    if !asked.is_empty() {
+        let dgg = CHANNEL.contains(&asked).then_some(CHANNEL);
+        let twitch = (asked != CHANNEL).then_some(query);
+        for name in twitch.into_iter().chain(dgg) {
+            found.extend([false, true].map(|popup| Entry::NewChannel {
+                name: name.to_owned(),
+                popup,
+            }));
+        }
     }
     found
 }
@@ -148,14 +157,18 @@ impl ChatWindow {
 
     /// Takes a tab or action from the quick switcher.
     fn take_entry(&mut self, entry: &Entry, window: &mut Window, cx: &mut Context<Self>) {
-        match *entry {
+        match entry {
             Entry::NewTab => self.add_tab(cx),
-            Entry::NewChannel { popup: false } => {
-                self.add_tab(cx);
-                self.add_split(window, cx);
+            Entry::NewChannel { name, popup } => {
+                let split = named_split(name);
+                if *popup {
+                    self.popup_channel(split, cx);
+                } else {
+                    self.add_tab(cx);
+                    self.add_split(split, cx);
+                }
             }
-            Entry::NewChannel { popup: true } => self.popup_channel(cx),
-            Entry::Tab { tab, split } => {
+            &Entry::Tab { tab, split } => {
                 self.switch_tab(cx, |tabs| tabs.select(tab));
                 if let Some(split) = split {
                     self.select_split(split, cx);
@@ -238,13 +251,13 @@ impl ChatWindow {
             .skip(first)
             .take(ROWS)
             .filter_map(|(index, entry)| {
-                let (name, beside) = match entry {
+                let (name, beside) = match &entry {
                     Entry::NewTab => ("New tab".to_owned(), None),
-                    Entry::NewChannel { popup } => {
-                        let place = if popup { "popup" } else { "tab" };
-                        (format!("Open channel \"{CHANNEL}\" in new {place}"), None)
+                    Entry::NewChannel { name, popup } => {
+                        let place = if *popup { "popup" } else { "tab" };
+                        (format!("Open channel \"{name}\" in new {place}"), None)
                     }
-                    Entry::Tab { tab, split } => {
+                    &Entry::Tab { tab, split } => {
                         let tab = tabs.iter().find(|item| item.id == tab)?;
                         match split.and_then(|at| tab.splits.get(at)) {
                             Some(split) => (split.clone(), Some(tab.title.clone())),
@@ -315,6 +328,10 @@ mod tests {
             title: title.to_owned(),
             splits: splits.iter().map(|&name| name.to_owned()).collect(),
         };
+        let open = |name: &str, popup| Entry::NewChannel {
+            name: name.to_owned(),
+            popup,
+        };
         let tabs = [
             tab(a, "Main", &["twitch", "destiny.gg"]),
             tab(b, "Destiny clips", &[]),
@@ -330,11 +347,16 @@ mod tests {
                     tab: b,
                     split: None
                 },
-                Entry::NewChannel { popup: false },
-                Entry::NewChannel { popup: true },
+                open("DESTINY", false),
+                open("DESTINY", true),
+                open("destiny.gg", false),
+                open("destiny.gg", true),
             ]
         );
-        assert!(entries(&tabs, &[], "nothing").is_empty());
+        assert_eq!(
+            entries(&tabs, &[], "nothing"),
+            [open("nothing", false), open("nothing", true)]
+        );
         assert_eq!(
             entries(&tabs, &[b], ""),
             [
@@ -346,9 +368,9 @@ mod tests {
             ]
         );
         assert_eq!(entries(&tabs, &[], ""), [Entry::NewTab]);
-        assert_eq!(entries(&tabs, &[], "new"), [Entry::NewTab]);
-        assert_eq!(entries(&tabs, &[], "ne"), [Entry::NewTab]);
-        assert_eq!(entries(&tabs, &[], "tab"), [Entry::NewTab]);
-        assert_eq!(entries(&tabs, &[], "ew t"), [Entry::NewTab]);
+        for query in ["new", "tab", "ew t"] {
+            let found = [Entry::NewTab, open(query, false), open(query, true)];
+            assert_eq!(entries(&tabs, &[], query), found);
+        }
     }
 }

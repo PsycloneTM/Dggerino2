@@ -23,7 +23,8 @@ Source: "..\..\dist\LICENSE"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\..\dist\THIRD-PARTY-LICENSES.txt"; DestDir: "{app}"; Flags: ignoreversion
 
 [Icons]
-Name: "{userprograms}\Dggerino Beta"; Filename: "{app}\dggerino-beta.exe"
+; Windows shows the notifications of an application whose entry has its ID (windows.rs, APP_ID)
+Name: "{userprograms}\Dggerino Beta"; Filename: "{app}\dggerino-beta.exe"; AppUserModelID: "DGG.Dggerino"
 
 [Run]
 ; also after the silent install of an update

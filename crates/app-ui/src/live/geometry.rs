@@ -96,6 +96,18 @@ pub(super) fn opening(
     (bounds, display, saved_if_out_of_bounds)
 }
 
+/// The display that `bounds` are on. GPUI takes the display of the active window if it isn't told,
+/// and gives a window that isn't on that one another place and size.
+pub(super) fn display_of(bounds: Bounds<Pixels>, cx: &App) -> Option<DisplayId> {
+    let displays = cx.displays();
+    let on = |test: &dyn Fn(Bounds<Pixels>) -> bool| {
+        let found = displays.iter().find(|display| test(display.bounds()));
+        found.map(|display| display.id())
+    };
+    on(&|display| display.contains(&bounds.center()))
+        .or_else(|| on(&|display| display.intersects(&bounds)))
+}
+
 /// The saved place as the bounds to open the window with, for the answer that keeps it.
 /// `WindowManager.cpp` applies the saved geometry unless the out-of-bounds question is
 /// answered with Yes.
@@ -141,6 +153,36 @@ impl ChatWindow {
         if self.current == super::surfaces::MAIN {
             self.main_bounds = Some(window.bounds());
         }
+        self.save_layout_later(cx);
+    }
+
+    /// Notes where the emote menu is, and saves that later (`EmotePopup::saveBounds`).
+    pub(super) fn emote_popup_moved(&mut self, window: &Window, cx: &mut Context<Self>) {
+        if !crate::owned::is_shown(window) {
+            return;
+        }
+        let place = current(window).geometry;
+        if self.emote_place != Some(place) {
+            self.emote_place = Some(place);
+            self.save_layout_later(cx);
+        }
+    }
+
+    /// Where the emote menu was last, unless that is on no display.
+    pub(super) fn emote_popup_bounds(&self, cx: &App) -> Option<Bounds<Pixels>> {
+        let place = self.emote_place.or_else(|| {
+            let file = self.settings_file.as_ref()?;
+            let layout = WindowLayout::load(&file.with_file_name(tabs::LAYOUT_FILE)).ok()?;
+            Some(layout.emote_popup)
+        })?;
+        let state = WindowState::Normal;
+        let bounds = kept_bounds(placement_of(state, place)?).get_bounds();
+        let shown =
+            |display: &std::rc::Rc<dyn gpui::PlatformDisplay>| display.bounds().intersects(&bounds);
+        cx.displays().iter().any(shown).then_some(bounds)
+    }
+
+    fn save_layout_later(&mut self, cx: &mut Context<Self>) {
         // replacing the task cancels the wait before
         self.placement_save = Some(cx.spawn(async move |this, cx| {
             cx.background_executor().timer(SAVE_DELAY).await;

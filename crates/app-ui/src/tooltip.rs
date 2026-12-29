@@ -5,15 +5,16 @@
 //! takes longer than a hover should. Elsewhere, and if the window can't be opened, the chat
 //! draws the same box itself.
 
+use std::ops::Range;
 use std::rc::Rc;
 use std::sync::Arc;
 
 use chat_images::Bitmap;
 use gpui::prelude::*;
 use gpui::{
-    AnyWindowHandle, App, Bounds, Context, EntityId, Font, Global, Pixels, Point, ShapedLine, Size,
-    TextAlign, TextRun, Window, WindowBackgroundAppearance, WindowBounds, WindowHandle, WindowKind,
-    WindowOptions, canvas, fill, point, px, rgb, rgba, size,
+    AnyWindowHandle, App, Bounds, Context, EntityId, Font, Global, LineFragment, Pixels, Point,
+    ShapedLine, Size, TextAlign, TextRun, Window, WindowBackgroundAppearance, WindowBounds,
+    WindowHandle, WindowKind, WindowOptions, canvas, fill, point, px, rgb, rgba, size,
 };
 
 use crate::images::RenderCache;
@@ -36,7 +37,74 @@ const COLUMNS: usize = 3;
 pub(crate) struct Entry {
     /// The frame to show and the room for it, in pixels of the screen.
     pub(crate) picture: Option<(Arc<Bitmap>, Size<f32>)>,
-    pub(crate) lines: Vec<String>,
+    pub(crate) lines: Vec<Line>,
+    /// The lines start at the left, instead of being in the middle.
+    pub(crate) left: bool,
+    /// Long lines are broken (`setWordWrap`).
+    pub(crate) wraps: bool,
+}
+
+impl Entry {
+    pub(crate) fn new(picture: Option<(Arc<Bitmap>, Size<f32>)>, lines: Vec<String>) -> Self {
+        Self {
+            picture,
+            lines: lines.into_iter().map(Line::from).collect(),
+            ..Self::default()
+        }
+    }
+}
+
+/// A line of text, parts of which may be bold.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub(crate) struct Line {
+    pub(crate) text: String,
+    pub(crate) bold: Vec<Range<usize>>,
+}
+
+impl From<String> for Line {
+    fn from(text: String) -> Self {
+        Self {
+            text,
+            bold: Vec::new(),
+        }
+    }
+}
+
+impl Line {
+    fn part(&self, range: Range<usize>) -> Self {
+        let bold = self.bold.iter().filter_map(|bold| {
+            let (start, end) = (bold.start.max(range.start), bold.end.min(range.end));
+            (start < end).then(|| start - range.start..end - range.start)
+        });
+        Self {
+            bold: bold.collect(),
+            text: self.text[range].to_owned(),
+        }
+    }
+
+    fn runs(&self, font: &Font) -> Vec<TextRun> {
+        let mut runs = Vec::new();
+        let mut at = 0;
+        let mut push = |to: usize, font: Font| {
+            if to > at {
+                runs.push(TextRun {
+                    len: to - at,
+                    font,
+                    color: rgb(0xff_ff_ff).into(),
+                    background_color: None,
+                    underline: None,
+                    strikethrough: None,
+                });
+                at = to;
+            }
+        };
+        for bold in &self.bold {
+            push(bold.start, font.clone());
+            push(bold.end, font.clone().bold());
+        }
+        push(self.text.len(), font.clone());
+        runs
+    }
 }
 
 /// What the tooltip shows.
@@ -101,7 +169,7 @@ fn arrange(sizes: &[Size<f32>]) -> (Size<f32>, Vec<Point<f32>>) {
 }
 
 /// The largest size of this shape that fits into `room` (`Qt::KeepAspectRatio`).
-fn fitted(width: f32, height: f32, room: Size<f32>) -> Size<f32> {
+pub(crate) fn fitted(width: f32, height: f32, room: Size<f32>) -> Size<f32> {
     if width <= 0.0 || height <= 0.0 {
         return size(0.0, 0.0);
     }
@@ -138,27 +206,60 @@ pub(crate) fn beside(
 }
 
 impl Tip {
+    /// The lines broken as a `QLabel` breaks them: after about 80 letters, or sooner if the text
+    /// is short.
+    fn wrapped(&self, lines: &[Line], window: &Window) -> Vec<Line> {
+        let system = window.text_system();
+        let width = |line: &Line| {
+            let runs = line.runs(&self.font);
+            let shaped =
+                system.shape_line(line.text.clone().into(), px(self.font_size), &runs, None);
+            f32::from(shaped.width())
+        };
+        let mut wrapper = system.line_wrapper(self.font.clone(), px(self.font_size));
+        let mut broken = |limit: f32| {
+            let mut broken = Vec::new();
+            for line in lines {
+                let fragments = [LineFragment::text(&line.text)];
+                let breaks = wrapper.wrap_line(&fragments, px(limit), Default::default());
+                let mut start = 0;
+                let ends = breaks.map(|end| end.ix).chain([line.text.len()]);
+                for end in ends.collect::<Vec<_>>() {
+                    broken.push(line.part(start..end));
+                    start = end;
+                }
+            }
+            let widest = broken.iter().map(width).fold(0.0, f32::max);
+            (broken, widest)
+        };
+        let full = 80.0 * width(&"x".to_owned().into());
+        let (mut shown, mut widest) = broken(full);
+        for (lines, part) in [(4, 2.0), (2, 4.0)] {
+            if shown.len() < lines && widest > full / part {
+                (shown, widest) = broken(full / part);
+            }
+        }
+        shown
+    }
+
     fn shape(&self, window: &Window) -> Vec<(Size<f32>, Vec<ShapedLine>)> {
         let scale = window.scale_factor();
         self.entries
             .iter()
             .map(|entry| {
-                let lines: Vec<_> = entry
-                    .lines
-                    .iter()
+                let lines = if entry.wraps {
+                    self.wrapped(&entry.lines, window)
+                } else {
+                    entry.lines.clone()
+                };
+                let lines: Vec<_> = lines
+                    .into_iter()
                     .map(|line| {
-                        let run = TextRun {
-                            len: line.len(),
-                            font: self.font.clone(),
-                            color: rgb(0xff_ff_ff).into(),
-                            background_color: None,
-                            underline: None,
-                            strikethrough: None,
-                        };
+                        let runs = line.runs(&self.font);
                         window.text_system().shape_line(
-                            line.clone().into(),
+                            line.text.into(),
                             px(self.font_size),
-                            &[run],
+                            &runs,
                             None,
                         )
                     })
@@ -224,7 +325,8 @@ impl Tip {
             }
             for line in lines {
                 let high = px(line_height(&line));
-                let at = point(left + (px(each.width) - line.width()) * 0.5, top);
+                let space = px(each.width) - line.width();
+                let at = point(left + space * if entry.left { 0.0 } else { 0.5 }, top);
                 if let Err(error) = line.paint(at, high, TextAlign::Left, None, window, cx) {
                     tracing::warn!(%error, "could not paint text");
                 }

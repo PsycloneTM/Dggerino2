@@ -3,7 +3,7 @@
 //! (WP-306).
 //!
 //! The controller does nothing itself: it returns [`Effect`]s for the caller to carry out, in
-//! order. Fetching streams, the minute timer and the live channel arrive with Twitch (WP-411).
+//! order. Fetching streams, the minute timer and the live channel are in `app-ui` (WP-411).
 
 use std::collections::{BTreeMap, HashMap};
 
@@ -120,6 +120,11 @@ impl NotificationController {
     #[must_use]
     pub fn channels(&self) -> &[String] {
         &self.channels
+    }
+
+    /// Replaces the channels, as edited in the settings.
+    pub fn set_channels(&mut self, channels: Vec<String>) {
+        self.channels = channels;
     }
 
     /// Whether `channel` is notified about, ignoring case.

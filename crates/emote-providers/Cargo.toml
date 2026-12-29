@@ -1,6 +1,6 @@
 [package]
 name = "emote-providers"
-description = "7TV, BTTV, FFZ, pronouns, recent-messages, link resolver"
+description = "7TV, BTTV, FFZ, pronouns, link resolver"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -11,4 +11,16 @@ publish.workspace = true
 workspace = true
 
 [dependencies]
+chat-model = { path = "../chat-model" }
 chat-net = { path = "../chat-net" }
+chat-util = { path = "../chat-util" }
+flate2 = "1"
+percent-encoding = "2"
+serde_json = "1"
+tokio = { version = "1", features = ["rt"] }
+tracing = "0.1"
+
+[dev-dependencies]
+futures-util = "0.3"
+tokio = { version = "1", features = ["macros", "net", "time"] }
+tokio-tungstenite = "0.30"

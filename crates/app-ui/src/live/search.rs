@@ -30,7 +30,7 @@ impl ChatWindow {
                 .any(|message| message_key(message) == key)
         };
         let first = std::iter::once(self.view.clone()).chain(self.search_sources.clone());
-        let Some(view) = first.chain(self.chat_views()).find(|view| holds(view, cx)) else {
+        let Some(view) = first.chain(self.split_views()).find(|view| holds(view, cx)) else {
             return;
         };
         let place = self.panes.iter().find_map(|(&tab, panes)| {

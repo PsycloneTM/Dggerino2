@@ -83,11 +83,10 @@ impl NetworkResult {
         match &self.error {
             NetworkError::NoError => String::new(),
             NetworkError::ConnectionError(msg) => msg.clone(),
-            NetworkError::HttpError(status) => {
-                format!("HTTP error {status}")
-            }
-            NetworkError::Timeout => "Request timed out".to_string(),
-            NetworkError::Cancelled => "Request cancelled".to_string(),
+            NetworkError::HttpError(status) => status.to_string(),
+            // Qt's names, which users have seen so far.
+            NetworkError::Timeout => "TimeoutError".to_string(),
+            NetworkError::Cancelled => "OperationCanceledError".to_string(),
             NetworkError::ParseError(msg) => msg.clone(),
             NetworkError::BodyTooLarge(max) => format!("Response larger than {max} bytes"),
         }

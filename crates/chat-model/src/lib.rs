@@ -16,6 +16,7 @@ pub mod emote;
 pub mod enums;
 pub mod flags;
 pub mod font_style;
+pub mod image_url;
 pub mod indirect_channel;
 pub mod limited_queue;
 pub mod link;
