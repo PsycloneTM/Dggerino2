@@ -172,6 +172,66 @@ async fn a_renewed_token_is_used_from_then_on() {
 }
 
 #[tokio::test]
+async fn a_failed_renewal_keeps_the_newest_token() {
+    use kick::worker::{Command, Event, run};
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use tokio::sync::mpsc::unbounded_channel;
+
+    let (server, endpoints, _) = kick().await;
+    // every token is about to end; the second renewal fails
+    let renewals = AtomicUsize::new(0);
+    server.set_handler(move |target| {
+        let body = match target {
+            "/token" if renewals.fetch_add(1, Ordering::SeqCst) != 1 => {
+                r#"{"access_token":"made-up","refresh_token":"made-up-too","expires_in":"1"}"#
+            }
+            "/api/chat" => r#"{"data":{"is_sent":true}}"#,
+            _ => return HttpResponse::text(401, r#"{"message":"Unauthorized"}"#),
+        };
+        HttpResponse::new(200, "application/json", body)
+    });
+    let network = NetworkClient::new_without_proxy().expect("network");
+    let old = Account {
+        username: "somebody".to_owned(),
+        user_id: 5,
+        client_id: "made-up-id".to_owned(),
+        client_secret: "made-up-secret".to_owned(),
+        public_proxy: String::new(),
+        auth_token: "old".to_owned(),
+        refresh_token: "works-once".to_owned(),
+        expires_at: 0,
+    };
+    // the later copies are as old, under a name that tells them from the one kept
+    let older = Account {
+        username: "older-copy".to_owned(),
+        ..old.clone()
+    };
+    let (commands, received) = unbounded_channel();
+    for account in [old, older.clone(), older] {
+        let send = Command::Send {
+            account: Box::new(account),
+            broadcaster: 7,
+            content: "hi".to_owned(),
+            slug: "streamer".to_owned(),
+        };
+        commands.send(send).expect("send");
+    }
+    drop(commands);
+    let (report, mut events) = unbounded_channel();
+    run(network, endpoints, received, move |event| {
+        let _ = report.send(event);
+    })
+    .await;
+    let mut renewed = Vec::new();
+    while let Some(event) = events.recv().await {
+        if let Event::Renewed(account) = event {
+            renewed.push(account.username);
+        }
+    }
+    assert_eq!(renewed, ["somebody", "somebody"]);
+}
+
+#[tokio::test]
 async fn moderating() {
     use kick::moderation::{moderate, parse};
 

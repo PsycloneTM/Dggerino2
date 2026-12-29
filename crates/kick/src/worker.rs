@@ -69,8 +69,9 @@ async fn fresh(
     report: &(impl Fn(Event) + Send),
 ) -> Result<Account, String> {
     // a refresh token works once, so one renewed here goes before an older one given
-    let account = match newest.remove(&given.user_id) {
-        Some(known) if known.expires_at > given.expires_at => known,
+    // it stays kept until a renewal succeeds, as the next command may carry the older one again
+    let account = match newest.get(&given.user_id) {
+        Some(known) if known.expires_at > given.expires_at => known.clone(),
         _ => given,
     };
     let account = if account.is_stale(Timestamp::now().as_second()) {
