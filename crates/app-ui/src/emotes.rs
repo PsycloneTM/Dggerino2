@@ -4,6 +4,7 @@
 
 use std::{
     collections::HashMap,
+    num::NonZero,
     path::PathBuf,
     sync::{
         Arc, Mutex, OnceLock, PoisonError,
@@ -29,9 +30,12 @@ use dgg::{
         words::{EmoteFactory, WordPart},
     },
 };
-use tokio::sync::{
-    Semaphore,
-    mpsc::{UnboundedSender, unbounded_channel},
+use tokio::{
+    sync::{
+        Semaphore,
+        mpsc::{UnboundedSender, unbounded_channel},
+    },
+    task::JoinError,
 };
 
 use crate::{image_cache::ImageCache, overlay_text::OverlayText};
@@ -62,10 +66,18 @@ impl ImageLoader for Loader {
     }
 }
 
+/// Threads that read and decode images. C++ uses as many as the computer has cores; half of them
+/// keep it usable while an emote menu with hundreds of emotes opens.
+fn worker_count() -> usize {
+    let cores = std::thread::available_parallelism().map_or(1, NonZero::get);
+    (cores / 2).max(1)
+}
+
 /// Downloads images. Each server has its own room, so that a slow one holds up only its own images.
 struct Downloads {
     network: NetworkClient,
     cache: Option<ImageCache>,
+    workers: Semaphore,
     servers: Mutex<HashMap<String, Arc<Semaphore>>>,
 }
 
@@ -74,8 +86,19 @@ impl Downloads {
         Self {
             network,
             cache,
+            workers: Semaphore::new(worker_count()),
             servers: Mutex::default(),
         }
+    }
+
+    /// Runs `work` on its own thread, when one of the workers is free.
+    async fn run<T: Send + 'static>(
+        &self,
+        work: impl FnOnce() -> T + Send + 'static,
+    ) -> Result<T, JoinError> {
+        // The semaphore is never closed.
+        let _worker = self.workers.acquire().await;
+        tokio::task::spawn_blocking(work).await
     }
 
     fn slots(&self, url: &str) -> Arc<Semaphore> {
@@ -125,12 +148,12 @@ impl Downloads {
             return self.fetch(&url).await;
         };
         let (reader, wanted) = (cache.clone(), url.clone());
-        let cached = tokio::task::spawn_blocking(move || reader.read(&wanted)).await;
+        let cached = self.run(move || reader.read(&wanted)).await;
         if let Ok(Some(data)) = cached {
             return Some(data);
         }
         let data = self.fetch(&url).await?;
-        let written = tokio::task::spawn_blocking(move || {
+        let written = self.run(move || {
             if let Err(error) = cache.write(&url, &data) {
                 tracing::warn!(%error, "could not cache an image");
             }
@@ -205,7 +228,7 @@ pub(crate) fn start(
                     let data = downloads.load(url).await;
                     drop(turn);
                     // `done` decodes, which must not hold up the other downloads.
-                    if let Err(error) = tokio::task::spawn_blocking(move || done(data)).await {
+                    if let Err(error) = downloads.run(move || done(data)).await {
                         tracing::warn!(%error, "decoding an image failed");
                     }
                 });
@@ -334,13 +357,14 @@ impl ImageFactory<ImagePtr> for Factory {
 #[cfg(test)]
 mod tests {
     use std::sync::Arc;
+    use std::sync::atomic::{AtomicUsize, Ordering};
     use std::time::Duration;
 
     use chat_net::NetworkClient;
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
     use tokio::net::{TcpListener, TcpStream};
 
-    use super::{Downloads, PARALLEL_LOADS};
+    use super::{Downloads, PARALLEL_LOADS, worker_count};
 
     async fn server() -> (TcpListener, String) {
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -374,6 +398,27 @@ mod tests {
         };
         let data = tokio::time::timeout(Duration::from_secs(20), load).await;
         assert_eq!(data.unwrap().as_deref(), Some(&b"abc"[..]));
+    }
+
+    #[tokio::test]
+    async fn only_a_few_images_are_decoded_at_once() {
+        let downloads = Arc::new(Downloads::new(NetworkClient::new().unwrap(), None));
+        let running = Arc::new(AtomicUsize::new(0));
+        let mut images = tokio::task::JoinSet::new();
+        for _ in 0..worker_count() * 4 {
+            let (downloads, running) = (downloads.clone(), running.clone());
+            images.spawn(async move {
+                let decode = move || {
+                    let others = running.fetch_add(1, Ordering::SeqCst);
+                    std::thread::sleep(Duration::from_millis(5));
+                    running.fetch_sub(1, Ordering::SeqCst);
+                    others + 1
+                };
+                downloads.run(decode).await.unwrap()
+            });
+        }
+        let at_once = images.join_all().await.into_iter().max();
+        assert!(at_once.unwrap() <= worker_count());
     }
 
     #[tokio::test]

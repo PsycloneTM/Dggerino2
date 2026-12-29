@@ -58,5 +58,18 @@ dbg_macro = "warn"
 print_stdout = "warn"
 print_stderr = "warn"
 
+# Images decode about four times slower without this, which is felt when the emote menu opens.
+[profile.dev.package]
+chat-images.opt-level = 3
+fdeflate.opt-level = 3
+gif.opt-level = 3
+image.opt-level = 3
+image-webp.opt-level = 3
+miniz_oxide.opt-level = 3
+png.opt-level = 3
+re_rav1d.opt-level = 3
+weezl.opt-level = 3
+zune-jpeg.opt-level = 3
+
 [patch.crates-io]
 gpui_platform_windows = { path = "vendor/gpui_platform_windows" }
