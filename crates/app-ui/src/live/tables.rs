@@ -424,6 +424,7 @@ impl ChatWindow {
 
     /// Saves a value and puts it in use.
     pub(super) fn put(&mut self, path: &'static str, value: Value, cx: &mut Context<Self>) {
+        self.spelling.changed(path, &value, cx);
         self.tables.insert(path, value.clone());
         let rows = value.as_array().map_or(&[][..], Vec::as_slice);
         match path {

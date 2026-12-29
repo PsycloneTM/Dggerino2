@@ -3,7 +3,7 @@
 //! `src/controllers/commands/builtin/Misc.cpp`. This module decides what a command does and the
 //! application does it.
 //!
-//! Not here: `/usercard id:<id>`, `/streamlink <target>`, `/raw` (in a destiny.gg chat
+//! Not here: `/usercard id:<id>`, `/raw` (in a destiny.gg chat
 //! it goes to the server as typed, as in C++) and the debug commands other than `/fakemsg`.
 
 use url::Url;
@@ -34,6 +34,8 @@ pub enum Builtin {
     ClearMessages,
     /// The command is swallowed.
     Nothing,
+    /// Open a channel name or URL in Streamlink.
+    Streamlink(String),
 }
 
 /// The built-in that the `words` of a message run, word 0 being the command. `None` if it is
@@ -51,6 +53,7 @@ pub fn run(words: &[&str]) -> Option<Builtin> {
         }
         "/copy" => Builtin::Copy(arguments.join(" ")),
         "/openurl" => open_url(arguments),
+        "/streamlink" if !arguments.is_empty() => Builtin::Streamlink(arguments[0].to_owned()),
         "/popout" => twitch_page(
             arguments,
             "https://www.twitch.tv/popout/",
@@ -232,6 +235,10 @@ mod tests {
             ))
         );
         assert_eq!(run(&["/popup"]), Some(Builtin::PopupSplit));
+        assert_eq!(
+            run(&["/streamlink", "#channel,"]),
+            Some(Builtin::Streamlink("#channel,".to_owned()))
+        );
         assert_eq!(
             run(&["/popup", "#Destiny.gg,"]),
             Some(Builtin::PopupChannel)

@@ -295,6 +295,7 @@ impl ChatWindow {
                 let content = match self.pane(index).filter(|_| split.kind == "dgg") {
                     Some(pane) => {
                         let banners = !std::mem::replace(banners_placed, true);
+                        self.check_input(&pane.input, split.spell_check, cx);
                         self.chat_split(pane, selected, banners, cx)
                     }
                     None => self.other_split(split, selected),

@@ -9,5 +9,8 @@ Operating system services. SPDX-License-Identifier: MIT
   It prepares local images, imports and exports ShareX settings, posts files via `chat-net`
   and records public and deletion links in `ImageUploader.json`. Treat the log and
   exported headers as private. The confirmation and queue live in `app-ui/src/live/upload.rs`.
+- `streamlink`, `custom_player` and `incognito` cover the external-player and private-browser
+  launchers from WP-506; `xdg` provides the freedesktop directory and desktop-file helpers used by
+  private-browser discovery.
 - **Status:** compiles. `sound` is used by the application; `toasts` is not yet.
 - **Build:** Linux needs the ALSA headers (`libasound2-dev` or `alsa-lib-devel`).

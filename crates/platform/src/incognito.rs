@@ -146,7 +146,7 @@ fn default_browser() -> Option<String> {
 
 #[cfg(not(any(windows, target_os = "macos")))]
 fn default_browser() -> Option<String> {
-    use std::{env, fs, path::PathBuf};
+    use std::process::Command;
 
     let output = Command::new("xdg-settings")
         .args(["get", "default-web-browser"])
@@ -158,28 +158,48 @@ fn default_browser() -> Option<String> {
     if id.is_empty() {
         return None;
     }
-    let home = env::var_os("XDG_DATA_HOME")
-        .map(PathBuf::from)
-        .or_else(|| env::var_os("HOME").map(|home| PathBuf::from(home).join(".local/share")));
-    let shared = env::var_os("XDG_DATA_DIRS")
-        .filter(|dirs| !dirs.is_empty())
-        .unwrap_or_else(|| "/usr/local/share:/usr/share".into());
-    let file = home
-        .into_iter()
-        .chain(env::split_paths(&shared))
-        .find_map(|dir| fs::read_to_string(dir.join("applications").join(&id)).ok())?;
-    let exec = file
-        .lines()
-        .skip_while(|line| line.trim() != "[Desktop Entry]")
-        .skip(1)
-        .take_while(|line| !line.starts_with('['))
-        .find_map(|line| line.strip_prefix("Exec="))?;
-    program(exec)
+    let file = super::xdg::find_desktop_file(&id)?;
+    program(&super::xdg::desktop_exec(&file)?)
 }
 
 #[cfg(target_os = "macos")]
 fn default_browser() -> Option<String> {
-    None
+    let handlers = Command::new("defaults")
+        .args([
+            "read",
+            "com.apple.LaunchServices/com.apple.launchservices.secure",
+            "LSHandlers",
+        ])
+        .output()
+        .ok()
+        .filter(|output| output.status.success())?;
+    let text = String::from_utf8_lossy(&handlers.stdout);
+    let bundle = text
+        .lines()
+        .skip_while(|line| !line.contains("LSHandlerURLScheme = http"))
+        .find_map(|line| line.split_once("LSHandlerBundleIdentifier = "))
+        .and_then(|(_, value)| value.split([';', '"']).next())
+        .map(str::trim)
+        .filter(|value| !value.is_empty())?;
+    let app = Command::new("mdfind")
+        .args([
+            "-onlyin",
+            "/Applications",
+            &format!("kMDItemCFBundleIdentifier == '{bundle}'"),
+        ])
+        .output()
+        .ok()
+        .filter(|output| output.status.success())?;
+    let app = String::from_utf8_lossy(&app.stdout).lines().next()?.trim();
+    let executable = Command::new("mdls")
+        .args(["-raw", "-name", "kMDItemCFBundleExecutable", app])
+        .output()
+        .ok()
+        .filter(|output| output.status.success())?;
+    let executable = String::from_utf8_lossy(&executable.stdout)
+        .trim()
+        .to_owned();
+    (!executable.is_empty()).then(|| format!("{app}/Contents/MacOS/{executable}"))
 }
 
 #[cfg(test)]

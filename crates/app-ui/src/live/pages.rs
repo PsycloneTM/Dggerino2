@@ -22,8 +22,9 @@ pub(super) const UPLOAD_FIELD: &str = "/external/imageUploader/formField";
 pub(super) const UPLOAD_HEADERS: &str = "/external/imageUploader/headers";
 pub(super) const UPLOAD_LINK: &str = "/external/imageUploader/link";
 pub(super) const UPLOAD_DELETE: &str = "/external/imageUploader/deletionLink";
-const SPELLING: &str = "/behaviour/spellChecking/enabled";
-const SUGGESTIONS: &str = "/behaviour/spellChecking/suggestions/count";
+pub(super) const DICTIONARY: &str = "/behaviour/spellChecking/defaultDictionary";
+pub(super) const SPELLING: &str = "/behaviour/spellChecking/enabled";
+pub(super) const SUGGESTIONS: &str = "/behaviour/spellChecking/suggestions/count";
 
 /// The values these pages edit, and what C++ starts them at.
 pub(super) fn defaults() -> Vec<(&'static str, Value)> {
@@ -62,6 +63,7 @@ pub(super) fn defaults() -> Vec<(&'static str, Value)> {
     values.push((CUSTOM_SOUND, DEFAULT_SOUND.into()));
     values.push((REACTION, 0.into()));
     values.push((QUALITY, "Choose".into()));
+    values.push((DICTIONARY, "".into()));
     values.push((SUGGESTIONS, (-1).into()));
     values.push((SOUND_BACKEND, "Miniaudio".into()));
     values
@@ -394,11 +396,7 @@ impl ChatWindow {
 
     fn spelling_section(&self, cx: &mut Context<Self>) -> Div {
         // beside the settings' folder, as `Paths::dictionariesDirectory`
-        let dictionaries = self
-            .settings_file
-            .as_ref()
-            .and_then(|file| Some(file.parent()?.parent()?.join("Dictionaries")))
-            .unwrap_or_default();
+        let dictionaries = self.spelling.directory.clone();
         let shown = dictionaries.display().to_string().replace('\\', "/");
         let count = self
             .tables
@@ -422,9 +420,35 @@ impl ChatWindow {
                 "Check the spelling of words in the input box of splits. Chatterino does not \
                  include dictionaries - they have to be downloaded or created manually. \
                  Chatterino expects Hunspell dictionaries in this folder. Dictionaries are pairs \
-                 of .aff (affixes) and .dic (dictionary) files. This version saves these settings \
-                 but doesn't check spelling yet.",
+                 of .aff (affixes) and .dic (dictionary) files.",
             ))
+            .child(
+                self.settings_button("refresh-dictionaries", "Refresh dictionaries", true)
+                    .on_click(cx.listener(|this, _, _, cx| this.spelling.refresh(cx))),
+            )
+            .child("Default dictionary")
+            .children(
+                std::iter::once(std::path::PathBuf::new())
+                    .chain(self.spelling.available.iter().cloned())
+                    .enumerate()
+                    .map(|(i, path)| {
+                        let name = path.to_string_lossy().into_owned();
+                        let label = if name.is_empty() { "None" } else { &name };
+                        let mark = if name == self.spelling.name {
+                            "●"
+                        } else {
+                            "○"
+                        };
+                        div()
+                            .id(("dictionary", i))
+                            .cursor_pointer()
+                            .child(format!("{mark} {label}"))
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                this.put(DICTIONARY, name.clone().into(), cx)
+                            }))
+                    }),
+            )
+            .children(self.spelling.status.as_ref().map(|s| self.note(s.clone())))
             .child(
                 div().flex().child(
                     div()

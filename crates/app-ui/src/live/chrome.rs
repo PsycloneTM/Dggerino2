@@ -75,6 +75,31 @@ fn caption_lines(
 }
 
 impl ChatWindow {
+    /// Opens the selected Twitch or Kick channel with the configured custom player URI.
+    pub(super) fn open_custom_player(&mut self, cx: &mut Context<Self>) {
+        let Some(scheme) = self
+            .settings_file
+            .as_ref()
+            .and_then(|file| SettingsStore::load(file).ok())
+            .and_then(|store| store.value("/external/urischeme"))
+            .and_then(|value| value.as_str().map(str::to_owned))
+            .filter(|scheme| !scheme.is_empty())
+        else {
+            return;
+        };
+        let indexed = super::tabs::indexed(self.selected_root().cloned());
+        let Some(split) = indexed.1.get(self.selected_split()) else {
+            return;
+        };
+        let kick = split.kind == "kick";
+        if !kick && split.kind != "twitch" {
+            return;
+        }
+        let Some(uri) = platform::custom_player::uri(&scheme, &split.channel, kick) else {
+            return;
+        };
+        cx.open_url(&uri);
+    }
     /// The platforms the stream is live on, or none while offline.
     pub(super) fn live_streams(&self) -> &[DggLiveStream] {
         if self.stream.is_live {

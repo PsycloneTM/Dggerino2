@@ -116,9 +116,9 @@ Extracted from `src/singletons/Settings.hpp`. **Path** is the on-disk JSON path 
 | 104 | `showUsernameCompletionMenu` | `/behaviour/autocompletion/showUsernameCompletionMenu` | `BoolSetting` | `true` | WP-302 (+UI: GeneralPage) | TODO |
 | 105 | `alwaysIncludeBroadcasterInUserCompletions` | `/behaviour/autocompletion/alwaysIncludeBroadcasterInUserCompletions` | `BoolSetting` | `true` | WP-305, WP-302 (+UI: GeneralPage) | TODO |
 | 106 | `useSmartEmoteCompletion` | `/experiments/useSmartEmoteCompletion` | `BoolSetting` | `false` | WP-305, WP-302 (+UI: GeneralPage) | TODO |
-| 107 | `enableSpellChecking` | `/behaviour/spellChecking/enabled` | `BoolSetting` | `false` | WP-302 (+UI: ExternalToolsPage) | TODO |
-| 108 | `spellCheckingDefaultDictionary` | `/behaviour/spellChecking/defaultDictionary` | `QStringSetting` | `""` | WP-502 (+UI: ExternalToolsPage) | TODO |
-| 109 | `nSpellCheckingSuggestions` | `/behaviour/spellChecking/suggestions/count` | `IntSetting` | `-1` | WP-302 (+UI: ExternalToolsPage) | TODO |
+| 107 | `enableSpellChecking` | `/behaviour/spellChecking/enabled` | `BoolSetting` | `false` | WP-302 (+UI: ExternalToolsPage) | DONE |
+| 108 | `spellCheckingDefaultDictionary` | `/behaviour/spellChecking/defaultDictionary` | `QStringSetting` | `""` | WP-502 (+UI: ExternalToolsPage) | DONE |
+| 109 | `nSpellCheckingSuggestions` | `/behaviour/spellChecking/suggestions/count` | `IntSetting` | `-1` | WP-302 (+UI: ExternalToolsPage) | DONE |
 | 110 | `pauseOnHoverDuration` | `/behaviour/pauseOnHoverDuration` | `FloatSetting` | `0` | WP-203 (+UI: GeneralPage) | TODO |
 | 111 | `pauseChatModifier` | `/behaviour/pauseChatModifier` | `EnumSetting<Qt::KeyboardModifier>` | `Qt::KeyboardModifier::NoModifier` | WP-301 (+UI: GeneralPage) | TODO |
 | 112 | `autorun` | `/behaviour/autorun` | `BoolSetting` | `false` | WP-108 (no direct reader found; verify when porting) (+UI: GeneralPage) | TODO |
@@ -544,7 +544,7 @@ Every C++ test **case** (`TEST/TEST_F/TEST_P`) is in scope for porting unless it
 | `tests/src/ImageUploader.cpp` | 9 | platform | WP-504 | Implemented, CI pending |
 | `tests/src/IncognitoBrowser.cpp` | 1 | platform | WP-506 | TODO |
 | `tests/src/InputCompletion.cpp` | 16 | chat-rules | WP-302 | 15 strategy cases covered by chat-rules and app-ui tests. EmptyPopupDoesNotConsumeEnter is covered through GPUI key delivery in app-ui |
-| `tests/src/InputHighlighter.cpp` | 3 | app-ui | WP-302 | TODO |
+| `tests/src/InputHighlighter.cpp` | 3 | app-ui | WP-302 | DONE |
 | `tests/src/IrcHelpers.cpp` | 1 | chat-util | WP-101 | PORTED (written 2026-12-24, not run) |
 | `tests/src/IrcMessageHandler.cpp` | 4 | twitch-irc | WP-401 | TODO |
 | `tests/src/LimitedQueue.cpp` | 6 | chat-model | WP-103 | DONE |

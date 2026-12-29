@@ -55,6 +55,7 @@ mod resize;
 mod ripple;
 mod search;
 mod settings;
+mod spelling;
 mod splits;
 mod stream_tip;
 mod stress;
@@ -1054,6 +1055,7 @@ struct ChatWindow {
     window_active: bool,
     /// Where a dismissed pin is remembered.
     uploader: upload::State,
+    spelling: spelling::State,
     settings_file: Option<PathBuf>,
     /// The update that the title bar has a button for.
     update_state: Option<update::UpdateState>,
@@ -2239,6 +2241,7 @@ impl ChatWindow {
                 gpui::MouseButton::Right,
                 cx.listener(move |this, event: &gpui::MouseDownEvent, window, cx| {
                     this.activate(menu_view.clone(), menu_input.clone(), window, cx);
+                    this.prepare_suggestions(event.position, cx);
                     let mut can = this.input.read(cx).editable();
                     can.paste = cx.read_from_clipboard().is_some_and(|item| {
                         item.text().is_some()
@@ -2781,6 +2784,18 @@ impl ChatWindow {
     fn run_builtin(&mut self, builtin: Builtin, cx: &mut Context<Self>) {
         match builtin {
             Builtin::Notice(text) => self.notice(&text, cx),
+            Builtin::Streamlink(target) => {
+                let target = target.strip_prefix(['#', '@']).unwrap_or(&target);
+                let target = target.strip_suffix(',').unwrap_or(target);
+                let url = if chat_util::link_parser::parse(target).is_some() {
+                    target.to_owned()
+                } else {
+                    format!("https://www.twitch.tv/{target}")
+                };
+                if let Ok(url) = url::Url::parse(&url) {
+                    self.open_streamlink(&url, cx);
+                }
+            }
             Builtin::OpenUrl(url) => cx.open_url(&url),
             Builtin::OpenAddress { url, private } => match private {
                 Some(private) => crate::links::open_as(&url, private, cx),
@@ -3144,6 +3159,7 @@ pub(crate) fn open_chat(saved: Option<Saved>, replaced: Option<AnyWindowHandle>,
             });
     let uploader = upload::State::new(saved.as_ref());
     let upload_settings = upload::settings(saved.as_ref());
+    let mut spelling = spelling::State::new(saved.as_ref());
     let settings_file = saved.and_then(|saved| saved.file);
     let sounds = (!silent)
         .then(|| SoundPlayer::start(rules.keep_sound_open))
@@ -3352,8 +3368,10 @@ pub(crate) fn open_chat(saved: Option<Saved>, replaced: Option<AnyWindowHandle>,
                     }
                 })
                 .detach();
+                spelling.refresh(cx);
                 ChatWindow {
                     uploader,
+                    spelling,
                     appearance,
                     streaming: false,
                     shown_tabs: HashMap::new(),
