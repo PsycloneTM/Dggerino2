@@ -390,15 +390,22 @@ async fn shows_emotes_of_other_providers() {
     assert_eq!(emote_names(&channel), ["bttvEmote", "other", "ffzEmote"]);
 }
 
-/// Twitch gives badges only to someone who is logged in, which can be long after the start.
+/// Twitch gives badges and cheer emotes only to someone who is logged in, which can be long after the start.
 #[tokio::test]
 async fn loads_badges_again_for_another_account() {
     let setup = setup().await;
+    let channel = setup.chat.open_channel("chan");
+    channel.set_room_id("11", 0);
     assert!(setup.chat.global_badges().get("vip", "1").is_none());
     setup.http.set_handler(|target| {
         let badges = json!({ "data": [{ "set_id": "vip", "versions": [{ "id": "1" }] }] });
-        let asks = target.starts_with("/chat/badges/global");
-        let answer = if asks { badges } else { answer(target) };
+        let cheers =
+            json!({ "data": [{ "prefix": "Cheer", "tiers": [{ "id": "1", "min_bits": 1 }] }] });
+        let answer = match target.split('?').next() {
+            Some("/chat/badges/global") => badges,
+            Some("/bits/cheermotes") => cheers,
+            _ => answer(target),
+        };
         HttpResponse::new(200, "application/json", answer.to_string())
     });
     setup.chat.with_accounts(|accounts| {
@@ -412,6 +419,8 @@ async fn loads_badges_again_for_another_account() {
     });
     let has_badge = || setup.chat.global_badges().get("vip", "1").is_some();
     until("badges", has_badge).await;
+    let has_cheer = || channel.cheer_emotes().find("Cheer100").is_some();
+    until("cheer emotes", has_cheer).await;
 }
 
 #[tokio::test]

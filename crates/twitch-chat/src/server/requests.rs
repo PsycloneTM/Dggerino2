@@ -296,7 +296,7 @@ impl<Img: Send + Sync + Clone, Set: Send + Sync + Clone + PartialEq> TwitchServe
         });
     }
 
-    fn refresh_cheer_emotes(&self, channel: &Arc<TwitchChannel<Img, Set>>) {
+    pub(super) fn refresh_cheer_emotes(&self, channel: &Arc<TwitchChannel<Img, Set>>) {
         let channel = channel.clone();
         self.spawn(|server| async move {
             if let Ok(sets) = server.helix.get_cheermotes(&channel.room_id()).await {
