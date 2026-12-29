@@ -71,7 +71,7 @@ impl PopupKind {
 
     fn title(self) -> &'static str {
         match self {
-            Self::List(PanelKind::Emotes) => "Emotes in #destiny.gg",
+            Self::List(PanelKind::Emotes) => "Emotes",
             Self::List(PanelKind::Viewers) => "Chatter List - destiny.gg",
             Self::Settings => "Dggerino Settings",
             Self::Search => "Search destiny.gg",
@@ -406,6 +406,11 @@ impl ChatWindow {
         }
     }
 
+    fn emotes_title(&self) -> String {
+        let channel = self.emotes_of.as_deref().unwrap_or("destiny.gg");
+        format!("Emotes in #{channel}")
+    }
+
     fn open_now(&mut self, kind: PopupKind, cx: &mut Context<Self>) {
         if kind == PopupKind::Search {
             self.search_sources = if self.search_everywhere {
@@ -420,7 +425,14 @@ impl ChatWindow {
                 // Still opening.
                 return;
             };
-            let raised = handle.update(cx, |_, window, _| window.activate_window());
+            let emotes = kind == PopupKind::List(PanelKind::Emotes);
+            let title = emotes.then(|| self.emotes_title());
+            let raised = handle.update(cx, |_, window, _| {
+                if let Some(title) = title {
+                    window.set_window_title(&title);
+                }
+                window.activate_window();
+            });
             if raised.is_ok() {
                 if kind == PopupKind::Search {
                     self.fill_search(cx);
@@ -493,6 +505,7 @@ impl ChatWindow {
         let title: SharedString = match kind {
             PopupKind::Highlight => self.highlight_editor.title(),
             PopupKind::Hotkey => self.hotkey_title().into(),
+            PopupKind::List(PanelKind::Emotes) => self.emotes_title().into(),
             PopupKind::Window(_) => super::window_title().into(),
             _ => kind.title().into(),
         };

@@ -177,9 +177,8 @@ fn bought<Img, Set>(
         line.say(amount);
     }
     if !input.is_empty() {
-        line.builder.append(MessageElement::linebreak(
-            MessageElementFlags::CHANNEL_POINT_REWARD,
-        ));
+        line.builder
+            .append(MessageElement::linebreak(MessageElementFlags::TEXT));
         let written = line.quote(name, input);
         line.builder.message_mut().search_text = format!("{} {name}: {written}", line.text);
     }

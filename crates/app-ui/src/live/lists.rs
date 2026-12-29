@@ -272,6 +272,14 @@ impl ChatWindow {
     }
 
     /// The headings and emotes of those that `keep` lets through.
+    fn emotes_heading(&self, access: EmoteAccess) -> String {
+        if self.emotes_of.is_some() {
+            "Kick".to_owned()
+        } else {
+            access_title(access)
+        }
+    }
+
     fn emote_groups(&self, keep: impl Fn(&EmoteEntry) -> bool) -> Vec<ChatMessage> {
         let mut groups: BTreeMap<EmoteAccess, Vec<&EmoteEntry>> = BTreeMap::new();
         for entry in self.emotes.iter().filter(|entry| keep(entry)) {
@@ -285,7 +293,7 @@ impl ChatWindow {
                     .into_iter()
                     .map(|entry| (emote_link(&entry.name), &entry.emote));
                 [
-                    line(&access_title(access), MessageColor::Text),
+                    line(&self.emotes_heading(access), MessageColor::Text),
                     images(items, Flags::EMOTE_IMAGE),
                 ]
             })

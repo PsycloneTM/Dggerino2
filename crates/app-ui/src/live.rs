@@ -1153,6 +1153,8 @@ struct ChatWindow {
     /// What the filter window is choosing, while it is open.
     filter_pick: Option<filters::FilterPick>,
     emotes: Vec<lists::EmoteEntry>,
+    /// The Kick channel whose emote menu that is; `None` for destiny.gg.
+    emotes_of: Option<String>,
     /// Loaded when first needed.
     emojis: Option<std::rc::Rc<chat_images::emoji::Emojis>>,
     users: Vec<DggUser>,
@@ -1530,6 +1532,8 @@ impl ChatWindow {
                 self.embeds_view.thumbnail_arrived(&url, data);
                 cx.notify();
             }
+            // the menu may be on a Kick channel by now
+            Update::Emotes(..) if self.emotes_of.is_some() => {}
             Update::Emotes(emotes, access) => {
                 self.emotes = emotes
                     .into_iter()
@@ -1905,7 +1909,10 @@ impl ChatWindow {
 
     /// Opens the list's window and asks for fresh rows.
     fn open_list(&mut self, kind: PanelKind, cx: &mut Context<Self>) {
-        let kick = kind == PanelKind::Emotes && self.active_kick().is_some();
+        if kind == PanelKind::Emotes {
+            self.emotes_of = self.active_kick();
+        }
+        let kick = kind == PanelKind::Emotes && self.emotes_of.is_some();
         if !kick {
             // Fails only if the chat thread is gone.
             let _ = self.typed.send(Command::List(kind));
@@ -3502,6 +3509,7 @@ pub(crate) fn open_chat(saved: Option<Saved>, replaced: Option<AnyWindowHandle>,
                     search_everywhere: false,
                     filter_pick: None,
                     emotes: Vec::new(),
+                    emotes_of: None,
                     emojis: None,
                     users: Vec::new(),
                     user_card: None,

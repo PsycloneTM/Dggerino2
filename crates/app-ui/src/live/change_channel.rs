@@ -174,7 +174,7 @@ impl ChatWindow {
                         .flex()
                         .flex_col()
                         .gap(px(8.0))
-                        .child("Join a Kick channel's chat. Reading only so far.")
+                        .child("Join a Kick channel's chat.")
                         .child(self.channel_input.clone()),
                 }
             }))
