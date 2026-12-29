@@ -631,6 +631,56 @@ fn pasted_login_info_logs_in_to_twitch(cx: &mut TestAppContext) {
     assert_eq!(names(&mut chat), ("anonymous".to_owned(), accounts));
 }
 
+/// `SplitNotebook::addCustomButtons`: the icon shows even if the button is hidden, until another
+/// login is in use. Windows has only the name there, which can't be hidden.
+#[gpui::test]
+fn an_expired_twitch_login_shows_at_the_account(cx: &mut TestAppContext) {
+    let mut chat = open(cx, json!({}));
+    chat.window
+        .update(chat.cx, |chat, _| chat.appearance.hide_user_button = true);
+    let account = |token: &str| twitch_chat::accounts::TwitchAccount {
+        username: "tester".to_owned(),
+        user_id: "12".to_owned(),
+        client_id: "client".to_owned(),
+        oauth_token: token.to_owned(),
+    };
+    let log_in = |chat: &mut Chat<'_>, token| {
+        chat.window.update(chat.cx, |chat, cx| {
+            chat.change_twitch_accounts(cx, |accounts| {
+                accounts.add(account(token));
+                accounts.set_current("tester");
+            });
+            cx.notify();
+        });
+        chat.cx.run_until_parked();
+    };
+    let shown = |chat: &mut Chat<'_>| {
+        let mut is_shown = |name| chat.cx.debug_bounds(name).is_some();
+        (is_shown("user"), is_shown("login-expired"))
+    };
+    let normal = (cfg!(windows), false);
+    log_in(&mut chat, "old");
+    assert_eq!(shown(&mut chat), normal);
+
+    let window = chat.window.clone();
+    let expire = |chat: &mut Chat<'_>, token| {
+        chat.cx.update(|gpui_window, cx| {
+            window.update(cx, |chat, cx| {
+                let update = crate::twitch::TwitchUpdate::LoginExpired(account(token));
+                chat.apply_twitch(update, gpui_window, cx);
+            });
+        });
+        chat.cx.run_until_parked();
+    };
+    expire(&mut chat, "old");
+    assert_eq!(shown(&mut chat), (true, !cfg!(windows)));
+    log_in(&mut chat, "new");
+    assert_eq!(shown(&mut chat), normal);
+    // A late answer about the login before changes nothing.
+    expire(&mut chat, "old");
+    assert_eq!(shown(&mut chat), normal);
+}
+
 /// `InputCompletionPopup`: 300 by 150 above the middle of the input, showing four names; the
 /// wheel scrolls without moving the selection.
 #[gpui::test]

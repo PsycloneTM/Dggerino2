@@ -14,7 +14,7 @@ use chat_rules::highlights::Highlights;
 use chat_rules::ignores::{IgnorePhrase, ShowBlockedUsers};
 use twitch_helix::MinimalUser;
 
-use crate::accounts::AccountManager;
+use crate::accounts::{AccountManager, TwitchAccount};
 use crate::badges::TwitchBadges;
 use crate::channel::{ChannelEmotes, TwitchChannel};
 use crate::cheermotes::CheerEmotes;
@@ -174,8 +174,8 @@ pub trait TwitchHost<Img, Set>: Send + Sync {
     /// Saves the accounts, as one has another name.
     fn save_accounts(&self, _accounts: &AccountManager) {}
 
-    /// Twitch doesn't accept the login any more.
-    fn login_expired(&self) {}
+    /// Twitch doesn't accept the login of this account any more.
+    fn login_expired(&self, _account: &TwitchAccount) {}
 
     /// A channel went live or offline.
     fn live_changed(&self, _change: &LiveChange) {}

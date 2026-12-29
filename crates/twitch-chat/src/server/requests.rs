@@ -16,6 +16,7 @@ use twitch_helix::{ErrorKind, HelixError, MinimalUser, Stream};
 
 use super::commands::Place;
 use super::{TwitchServer, lock, set};
+use crate::accounts::TwitchAccount;
 use crate::badges::TwitchBadges;
 use crate::channel::TwitchChannel;
 use crate::channel_messages::{
@@ -412,6 +413,14 @@ impl<Img: Send + Sync + Clone, Set: Send + Sync + Clone + PartialEq> TwitchServe
 
     // ---- streams ----
 
+    /// Tells the application if a request for streams or channels, made with this account, failed
+    /// because its login expired.
+    pub fn note_expired_login(&self, account: &TwitchAccount, error: &HelixError) {
+        if !account.is_anonymous() && error.status == Some(401) {
+            self.host.login_expired(account);
+        }
+    }
+
     /// Asks which of the channels with these IDs are live, and what their titles and names are.
     pub(super) fn check_streams(&self, ids: Vec<String>) {
         if ids.is_empty() {
@@ -420,6 +429,7 @@ impl<Img: Send + Sync + Clone, Set: Send + Sync + Clone + PartialEq> TwitchServe
         self.spawn(|server| async move {
             for batch in ids.chunks(STREAM_BATCH) {
                 let batch: Vec<&str> = batch.iter().map(String::as_str).collect();
+                let user = server.user();
                 let (streams, channels) = tokio::join!(
                     server.helix.fetch_streams(&batch, &[]),
                     server.helix.fetch_channels(&batch),
@@ -434,9 +444,12 @@ impl<Img: Send + Sync + Clone, Set: Send + Sync + Clone + PartialEq> TwitchServe
                         }
                     }
                     Err(error) => {
+                        server.note_expired_login(&user, &error);
                         tracing::warn!(target: "twitch", "failed stream check request: {error}");
                     }
                 }
+                let channels =
+                    channels.inspect_err(|error| server.note_expired_login(&user, error));
                 for info in channels.unwrap_or_default() {
                     if let Some(channel) = server.channel_by_id(&info.user_id) {
                         channel.set_title(&info.title);

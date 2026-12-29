@@ -39,6 +39,8 @@ use twitch_irc::pool::ReadConnectionMode;
 #[derive(Default)]
 struct Host {
     live: Mutex<Vec<LiveChange>>,
+    /// The accounts whose login expired.
+    expired: Mutex<Vec<String>>,
     log: Arc<Log>,
 }
 
@@ -111,6 +113,10 @@ impl TwitchHost<(), ()> for Host {
 
     fn live_changed(&self, change: &LiveChange) {
         self.live.lock().unwrap().push(change.clone());
+    }
+
+    fn login_expired(&self, account: &TwitchAccount) {
+        self.expired.lock().unwrap().push(account.username.clone());
     }
 }
 
@@ -469,6 +475,34 @@ async fn sends_messages_and_waits() {
         .send(":tmi.twitch.tv NOTICE * :Login authentication failed")
         .await;
     until_shown(&channel, "Login").await;
+    assert_eq!(*setup.host.expired.lock().unwrap(), ["me"]);
+}
+
+/// `Helix.cpp` `fetchStreams` and `fetchChannels`.
+#[tokio::test]
+async fn notices_an_expired_login_when_it_looks_up_streams() {
+    let setup = setup().await;
+    setup
+        .http
+        .set_handler(|target| match target.split('?').next() {
+            Some("/streams") => HttpResponse::new(401, "application/json", "{}".to_owned()),
+            _ => HttpResponse::new(200, "application/json", answer(target).to_string()),
+        });
+    let channel = setup.chat.open_channel("chan");
+    let (mut read, _write) = log_in(&setup.irc).await;
+    read.send("@room-id=11 :tmi.twitch.tv ROOMSTATE #chan")
+        .await;
+    until("room", || channel.room_id() == "11").await;
+    let is_expired = || {
+        setup
+            .host
+            .expired
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|name| name == "me")
+    };
+    until("expired login", is_expired).await;
 }
 
 #[tokio::test]

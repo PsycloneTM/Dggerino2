@@ -270,7 +270,7 @@ impl<Img: Send + Sync + Clone, Set: Send + Sync + Clone + PartialEq> TwitchServe
         let user = self.user();
         let line = Arc::new(notice_message(irc, &user.username, time, now));
         if is_login_expired(irc) {
-            self.host.login_expired();
+            self.host.login_expired(&user);
         }
         let Some(name) = channel_name(irc).filter(|name| *name != "jtv") else {
             self.add_to_all(&line);

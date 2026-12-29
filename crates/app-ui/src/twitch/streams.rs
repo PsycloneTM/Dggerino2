@@ -36,9 +36,11 @@ impl Twitch {
         runtime.spawn(async move {
             for batch in batches {
                 let names: Vec<&str> = batch.iter().map(String::as_str).collect();
+                let user = server.user();
                 let streams: Vec<Stream> = match server.helix().fetch_streams(&[], &names).await {
                     Ok(streams) => streams,
                     Err(error) => {
+                        server.note_expired_login(&user, &error);
                         tracing::warn!(target: "twitch", "failed to fetch the live status: {error}");
                         continue;
                     }

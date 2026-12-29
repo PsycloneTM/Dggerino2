@@ -276,7 +276,12 @@ impl ChatWindow {
             .map_or_else(|| "anonymous".to_owned(), |user| user.username.clone())
     }
 
-    fn apply_twitch(&mut self, update: TwitchUpdate, window: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn apply_twitch(
+        &mut self,
+        update: TwitchUpdate,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         match update {
             TwitchUpdate::Messages(view, change) => self.twitch_messages(view, change, cx),
             TwitchUpdate::Channel(view) => {
@@ -290,6 +295,10 @@ impl ChatWindow {
             TwitchUpdate::SaveAccounts(accounts) => {
                 self.save_twitch_accounts(&accounts);
                 self.twitch_account_changed(cx);
+            }
+            TwitchUpdate::LoginExpired(account) => {
+                self.expired_login = Some(account);
+                cx.notify();
             }
             TwitchUpdate::LinkResolved => cx.notify(),
             TwitchUpdate::Live(change) => self.stream_changed(change, window, cx),
@@ -409,6 +418,12 @@ impl ChatWindow {
             input.update(cx, |input, cx| input.set_placeholder(hint.clone(), cx));
         }
         self.refresh_filters(cx);
+    }
+
+    /// Whether Twitch refused the login that is in use. A new login is another one.
+    pub(super) fn login_expired(&self) -> bool {
+        let user = self.twitch.as_ref().map(|twitch| twitch.server.user());
+        user.is_some_and(|user| self.expired_login.as_ref() == Some(&*user))
     }
 
     /// The name in the title bar. The C++ always shows that of Twitch; without a Twitch account

@@ -75,6 +75,7 @@
 | `cmake/AVIF.cmake` (Qt AVIF plugin) | `grid` AVIF images are not decoded | own HEIF reader, chosen to avoid MPL-2.0 `mp4parse` (ADR-010) | none |
 | `src/widgets/dialogs/switcher/NewTabItem.cpp`, `NewPopupItem.cpp` | Text that is part of destiny.gg's name offers its chat first, then the Twitch channel of that name | C++ has no entry for destiny.gg | `live::switcher` tests |
 | `src/widgets/DggEmbedsWindow.cpp` | The picture is not re-encoded; one click opens a row | GPUI draws the image itself | `live::embeds` tests |
+| `src/widgets/Notebook.cpp` `addCustomButtons` | On Linux and macOS the account button is the name in the title bar, and the icon for an expired Twitch login is added in front of it. It goes away only when another login is in use, and a late answer about an older login doesn't bring it back | one title bar for all systems | `live/ui_tests.rs` (`an_expired_twitch_login_shows_at_the_account`); not looked at on screen |
 | `src/widgets/Notebook.cpp` `toggleTopMostAction_` | Changes the main window and every popup chat window, from whichever one it was chosen in | one setting for all windows | none |
 | `src/widgets/dialogs/SelectChannelFiltersDialog.cpp` | The window is not modal | it is a popup like the others | none |
 | `src/controllers/commands/builtin/Misc.cpp` `popup` | `destiny.gg` opens that chat, any other name a Twitch channel. With no name, the split of the window in use is copied, where C++ takes the main window's | the split in use is the one meant | `chat-rules` `builtins` tests |

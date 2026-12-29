@@ -1274,6 +1274,8 @@ struct ChatWindow {
     accounts: AccountManager,
     /// `None` if it could not start.
     twitch: Option<Twitch>,
+    /// The Twitch account whose login expired last.
+    expired_login: Option<twitch_chat::accounts::TwitchAccount>,
     /// Applies what Twitch tells.
     _twitch_updates: Task<()>,
     /// Who the chat is connected as, for the title bar.
@@ -3782,6 +3784,7 @@ pub(crate) fn open_chat(saved: Option<Saved>, replaced: Option<AnyWindowHandle>,
                     unopened_threads: Vec::new(),
                     accounts,
                     twitch,
+                    expired_login: None,
                     _twitch_updates: twitch_updates,
                     user_name: "anonymous".to_owned(),
                     theme_name,

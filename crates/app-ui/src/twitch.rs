@@ -39,7 +39,7 @@ use tokio::runtime::Runtime;
 use tokio::sync::broadcast::error::RecvError;
 use tokio::sync::mpsc::UnboundedSender;
 use tokio::task::AbortHandle;
-use twitch_chat::accounts::AccountManager;
+use twitch_chat::accounts::{AccountManager, TwitchAccount};
 use twitch_chat::channel::{TwitchChannel, TwitchChannelEvent};
 use twitch_chat::host::{LiveChange, TwitchHost};
 use twitch_chat::images::ImageUrl;
@@ -84,6 +84,8 @@ pub(crate) enum TwitchUpdate {
     },
     /// Save these accounts.
     SaveAccounts(AccountManager),
+    /// Twitch doesn't accept the login of this account any more.
+    LoginExpired(TwitchAccount),
     /// Something is known about a link.
     LinkResolved,
     /// Something is known about the user of the card with this number.
@@ -355,6 +357,10 @@ impl TwitchHost<ImagePtr, ImageSet> for Host {
     fn is_visible(&self, channel: &str) -> bool {
         let visible = self.visible.read().unwrap_or_else(PoisonError::into_inner);
         visible.contains(channel)
+    }
+
+    fn login_expired(&self, account: &TwitchAccount) {
+        self.send(TwitchUpdate::LoginExpired(account.clone()));
     }
 
     fn save_accounts(&self, accounts: &AccountManager) {

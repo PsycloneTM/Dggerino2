@@ -16,6 +16,7 @@ use super::{
     popup::PopupKind,
     surfaces::MAIN,
 };
+use crate::icons::sharp_svg;
 use crate::saved::{save_accounts, save_value};
 
 /// The bar's height at scale 1.
@@ -99,6 +100,10 @@ impl ChatWindow {
         // the label of the C++ has less room at its left
         let more = self.scaled(4.0);
         let hover = self.hover_fill();
+        // `Notebook.cpp` adds these buttons to the tabs, where they can be hidden, only when it
+        // cannot draw its own window frame: not on Windows. There only the name is shown.
+        let fixed = cfg!(windows);
+        let expired = !fixed && self.login_expired();
         let user = div()
             .id("user")
             .debug_selector(|| "user".to_owned())
@@ -109,6 +114,14 @@ impl ChatWindow {
             .hover(move |style| style.bg(hover))
             .pl(self.scaled(10.0))
             .pr(self.scaled(6.0))
+            .when(expired, |user| {
+                let icon = sharp_svg("buttons/account-expired.svg", self.scaled(24.0));
+                user.flex().items_center().gap(self.scaled(4.0)).child(
+                    div()
+                        .debug_selector(|| "login-expired".to_owned())
+                        .child(icon),
+                )
+            })
             .child(self.shown_name())
             .child(super::ripple::ripple(self.appearance.theme.is_light()))
             .child(
@@ -148,10 +161,7 @@ impl ChatWindow {
                 cx.notify();
             }));
         let maximized = window.is_maximized();
-        // `Notebook.cpp` adds these buttons to the tabs, where they can be hidden, only when it
-        // cannot draw its own window frame: not on Windows.
-        let fixed = cfg!(windows);
-        let user_shown = fixed || !self.appearance.hide_user_button;
+        let user_shown = fixed || expired || !self.appearance.hide_user_button;
         // never lock anyone out of the settings
         let settings_shown = fixed
             || super::SAFE_MODE.load(std::sync::atomic::Ordering::Relaxed)
