@@ -6,6 +6,7 @@
 //! All network work runs on the Tokio runtime that the server was started on. Methods can be called
 //! from any thread.
 
+mod chatters;
 pub mod commands;
 mod events;
 mod lines;
@@ -49,6 +50,7 @@ use crate::host::{TwitchHost, TwitchSettings};
 use crate::names::clean_channel_name;
 use crate::pubsub::{self, PubSub};
 use crate::users::TwitchUsers;
+pub use chatters::ChatterLine;
 use events::HelixSubscriptions;
 use sending::SendLimits;
 

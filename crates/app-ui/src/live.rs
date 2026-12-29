@@ -66,6 +66,7 @@ mod tables;
 mod tabs;
 mod twitch;
 mod twitch_card;
+mod twitch_lists;
 mod twitch_names;
 #[cfg(test)]
 mod ui_tests;
@@ -1137,6 +1138,10 @@ struct ChatWindow {
     main: AnyWindowHandle,
     emote_view: Entity<BannerView>,
     user_list: lists::UserList,
+    /// How many lists of chatters were asked of Twitch.
+    chatter_lists: u64,
+    /// The chat of Twitch that the emote menu is for, or `None` for destiny.gg.
+    emote_chat: Option<Chat>,
     /// The lower edge of the header of the split in use.
     header_bottom: std::rc::Rc<std::cell::Cell<gpui::Pixels>>,
     _list_events: [Subscription; 3],
@@ -1568,7 +1573,7 @@ impl ChatWindow {
             }
             Update::UsersChanged => {
                 let list = PopupKind::List(PanelKind::Viewers);
-                if self.popup_open(list, cx) {
+                if self.user_list.chatters.is_none() && self.popup_open(list, cx) {
                     // fails only if the chat thread is gone
                     let _ = self.typed.send(Command::List(PanelKind::Viewers));
                 }
@@ -1932,10 +1937,34 @@ impl ChatWindow {
 
     /// Opens the list's window and asks for fresh rows.
     fn open_list(&mut self, kind: PanelKind, cx: &mut Context<Self>) {
-        // Fails only if the chat thread is gone.
-        let _ = self.typed.send(Command::List(kind));
-        if kind == PanelKind::Emotes && !self.popup_open(PopupKind::List(kind), cx) {
-            self.reset_emotes(cx);
+        let twitch = self.active_twitch();
+        if twitch.is_none() {
+            // Fails only if the chat thread is gone.
+            let _ = self.typed.send(Command::List(kind));
+        }
+        match (kind, twitch) {
+            (PanelKind::Emotes, twitch) => {
+                let name = |chat: &Option<Chat>| {
+                    let chat = chat.as_ref();
+                    chat.map(|chat| chat.channel().name().to_owned())
+                };
+                let other = name(&twitch) != name(&self.emote_chat);
+                self.emote_chat = twitch;
+                if !self.popup_open(PopupKind::List(kind), cx) {
+                    self.reset_emotes(cx);
+                } else if other {
+                    self.fill_emotes(cx);
+                }
+            }
+            (PanelKind::Viewers, Some(Chat::Twitch(channel))) => {
+                self.ask_for_chatters(channel, cx);
+            }
+            // nobody is listed in `/mentions` and the like
+            (PanelKind::Viewers, Some(Chat::Special(_))) => return,
+            (PanelKind::Viewers, None) => {
+                self.user_list.chatters = None;
+                self.fill_users(cx);
+            }
         }
         self.open_popup(PopupKind::List(kind), cx);
     }
@@ -2045,7 +2074,13 @@ impl ChatWindow {
             )
             .p(self.scaled(2.0))
         });
-        let viewers = pane.is_dgg().then(|| {
+        // Twitch tells only moderators
+        let lists_chatters = match pane.twitch.as_ref().map(|twitch| &twitch.chat) {
+            Some(Chat::Twitch(channel)) => channel.has_mod_rights(),
+            Some(Chat::Special(_)) => false,
+            None => pane.is_dgg(),
+        };
+        let viewers = lists_chatters.then(|| {
             self.sized_icon_button(
                 "viewers",
                 self.themed_icon(
@@ -3493,6 +3528,8 @@ pub(crate) fn open_chat(saved: Option<Saved>, replaced: Option<AnyWindowHandle>,
                     main: window.window_handle(),
                     emote_view,
                     user_list: lists::UserList::default(),
+                    chatter_lists: 0,
+                    emote_chat: None,
                     header_bottom: Default::default(),
                     _list_events: [emote_events, search_events, card_events],
                     card_view,

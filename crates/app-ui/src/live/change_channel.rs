@@ -10,7 +10,7 @@ use gpui::{
     StyledText, Window, div, px, rgb,
 };
 
-use super::{ChatWindow, popup::PopupKind, settings_input_style, tabs};
+use super::{ChatWindow, PanelKind, popup::PopupKind, settings_input_style, tabs};
 use crate::input::{self, TextInput};
 
 /// Which split the picked channel goes to, and in which window.
@@ -216,6 +216,10 @@ impl ChatWindow {
         };
         let (Target::Split(surface, ..) | Target::New(surface) | Target::Beside(surface, ..)) =
             target;
+        if matches!(target, Target::Split(..)) {
+            // it is for the channel before
+            self.close_popup(PopupKind::List(PanelKind::Viewers), cx);
+        }
         self.in_window(surface, |this| match target {
             Target::Split(_, tab, index) => this.change_tabs(cx, |all| {
                 if let Some(content) = all.content_mut(tab) {

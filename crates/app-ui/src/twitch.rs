@@ -40,7 +40,7 @@ use twitch_chat::host::TwitchHost;
 use twitch_chat::images::ImageUrl;
 use twitch_chat::message_builder::{HighlightAlert, WordPart};
 use twitch_chat::server::commands::Place;
-use twitch_chat::server::{ServerOptions, TwitchServer};
+use twitch_chat::server::{ChatterLine, ServerOptions, TwitchServer};
 use twitch_chat::system_messages::Moderation;
 use twitch_helix::Helix;
 use twitch_irc::connection::IrcServerAddress;
@@ -82,6 +82,10 @@ pub(crate) enum TwitchUpdate {
     LinkResolved,
     /// Something is known about the user of the card with this number.
     Card(u64, CardFact),
+    /// The answer for the chatter list with this number.
+    Chatters(u64, Vec<ChatterLine>),
+    /// The emotes that the user can send were loaded.
+    EmotesReloaded,
 }
 
 /// What changed in the messages of a channel.
@@ -300,6 +304,10 @@ impl TwitchHost<ImagePtr, ImageSet> for Host {
         self.send(TwitchUpdate::Alert { channel, alert });
     }
 
+    fn account_emotes_changed(&self) {
+        self.send(TwitchUpdate::EmotesReloaded);
+    }
+
     fn is_visible(&self, channel: &str) -> bool {
         let visible = self.visible.read().unwrap_or_else(PoisonError::into_inner);
         visible.contains(channel)
@@ -339,7 +347,7 @@ pub(crate) struct Twitch {
     pub(crate) links: Arc<LinkResolver>,
     pronouns: Arc<Pronouns>,
     host: Arc<Host>,
-    updates: UnboundedSender<TwitchUpdate>,
+    pub(crate) updates: UnboundedSender<TwitchUpdate>,
     connected: AtomicBool,
     /// Last, as the others may still use it when they are dropped.
     runtime: Option<Runtime>,

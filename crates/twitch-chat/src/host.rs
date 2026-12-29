@@ -154,6 +154,9 @@ pub trait TwitchHost<Img, Set>: Send + Sync {
         false
     }
 
+    /// The emotes that the user can send were loaded.
+    fn account_emotes_changed(&self) {}
+
     /// Whether a channel can be seen now, so that it is joined first.
     fn is_visible(&self, _channel: &str) -> bool {
         false

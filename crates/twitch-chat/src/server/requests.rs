@@ -127,7 +127,12 @@ impl<Img: Send + Sync + Clone, Set: Send + Sync + Clone + PartialEq> TwitchServe
             }
             return;
         }
+        for owner in emotes.sets.values().filter_map(|set| set.owner_id.as_ref()) {
+            // the emote menu needs their names
+            self.users.get(owner);
+        }
         set(&self.account_emotes, emotes);
+        self.host.account_emotes_changed();
         for channel in self.channels() {
             // The user's emotes have them now.
             if self.has_emotes_of(&channel) {

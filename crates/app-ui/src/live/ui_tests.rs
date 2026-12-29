@@ -1424,3 +1424,84 @@ fn a_card_shows_a_user_of_twitch(cx: &mut TestAppContext) {
     chat.cx.run_until_parked();
     assert_eq!(chat.text(), "/w fan ");
 }
+
+#[gpui::test]
+fn the_lists_show_a_twitch_channel(cx: &mut TestAppContext) {
+    use chat_model::emote::{Emote, EmoteMap};
+    use twitch_chat::server::ChatterLine;
+
+    // the changed rights are reported by another thread
+    cx.executor().allow_parking();
+    let mut chat = open(cx, json!([]));
+    let crate::twitch::Chat::Twitch(channel) = show_forsen(&mut chat) else {
+        panic!("not a channel");
+    };
+    let emotes = |names: &[&str]| {
+        let emotes = names.iter().map(|name| {
+            let emote = Emote::new(*name, chat_images::ImageSet::default());
+            (emote.name.clone(), Arc::new(emote))
+        });
+        Arc::new(EmoteMap(emotes.collect()))
+    };
+    channel.update_emotes(|own| {
+        own.twitch = emotes(&["forsenE"]);
+        own.seventv = emotes(&["zulul", "forsenPls"]);
+    });
+    let texts = |chat: &mut Chat<'_>| {
+        chat.window.read_with(chat.cx, |chat, cx| {
+            let lines = chat.emote_view.read(cx).messages();
+            lines
+                .map(|line| match line.message_text.as_str() {
+                    "" => format!("{} emotes", line.elements.len()),
+                    text => text.to_owned(),
+                })
+                .collect::<Vec<_>>()
+        })
+    };
+    chat.window.update(chat.cx, |chat, cx| {
+        chat.open_list(PanelKind::Emotes, cx);
+    });
+    chat.cx.run_until_parked();
+    assert_eq!(texts(&mut chat), ["forsen (Follower)", "1 emotes"]);
+    chat.window
+        .update(chat.cx, |chat, cx| chat.emote_tab_hotkey("2", cx));
+    let none = "No emotes available";
+    assert_eq!(
+        texts(&mut chat),
+        ["BetterTTV", none, "FrankerFaceZ", none, "7TV", "2 emotes"]
+    );
+    chat.window.update(chat.cx, |chat, cx| {
+        "forsen".clone_into(&mut chat.emote_query);
+        chat.fill_emotes(cx);
+    });
+    let found = ["forsen (Follower)", "1 emotes", "7TV (Channel)", "1 emotes"];
+    assert_eq!(texts(&mut chat), found);
+
+    // only moderators have the button of the chatter list
+    assert!(chat.cx.debug_bounds("header-viewers").is_none());
+    channel.update_user_state(|user| user.is_mod = true);
+    chat.window.update(chat.cx, |_, cx| cx.notify());
+    chat.cx.run_until_parked();
+    let viewers = chat.bounds("header-viewers").center();
+    chat.cx.simulate_click(viewers, Modifiers::default());
+    chat.cx.run_until_parked();
+    chat.window.update(chat.cx, |chat, cx| {
+        let list = PopupKind::List(PanelKind::Viewers);
+        let title = chat.list_title(list);
+        assert_eq!(title.as_deref(), Some("Chatter List - forsen"));
+        assert!(chat.user_list.chatters.as_ref().unwrap().are_loading());
+        let name = |name: &str| ChatterLine::Name(name.to_owned());
+        // an answer for a list before this one
+        chat.chatters_arrived(99, vec![name("other")], cx);
+        assert!(chat.user_list.chatters.as_ref().unwrap().are_loading());
+        chat.chatters_arrived(0, vec![name("fan")], cx);
+        let rows = chat.user_list.chatters.as_ref().unwrap().rows("");
+        assert_eq!(rows, [lists::UserRow::Name("fan".to_owned())]);
+        assert!(chat.user_card.is_none());
+        chat.open_card_of_chatter("fan", cx);
+        assert_eq!(
+            chat.user_card.as_ref().unwrap().title(),
+            "fan's Usercard - #forsen"
+        );
+    });
+}

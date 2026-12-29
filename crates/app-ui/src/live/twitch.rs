@@ -273,6 +273,12 @@ impl ChatWindow {
                 self.twitch_account_changed(cx);
             }
             TwitchUpdate::LinkResolved => cx.notify(),
+            TwitchUpdate::EmotesReloaded => {
+                if self.emote_chat.is_some() {
+                    self.fill_emotes(cx);
+                }
+            }
+            TwitchUpdate::Chatters(number, lines) => self.chatters_arrived(number, lines, cx),
             TwitchUpdate::Card(card, fact) => self.card_fact(card, fact, cx),
         }
     }

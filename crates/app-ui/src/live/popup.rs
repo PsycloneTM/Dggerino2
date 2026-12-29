@@ -73,8 +73,9 @@ impl PopupKind {
 
     fn title(self) -> &'static str {
         match self {
-            Self::List(PanelKind::Emotes) => "Emotes in #destiny.gg",
-            Self::List(PanelKind::Viewers) => "Chatter List - destiny.gg",
+            // followed by the chat (see `list_title`)
+            Self::List(PanelKind::Emotes) => "Emotes",
+            Self::List(PanelKind::Viewers) => "Chatter List",
             Self::Settings => "Dggerino Settings",
             Self::Search => "Search destiny.gg",
             // followed by its user
@@ -304,11 +305,15 @@ impl Render for Popup {
                     if chat.card_avatar_animated() {
                         window.request_animation_frame();
                     }
-                    let title = chat.user_card.as_ref().map(|card| card.title());
-                    if title != self.title {
-                        window.set_window_title(title.as_deref().unwrap_or_default());
-                        self.title = title;
-                    }
+                }
+                let title = match kind {
+                    PopupKind::UserCard => chat.user_card.as_ref().map(|card| card.title()),
+                    _ => chat.list_title(kind),
+                };
+                let changes = matches!(kind, PopupKind::UserCard | PopupKind::List(_));
+                if changes && title != self.title {
+                    window.set_window_title(title.as_deref().unwrap_or_default());
+                    self.title = title;
                 }
                 chat.popup_body(kind, window, cx)
             })
@@ -550,9 +555,10 @@ impl ChatWindow {
             PopupKind::Hotkey => self.hotkey_title().into(),
             PopupKind::ChangeChannel => self.channel_dialog.title().into(),
             PopupKind::Window(_) => super::window_title().into(),
-            _ => match &thread {
-                Some((title, ..)) => title.clone().into(),
-                None => kind.title().into(),
+            _ => match (&thread, self.list_title(kind)) {
+                (Some((title, ..)), _) => title.clone().into(),
+                (None, Some(title)) => title.into(),
+                (None, None) => kind.title().into(),
             },
         };
         // As in C++, a card that closes by itself has no title bar.

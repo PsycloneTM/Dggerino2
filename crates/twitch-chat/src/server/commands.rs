@@ -91,7 +91,7 @@ impl From<String> for Line {
 }
 
 /// What a failed command shows, where it has no words of its own.
-fn reason(error: &HelixError) -> &str {
+pub(super) fn reason(error: &HelixError) -> &str {
     match error.kind {
         ErrorKind::UserMissingScope => MISSING_SCOPE,
         ErrorKind::UserNotAuthorized => "You don't have permission to perform that action.",
