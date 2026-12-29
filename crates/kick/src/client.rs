@@ -2,7 +2,7 @@
 //! The connection to Kick's chat: looks channels up, keeps one socket for all their chatrooms,
 //! and connects again when it drops (`KickChatServer`, `KickPusherManager`).
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -204,7 +204,10 @@ pub async fn run(
     let (heard, mut socket_events) = unbounded_channel();
     let (answered, mut answers) = unbounded_channel();
     let (listed, mut emote_lists) = unbounded_channel();
+    // by the name asked for: two names can be one channel, which is subscribed to once
     let mut wanted: HashMap<String, Wanted> = HashMap::new();
+    // the chatrooms the server has acknowledged on this socket
+    let mut joined: HashSet<u64> = HashSet::new();
     // asked for with the first channel, and again until there is an answer
     let (mut emotes_known, mut emotes_asked) = (false, false);
     let mut handle: Option<WebSocketHandle> = None;
@@ -257,9 +260,14 @@ pub async fn run(
                 }
                 Some(Command::Leave(slug)) => {
                     let ids = wanted.remove(&slug).and_then(|wanted| wanted.ids);
-                    if let Some((chatroom, channel)) = ids.filter(|_| open) {
-                        for channel in socket::channels(chatroom, channel) {
-                            send(handle.as_ref(), &socket::unsubscribe(&channel));
+                    // only the last name of a channel ends its subscription
+                    let last = |ids: &(u64, u64)| !wanted.values().any(|other| other.ids == Some(*ids));
+                    if let Some((chatroom, channel)) = ids.filter(last) {
+                        joined.remove(&chatroom);
+                        if open {
+                            for channel in socket::channels(chatroom, channel) {
+                                send(handle.as_ref(), &socket::unsubscribe(&channel));
+                            }
                         }
                     }
                 }
@@ -284,10 +292,15 @@ pub async fn run(
                     Ok(info) => {
                         let ids = (info.chatroom_id, info.channel_id);
                         channel.ids = Some(ids);
-                        if open {
+                        let first = wanted.values().filter(|other| other.ids == Some(ids)).count() == 1;
+                        if open && first {
                             subscribe(handle.as_ref(), ids);
                         }
-                        report(Event::Found { slug, info });
+                        report(Event::Found { slug: slug.clone(), info });
+                        // the server has answered for this chatroom under another name already
+                        if open && joined.contains(&ids.0) {
+                            report(Event::Joined { slug });
+                        }
                     }
                     Err(reason) => {
                         // forgotten, so that asking again looks it up again
@@ -304,16 +317,18 @@ pub async fn run(
                     Socket::Open => {
                         open = true;
                         heard_at = Instant::now();
-                        for ids in wanted.values().filter_map(|wanted| wanted.ids) {
+                        joined.clear();
+                        let ids = wanted.values().filter_map(|wanted| wanted.ids);
+                        for ids in ids.collect::<HashSet<_>>() {
                             subscribe(handle.as_ref(), ids);
                         }
                     }
                     Socket::Text(data) => {
                         heard_at = Instant::now();
-                        let slug_of = |source: Source| {
+                        let slugs_of = |source: Source| {
                             wanted
                                 .iter()
-                                .find(|(_, wanted)| match (wanted.ids, source) {
+                                .filter(move |(_, wanted)| match (wanted.ids, source) {
                                     (Some((room, _)), Source::Chatroom(id)) => room == id,
                                     (Some((_, channel)), Source::Channel(id)) => channel == id,
                                     (None, _) => false,
@@ -323,12 +338,14 @@ pub async fn run(
                         match socket::parse(&String::from_utf8_lossy(&data)) {
                             Frame::Joined { chatroom_id } => {
                                 retry = Duration::from_secs(1);
-                                if let Some(slug) = slug_of(Source::Chatroom(chatroom_id)) {
+                                joined.insert(chatroom_id);
+                                for slug in slugs_of(Source::Chatroom(chatroom_id)) {
                                     report(Event::Joined { slug });
                                 }
                             }
                             Frame::Event { source, name, data } => {
-                                if let Some(slug) = slug_of(source) {
+                                for slug in slugs_of(source) {
+                                    let (name, data) = (name.clone(), data.clone());
                                     report(Event::Chat { slug, name, data });
                                 }
                             }
