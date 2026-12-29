@@ -1,11 +1,12 @@
 // SPDX-License-Identifier: MIT
 //! The user card: a user's picture, what chat and the site know of them, links to their profile
 //! and logs, whispering, ignoring their highlights, notes on them and their latest messages. Ports
-//! `UserInfoPopup`; `twitch_card.rs` has what is only for Twitch.
+//! `UserInfoPopup`; `twitch_card.rs` and `kick_card.rs` have what is only for those.
 
 use std::cell::Cell;
 use std::rc::Rc;
 
+use app_core::window_layout::SplitDescriptor;
 use chat_images::{Image, ImagePtr};
 use chat_model::flags::MessageFlags;
 use chat_util::aliases::Url;
@@ -20,8 +21,9 @@ use gpui::{
 };
 use serde_json::{Value, json};
 
+use super::kick_card::KickCard;
 use super::twitch_card::{self, TwitchCard};
-use super::{ChatMessage, ChatWindow, Command, PopupKind, Tip, change_channel};
+use super::{ChatMessage, ChatWindow, Command, PopupKind, Tip};
 use crate::icons::sharp_svg;
 use crate::saved::{self, BLACKLIST};
 
@@ -34,8 +36,15 @@ pub(super) const UNAVAILABLE: &str = "(not available)";
 pub(super) struct UserCard {
     /// As asked for, then as the user spells it.
     pub(super) nick: String,
+    /// Tells its answers from those for the cards before it. `None` on destiny.gg, where the name
+    /// does.
+    pub(super) number: Option<u64>,
     /// Set for users of Twitch.
     pub(super) twitch: Option<Box<TwitchCard>>,
+    /// Set for users of Kick.
+    pub(super) kick: Option<Box<KickCard>>,
+    /// What 7TV has of them, for users of those two.
+    pub(super) seventv: Option<Seventv>,
     /// The view of the split that it was opened in.
     pub(super) pane: Option<EntityId>,
     /// `None` until the chat thread has answered, and for a user not seen in chat.
@@ -60,15 +69,24 @@ pub(super) struct UserCard {
     menu: Option<Point<Pixels>>,
 }
 
+/// The user's picture at 7TV.
+pub(super) struct Seventv {
+    pub(super) id: String,
+    /// `None` if they have none there, or the same one.
+    pub(super) picture: Option<(String, ImagePtr)>,
+    /// That one is shown, not the site's own.
+    pub(super) shown: bool,
+}
+
 /// What an entry of the picture's menu does with its address.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) enum MenuAction {
     Open(String),
     Copy(String),
-    /// Shows a channel of Twitch in a new popup window.
-    Popup(String),
-    /// Shows a channel of Twitch in a new tab.
-    Tab(String),
+    /// Shows a channel in a new popup window.
+    Popup(SplitDescriptor),
+    /// Shows a channel in a new tab.
+    Tab(SplitDescriptor),
 }
 
 /// The picture's menu (`UserInfoPopup::onDggProfilePictureClick`); the picture's own entries
@@ -124,7 +142,8 @@ const USER_DATA: &str = "user-data.json";
 impl UserCard {
     /// The picture to show, with its address.
     pub(super) fn picture(&self) -> Option<&(String, ImagePtr)> {
-        let seventv = self.twitch.as_ref().and_then(|card| card.seventv_picture());
+        let seventv = self.seventv.as_ref().filter(|seventv| seventv.shown);
+        let seventv = seventv.and_then(|seventv| seventv.picture.as_ref());
         seventv.or(self.avatar.as_ref())
     }
 
@@ -133,8 +152,14 @@ impl UserCard {
         let twitch = self.twitch.as_ref();
         let name = twitch.and_then(|card| card.display_name());
         let name = name.unwrap_or(&self.nick);
-        let chat = twitch.map_or("destiny.gg", |card| card.chat_name());
+        let kick = self.kick.as_ref().map(|card| card.slug.as_str());
+        let chat = twitch.map(|card| card.chat_name()).or(kick);
+        let chat = chat.unwrap_or("destiny.gg");
         format!("{name}'s Usercard - #{chat}")
+    }
+
+    fn is_of_dgg(&self) -> bool {
+        self.twitch.is_none() && self.kick.is_none()
     }
 }
 
@@ -157,7 +182,10 @@ impl ChatWindow {
         let ignored = self.ignored(nick);
         UserCard {
             nick: nick.to_owned(),
+            number: None,
             twitch: None,
+            kick: None,
+            seventv: None,
             pane,
             user: None,
             profile: None,
@@ -273,9 +301,10 @@ impl ChatWindow {
     /// the menu.
     fn avatar_box(&self, card: &UserCard, cx: &mut Context<Self>) -> Stateful<Div> {
         let size = self.scaled(f32::from(AVATAR_SIZE));
-        let profile = match &card.twitch {
-            Some(_) => twitch_card::channel_url(&card.nick),
-            None => profile_url(&card.nick).to_string(),
+        let profile = match (&card.twitch, &card.kick) {
+            (Some(_), _) => twitch_card::channel_url(&card.nick),
+            (_, Some(kick)) => kick.page(&card.nick),
+            _ => profile_url(&card.nick).to_string(),
         };
         let picture = card
             .picture()
@@ -316,12 +345,11 @@ impl ChatWindow {
     /// The open menu; a click anywhere else closes it.
     fn card_menu(&self, card: &UserCard, cx: &mut Context<Self>) -> Option<Div> {
         let at = card.menu?;
-        let entries = match &card.twitch {
-            Some(_) => twitch_card::avatar_menu(card),
-            None => {
-                let photo = card.avatar.as_ref().map(|(photo, _)| photo.as_str());
-                avatar_menu(&card.nick, photo)
-            }
+        let entries = if card.is_of_dgg() {
+            let photo = card.avatar.as_ref().map(|(photo, _)| photo.as_str());
+            avatar_menu(&card.nick, photo)
+        } else {
+            twitch_card::avatar_menu(card)
         };
         if entries.is_empty() {
             return None;
@@ -341,10 +369,8 @@ impl ChatWindow {
                         MenuAction::Copy(text) => {
                             crate::clipboard::write(cx, ClipboardItem::new_string(text.clone()));
                         }
-                        MenuAction::Popup(name) => {
-                            this.popup_channel(change_channel::named_split(name), cx);
-                        }
-                        MenuAction::Tab(name) => this.open_in_new_tab(name, cx),
+                        MenuAction::Popup(split) => this.popup_channel(split.clone(), cx),
+                        MenuAction::Tab(split) => this.open_in_new_tab(split.clone(), cx),
                     }
                     this.close_card_menu(cx);
                 }))
@@ -481,6 +507,10 @@ impl ChatWindow {
             let parts = self.twitch_names_line(card, twitch, cx);
             return line.children(parts).children(pin);
         }
+        if let Some(kick) = &card.kick {
+            let parts = self.kick_names_line(card, kick, cx);
+            return line.children(parts).children(pin);
+        }
         let id = card
             .profile
             .as_ref()
@@ -526,6 +556,10 @@ impl ChatWindow {
         if card.twitch.is_some() {
             // the C++ always offers it there
             return true;
+        }
+        if card.kick.is_some() {
+            // Kick has no whispers
+            return false;
         }
         let account = self.accounts.current();
         !account.is_anonymous() && !account.username().eq_ignore_ascii_case(&card.nick)
@@ -632,9 +666,10 @@ impl ChatWindow {
             .filter(|&id| id > 0)
             .or_else(|| card.user.as_ref().map(|user| user.id))
             .filter(|&id| id > 0);
-        let id = match &card.twitch {
-            Some(card) => card.user_id().map(str::to_owned),
-            None => id.map(|id| format!("dgg:{id}")),
+        let id = match (&card.twitch, &card.kick) {
+            (Some(card), _) => card.user_id().map(str::to_owned),
+            (_, Some(card)) => card.notes_id(),
+            _ => id.map(|id| format!("dgg:{id}")),
         };
         let (Some(id), Some(settings)) = (id, &self.settings_file) else {
             return;
@@ -732,7 +767,7 @@ impl ChatWindow {
 
     /// The centred row between the lines: ignoring, notes, whisper and logs.
     fn actions(&self, card: &UserCard, cx: &mut Context<Self>) -> Div {
-        let logs = card.twitch.is_none().then(|| logs_url(&card.nick));
+        let logs = card.is_of_dgg().then(|| logs_url(&card.nick));
         let (before, after) = match &card.twitch {
             Some(twitch) => self.twitch_actions(card, twitch, cx),
             None => Default::default(),
@@ -806,9 +841,13 @@ impl ChatWindow {
         let Some(card) = &mut self.user_card else {
             return;
         };
-        let mut found = match &card.twitch {
-            Some(card) => card.messages(),
-            None => self.backlog.iter().cloned().collect(),
+        let mut found: Vec<ChatMessage> = match (&card.twitch, &card.kick) {
+            (Some(card), _) => card.messages(),
+            (_, Some(card)) => {
+                let lines = self.kick.backlog(&card.slug).into_iter().flatten();
+                lines.cloned().collect()
+            }
+            _ => self.backlog.iter().cloned().collect(),
         };
         found.retain(|message| is_about(message, &card.nick));
         card.has_messages = !found.is_empty();
@@ -822,8 +861,7 @@ impl ChatWindow {
 
     /// Adds a new message of destiny.gg to the card if it is about its user.
     pub(super) fn push_card_message(&mut self, message: &ChatMessage, cx: &mut Context<Self>) {
-        let of_twitch = self.user_card.as_ref().map(|card| card.twitch.is_some());
-        if of_twitch == Some(false) {
+        if self.user_card.as_ref().is_some_and(UserCard::is_of_dgg) {
             self.add_card_message(message, cx);
         }
     }
@@ -846,7 +884,7 @@ impl ChatWindow {
     /// The chat was emptied for another account.
     pub(super) fn clear_card_messages(&mut self, cx: &mut Context<Self>) {
         if let Some(card) = &mut self.user_card {
-            if card.twitch.is_some() {
+            if !card.is_of_dgg() {
                 return;
             }
             card.has_messages = false;
@@ -859,7 +897,7 @@ impl ChatWindow {
     fn card_of(&mut self, nick: &str) -> Option<&mut UserCard> {
         self.user_card
             .as_mut()
-            .filter(|card| card.twitch.is_none() && card.nick.eq_ignore_ascii_case(nick))
+            .filter(|card| card.is_of_dgg() && card.nick.eq_ignore_ascii_case(nick))
     }
 
     pub(super) fn user_card_body(&self, cx: &mut Context<Self>) -> AnyElement {
@@ -901,11 +939,7 @@ impl ChatWindow {
                     .flex_col()
                     .items_center()
                     .child(self.avatar_box(card, cx))
-                    .children(
-                        card.twitch
-                            .as_ref()
-                            .and_then(|card| self.switch_picture(card, cx)),
-                    ),
+                    .children(self.switch_picture(card, cx)),
             )
             .child(
                 div()
@@ -991,6 +1025,9 @@ impl ChatWindow {
     fn user_card_details(&self, card: &UserCard, cx: &mut Context<Self>) -> Vec<AnyElement> {
         if let Some(twitch) = &card.twitch {
             return self.twitch_details(twitch);
+        }
+        if let Some(kick) = &card.kick {
+            return self.kick_details(kick);
         }
         let line = |text: String| div().child(text).into_any_element();
         let row = self.scaled(16.0);

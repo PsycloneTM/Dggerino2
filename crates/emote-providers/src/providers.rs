@@ -868,10 +868,15 @@ impl<Set: Clone + PartialEq + Send + Sync> EmoteProviders<Set> {
         Ok(text(&answer["user"]["id"]).to_owned())
     }
 
-    /// The 7TV ID of a Twitch user and the address of their picture there, which is empty if they
-    /// have none. `None` if they aren't at 7TV.
-    pub async fn seventv_avatar(&self, user_id: &str) -> Option<(String, String)> {
-        let url = format!("{}/users/twitch/{user_id}", self.urls.seventv);
+    /// The 7TV ID of a user and the address of their picture there, which is empty if they have
+    /// none. `None` if they aren't at 7TV.
+    pub async fn seventv_avatar(
+        &self,
+        platform: Platform,
+        user_id: &str,
+    ) -> Option<(String, String)> {
+        let path = platform.as_str().to_lowercase();
+        let url = format!("{}/users/{path}/{user_id}", self.urls.seventv);
         let answer = self.get(&url).await;
         let answer = answer.is_success().then(|| answer.parse_json())??;
         let user = &answer["user"];

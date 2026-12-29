@@ -3029,3 +3029,185 @@ fn three_providers_side_by_side_keep_apart(cx: &mut TestAppContext) {
         assert_eq!(chat.sent(), sent);
     }
 }
+
+/// The title and the messages of the card that is open.
+fn card_lines(chat: &ChatWindow, cx: &gpui::App) -> (String, Vec<String>) {
+    let card = chat.user_card.as_ref().expect("a card");
+    let view = chat.card_view.read(cx);
+    let texts = view.messages().map(|line| line.message_text.clone());
+    (card.title(), texts.collect())
+}
+
+/// A user of Kick called `Some_One`, whose messages say `someone`.
+fn kick_user() -> kick::user::User {
+    kick::user::User {
+        user_id: 7,
+        username: "Someone".to_owned(),
+        slug: "some-one".to_owned(),
+        picture: "https://a.test/own.webp".to_owned(),
+        created_at_ms: Some(1_580_731_200_000),
+        followers: 1234,
+    }
+}
+
+#[gpui::test]
+fn a_card_shows_a_user_of_kick(cx: &mut TestAppContext) {
+    use crate::twitch::CardFact;
+    use kick::client::Event;
+    use kick::user::Fact;
+
+    let mut chat = open_kick(cx);
+    kick_says(&mut chat, "a", "Someone", "hello");
+    kick_says(&mut chat, "b", "Other", "not theirs");
+    let windows = chat.cx.windows().len();
+    // the name in the message is a link to the card
+    chat.window.update(chat.cx, |chat, cx| {
+        let view = chat.view.clone();
+        let event = crate::channel_view::ViewEvent::UserCard {
+            name: "someone".to_owned(),
+            of: crate::channel_view::UserOf::Kick("streamer".to_owned()),
+        };
+        view.update(cx, |_, cx| cx.emit(event));
+    });
+    chat.cx.run_until_parked();
+    assert_eq!(chat.cx.windows().len(), windows + 1);
+    let handle = *chat.cx.windows().last().unwrap();
+    let window = chat.window.clone();
+    let mut popup = VisualTestContext::from_window(handle, chat.cx);
+    popup.run_until_parked();
+    let (title, messages) = window.read_with(&popup, card_lines);
+    assert_eq!(title, "someone's Usercard - #streamer");
+    assert_eq!(messages, ["hello"]);
+    // Kick has no whispers, and nobody has logs of it
+    assert!(popup.debug_bounds("usercard-whisper").is_none());
+    assert!(popup.debug_bounds("usercard-logs").is_none());
+
+    let tell = |popup: &mut VisualTestContext, card, fact| {
+        let window = window.clone();
+        popup.update(|gpui_window, cx| {
+            window.update(cx, |chat, cx| {
+                chat.kick_event(Event::User { card, fact }, gpui_window, cx);
+            });
+        });
+        popup.run_until_parked();
+    };
+    // one for a card before this one
+    let mut other = kick_user();
+    other.username = "Somebody_else".to_owned();
+    tell(&mut popup, 99, Fact::User(Some(Box::new(other))));
+    tell(&mut popup, 0, Fact::User(Some(Box::new(kick_user()))));
+    tell(&mut popup, 0, Fact::Following(1_580_731_200_000));
+    tell(&mut popup, 0, Fact::Subscribed(4));
+    let (title, _) = window.read_with(&popup, card_lines);
+    assert_eq!(title, "Someone's Usercard - #streamer");
+    let labels = |popup: &VisualTestContext| {
+        window.read_with(popup, |chat, _| {
+            let card = chat.user_card.as_ref().unwrap();
+            let entries = super::twitch_card::avatar_menu(card);
+            let labels = entries.into_iter().map(|(label, _)| label);
+            (
+                card.picture().map(|(url, _)| url.clone()),
+                labels.collect::<Vec<_>>(),
+            )
+        })
+    };
+    let (picture, entries) = labels(&popup);
+    assert_eq!(picture.as_deref(), Some("https://a.test/own.webp"));
+    assert!(
+        !entries.contains(&"Open 7TV user in browser"),
+        "{entries:?}"
+    );
+
+    // 7TV has another picture of them, which is shown first
+    window.update(&mut popup, |chat, cx| {
+        let fact = CardFact::Seventv {
+            id: "01ABC".to_owned(),
+            avatar: "https://a.test/7tv.webp".to_owned(),
+        };
+        chat.card_fact(0, fact, cx);
+    });
+    popup.run_until_parked();
+    let (picture, entries) = labels(&popup);
+    assert_eq!(picture.as_deref(), Some("https://a.test/7tv.webp"));
+    assert!(entries.contains(&"Open 7TV user in browser"), "{entries:?}");
+    let switch = popup
+        .debug_bounds("usercard-switch-avatar")
+        .unwrap()
+        .center();
+    popup.simulate_click(switch, Modifiers::default());
+    assert_eq!(labels(&popup).0.as_deref(), Some("https://a.test/own.webp"));
+
+    // what they say and what is done to them goes on
+    kick_says(&mut chat, "c", "Someone", "again");
+    let ban = json!({"user": {"id": 7, "username": "Someone"}, "banned_by": {"username": "Mod"},
+                     "permanent": false, "duration": 10});
+    kick_event(&mut chat, "UserBannedEvent", ban.clone());
+    kick_event(&mut chat, "UserBannedEvent", ban);
+    let (_, messages) = chat.window.read_with(chat.cx, card_lines);
+    let twice = "Mod timed out Someone for 10m. (2 times)";
+    assert_eq!(messages, ["hello", "again", twice]);
+}
+
+#[gpui::test]
+fn a_card_of_kick_moderates_for_moderators_only(cx: &mut TestAppContext) {
+    let mut chat = open_kick(cx);
+    let (commands, mut sent) = unbounded_channel();
+    let windows = chat.cx.windows().len();
+    chat.window.update(chat.cx, |chat, cx| {
+        chat.kick_accounts.set_worker(commands);
+        chat.run_line("/usercard @Someone nowhere", cx);
+    });
+    chat.cx.run_until_parked();
+    assert_eq!(chat.cx.windows().len(), windows, "no such chat is open");
+    chat.window
+        .update(chat.cx, |chat, cx| chat.run_line("/usercard @Someone", cx));
+    chat.cx.run_until_parked();
+    let handle = *chat.cx.windows().last().unwrap();
+    let mut popup = VisualTestContext::from_window(handle, chat.cx);
+    popup.run_until_parked();
+    let (title, _) = chat.window.read_with(&popup, card_lines);
+    assert_eq!(title, "Someone's Usercard - #streamer");
+    assert!(popup.debug_bounds("usercard-ban").is_none());
+
+    // a VIP may write faster but not moderate
+    let said = |kind: &str| {
+        json!({
+            "id": kind, "content": "hi", "type": "message",
+            "created_at": jiff::Timestamp::now().to_string(),
+            "sender": {"id": 5, "username": "Somebody", "identity": {
+                "color": "#ffffff", "badges": [{"type": kind, "text": kind}]}},
+        })
+    };
+    kick_event(&mut chat, "ChatMessageEvent", said("vip"));
+    popup.run_until_parked();
+    assert!(popup.debug_bounds("usercard-ban").is_none());
+    kick_event(&mut chat, "ChatMessageEvent", said("moderator"));
+    popup.run_until_parked();
+    let ban = popup
+        .debug_bounds("usercard-ban")
+        .expect("a button")
+        .center();
+    popup.simulate_click(ban, Modifiers::default());
+    popup.run_until_parked();
+    let Ok(kick::worker::Command::Moderate { action, slug, .. }) = sent.try_recv() else {
+        panic!("not moderated");
+    };
+    let expected = kick::moderation::Action::Ban {
+        user: "Someone".to_owned(),
+        minutes: None,
+        reason: String::new(),
+    };
+    assert_eq!((action, slug.as_str()), (expected, "streamer"));
+    // the fourth of the usual timeouts, by its hotkey
+    chat.window
+        .update(chat.cx, |chat, cx| chat.card_moderation_hotkey("4", cx));
+    let Ok(kick::worker::Command::Moderate { action, .. }) = sent.try_recv() else {
+        panic!("not moderated");
+    };
+    let expected = kick::moderation::Action::Ban {
+        user: "Someone".to_owned(),
+        minutes: Some(5),
+        reason: String::new(),
+    };
+    assert_eq!(action, expected);
+}

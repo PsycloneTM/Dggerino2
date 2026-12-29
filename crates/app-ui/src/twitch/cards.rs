@@ -6,6 +6,7 @@ use std::sync::Arc;
 use std::sync::atomic::Ordering::Relaxed;
 
 use emote_providers::ivr;
+use emote_providers::seventv::Platform;
 use twitch_helix::{ChannelFollowers, User};
 
 use super::{Chat, ServerChannel, Twitch, TwitchUpdate};
@@ -138,7 +139,9 @@ impl Twitch {
                 if !request.seventv {
                     return;
                 }
-                if let Some((id, avatar)) = server.providers().seventv_avatar(&user.id).await {
+                let providers = server.providers();
+                let found = providers.seventv_avatar(Platform::Twitch, &user.id).await;
+                if let Some((id, avatar)) = found {
                     tell(CardFact::Seventv { id, avatar });
                 }
             };
@@ -150,6 +153,27 @@ impl Twitch {
                 own_pronouns,
                 seventv
             );
+        });
+    }
+
+    /// Asks 7TV for the picture of the Kick user with this ID, for card number `card`.
+    pub(crate) fn ask_for_kick_picture(&self, card: u64, user_id: u64) {
+        let Some(runtime) = self
+            .runtime
+            .as_ref()
+            .filter(|_| self.connected.load(Relaxed))
+        else {
+            return;
+        };
+        let (updates, server) = (self.updates.clone(), self.server.clone());
+        runtime.spawn(async move {
+            let providers = server.providers();
+            let id = user_id.to_string();
+            if let Some((id, avatar)) = providers.seventv_avatar(Platform::Kick, &id).await {
+                let fact = CardFact::Seventv { id, avatar };
+                // Fails only if the window is gone.
+                let _ = updates.send(TwitchUpdate::Card(card, fact));
+            }
         });
     }
 

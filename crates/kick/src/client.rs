@@ -16,6 +16,7 @@ use url::Url;
 
 use crate::api::{self, ChannelInfo};
 use crate::socket::{self, Frame, Source};
+use crate::user;
 
 /// How long the server may stay quiet before it is pinged (`MAX_HEARTBEAT_INTERVAL`).
 const HEARTBEAT: Duration = Duration::from_secs(20);
@@ -31,6 +32,15 @@ pub enum Command {
     Join(String),
     /// Stop showing it.
     Leave(String),
+    /// Find out about a user, for their card.
+    Describe {
+        /// Comes back with every answer.
+        card: u64,
+        /// The user's name.
+        user: String,
+        /// The channel that the card is about.
+        slug: String,
+    },
 }
 
 /// What the connection reports. `slug` is the one of [`Command::Join`].
@@ -73,6 +83,13 @@ pub enum Event {
     },
     /// The emotes that everybody may use, as id and name.
     Emotes(Vec<(String, String)>),
+    /// Something about the user of [`Command::Describe`].
+    User {
+        /// The number given there.
+        card: u64,
+        /// What was learned.
+        fact: user::Fact,
+    },
     /// The socket closed; it is being opened again.
     Lost,
 }
@@ -270,6 +287,7 @@ pub async fn run(
     let (heard, mut socket_events) = unbounded_channel();
     let (answered, mut answers) = unbounded_channel();
     let (listed, mut emote_lists) = unbounded_channel();
+    let (learned, mut facts) = unbounded_channel();
     // by the name asked for: two names can be one channel, which is subscribed to once
     let mut wanted: HashMap<String, Wanted> = HashMap::new();
     // the chatrooms the server has acknowledged on this socket
@@ -333,6 +351,16 @@ pub async fn run(
                         });
                     }
                 }
+                Some(Command::Describe { card, user, slug }) => {
+                    let (network, channels) = (network.clone(), config.channels.clone());
+                    let learned = learned.clone();
+                    tokio::spawn(async move {
+                        let tell = |fact| {
+                            let _ = learned.send((card, fact));
+                        };
+                        user::describe(&network, &channels, &user, &slug, tell).await;
+                    });
+                }
                 Some(Command::Leave(slug)) => {
                     let ids = wanted.remove(&slug).and_then(|wanted| wanted.ids);
                     // only the last name of a channel ends its subscription
@@ -348,6 +376,7 @@ pub async fn run(
                     }
                 }
             },
+            Some((card, fact)) = facts.recv() => report(Event::User { card, fact }),
             Some(list) = emote_lists.recv() => {
                 emotes_asked = false;
                 if let Some(list) = list {

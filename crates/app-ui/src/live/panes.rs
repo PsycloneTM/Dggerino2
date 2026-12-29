@@ -12,7 +12,7 @@ use gpui::{Context, Entity, EntityId, Subscription, Window};
 use kick::api::clean_slug;
 
 use super::{
-    BannerView, ChatMessage, ChatWindow, chat_input_style, chat_view,
+    BannerView, ChatMessage, ChatWindow, Place, chat_input_style, chat_view,
     filters::SplitFilters,
     menu_commands,
     replies::{Reply, ThreadPane, can_reply},
@@ -215,9 +215,10 @@ impl ChatWindow {
 
     /// The Kick channel of the split in use, if it shows one.
     pub(super) fn active_kick(&self) -> Option<String> {
-        // what a card or a moderation button does is for Twitch or destiny.gg
-        if self.acting_in.is_some() {
-            return None;
+        match &self.acting_in {
+            Some(Place::Kick(slug)) => return Some(slug.clone()),
+            Some(Place::Twitch(_) | Place::Dgg) => return None,
+            None => {}
         }
         let pane = self.pane_of(self.view.entity_id())?;
         pane.source.kick_slug().map(str::to_owned)
@@ -296,12 +297,14 @@ impl ChatWindow {
                 view.replace(previous, replacement.clone(), cx);
             });
         }
+        if source.is_dgg() || self.card_is_in(source) {
+            self.card_view.update(cx, |view, cx| {
+                view.replace(previous, replacement.clone(), cx);
+            });
+        }
         if !source.is_dgg() {
             return;
         }
-        self.card_view.update(cx, |view, cx| {
-            view.replace(previous, replacement.clone(), cx);
-        });
         let held = self
             .backlog
             .iter_mut()

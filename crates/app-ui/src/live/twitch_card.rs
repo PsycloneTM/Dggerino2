@@ -2,7 +2,8 @@
 //! What the user card has for users of Twitch: what Twitch, 7TV and others know of them, blocking
 //! and moderating them. Ports the Twitch parts of `UserInfoPopup`. Owner: WP-410.
 
-use chat_images::{Image, ImagePtr};
+use app_core::window_layout::SplitDescriptor;
+use chat_images::Image;
 use chat_model::channel::ChannelType;
 use chat_util::aliases::Url;
 use chat_util::format_time::format_long_friendly_duration;
@@ -11,15 +12,17 @@ use gpui::prelude::*;
 use gpui::{AnyElement, Context, Div, EntityId, Stateful, Window, div, img, rgb, rgba};
 use twitch_helix::User;
 
-use super::user_card::{AVATAR_SIZE, LOADING, MenuAction, UNAVAILABLE, UserCard, local_date};
-use super::{ChatWindow, PopupKind, change_channel, editors, surfaces::MAIN, tabs};
+use super::kick_card::LEAST_TIMEOUT;
+use super::user_card::{
+    AVATAR_SIZE, LOADING, MenuAction, Seventv, UNAVAILABLE, UserCard, local_date,
+};
+use super::{ChatWindow, Place, PopupKind, change_channel, editors, surfaces::MAIN, tabs};
 use crate::more_settings::{PRONOUNS, SEVENTV_AVATARS};
 use crate::twitch::{CardFact, CardRequest, Chat, Listening, MessagesChange};
 
 const TIMEOUTS: &str = "/timeouts/timeoutButtons";
-const NOT_OPEN: &str = "A usercard can only be displayed for a channel that is currently opened in \
+pub(super) const NOT_OPEN: &str = "A usercard can only be displayed for a channel that is currently opened in \
                         Chatterino.";
-const NOT_ON_KICK: &str = "There are no usercards for Kick yet.";
 /// What the row of the moderation buttons needs, with the card's margins, before the zoom.
 pub(super) const MODERATION_WIDTH: f32 = 434.0;
 
@@ -30,15 +33,29 @@ enum Known {
     User(Box<User>),
 }
 
-/// The user's picture at 7TV.
-struct Seventv {
-    id: String,
-    picture: Option<(String, ImagePtr)>,
+/// The names and ID in the first line of a card.
+pub(super) struct Names {
+    pub(super) name: String,
+    /// One more, beside it.
+    pub(super) other: Option<String>,
+    /// How many watch the user's stream, if they are live.
+    pub(super) viewers: Option<i64>,
+    pub(super) id: Option<String>,
+    /// What stands there without one.
+    pub(super) no_id: String,
+}
+
+/// What the lines under the names say. Days come with how long ago they were.
+pub(super) struct Details {
+    /// There is no such user.
+    pub(super) missing: bool,
+    pub(super) followers: Option<String>,
+    pub(super) created: Option<(String, String)>,
+    pub(super) following: Option<(String, String)>,
+    pub(super) subscription: String,
 }
 
 pub(super) struct TwitchCard {
-    /// Tells its answers from those for the cards before it.
-    number: u64,
     /// The chat that the card is about.
     chat: Chat,
     /// The chat that it was opened in, which is told of blocking.
@@ -51,8 +68,6 @@ pub(super) struct TwitchCard {
     subscription: String,
     /// `None` if the card doesn't show them.
     pronouns: Option<String>,
-    seventv: Option<Seventv>,
-    shows_seventv: bool,
     /// Twitch was asked to block or unblock them.
     blocking: bool,
     /// The question whether to block them is open.
@@ -80,12 +95,6 @@ impl TwitchCard {
 
     pub(super) fn messages(&self) -> Vec<super::ChatMessage> {
         self.chat.channel().message_snapshot()
-    }
-
-    /// The picture of 7TV, if that is the one to show.
-    pub(super) fn seventv_picture(&self) -> Option<&(String, ImagePtr)> {
-        let seventv = self.seventv.as_ref().filter(|_| self.shows_seventv)?;
-        seventv.picture.as_ref()
     }
 
     /// The name for the window's title.
@@ -122,7 +131,15 @@ fn has_popout_card(kind: ChannelType) -> bool {
 
 /// The day of a time as Twitch writes it, and how long ago that was.
 fn day_and_age(time: &str) -> Option<(String, String)> {
-    let time: jiff::Timestamp = time.parse().ok()?;
+    day_and_age_at(time.parse().ok()?)
+}
+
+/// The same for a Unix time in milliseconds.
+pub(super) fn day_and_age_of(time_ms: i64) -> Option<(String, String)> {
+    day_and_age_at(jiff::Timestamp::from_millisecond(time_ms).ok()?)
+}
+
+fn day_and_age_at(time: jiff::Timestamp) -> Option<(String, String)> {
     let age = format_long_friendly_duration(time, jiff::Timestamp::now());
     Some((local_date(time), format!("{age} ago")))
 }
@@ -135,7 +152,8 @@ fn moderation_line(argument: &str, name: &str, timeouts: &[(String, u32)]) -> Op
         number => {
             let index = number.parse::<usize>().ok()?.checked_sub(1)?;
             let (unit, count) = timeouts.get(index)?;
-            format!("/timeout {name} {}", timeout_seconds(unit, *count))
+            // a number alone would be minutes on Kick
+            format!("/timeout {name} {}s", timeout_seconds(unit, *count))
         }
     })
 }
@@ -186,6 +204,9 @@ impl ChatWindow {
         channel: Option<&str>,
         cx: &mut Context<Self>,
     ) {
+        if let Some(slug) = self.active_kick() {
+            return self.run_kick_user_card(user, channel, slug, cx);
+        }
         let chat = match channel {
             Some(name) => match self.open_twitch_channel(&name.to_lowercase()) {
                 Some(chat) => Some(chat),
@@ -198,7 +219,6 @@ impl ChatWindow {
                 let pane = Some(self.view.entity_id());
                 self.show_twitch_card(user, chat.clone(), chat, pane, cx);
             }
-            None if self.active_kick().is_some() => self.notice(NOT_ON_KICK, cx),
             None => self.open_user_card(user, cx),
         }
     }
@@ -233,8 +253,8 @@ impl ChatWindow {
             twitch.listen(self.card_view.entity_id(), &chat)
         });
         let mut card = self.new_card(user, pane);
+        card.number = Some(number);
         card.twitch = Some(Box::new(TwitchCard {
-            number,
             chat,
             opened_in,
             user: Known::Loading,
@@ -243,8 +263,6 @@ impl ChatWindow {
             followed_at: String::new(),
             subscription: String::new(),
             pronouns: pronouns.then(|| LOADING.to_owned()),
-            seventv: None,
-            shows_seventv: false,
             blocking: false,
             asking: false,
             _listening: listening,
@@ -254,11 +272,28 @@ impl ChatWindow {
 
     /// Something about the user of card `number` arrived.
     pub(super) fn card_fact(&mut self, number: u64, fact: CardFact, cx: &mut Context<Self>) {
-        let Some(card) = &mut self.user_card else {
+        let card = self.user_card.as_mut();
+        let Some(card) = card.filter(|card| card.number == Some(number)) else {
             return;
         };
-        let twitch = card.twitch.as_mut().filter(|card| card.number == number);
-        let Some(twitch) = twitch else {
+        let fact = match fact {
+            // users of Kick have it too
+            CardFact::Seventv { id, avatar } => {
+                let known = card.avatar.as_ref().map(|(photo, _)| photo);
+                let picture = Some(avatar)
+                    .filter(|avatar| !avatar.is_empty() && known != Some(avatar))
+                    .map(|avatar| {
+                        let url = Url::from(avatar.as_str());
+                        (avatar, Image::from_autoscaled_url(&url, AVATAR_SIZE))
+                    });
+                let shown = picture.is_some();
+                card.seventv = Some(Seventv { id, picture, shown });
+                cx.notify();
+                return;
+            }
+            fact => fact,
+        };
+        let Some(twitch) = &mut card.twitch else {
             return;
         };
         match fact {
@@ -294,17 +329,8 @@ impl ChatWindow {
                     _ => pronouns,
                 });
             }
-            CardFact::Seventv { id, avatar } => {
-                let known = card.avatar.as_ref().map(|(photo, _)| photo);
-                let picture = Some(avatar)
-                    .filter(|avatar| !avatar.is_empty() && known != Some(avatar))
-                    .map(|avatar| {
-                        let url = Url::from(avatar.as_str());
-                        (avatar, Image::from_autoscaled_url(&url, AVATAR_SIZE))
-                    });
-                twitch.shows_seventv = picture.is_some();
-                twitch.seventv = Some(Seventv { id, picture });
-            }
+            // taken above
+            CardFact::Seventv { .. } => {}
             CardFact::BlockChanged => twitch.blocking = false,
         }
         cx.notify();
@@ -345,6 +371,9 @@ impl ChatWindow {
 
     /// Whether the card has buttons for timeouts and bans.
     pub(super) fn card_moderates(&self, card: &UserCard) -> bool {
+        if let Some(kick) = &card.kick {
+            return self.kick_card_moderates(card, kick);
+        }
         let Some(Chat::Twitch(channel)) = card.twitch.as_ref().map(|card| &card.chat) else {
             return false;
         };
@@ -370,8 +399,12 @@ impl ChatWindow {
         let Some(card) = &self.user_card else {
             return;
         };
-        let chat = card.twitch.as_ref().map(|card| card.chat.clone());
-        let before = self.acting_in.replace(chat);
+        let place = match (&card.twitch, &card.kick) {
+            (Some(card), _) => Place::Twitch(card.chat.clone()),
+            (_, Some(card)) => Place::Kick(card.slug.clone()),
+            _ => Place::Dgg,
+        };
+        let before = self.acting_in.replace(place);
         if let Some(line) = self.execute(line, cx)
             && !line.is_empty()
         {
@@ -398,7 +431,7 @@ impl ChatWindow {
             return;
         };
         let nick = card.nick.clone();
-        let Some(of_twitch) = card.twitch.as_mut() else {
+        let (Some(number), Some(of_twitch)) = (card.number, card.twitch.as_mut()) else {
             return;
         };
         let Some(user) = of_twitch.known().cloned() else {
@@ -409,12 +442,11 @@ impl ChatWindow {
         }
         if twitch.server.blocks().has_id(&user.id) {
             of_twitch.blocking = true;
-            twitch.set_blocked(of_twitch.number, &of_twitch.opened_in, &user, false);
+            twitch.set_blocked(number, &of_twitch.opened_in, &user, false);
             cx.notify();
             return;
         }
         of_twitch.asking = true;
-        let number = of_twitch.number;
         let question = format!(
             "Blocking {nick} can cause unintended side-effects like unfollowing.\n\nAre you sure \
              you want to block {nick}?"
@@ -428,7 +460,10 @@ impl ChatWindow {
                 let (Some(card), Some(twitch)) = (&mut this.user_card, &this.twitch) else {
                     return;
                 };
-                let Some(card) = card.twitch.as_mut().filter(|card| card.number == number) else {
+                if card.number != Some(number) {
+                    return;
+                }
+                let Some(card) = &mut card.twitch else {
                     return;
                 };
                 card.asking = false;
@@ -507,6 +542,7 @@ impl ChatWindow {
         let hover = self.color("splits.messageSeperator");
         div()
             .id(id)
+            .debug_selector(|| id.to_owned())
             .flex_none()
             .size(self.scaled(side))
             .p(self.scaled(3.0))
@@ -535,8 +571,12 @@ impl ChatWindow {
                 .into_any_element()
         };
         let hover = self.color("splits.messageSeperator");
+        let least = card.kick.as_ref().map_or(0, |_| LEAST_TIMEOUT);
         let timeouts = self.timeout_buttons();
-        let timeouts = timeouts.iter().enumerate().map(|(index, (unit, count))| {
+        let timeouts = timeouts
+            .iter()
+            .filter(|(unit, count)| timeout_seconds(unit, *count) >= least);
+        let timeouts = timeouts.enumerate().map(|(index, (unit, count))| {
             let line = format!("/timeout {nick} {}s", timeout_seconds(unit, *count));
             div()
                 .id(("usercard-timeout", index))
@@ -590,8 +630,29 @@ impl ChatWindow {
             Some(user) if localized.is_none() => user.display_name.clone(),
             _ => card.nick.clone(),
         };
+        let names = Names {
+            name,
+            other: localized.map(|user| user.display_name.clone()),
+            viewers: twitch.viewers,
+            id: user.map(|user| user.id.clone()),
+            no_id: match &twitch.user {
+                Known::Missing => format!("ID {UNAVAILABLE}"),
+                _ => format!("ID: {LOADING}"),
+            },
+        };
+        self.names_line(names, cx)
+    }
+
+    pub(super) fn names_line(&self, names: Names, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        let Names {
+            name,
+            other,
+            viewers,
+            id,
+            no_id,
+        } = names;
         let mut line = vec![self.card_name(name.clone()).into_any_element()];
-        if let Some(viewers) = twitch.viewers {
+        if let Some(viewers) = viewers {
             let dot = div()
                 .id("usercard-live")
                 .flex_none()
@@ -604,22 +665,17 @@ impl ChatWindow {
         }
         let copy = self.copy_button("usercard-copy-name", "Copy name", name, cx);
         line.push(copy.into_any_element());
-        if let Some(user) = localized {
-            let name = user.display_name.clone();
+        if let Some(name) = other {
             line.push(div().flex_1().into_any_element());
             line.push(self.card_name(name.clone()).into_any_element());
             let copy = self.copy_button("usercard-copy-localized", "Copy localized name", name, cx);
             line.push(copy.into_any_element());
         }
         line.push(div().flex_1().into_any_element());
-        let id = match &twitch.user {
-            Known::User(user) => format!("ID: {}", user.id),
-            Known::Loading => format!("ID: {LOADING}"),
-            Known::Missing => format!("ID {UNAVAILABLE}"),
-        };
-        line.push(self.card_id(id).into_any_element());
-        if let Some(user) = user {
-            let copy = self.copy_button("usercard-copy-id", "Copy ID", user.id.clone(), cx);
+        let shown = id.as_ref().map_or(no_id, |id| format!("ID: {id}"));
+        line.push(self.card_id(shown).into_any_element());
+        if let Some(id) = id {
+            let copy = self.copy_button("usercard-copy-id", "Copy ID", id, cx);
             line.push(copy.into_any_element());
         }
         line
@@ -627,32 +683,45 @@ impl ChatWindow {
 
     /// The lines under the name.
     pub(super) fn twitch_details(&self, twitch: &TwitchCard) -> Vec<AnyElement> {
+        let mut lines = Vec::new();
+        if let Some(pronouns) = &twitch.pronouns {
+            let line = div().min_h(self.scaled(16.0));
+            let line = line.child(format!("Pronouns: {pronouns}"));
+            lines.push(line.into_any_element());
+        }
+        let known = twitch.known();
+        lines.extend(self.detail_lines(Details {
+            missing: matches!(twitch.user, Known::Missing),
+            followers: twitch.followers.map(localize_number),
+            created: known.and_then(|user| day_and_age(&user.created_at)),
+            following: day_and_age(&twitch.followed_at),
+            subscription: twitch.subscription.clone(),
+        }));
+        lines
+    }
+
+    pub(super) fn detail_lines(&self, details: Details) -> Vec<AnyElement> {
         // the C++ keeps the room of empty labels
         let row = self.scaled(16.0);
         let line = |text: String| div().min_h(row).child(text).into_any_element();
-        let missing = matches!(twitch.user, Known::Missing);
-        let count = twitch.followers.map(localize_number).unwrap_or_default();
-        let unavailable = UNAVAILABLE.to_owned();
-        let followers = if missing { unavailable.clone() } else { count };
-        let created = twitch
-            .known()
-            .and_then(|user| day_and_age(&user.created_at));
+        let missing = details.missing;
+        let followers = match details.followers {
+            _ if missing => UNAVAILABLE.to_owned(),
+            count => count.unwrap_or_default(),
+        };
         let mut lines = Vec::new();
-        if let Some(pronouns) = &twitch.pronouns {
-            lines.push(line(format!("Pronouns: {pronouns}")));
-        }
         lines.push(line(format!("Followers: {followers}")));
-        lines.push(match created {
+        lines.push(match details.created {
             Some((day, age)) => {
                 let created = div()
                     .id("usercard-created")
                     .child(format!("Created: {day}"));
                 self.with_tip(created, age).into_any_element()
             }
-            None if missing => line(format!("Created: {unavailable}")),
+            None if missing => line(format!("Created: {UNAVAILABLE}")),
             None => line("Created: ".to_owned()),
         });
-        lines.push(match day_and_age(&twitch.followed_at) {
+        lines.push(match details.following {
             Some((day, age)) => {
                 let since = format!("❤ Following since {day}");
                 let since = div().id("usercard-following").min_h(row).child(since);
@@ -660,35 +729,35 @@ impl ChatWindow {
             }
             None => line(String::new()),
         });
-        lines.push(line(twitch.subscription.clone()));
+        lines.push(line(details.subscription));
         lines
     }
 
-    /// The button under the picture that goes between that of Twitch and that of 7TV.
+    /// The button under the picture that goes between that of the site and that of 7TV.
     pub(super) fn switch_picture(
         &self,
-        twitch: &TwitchCard,
+        card: &UserCard,
         cx: &mut Context<Self>,
     ) -> Option<Stateful<Div>> {
-        twitch.seventv.as_ref()?.picture.as_ref()?;
-        let label = if twitch.shows_seventv {
-            "Show Twitch"
-        } else {
-            "Show 7TV"
+        let seventv = card.seventv.as_ref()?;
+        seventv.picture.as_ref()?;
+        let label = match (seventv.shown, &card.kick) {
+            (false, _) => "Show 7TV",
+            (true, None) => "Show Twitch",
+            (true, Some(_)) => "Show Kick",
         };
         let button = self.flat_button("usercard-switch-avatar", label);
         Some(button.on_click(cx.listener(|this, _, _, cx| {
             let card = this.user_card.as_mut();
-            if let Some(card) = card.and_then(|card| card.twitch.as_mut()) {
-                card.shows_seventv = !card.shows_seventv;
+            if let Some(seventv) = card.and_then(|card| card.seventv.as_mut()) {
+                seventv.shown = !seventv.shown;
                 cx.notify();
             }
         })))
     }
 
-    /// Opens a channel of Twitch in a new tab of the main window.
-    pub(super) fn open_in_new_tab(&mut self, login: &str, cx: &mut Context<Self>) {
-        let split = change_channel::named_split(login);
+    /// Opens a channel in a new tab of the main window.
+    pub(super) fn open_in_new_tab(&mut self, split: SplitDescriptor, cx: &mut Context<Self>) {
         self.in_window(MAIN, |this| {
             this.change_tabs(cx, |book| {
                 let id = book.add(tabs::empty_tab());
@@ -741,21 +810,24 @@ pub(super) fn avatar_menu(card: &UserCard) -> Vec<(&'static str, MenuAction)> {
         return Vec::new();
     };
     let login = card.nick.to_lowercase();
+    let (split, page) = match &card.kick {
+        Some(kick) => {
+            let split = change_channel::kick_split(kick.own_slug(&card.nick));
+            (split, kick.page(&card.nick))
+        }
+        None => (change_channel::named_split(&login), channel_url(&login)),
+    };
     let mut entries = vec![
         ("Open avatar in browser", MenuAction::Open(photo.clone())),
         ("Copy avatar link", MenuAction::Copy(photo.clone())),
         (
             "Open channel in a new popup window",
-            MenuAction::Popup(login.clone()),
+            MenuAction::Popup(split.clone()),
         ),
-        ("Open channel in a new tab", MenuAction::Tab(login.clone())),
-        (
-            "Open channel in browser",
-            MenuAction::Open(channel_url(&login)),
-        ),
+        ("Open channel in a new tab", MenuAction::Tab(split)),
+        ("Open channel in browser", MenuAction::Open(page)),
     ];
-    let seventv = card.twitch.as_ref().and_then(|card| card.seventv.as_ref());
-    if let Some(seventv) = seventv {
+    if let Some(seventv) = &card.seventv {
         let url = format!("https://7tv.app/users/{}", seventv.id);
         entries.push(("Open 7TV user in browser", MenuAction::Open(url)));
     }
@@ -772,8 +844,8 @@ mod tests {
         let line = |argument| moderation_line(argument, "forsen", &buttons);
         assert_eq!(line("ban").as_deref(), Some("/ban forsen"));
         assert_eq!(line("unban").as_deref(), Some("/unban forsen"));
-        assert_eq!(line("1").as_deref(), Some("/timeout forsen 30"));
-        assert_eq!(line("2").as_deref(), Some("/timeout forsen 1209600"));
+        assert_eq!(line("1").as_deref(), Some("/timeout forsen 30s"));
+        assert_eq!(line("2").as_deref(), Some("/timeout forsen 1209600s"));
         for argument in ["0", "3", "-1", "", "timeout"] {
             assert_eq!(line(argument), None, "{argument}");
         }

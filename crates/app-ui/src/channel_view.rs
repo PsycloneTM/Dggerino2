@@ -252,6 +252,17 @@ fn percent_encoded(text: &str) -> String {
     encoded
 }
 
+/// Where a user is, with the channel that their message was sent in.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum UserOf {
+    /// destiny.gg.
+    Dgg,
+    /// Twitch.
+    Twitch(String),
+    /// Kick.
+    Kick(String),
+}
+
 /// What the view asks of its owner.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ViewEvent {
@@ -278,8 +289,8 @@ pub enum ViewEvent {
     UserCard {
         /// Their name, or `id:` and their ID on Twitch.
         name: String,
-        /// Where the message was sent. `None` for destiny.gg.
-        channel: Option<String>,
+        /// Where they are.
+        of: UserOf,
     },
     /// Run a command of the user's, chosen in the menu of a message.
     MessageCommand(Box<MessageCommand>),
@@ -2392,15 +2403,16 @@ impl<Img: Clone + PaintImage + 'static, Set: ImageLinks + 'static> ChannelView<I
             }
             LinkType::UserInfo | LinkType::UserWhisper => {
                 let message = self.layouts.get(pressed.0).map(MessageLayout::message);
-                // there are no cards of Kick's users yet
-                if message.is_some_and(|message| message.platform == MessagePlatform::Kick) {
-                    return;
-                }
-                let message = message.filter(|message| message.platform != MessagePlatform::Dgg);
-                cx.emit(ViewEvent::UserCard {
-                    name: link.value,
-                    channel: message.map(|message| message.channel_name.clone()),
+                let of = message.map_or(UserOf::Dgg, |message| {
+                    let channel = message.channel_name.clone();
+                    match message.platform {
+                        MessagePlatform::Dgg => UserOf::Dgg,
+                        MessagePlatform::AnyOrTwitch => UserOf::Twitch(channel),
+                        MessagePlatform::Kick => UserOf::Kick(channel),
+                    }
                 });
+                let name = link.value;
+                cx.emit(ViewEvent::UserCard { name, of });
             }
             LinkType::JumpToMessage => match self.message_with_id(&link.value) {
                 // the search has the chat go there

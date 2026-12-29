@@ -50,8 +50,15 @@ struct KickChat {
     /// Set while the signed-in user is timed out here.
     wait: SendWait,
     limit: SendLimit,
-    /// The account whose latest message here had a moderator's or VIP's badge.
-    elevated: Option<String>,
+    elevated: Option<Elevated>,
+}
+
+/// The account whose latest message had a moderator's or VIP's badge.
+#[derive(PartialEq)]
+struct Elevated {
+    name: String,
+    /// It was a moderator's.
+    moderates: bool,
 }
 
 /// The chats, and the connection that feeds them once a split has asked for one.
@@ -132,6 +139,18 @@ impl KickChats {
                 let names = names.into_values().map(str::to_owned);
                 names.map(Name::user).collect()
             }
+        }
+    }
+
+    /// Finds out about `user` for the card with this number, which is about the chat of `slug`.
+    pub(super) fn describe(&self, card: u64, user: &str, slug: &str) {
+        if let Some((commands, _)) = &self.connection {
+            // Fails only if the connection's thread is gone.
+            let _ = commands.send(client::Command::Describe {
+                card,
+                user: user.to_owned(),
+                slug: slug.to_owned(),
+            });
         }
     }
 
@@ -340,6 +359,21 @@ impl ChatWindow {
         self.ask_kick_account(command, cx)
     }
 
+    /// Whether the signed-in user is a moderator of `slug` or its streamer
+    /// (`KickChannel::hasModRights`).
+    pub(super) fn moderates_on_kick(&self, slug: &str) -> bool {
+        let (Some(account), Some(chat)) = (self.kick_accounts.current(), self.kick.chats.get(slug))
+        else {
+            return false;
+        };
+        let info = chat.info.as_ref();
+        info.is_some_and(|info| info.user_id == account.user_id)
+            || chat
+                .elevated
+                .as_ref()
+                .is_some_and(|elevated| elevated.moderates && elevated.name == account.username)
+    }
+
     /// Whether `account` may send to `slug` already. Says so in the chat if not.
     fn may_send_on_kick(&mut self, slug: &str, account: &Account, cx: &mut Context<Self>) -> bool {
         // the executor's clock, which tests can move
@@ -349,7 +383,10 @@ impl ChatWindow {
         };
         let info = chat.info.as_ref();
         let limits = Limits {
-            elevated: chat.elevated.as_ref() == Some(&account.username)
+            elevated: chat
+                .elevated
+                .as_ref()
+                .is_some_and(|elevated| elevated.name == account.username)
                 || info.is_some_and(|info| info.user_id == account.user_id),
             slow: info.is_some_and(|info| info.modes.slow_secs.is_some()),
         };
@@ -519,6 +556,9 @@ impl ChatWindow {
         chat.backlog.push_back(message.clone());
         let source = Source::kick(slug);
         self.show_message(&source, &message, cx);
+        if self.card_is_in(&source) {
+            self.add_card_message(&message, cx);
+        }
         if let Some(mark) = mark_for(message.flags.get(), true) {
             self.mark_tabs(&source, &message, mark, cx);
         }
@@ -538,13 +578,14 @@ impl ChatWindow {
         for message in chat.backlog.iter().filter(|message| of(message)) {
             message.flags.insert(flags);
         }
-        for view in self.chat_views() {
+        for view in self.chat_views().iter().chain([&self.card_view]) {
             view.update(cx, |view, cx| view.relayout(cx));
         }
     }
 
     pub(super) fn kick_event(&mut self, event: Event, window: &mut Window, cx: &mut Context<Self>) {
         match event {
+            Event::User { card, fact } => self.kick_card_fact(card, fact, cx),
             Event::Found { slug, info } => {
                 let Some(chat) = self.kick.chats.get_mut(&slug) else {
                     return;
@@ -635,11 +676,20 @@ impl ChatWindow {
                 let account = self.kick_accounts.current();
                 if account.is_some_and(|account| account.username == message.login_name) {
                     let badges = data["sender"]["identity"]["badges"].as_array();
-                    let elevated = badges
-                        .into_iter()
-                        .flatten()
-                        .any(|badge| matches!(badge["type"].as_str(), Some("moderator" | "vip")));
-                    chat.elevated = elevated.then(|| message.login_name.clone());
+                    let has = |kind: &str| {
+                        let mut badges = badges.into_iter().flatten();
+                        badges.any(|badge| badge["type"].as_str() == Some(kind))
+                    };
+                    let moderates = has("moderator");
+                    let elevated = (moderates || has("vip")).then(|| Elevated {
+                        name: message.login_name.clone(),
+                        moderates,
+                    });
+                    if chat.elevated != elevated {
+                        chat.elevated = elevated;
+                        // an open user card gets its buttons, or loses them
+                        cx.notify();
+                    }
                 }
                 if self
                     .rules

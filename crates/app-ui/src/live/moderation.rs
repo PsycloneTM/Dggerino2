@@ -16,7 +16,7 @@ use gpui::{
 use serde_json::Value;
 
 use super::{
-    ChatWindow, Page, PopupKind, menus::MenuKind, panes::Pane, settings_input_style, twitch,
+    ChatWindow, Page, Place, PopupKind, menus::MenuKind, panes::Pane, settings_input_style, twitch,
 };
 use crate::icons::sharp_svg;
 use crate::input;
@@ -241,7 +241,7 @@ impl ChatWindow {
         let answer = self.mode_question.input.read(cx).content.clone();
         if let Some(command) = mode.command(&answer) {
             // the split may show another chat by now
-            self.acting_in = Some(Some(chat));
+            self.acting_in = Some(Place::Twitch(chat));
             self.run_line(&command, cx);
             self.acting_in = None;
         }

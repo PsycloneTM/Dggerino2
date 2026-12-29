@@ -22,7 +22,7 @@ use twitch_chat::channel::{RoomModes, StreamStatus};
 use twitch_helix::MinimalUser;
 
 use super::{
-    BannerView, ChatMessage, ChatWindow, HeaderParts, panes, panes::Source, replies::Reply,
+    BannerView, ChatMessage, ChatWindow, HeaderParts, Place, panes, panes::Source, replies::Reply,
     scrollback, stream_tip::StreamFacts, tabs::TabMark,
 };
 use crate::appearance::Saved;
@@ -211,8 +211,10 @@ impl ChatWindow {
 
     /// The Twitch chat of the split in use. `None` for destiny.gg.
     pub(super) fn active_twitch(&self) -> Option<Chat> {
-        if let Some(chat) = &self.acting_in {
-            return chat.clone();
+        match &self.acting_in {
+            Some(Place::Twitch(chat)) => return Some(chat.clone()),
+            Some(Place::Kick(_) | Place::Dgg) => return None,
+            None => {}
         }
         let pane = self.pane_of(self.view.entity_id())?;
         if let Some(reply) = &pane.reply {

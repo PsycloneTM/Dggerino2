@@ -169,6 +169,11 @@ pub(super) fn named_split(name: &str) -> SplitDescriptor {
     }
 }
 
+/// A split with the Kick channel `slug`.
+pub(super) fn kick_split(slug: String) -> SplitDescriptor {
+    split_of("kick", slug)
+}
+
 /// A split with destiny.gg.
 pub(super) fn dgg_split() -> SplitDescriptor {
     split_of("dgg", String::new())
@@ -259,7 +264,7 @@ impl ChatWindow {
                 if slug.is_empty() {
                     return;
                 }
-                split_of("kick", slug)
+                kick_split(slug)
             }
             (Page::Twitch, 0) => twitch_split(self.channel_dialog.name.read(cx).content.trim()),
             (Page::Twitch, choice) => split_of(CHOICES[choice].0, String::new()),

@@ -49,6 +49,7 @@ mod highlights;
 mod history_search;
 mod hotkeys;
 mod kick_account;
+mod kick_card;
 mod kick_chat;
 mod kick_moderation;
 mod kick_prediction;
@@ -156,7 +157,7 @@ use tokio::sync::{
 
 use crate::{
     appearance::{Appearance, HeaderParts, Saved},
-    channel_view::{ChannelView, MenuCommands, MessageCommand, ViewEvent, color},
+    channel_view::{ChannelView, MenuCommands, MessageCommand, UserOf, ViewEvent, color},
     emotes::{self, Factory},
     fonts::PX_PER_POINT,
     icons::Icons,
@@ -1077,6 +1078,14 @@ fn is_dark(appearance: WindowAppearance) -> bool {
     )
 }
 
+/// A chat that a command can run in.
+enum Place {
+    Dgg,
+    Twitch(Chat),
+    /// The Kick channel with this name in its address.
+    Kick(String),
+}
+
 struct ChatWindow {
     appearance: Appearance,
     /// Whether streamer mode was on when the chats were last told.
@@ -1212,9 +1221,8 @@ struct ChatWindow {
     user_card: Option<user_card::UserCard>,
     /// How many cards of Twitch users were opened.
     cards: u64,
-    /// The chat that a command runs in if it isn't that of the split in use; `None` within it
-    /// for destiny.gg.
-    acting_in: Option<Option<Chat>>,
+    /// The chat that a command runs in if it isn't that of the split in use.
+    acting_in: Option<Place>,
     /// The box the user card's notes are written in.
     note_input: Entity<input::TextInput>,
     /// The user card stays open when another window gets the keyboard.
@@ -1871,17 +1879,18 @@ impl ChatWindow {
             }
             ViewEvent::ViewThread(message) => self.view_thread(*message, window, cx),
             ViewEvent::Follow(link, message) => self.follow_link(link, *message, cx),
-            // the card and the button are destiny.gg's
-            ViewEvent::Reconnect | ViewEvent::UserCard { .. } if self.is_kick_view(view) => {}
+            // the button is destiny.gg's
+            ViewEvent::Reconnect if self.is_kick_view(view) => {}
             ViewEvent::Reconnect => self.request_reconnect(cx),
-            ViewEvent::UserCard {
-                name,
-                channel: None,
-            } => self.open_user_card(name, cx),
-            ViewEvent::UserCard {
-                name,
-                channel: Some(channel),
-            } => self.open_twitch_card(name, channel, view.entity_id(), cx),
+            ViewEvent::UserCard { name, of } => match of {
+                UserOf::Dgg => self.open_user_card(name, cx),
+                UserOf::Twitch(channel) => {
+                    self.open_twitch_card(name, channel, view.entity_id(), cx);
+                }
+                UserOf::Kick(channel) => {
+                    self.open_kick_card(name, channel, view.entity_id(), cx);
+                }
+            },
             ViewEvent::MessageCommand(run) => self.run_message_command(run, cx),
             ViewEvent::Favourite(link, add) => self.set_favourite(link, *add, cx),
             ViewEvent::GoToMessage(key) => self.go_to_message(*key, window, cx),

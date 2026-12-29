@@ -349,3 +349,109 @@ async fn an_earlier_joins_lookup_does_not_end_a_newer_one() {
     second.write_all(found.as_bytes()).await.expect("answer");
     assert!(matches!(next(&mut events).await, Event::Found { .. }));
 }
+
+/// A site that knows the user `some-user`, and `plain` without a picture of their own.
+async fn site_with_users() -> String {
+    let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind");
+    let address = listener.local_addr().expect("address");
+    tokio::spawn(async move {
+        while let Ok((mut stream, _)) = listener.accept().await {
+            let mut request = vec![0; 4096];
+            let length = stream.read(&mut request).await.expect("request");
+            let request = String::from_utf8_lossy(&request[..length]);
+            let path = request.split(' ').nth(1).unwrap_or_default();
+            let body = match path {
+                "/some-user" => {
+                    r#"{"slug":"some-user","followers_count":"1234","user":{"id":7,
+                        "username":"Some_User","profile_pic":"https://a.test/own.webp"},
+                        "chatroom":{"id":3,"created_at":"2026-12-29T02:05:38.000000Z"}}"#
+                }
+                "/streamer/users/some-user" => {
+                    r#"{"id":7,"following_since":"2026-12-29T02:05:38.000000Z","subscribed_for":4}"#
+                }
+                "/plain" => {
+                    r#"{"slug":"plain","followers_count":2,"user":{"id":8,"username":"Plain",
+                        "profile_pic":null},"chatroom":{"id":4}}"#
+                }
+                "/plain/info" => r#"{"user":{"id":8,"profile_pic":"https://a.test/3.webp"}}"#,
+                "/streamer/users/plain" => r#"{"id":8,"following_since":null,"subscribed_for":0}"#,
+                _ => "",
+            };
+            let status = if body.is_empty() {
+                "404 Not Found"
+            } else {
+                "200 OK"
+            };
+            let answer = format!(
+                "HTTP/1.1 {status}\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
+                body.len()
+            );
+            let _ = stream.write_all(answer.as_bytes()).await;
+        }
+    });
+    format!("http://{address}")
+}
+
+#[tokio::test]
+async fn users_are_described_for_their_card() {
+    use kick::user::{Fact, User};
+
+    let channels = site_with_users().await;
+    let config = Config {
+        // no chat is joined, so nothing connects
+        socket: Url::parse("ws://127.0.0.1:9").expect("url"),
+        emotes: format!("{channels}/emotes"),
+        channels,
+    };
+    let (commands, received) = unbounded_channel();
+    let (report, mut events) = unbounded_channel();
+    let network = NetworkClient::new().expect("client");
+    tokio::spawn(run(config, network, received, move |event| {
+        let _ = report.send(event);
+    }));
+    let mut described = async |card, user: &str, count| {
+        let command = Command::Describe {
+            card,
+            user: user.to_owned(),
+            slug: "streamer".to_owned(),
+        };
+        commands.send(command).expect("running");
+        let mut facts = Vec::new();
+        for _ in 0..count {
+            let Event::User { card: of, fact } = next(&mut events).await else {
+                panic!("something else");
+            };
+            assert_eq!(of, card);
+            facts.push(fact);
+        }
+        facts
+    };
+
+    // found as `some-user` only
+    let when = 1_798_509_938_000;
+    let facts = described(1, "Some_User", 3).await;
+    let user = User {
+        user_id: 7,
+        username: "Some_User".to_owned(),
+        slug: "some-user".to_owned(),
+        picture: "https://a.test/own.webp".to_owned(),
+        created_at_ms: Some(when),
+        followers: 1234,
+    };
+    for fact in [
+        Fact::User(Some(Box::new(user))),
+        Fact::Following(when),
+        Fact::Subscribed(4),
+    ] {
+        assert!(facts.contains(&fact), "{fact:?} is not in {facts:?}");
+    }
+
+    let facts = described(2, "plain", 2).await;
+    assert!(
+        matches!(&facts[0], Fact::User(Some(user)) if user.picture.contains("default-avatar")
+            && user.followers == 2 && user.created_at_ms.is_none())
+    );
+    assert_eq!(facts[1], Fact::Picture("https://a.test/3.webp".to_owned()));
+
+    assert_eq!(described(3, "nobody", 1).await, [Fact::User(None)]);
+}
