@@ -13,6 +13,7 @@ use serde_json::Value;
 use crate::{
     channel_view::{MessageLook, Scrolling},
     fonts::FontSettings,
+    more_settings::{GIF_SCALE, GIGANTIFIED_SCALE, MoreSettings},
     poll_banner::PollSize,
     theme::Theme,
 };
@@ -193,6 +194,8 @@ pub(crate) struct Appearance {
     pub live: bool,
     /// `/behaviour/autocompletion/emoteCompletionWithColon`.
     pub colon_popup: bool,
+    /// Those that matter to Twitch.
+    pub more: MoreSettings,
     /// `/behaviour/autocompletion/showUsernameCompletionMenu`.
     pub user_popup: bool,
     /// `/behaviour/autocompletion/prefixOnlyCompletion`.
@@ -302,6 +305,7 @@ impl Appearance {
                 mark_live_tabs: true,
                 grow_tabs: false,
                 stream_thumbnails: 2,
+                more: MoreSettings::default(),
                 smart_emotes: false,
                 compact_tabs: false,
                 message_overflow: 0,
@@ -339,6 +343,7 @@ impl Appearance {
             subscription_header: flag(settings, SUBSCRIPTION_HEADER, true),
             hide_live_timestamps: flag(settings, HIDE_LIVE_TIMESTAMPS, false),
             live: false,
+            more: MoreSettings::load(settings),
             colon_popup: flag(settings, COLON_POPUP, true),
             user_popup: flag(settings, USER_POPUP, true),
             prefix_only: flag(settings, PREFIX_ONLY, true),
@@ -495,6 +500,7 @@ impl Appearance {
 
     /// Takes a new value for the setting at `path`. A value of the wrong kind changes nothing.
     pub fn set_option(&mut self, path: &str, value: &Value) {
+        self.more.set(path, value);
         let flag = |field: &mut bool| *field = value.as_bool().unwrap_or(*field);
         match path {
             SMOOTH => flag(&mut self.scrolling.smooth),
@@ -635,6 +641,14 @@ impl Appearance {
                 if let Some(format) = value.as_str() {
                     format.clone_into(&mut self.elements.timestamp_format);
                 }
+            }
+            GIGANTIFIED_SCALE => {
+                let scale = &mut self.elements.gigantified_emote_scale;
+                *scale = value.as_f64().map_or(*scale, |new| new as f32);
+            }
+            GIF_SCALE => {
+                let scale = &mut self.elements.twitch_gif_scale;
+                *scale = value.as_f64().map_or(*scale, |new| new as f32);
             }
             _ => {}
         }
@@ -827,14 +841,8 @@ fn elements(settings: &SettingsStore) -> ElementSettings {
     };
     ElementSettings {
         emote_scale: factor("/emotes/scale", default.emote_scale),
-        gigantified_emote_scale: factor(
-            "/emotes/gigantifiedScale",
-            default.gigantified_emote_scale,
-        ),
-        twitch_gif_scale: factor(
-            "/appearance/messages/twitchGifScale",
-            default.twitch_gif_scale,
-        ),
+        gigantified_emote_scale: factor(GIGANTIFIED_SCALE, default.gigantified_emote_scale),
+        twitch_gif_scale: factor(GIF_SCALE, default.twitch_gif_scale),
         timestamp_format: text(
             settings,
             "/appearance/messages/timestampFormat",

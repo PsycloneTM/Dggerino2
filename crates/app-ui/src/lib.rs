@@ -16,6 +16,7 @@ pub mod images;
 mod input;
 mod links;
 mod live;
+mod more_settings;
 mod overlay_text;
 mod owned;
 mod poll_banner;

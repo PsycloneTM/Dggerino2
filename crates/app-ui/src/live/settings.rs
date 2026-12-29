@@ -26,6 +26,7 @@ use super::{
 use crate::{
     appearance::{HeaderParts, TabPosition, TabSettings},
     icons::sharp_svg,
+    more_settings::{HISTORY_URL, PERSONAL_EMOTES, PICKS},
     poll_banner::PollSize,
     theme::Theme,
 };
@@ -1290,7 +1291,10 @@ impl ChatWindow {
                 .py(self.scaled(2.0))
                 .children(labels.iter().map(|&label| self.general_button(label, cx))),
             Row::Combo(label @ "Zoom", _, hint) => self.zoom_row(label, hint, cx),
-            Row::Combo(label, value, hint) if display::COMBOS.contains(&label) => {
+            Row::Combo(label, value, hint) | Row::Field(label, value, hint)
+                if display::COMBOS.contains(&label)
+                    || PICKS.iter().any(|pick| pick.label == label) =>
+            {
                 self.general_pick(label, value, hint, cx)
             }
             Row::Combo(label, value, hint) => self
@@ -1318,6 +1322,18 @@ impl ChatWindow {
                             .child(self.text_field(path, "", enabled, cx)),
                     )
             }
+            Row::Input(label @ "Message history URL", placeholder, hint) => div()
+                .flex()
+                .items_center()
+                .gap(self.scaled(6.0))
+                .py(self.scaled(4.0))
+                .child(self.label(label, hint).flex_none())
+                .child(div().flex().flex_1().min_w_0().child(self.text_field(
+                    HISTORY_URL,
+                    placeholder,
+                    true,
+                    cx,
+                ))),
             Row::Input(label, placeholder, hint) => div()
                 .flex()
                 .items_center()
@@ -1598,6 +1614,14 @@ impl ChatWindow {
                     .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
                         let key = crate::appearance::EMOTE_IMAGES;
                         this.set_display_option(key, (!on).into(), cx);
+                    }))
+            }
+            // the second checkbox of this name
+            label if label == PERSONAL_EMOTES.label && hint => {
+                let on = self.appearance.more.is_on(PERSONAL_EMOTES.path);
+                self.checkbox("personal-emotes", label, on)
+                    .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                        this.set_display_option(PERSONAL_EMOTES.path, (!on).into(), cx);
                     }))
             }
             _ => {

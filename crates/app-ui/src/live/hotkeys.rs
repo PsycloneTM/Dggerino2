@@ -5,7 +5,7 @@
 //! `SplitInput::addShortcuts`. An action that the application has nothing for leaves its key
 //! alone.
 
-use crate::appearance as keys;
+use crate::{appearance as keys, more_settings::HIDE_SIMILAR};
 use app_core::split_tree::Direction;
 use chat_rules::{
     commands::Variables,
@@ -171,6 +171,10 @@ impl ChatWindow {
         match hotkey.action.as_str() {
             "openSettings" => self.open_popup(PopupKind::Settings, cx),
             "newSplit" => self.ask_new_split(cx),
+            "toggleLocalR9K" => {
+                let hidden = self.appearance.more.is_on(HIDE_SIMILAR);
+                self.set_display_option(HIDE_SIMILAR, (!hidden).into(), cx);
+            }
             "openQuickSwitcher" => self.open_switcher(window, cx),
             "newTab" => self.add_tab(cx),
             "popup" => match first {

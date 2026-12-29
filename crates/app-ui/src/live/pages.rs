@@ -44,6 +44,7 @@ pub(super) fn defaults() -> Vec<(&'static str, Value)> {
         super::update::BETAS,
     ];
     let empty = [
+        crate::more_settings::HISTORY_URL,
         "/external/streamlink/customPath",
         "/external/streamlink/options",
         "/external/urischeme",

@@ -7,6 +7,7 @@ mod settings;
 
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError, RwLock};
 
 use app_core::accounts::twitch as twitch_accounts;
@@ -25,7 +26,7 @@ use chat_rules::nicknames::nickname_for;
 use chat_util::aliases::Url;
 use emote_providers::images::MakeImages;
 use emote_providers::links::{API_URL, LinkInfo, LinkResolver};
-use emote_providers::{EmoteProviders, ProviderUrls};
+use emote_providers::{EmoteProviders, ProviderSettings, ProviderUrls};
 use gpui::EntityId;
 use tokio::runtime::Runtime;
 use tokio::sync::broadcast::error::RecvError;
@@ -142,8 +143,8 @@ struct Host {
     /// `user-data.json`, unless this run must not save.
     user_data: Option<PathBuf>,
     links: Arc<LinkResolver>,
-    suppress_whispers: bool,
-    hide_blocked_terms: bool,
+    suppress_whispers: AtomicBool,
+    hide_blocked_terms: AtomicBool,
     /// The channels of the splits on screen.
     visible: RwLock<HashSet<String>>,
 }
@@ -243,11 +244,11 @@ impl TwitchHost<ImagePtr, ImageSet> for Host {
     }
 
     fn hides_blocked_terms(&self) -> bool {
-        self.hide_blocked_terms && self.rules.is_streaming()
+        self.hide_blocked_terms.load(Relaxed) && self.rules.is_streaming()
     }
 
     fn suppresses_inline_whispers(&self) -> bool {
-        self.suppress_whispers && self.rules.is_streaming()
+        self.suppress_whispers.load(Relaxed) && self.rules.is_streaming()
     }
 
     fn link_resolver(&self) -> Option<chat_model::message_builder::LinkResolver> {
@@ -331,6 +332,7 @@ pub(crate) struct Twitch {
     pub(crate) links: Arc<LinkResolver>,
     host: Arc<Host>,
     updates: UnboundedSender<TwitchUpdate>,
+    connected: AtomicBool,
     /// Last, as the others may still use it when they are dropped.
     runtime: Option<Runtime>,
 }
@@ -394,8 +396,8 @@ impl Twitch {
             colors: RwLock::new(data_file.as_deref().map(user_colors).unwrap_or_default()),
             user_data: data_file.filter(|_| may_save),
             links: links.clone(),
-            suppress_whispers: values.flag(SUPPRESS_WHISPERS, true),
-            hide_blocked_terms: values.flag(HIDE_BLOCKED_TERMS, true),
+            suppress_whispers: values.flag(SUPPRESS_WHISPERS, true).into(),
+            hide_blocked_terms: values.flag(HIDE_BLOCKED_TERMS, true).into(),
             visible: RwLock::default(),
         });
         let make_images: MakeImages<ImageSet> = Arc::new(|images| image_set(&images));
@@ -426,6 +428,7 @@ impl Twitch {
             links,
             host,
             updates: start.updates,
+            connected: false.into(),
             runtime: Some(runtime),
         })
     }
@@ -453,6 +456,7 @@ impl Twitch {
         let mut options = ServerOptions::new(connector, mode, env!("CARGO_PKG_VERSION"));
         options.address = address();
         self.server.start(options);
+        self.connected.store(true, Relaxed);
         let providers = self.server.providers().clone();
         runtime.spawn(async move { providers.load_globals().await });
     }
@@ -466,9 +470,50 @@ impl Twitch {
         let values = Values(lookup);
         let settings = settings::twitch_settings(&values, scrollback_limit);
         self.server.set_settings(settings);
-        let providers = self.server.providers();
-        providers.set_settings(settings::provider_settings(&values));
+        let host = &self.host;
+        host.suppress_whispers
+            .store(values.flag(SUPPRESS_WHISPERS, true), Relaxed);
+        host.hide_blocked_terms
+            .store(values.flag(HIDE_BLOCKED_TERMS, true), Relaxed);
         self.links.set_settings(settings::link_settings(&values));
+        let providers = self.server.providers();
+        let before = providers.settings();
+        providers.set_settings(settings::provider_settings(&values));
+        if self.connected.load(Relaxed) {
+            self.load_changed_emotes(&before);
+        }
+    }
+
+    /// Loads the emotes that a setting turned on, and drops those that one turned off.
+    fn load_changed_emotes(&self, before: &ProviderSettings) {
+        let providers = self.server.providers();
+        let now = providers.settings();
+        let globals = |settings: &ProviderSettings| {
+            (
+                settings.bttv_global,
+                settings.ffz_global,
+                settings.seventv_global,
+            )
+        };
+        if let Some(runtime) = &self.runtime
+            && globals(before) != globals(&now)
+        {
+            let providers = providers.clone();
+            runtime.spawn(async move { providers.load_globals().await });
+        }
+        for channel in self.server.channels() {
+            if before.bttv_channel != now.bttv_channel {
+                self.server.refresh_bttv_emotes(&channel, false);
+            }
+            if before.ffz_channel != now.ffz_channel {
+                self.server.refresh_ffz_emotes(&channel, false);
+            }
+            if before.seventv_channel != now.seventv_channel
+                || before.show_unlisted_seventv != now.show_unlisted_seventv
+            {
+                self.server.refresh_seventv_emotes(&channel, false);
+            }
+        }
     }
 
     /// The user goes by another name now.

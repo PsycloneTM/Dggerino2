@@ -1042,3 +1042,26 @@ fn twitch_completes_users_commands_and_emojis(cx: &mut TestAppContext) {
     // nothing of this is asked of destiny.gg
     assert!(chat.requests().is_empty());
 }
+
+#[gpui::test]
+fn the_general_page_changes_twitch_settings(cx: &mut TestAppContext) {
+    use crate::more_settings as more;
+    let mut chat = open(cx, json!([]));
+    let hidden = |chat: &mut Chat<'_>| {
+        chat.window
+            .read_with(chat.cx, |chat, _| chat.hide_settings().similar)
+    };
+    assert!(!hidden(&mut chat));
+    chat.press("ctrl-h");
+    assert!(hidden(&mut chat));
+    chat.window.update(chat.cx, |chat, cx| {
+        let checked = |chat: &ChatWindow, label| chat.display_check(label).map(|(_, on)| on);
+        assert_eq!(checked(chat, "Authority"), Some(true));
+        assert_eq!(checked(chat, "Show deletions of single messages"), Some(true));
+        chat.set_display_option(more::AUTHORITY_BADGES, false.into(), cx);
+        assert_eq!(checked(chat, "Authority"), Some(false));
+        let badge = Flags::BADGE_GLOBAL_AUTHORITY;
+        assert!(!super::display::chat_flags(&chat.appearance).contains(badge));
+        assert!(super::display::chat_flags(&chat.appearance).contains(Flags::BADGE_FFZ));
+    });
+}

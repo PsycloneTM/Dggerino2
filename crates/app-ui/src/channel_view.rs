@@ -566,6 +566,8 @@ pub struct ChannelView<Img, Set> {
     emote_height: Option<f32>,
     /// Messages left out.
     hide: HideSettings,
+    /// The lines kept of a long message, 0 for all.
+    collapse: i32,
     look: MessageLook,
     clicks: Clicks,
     /// `None` where messages have no command entry.
@@ -678,6 +680,7 @@ impl<Img: Clone + PaintImage + 'static, Set: ImageLinks + 'static> ChannelView<I
             banner: false,
             emote_height: None,
             hide: HideSettings::default(),
+            collapse: 0,
             look: MessageLook::default(),
             clicks: Clicks::default(),
             menu_commands: None,
@@ -746,6 +749,11 @@ impl<Img: Clone + PaintImage + 'static, Set: ImageLinks + 'static> ChannelView<I
     pub fn set_hide(&mut self, hide: HideSettings, cx: &mut Context<Self>) {
         self.hide = hide;
         self.relayout(cx);
+    }
+
+    /// Chooses how many lines are kept of a long message, 0 for all.
+    pub fn set_collapse(&mut self, lines: i32) {
+        self.collapse = lines;
     }
 
     /// Draws all emotes this high.
@@ -1062,7 +1070,7 @@ impl<Img: Clone + PaintImage + 'static, Set: ImageLinks + 'static> ChannelView<I
             selected_platform: None,
             fixed_emote_height: self.emote_height,
             config: LayoutConfig {
-                max_collapsed_lines: 0,
+                max_collapsed_lines: self.collapse,
                 remove_spaces_between_emotes: self.settings.remove_emote_spaces,
             },
             settings: &self.settings,
@@ -1144,6 +1152,18 @@ impl<Img: Clone + PaintImage + 'static, Set: ImageLinks + 'static> ChannelView<I
         Some(SelectionItem::new(index, char_index))
     }
 
+    /// The collapsed message under `position`.
+    fn collapsed_at(&self, position: gpui::Point<Pixels>) -> Option<usize> {
+        if self.collapse == 0 || !self.bounds.contains(&position) || self.over_jump(position) {
+            return None;
+        }
+        let y = self.local(position).y;
+        let &(index, _) = self.rows.iter().rev().find(|(_, top)| y >= *top)?;
+        let layout = self.layouts.get(index)?;
+        let collapsed = layout.flags.contains(MessageLayoutFlags::COLLAPSED);
+        collapsed.then_some(index)
+    }
+
     /// The link of any kind under `position`: message and element.
     fn link_hit(&self, position: gpui::Point<Pixels>) -> Option<(usize, usize)> {
         let (index, element) = self.element_at(position)?;
@@ -1176,6 +1196,7 @@ impl<Img: Clone + PaintImage + 'static, Set: ImageLinks + 'static> ChannelView<I
     fn link_at(&self, position: gpui::Point<Pixels>) -> Option<(usize, usize)> {
         self.link_hit(position)
             .filter(|&hit| self.link(hit).is_some_and(is_clickable))
+            .filter(|_| self.collapsed_at(position).is_none())
     }
 
     fn over_scrollbar(&self, position: gpui::Point<Pixels>) -> bool {
@@ -1717,7 +1738,9 @@ impl<Img: Clone + PaintImage + 'static, Set: ImageLinks + 'static> ChannelView<I
             self.on_jump = on_jump;
             cx.notify();
         }
-        let over_link = on_jump || self.link_at(event.position).is_some();
+        let over_link = on_jump
+            || self.link_at(event.position).is_some()
+            || self.collapsed_at(event.position).is_some();
         if over_link != self.over_link {
             self.over_link = over_link;
             cx.notify();
@@ -1741,6 +1764,16 @@ impl<Img: Clone + PaintImage + 'static, Set: ImageLinks + 'static> ChannelView<I
             return;
         }
         self.selecting = false;
+        if let Some(index) = self
+            .collapsed_at(event.position)
+            .filter(|_| self.selection.is_empty())
+        {
+            if let Some(layout) = self.layouts.get_mut(index) {
+                layout.expand();
+            }
+            cx.notify();
+            return;
+        }
         let Some(pressed) = self.pressed_link.take() else {
             return;
         };
