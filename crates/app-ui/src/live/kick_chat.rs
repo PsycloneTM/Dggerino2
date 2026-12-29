@@ -17,11 +17,13 @@ use chat_rules::{filters::Subject, highlights::Highlights, highlights::Line};
 use chat_util::helpers::grouped;
 use dgg::stream::format_uptime;
 use gpui::{AnyWindowHandle, Context, Task, Window};
+use kick::account::Account;
 use kick::api::{ChannelInfo, RoomModes, clean_slug};
 use kick::builder::{KickHost, Said, ban_message, chat_message};
 use kick::client::{self, Event};
 use kick::events::event_lines;
 use kick::prediction::Prediction;
+use kick::send_limit::{Limits, SendLimit};
 use kick::{moderation, worker};
 use serde_json::Value;
 use tokio::sync::mpsc::{UnboundedSender, unbounded_channel};
@@ -48,6 +50,9 @@ struct KickChat {
     prediction: kick_prediction::Shown,
     /// Set while the signed-in user is timed out here.
     wait: SendWait,
+    limit: SendLimit,
+    /// The account whose latest message here had a moderator's or VIP's badge.
+    elevated: Option<String>,
 }
 
 /// The chats, and the connection that feeds them once a split has asked for one.
@@ -269,6 +274,9 @@ impl ChatWindow {
             self.kick_notice(&slug, "The channel isn't connected yet.", cx);
             return false;
         };
+        if action.is_none() && !self.may_send_on_kick(&slug, &account, cx) {
+            return false;
+        }
         let account = Box::new(account);
         let command = match action {
             Some(action) => worker::Command::Moderate {
@@ -285,6 +293,30 @@ impl ChatWindow {
             },
         };
         self.ask_kick_account(command, cx)
+    }
+
+    /// Whether `account` may send to `slug` already. Says so in the chat if not.
+    fn may_send_on_kick(&mut self, slug: &str, account: &Account, cx: &mut Context<Self>) -> bool {
+        // the executor's clock, which tests can move
+        let now = cx.background_executor().now();
+        let Some(chat) = self.kick.chats.get_mut(slug) else {
+            return false;
+        };
+        let info = chat.info.as_ref();
+        let limits = Limits {
+            elevated: chat.elevated.as_ref() == Some(&account.username)
+                || info.is_some_and(|info| info.user_id == account.user_id),
+            slow: info.is_some_and(|info| info.modes.slow_secs.is_some()),
+        };
+        match chat.limit.check(now, limits) {
+            Ok(()) => true,
+            Err(warning) => {
+                if let Some(text) = warning {
+                    self.kick_notice(slug, text, cx);
+                }
+                false
+            }
+        }
     }
 
     /// `/debug-kick-raw-event`: takes an event's name and data as if Kick had sent them.
@@ -498,6 +530,15 @@ impl ChatWindow {
                 let Some(message) = chat_message(data, info, &Host(chat)) else {
                     return true;
                 };
+                let account = self.kick_accounts.current();
+                if account.is_some_and(|account| account.username == message.login_name) {
+                    let badges = data["sender"]["identity"]["badges"].as_array();
+                    let elevated = badges
+                        .into_iter()
+                        .flatten()
+                        .any(|badge| matches!(badge["type"].as_str(), Some("moderator" | "vip")));
+                    chat.elevated = elevated.then(|| message.login_name.clone());
+                }
                 if self
                     .rules
                     .blocks(&message.login_name, &message.message_text)

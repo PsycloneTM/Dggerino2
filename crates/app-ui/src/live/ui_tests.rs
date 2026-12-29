@@ -1202,6 +1202,8 @@ fn a_kick_split_shows_its_own_chat(cx: &mut TestAppContext) {
             chat.kick_event(kick::client::Event::Emotes(emotes), gpui_window, cx);
         });
     });
+    // messages have to be some time apart
+    chat.cx.executor().advance_clock(Duration::from_millis(100));
     chat.insert("hi catK");
     chat.press("tab");
     assert_eq!(chat.text(), "hi catKISS ");
@@ -1394,4 +1396,57 @@ fn own_and_repeated_kick_messages_are_told_apart(cx: &mut TestAppContext) {
     kick_says(&mut chat, "e", "Another", "the very same words");
     assert!(kick_flags(&mut chat, start + 3).contains(MessageFlags::SIMILAR));
     assert!(!kick_flags(&mut chat, start + 4).contains(MessageFlags::SIMILAR));
+}
+
+#[gpui::test]
+fn kick_messages_are_not_sent_faster_than_allowed(cx: &mut TestAppContext) {
+    let mut chat = open_kick(cx);
+    let (commands, mut sent) = unbounded_channel();
+    chat.window.update(chat.cx, |chat, _| {
+        chat.kick_accounts.set_worker(commands);
+    });
+    let send = |chat: &mut Chat| {
+        let window = chat.window.clone();
+        window.update(chat.cx, |chat, cx| chat.say("hello".to_owned(), cx))
+    };
+    let wait = |chat: &mut Chat, millis| {
+        let executor = chat.cx.executor();
+        executor.advance_clock(Duration::from_millis(millis));
+    };
+    let warnings = |chat: &mut Chat| {
+        let lines = split_lines(chat, 0);
+        let count = |text: &str| lines.iter().filter(|line| line.contains(text)).count();
+        (count("too quickly"), count("too many messages"))
+    };
+    assert!(send(&mut chat));
+    // said once, and what was typed is not sent
+    assert!(!send(&mut chat));
+    assert!(!send(&mut chat));
+    assert_eq!(warnings(&mut chat), (1, 0));
+    for _ in 0..4 {
+        wait(&mut chat, 100);
+        assert!(send(&mut chat));
+    }
+    wait(&mut chat, 100);
+    assert!(!send(&mut chat));
+    assert_eq!(warnings(&mut chat), (1, 1));
+
+    // a moderator may send more, until the badge is gone
+    let said = |badges: serde_json::Value| {
+        json!({
+            "id": "a", "content": "hi", "type": "message",
+            "created_at": jiff::Timestamp::now().to_string(),
+            "sender": {"id": 5, "username": "Somebody", "identity": {
+                "color": "#ffffff", "badges": badges}},
+        })
+    };
+    let badge = json!([{"type": "moderator", "text": "Moderator"}]);
+    kick_event(&mut chat, "ChatMessageEvent", said(badge));
+    assert!(send(&mut chat));
+    wait(&mut chat, 50);
+    assert!(send(&mut chat));
+    kick_event(&mut chat, "ChatMessageEvent", said(json!([])));
+    wait(&mut chat, 100);
+    assert!(!send(&mut chat));
+    assert_eq!(std::iter::from_fn(|| sent.try_recv().ok()).count(), 7);
 }

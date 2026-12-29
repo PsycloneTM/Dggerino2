@@ -37,6 +37,12 @@ pub enum Action {
     },
 }
 
+/// The nearest whole number of minutes, and the even one of two as near (`std::chrono::round`).
+fn rounded_minutes(seconds: u64) -> u64 {
+    let (minutes, rest) = (seconds / 60, seconds % 60);
+    minutes + u64::from(rest > 30 || (rest == 30 && minutes % 2 == 1))
+}
+
 /// What the line `text` asks for, or how the command is used. `None` if it is no such command.
 #[must_use]
 pub fn parse(text: &str) -> Option<Result<Action, String>> {
@@ -71,7 +77,7 @@ pub fn parse(text: &str) -> Option<Result<Action, String>> {
                         let text = "Timeouts shorter than one minute are not supported on Kick.";
                         return Some(Err(text.to_owned()));
                     }
-                    ((seconds + 30) / 60, reason.join(" "))
+                    (rounded_minutes(seconds), reason.join(" "))
                 }
             };
             Action::Ban {
@@ -174,6 +180,19 @@ mod tests {
         assert_eq!(parse("/timeout bob"), ban(Some(10), ""));
         assert_eq!(parse("/timeout bob 5 spam"), ban(Some(5), "spam"));
         assert_eq!(parse("/timeout bob 1h"), ban(Some(60), ""));
+        let lengths = [
+            (89, 1),
+            (90, 2),
+            (149, 2),
+            (150, 2),
+            (151, 3),
+            (210, 4),
+            (270, 4),
+        ];
+        for (seconds, minutes) in lengths {
+            let line = format!("/timeout bob {seconds}s");
+            assert_eq!(parse(&line), ban(Some(minutes), ""), "{line}");
+        }
         let refused = |text| parse(text).expect("a command").expect_err("refused");
         assert!(refused("/timeout bob 30s").starts_with("Timeouts shorter"));
         assert_eq!(refused("/timeout bob soon"), "Invalid duration.");
