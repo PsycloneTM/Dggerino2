@@ -2,6 +2,7 @@
 //! A local IRC server for tests.
 #![allow(dead_code, missing_docs)]
 
+use std::io::ErrorKind;
 use std::time::Duration;
 
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
@@ -65,12 +66,19 @@ impl Server {
 pub struct Client(BufReader<TcpStream>);
 
 impl Client {
+    /// The next line, or an empty one if the client has hung up.
     pub async fn line(&mut self) -> String {
         let mut line = String::new();
-        tokio::time::timeout(LONG, self.0.read_line(&mut line))
-            .await
-            .unwrap()
-            .unwrap();
+        let read = tokio::time::timeout(LONG, self.0.read_line(&mut line)).await;
+        let read = read.unwrap();
+        // macOS says so if the client had not read everything
+        if read
+            .as_ref()
+            .is_err_and(|error| error.kind() == ErrorKind::ConnectionReset)
+        {
+            return String::new();
+        }
+        read.unwrap();
         line.trim_end().to_owned()
     }
 

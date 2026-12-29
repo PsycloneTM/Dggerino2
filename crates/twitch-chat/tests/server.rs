@@ -619,6 +619,10 @@ async fn loads_what_it_missed_after_a_reconnect() {
     read.send("@room-id=11 :tmi.twitch.tv ROOMSTATE #chan")
         .await;
     until_shown(&channel, "from history").await;
+    // "disconnected" is only replaced as the last line, so nothing may come after it
+    for late in ["missing the following", "switched the active", "is live!"] {
+        until_shown(&channel, late).await;
+    }
 
     drop(read);
     until_shown(&channel, "disconnected").await;
