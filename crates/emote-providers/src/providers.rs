@@ -512,6 +512,14 @@ impl<Set: Clone + PartialEq + Send + Sync> EmoteProviders<Set> {
         ]
     }
 
+    /// Puts these in their place, in the same order. For tests, which load nothing.
+    pub fn set_global_emotes(&self, [bttv, ffz, seventv]: [Arc<EmoteMap<Set>>; 3]) {
+        let mut globals = lock(&self.globals);
+        globals.bttv = bttv;
+        globals.ffz = ffz;
+        globals.seventv = seventv;
+    }
+
     /// The emote with this name that all channels have.
     pub fn global_emote(&self, name: &str) -> Option<EmotePtr<Set>> {
         let globals = lock(&self.globals);

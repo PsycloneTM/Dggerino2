@@ -7,7 +7,7 @@ use std::sync::Arc;
 
 use chat_model::channel_chatters::ChannelChatters;
 use chat_model::color::{MessageColor, Rgba};
-use chat_model::element::{BadgeVariant, ElementKind, LayeredEmote, MessageElement, TimeOfDay};
+use chat_model::element::{BadgeVariant, MessageElement, TimeOfDay};
 use chat_model::element_flags::MessageElementFlags;
 use chat_model::emote::{Emote, EmotePtr};
 use chat_model::enums::UsernameDisplayMode;
@@ -1079,7 +1079,8 @@ impl<'a, Img, Set: Clone> ChatMessage<'a, Img, Set> {
         }
         let user_id = self.tags.get_or_empty("user-id");
         if let Some(emote) = self.room.host.emote(text, user_id) {
-            self.append_emote(emote);
+            let layered = self.settings.zero_width_emotes;
+            self.builder.append_emote(emote, layered);
         } else {
             self.builder.add_word_with_chatters(
                 text,
@@ -1128,39 +1129,6 @@ impl<'a, Img, Set: Clone> ChatMessage<'a, Img, Set> {
             ));
         }
         true
-    }
-
-    /// Adds an emote, or puts a zero-width emote on top of the emote before it.
-    fn append_emote(&mut self, emote: EmotePtr<Set>) {
-        let color = self.builder.text_color();
-        let layer = LayeredEmote {
-            ptr: emote.clone(),
-            flags: MessageElementFlags::EMOTE,
-        };
-        if emote.zero_width
-            && self.settings.zero_width_emotes
-            && let Some(back) = self.builder.message_mut().elements.last_mut()
-        {
-            if let ElementKind::Emote { emote: base, .. } = &back.kind {
-                let base = LayeredEmote {
-                    ptr: base.clone(),
-                    flags: back.flags,
-                };
-                let flags = back.flags | MessageElementFlags::EMOTE;
-                *back = MessageElement::layered_emote(vec![base, layer], flags, color);
-                return;
-            }
-            if matches!(back.kind, ElementKind::LayeredEmote { .. }) {
-                back.add_emote_layer(layer)
-                    .add_flags(MessageElementFlags::EMOTE);
-                return;
-            }
-        }
-        self.builder.append(MessageElement::emote(
-            emote,
-            MessageElementFlags::EMOTE,
-            color,
-        ));
     }
 
     fn append_gif(&mut self, id: &str, text: &str) {

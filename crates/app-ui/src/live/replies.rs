@@ -8,6 +8,7 @@ use std::sync::Arc;
 use chat_images::{ImagePtr, ImageSet};
 use chat_model::font_style::FontStyle;
 use chat_model::link::{Link, LinkType};
+use chat_model::message::MessagePlatform;
 use chat_model::message_thread::MessageThread;
 use gpui::prelude::*;
 use gpui::{
@@ -247,6 +248,10 @@ impl ChatWindow {
 
     /// The channel that `message`, shown in the split in use, was written in (`inferChannel`).
     fn channel_of(&self, message: &ChatMessage) -> Option<Arc<ServerChannel>> {
+        // a channel of Twitch can have the same name
+        if message.platform == MessagePlatform::Kick {
+            return None;
+        }
         match &self.pane_of(self.view.entity_id())?.twitch.as_ref()?.chat {
             Chat::Twitch(channel) => Some(channel.clone()),
             Chat::Special(_) => {

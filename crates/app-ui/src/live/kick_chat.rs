@@ -12,9 +12,11 @@ use chat_model::emote::EmotePtr;
 use chat_model::flags::MessageFlags;
 use chat_model::message::Message;
 use chat_model::message_similarity::set_similarity_flags;
+use chat_model::message_sink::MessageContext;
 use chat_rules::{filters::Subject, highlights::Highlights, highlights::Line};
 use chat_util::helpers::grouped;
 use dgg::stream::format_uptime;
+use emote_providers::EmoteProviders;
 use gpui::{AnyWindowHandle, Context, Task, Window};
 use kick::account::Account;
 use kick::api::{ChannelInfo, RoomModes};
@@ -31,6 +33,7 @@ use super::complete::{Name, Names};
 use super::kick_moderation::{SendWait, clear_message};
 use super::lists::EmoteEntry;
 use super::panes::Source;
+use super::twitch::mark_for;
 use super::{ChannelMessages, ChatMessage, ChatWindow, Command, HighlightAlert, Messages};
 use super::{NetworkClient, kick_prediction, local_time, scrollback, stream_tip, tabs};
 use crate::{emotes, more_settings as more};
@@ -109,7 +112,8 @@ impl KickChats {
         }
     }
 
-    /// What Tab, `:` and `@` offer in the chat of `slug`: Kick's emotes, or who has written there.
+    /// What only the chat of `slug` has for Tab, `:` and `@`: Kick's emotes, or who has written
+    /// there.
     pub(super) fn names(&self, slug: &str, kind: NameKind) -> Names {
         match kind {
             NameKind::Emote => {
@@ -129,6 +133,21 @@ impl KickChats {
                 names.map(Name::user).collect()
             }
         }
+    }
+
+    /// Whether `word` is an emote of Kick or somebody who has written in the chat of `slug`.
+    pub(super) fn knows(&self, slug: &str, word: &str) -> bool {
+        let mut lines = self.backlog(slug).into_iter().flatten();
+        self.emotes.iter().any(|(_, name)| name == word)
+            || lines.any(|line| {
+                !line.user_id.is_empty() && line.display_name.eq_ignore_ascii_case(word)
+            })
+    }
+
+    /// The name of the channel as the streamer writes it.
+    pub(super) fn display_name(&self, slug: &str) -> String {
+        let info = self.chats.get(slug).and_then(|chat| chat.info.as_ref());
+        info.map_or(slug, |info| info.username.as_str()).to_owned()
     }
 
     pub(super) fn emote_entries(&self) -> Vec<EmoteEntry> {
@@ -155,12 +174,18 @@ impl KickChats {
 }
 
 /// What lines are made with, and the chat they are for.
-struct Host<'a>(&'a KickChat, &'a Emojis);
+struct Host<'a> {
+    chat: &'a KickChat,
+    emojis: &'a Emojis,
+    /// The emotes of FrankerFaceZ, BetterTTV and 7TV.
+    others: Option<&'a EmoteProviders<ImageSet>>,
+    layers_emotes: bool,
+}
 
 impl KickHost<ImagePtr, ImageSet> for Host<'_> {
     fn user_color(&self, name: &str) -> Option<Rgba> {
         let name = name.to_lowercase();
-        let mut lines = self.0.backlog.iter().rev();
+        let mut lines = self.chat.backlog.iter().rev();
         lines.find_map(|line| {
             line.username_color
                 .filter(|_| line.login_name == name && !line.user_id.is_empty())
@@ -168,7 +193,7 @@ impl KickHost<ImagePtr, ImageSet> for Host<'_> {
     }
 
     fn said(&self, id: &str) -> Option<Said> {
-        let mut lines = self.0.backlog.iter().rev();
+        let mut lines = self.chat.backlog.iter().rev();
         let line = lines.find(|line| line.id == id && !id.is_empty())?;
         Some(Said {
             name: line.display_name.clone(),
@@ -184,8 +209,16 @@ impl KickHost<ImagePtr, ImageSet> for Host<'_> {
         emotes::kick_emote(id, name)
     }
 
+    fn other_emote(&self, word: &str) -> Option<EmotePtr<ImageSet>> {
+        self.others?.global_emote(word)
+    }
+
+    fn layers_emotes(&self) -> bool {
+        self.layers_emotes
+    }
+
     fn split_emoji<'a>(&self, text: &'a str) -> Vec<Piece<'a, ImageSet>> {
-        let parts = self.1.parse(text).into_iter();
+        let parts = self.emojis.parse(text).into_iter();
         parts
             .map(|part| match part {
                 EmojiPart::Emote(emoji) => Piece::Emoji(emoji),
@@ -205,6 +238,8 @@ impl KickHost<ImagePtr, ImageSet> for Host<'_> {
 
 fn system(text: &str) -> ChatMessage {
     let message: Message<ImagePtr, ImageSet> = Messages.system_message(text);
+    let flags = MessageFlags::SYSTEM | MessageFlags::DO_NOT_TRIGGER_NOTIFICATION;
+    message.flags.insert(flags);
     Arc::new(message)
 }
 
@@ -482,7 +517,11 @@ impl ChatWindow {
             chat.backlog.pop_front();
         }
         chat.backlog.push_back(message.clone());
-        self.show_message(&Source::kick(slug), &message, cx);
+        let source = Source::kick(slug);
+        self.show_message(&source, &message, cx);
+        if let Some(mark) = mark_for(message.flags.get(), true) {
+            self.mark_tabs(&source, &message, mark, cx);
+        }
     }
 
     /// Greys out the lines of `slug` that `of` picks, marking them with `flags`.
@@ -579,9 +618,18 @@ impl ChatWindow {
             return true;
         };
         let now = jiff::Timestamp::now().as_millisecond();
+        let twitch = self.twitch.as_ref();
+        let others = twitch.map(|twitch| twitch.server.providers().as_ref());
+        let layers_emotes = self.appearance.more.is_on(more::ZERO_WIDTH);
+        let host = |chat| Host {
+            chat,
+            emojis: &emojis,
+            others,
+            layers_emotes,
+        };
         match name {
             "ChatMessageEvent" => {
-                let Some(message) = chat_message(data, info, &Host(chat, &emojis)) else {
+                let Some(message) = chat_message(data, info, &host(chat)) else {
                     return true;
                 };
                 let account = self.kick_accounts.current();
@@ -615,10 +663,18 @@ impl ChatWindow {
                 if let Some(alert) = alert.filter(|_| !quiet) {
                     self.alert(slug, alert.sound.as_deref(), alert.window_alert, window, cx);
                 }
-                self.kick_line(slug, Arc::new(message), cx);
+                let message = Arc::new(message);
+                let mention = MessageFlags::HIGHLIGHTED | MessageFlags::SHOW_IN_MENTIONS;
+                if message.flags.get().contains(mention)
+                    && let Some(twitch) = &self.twitch
+                {
+                    let mentions = &twitch.server.special_channels().mentions;
+                    mentions.add_message(message.clone(), MessageContext::Original, None);
+                }
+                self.kick_line(slug, message, cx);
             }
             "UserBannedEvent" => {
-                if let Some(message) = ban_message(data, now, &Host(chat, &emojis)) {
+                if let Some(message) = ban_message(data, now, &host(chat)) {
                     self.kick_merge(slug, Arc::new(message), now, cx);
                 }
                 // `duration` is in minutes
@@ -645,7 +701,7 @@ impl ChatWindow {
                 self.kick_merge(slug, clear_message(now), now, cx);
             }
             _ => {
-                let Some(lines) = event_lines(name, data, info, now, &Host(chat, &emojis)) else {
+                let Some(lines) = event_lines(name, data, info, now, &host(chat)) else {
                     return false;
                 };
                 if name == "ChatroomUpdatedEvent"

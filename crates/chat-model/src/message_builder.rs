@@ -17,8 +17,9 @@ use chat_util::link_parser::{self, Parsed};
 
 use crate::channel_chatters::ChannelChatters;
 use crate::color::MessageColor;
-use crate::element::{ElementKind, MessageElement};
+use crate::element::{ElementKind, LayeredEmote, MessageElement};
 use crate::element_flags::MessageElementFlags;
+use crate::emote::EmotePtr;
 use crate::font_style::FontStyle;
 use crate::message::Message;
 
@@ -104,6 +105,40 @@ impl<Img, Set> MessageBuilder<Img, Set> {
         self.message.elements.push(element);
         let last = self.message.elements.len() - 1;
         &mut self.message.elements[last]
+    }
+
+    /// Adds an emote (`appendEmote`). One without a width goes on top of the emote before it if
+    /// `layered` (`enableZeroWidthEmotes`).
+    pub fn append_emote(&mut self, emote: EmotePtr<Set>, layered: bool) {
+        let color = self.text_color;
+        if emote.zero_width
+            && layered
+            && let Some(back) = self.message.elements.last_mut()
+        {
+            let layer = LayeredEmote {
+                ptr: Arc::clone(&emote),
+                flags: MessageElementFlags::EMOTE,
+            };
+            if let ElementKind::Emote { emote: base, .. } = &back.kind {
+                let base = LayeredEmote {
+                    ptr: Arc::clone(base),
+                    flags: back.flags,
+                };
+                let flags = back.flags | MessageElementFlags::EMOTE;
+                *back = MessageElement::layered_emote(vec![base, layer], flags, color);
+                return;
+            }
+            if matches!(back.kind, ElementKind::LayeredEmote { .. }) {
+                back.add_emote_layer(layer)
+                    .add_flags(MessageElementFlags::EMOTE);
+                return;
+            }
+        }
+        self.append(MessageElement::emote(
+            emote,
+            MessageElementFlags::EMOTE,
+            color,
+        ));
     }
 
     /// Adds `text`, or appends it to the last element if that is a text element with the same

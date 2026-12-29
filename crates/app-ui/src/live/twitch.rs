@@ -15,14 +15,15 @@ use chat_rules::commands::Variables;
 use chat_util::format_time::format_duration_exact;
 use chat_util::helpers::{format_user_mention, localize_number};
 use gpui::{Context, Entity, EntityId, Task, Window};
+use kick::builder::LINK_PREFIX;
 use tokio::sync::mpsc::unbounded_channel;
 use twitch_chat::accounts::{AccountManager, TwitchAccount};
 use twitch_chat::channel::{RoomModes, StreamStatus};
 use twitch_helix::MinimalUser;
 
 use super::{
-    BannerView, ChatMessage, ChatWindow, HeaderParts, panes, replies::Reply, scrollback,
-    stream_tip::StreamFacts, tabs::TabMark,
+    BannerView, ChatMessage, ChatWindow, HeaderParts, panes, panes::Source, replies::Reply,
+    scrollback, stream_tip::StreamFacts, tabs::TabMark,
 };
 use crate::appearance::Saved;
 use crate::more_settings::{self as more, HIGHLIGHT_MENTIONS};
@@ -170,8 +171,8 @@ pub(super) fn thumbnail_height(size: u64) -> f32 {
     }
 }
 
-/// How a new message of a Twitch channel marks its tab (`ChannelView::messageAppended`).
-fn mark_for(flags: MessageFlags, may_highlight: bool) -> Option<TabMark> {
+/// How a new message of a Twitch or Kick channel marks its tab (`ChannelView::messageAppended`).
+pub(super) fn mark_for(flags: MessageFlags, may_highlight: bool) -> Option<TabMark> {
     if flags.contains(MessageFlags::DO_NOT_TRIGGER_NOTIFICATION) {
         return None;
     }
@@ -596,16 +597,20 @@ impl ChatWindow {
         });
     }
 
-    /// Goes to a split that shows the Twitch channel `name`, in the main window.
+    /// Goes to a split that shows the channel that the link `name` stands for, in the main window.
     pub(super) fn jump_to_channel(&mut self, name: &str, cx: &mut Context<Self>) {
-        let name = name.to_owned();
+        let source = match name.strip_prefix(LINK_PREFIX) {
+            Some(slug) => Source::kick(slug),
+            None => Source {
+                kind: "twitch".to_owned(),
+                channel: name.to_owned(),
+            },
+        };
         self.in_main(cx, move |this, window, cx| {
             this.enter(super::surfaces::MAIN);
             let shows = |root: &app_core::window_layout::LayoutNode| {
                 let (_, splits) = super::tabs::indexed(Some(root.clone()));
-                splits
-                    .iter()
-                    .position(|split| split.kind == "twitch" && split.channel == name)
+                splits.iter().position(|split| Source::of(split) == source)
             };
             let place = this.tabs.tabs().iter().find_map(|tab| {
                 let index = tab.content.root.as_ref().and_then(shows)?;

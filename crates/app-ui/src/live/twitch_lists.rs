@@ -121,6 +121,19 @@ fn shown(groups: [(bool, Group); 3]) -> impl Iterator<Item = Group> {
     shown.map(|(_, group)| group)
 }
 
+/// The emotes of others that work everywhere, for the page of a Kick chat.
+pub(super) fn global(twitch: &Twitch) -> Vec<ChatMessage> {
+    lines(shown(everywhere(twitch)).collect())
+}
+
+/// The same of those that `keep` lets through.
+pub(super) fn found_global(
+    twitch: &Twitch,
+    keep: impl Fn(&EmotePtr<ImageSet>) -> bool,
+) -> Vec<ChatMessage> {
+    kept(named(everywhere(twitch), "Global").into(), keep)
+}
+
 /// A page of the menu, unless it is the same for every chat (`reloadEmotes`).
 pub(super) fn page(twitch: &Twitch, chat: &Chat, tab: EmoteTab) -> Vec<ChatMessage> {
     let channel = match chat {
@@ -160,18 +173,28 @@ pub(super) fn page(twitch: &Twitch, chat: &Chat, tab: EmoteTab) -> Vec<ChatMessa
     }
 }
 
+fn named(groups: [(bool, Group); 3], place: &str) -> [Group; 3] {
+    groups.map(|(_, group)| Group {
+        title: format!("{} ({place})", group.title),
+        ..group
+    })
+}
+
+/// The groups with only the emotes that `keep` lets through, without those left empty.
+fn kept(mut groups: Vec<Group>, keep: impl Fn(&EmotePtr<ImageSet>) -> bool) -> Vec<ChatMessage> {
+    for group in &mut groups {
+        group.emotes.retain(&keep);
+    }
+    groups.retain(|group| !group.emotes.is_empty());
+    lines(groups)
+}
+
 /// The emotes that `keep` lets through (`filterTwitchEmotes`).
 pub(super) fn found(
     twitch: &Twitch,
     chat: &Chat,
     keep: impl Fn(&EmotePtr<ImageSet>) -> bool,
 ) -> Vec<ChatMessage> {
-    let named = |groups: [(bool, Group); 3], place: &str| {
-        groups.map(|(_, group)| Group {
-            title: format!("{} ({place})", group.title),
-            ..group
-        })
-    };
     let mut groups = Vec::new();
     if let Chat::Twitch(channel) = chat {
         groups.push(Group::new(
@@ -193,11 +216,7 @@ pub(super) fn found(
                 .map(|set| Group::new("SevenTV (Personal)", set)),
         );
     }
-    for group in &mut groups {
-        group.emotes.retain(&keep);
-    }
-    groups.retain(|group| !group.emotes.is_empty());
-    lines(groups)
+    kept(groups, keep)
 }
 
 /// The emote that `name` stands for in the chat (`findEmote`).

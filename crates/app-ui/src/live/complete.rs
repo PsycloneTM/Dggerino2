@@ -252,13 +252,9 @@ impl ChatWindow {
                     // Fails only if the chat thread is gone.
                     let _ = self.typed.send(Command::Names(kind));
                 }
-                let mention = if kick.is_some() {
-                    Some(Mention { comma: false })
-                } else {
-                    twitch.as_ref().map(|_| Mention {
-                        comma: self.mentions_with_comma(),
-                    })
-                };
+                let mention = (twitch.is_some() || kick.is_some()).then(|| Mention {
+                    comma: self.mentions_with_comma(),
+                });
                 self.names = Some(NameList {
                     kind,
                     range,
@@ -276,7 +272,7 @@ impl ChatWindow {
                     let names = self.twitch_names(kind, &chat);
                     self.names_arrived(kind, names, cx);
                 } else if let Some(slug) = kick {
-                    let names = self.kick.names(&slug, kind);
+                    let names = self.kick_names(kind, &slug);
                     self.names_arrived(kind, names, cx);
                 }
                 cx.notify();

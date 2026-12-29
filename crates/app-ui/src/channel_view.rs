@@ -795,6 +795,14 @@ struct ReplyTarget<Img, Set> {
     follow: bool,
 }
 
+/// Whether `message` can be answered. One of Kick, which `/mentions` has too, can't be yet.
+fn reply_status<Img, Set>(message: &Message<Img, Set>, now_ms: i64) -> ReplyStatus {
+    if message.platform == MessagePlatform::Kick {
+        return ReplyStatus::NotReplyable;
+    }
+    message.is_replyable(now_ms)
+}
+
 /// `findReplyTargetInDirection`.
 fn reply_target<'a, Img, Set>(
     messages: &[&'a Arc<Message<Img, Set>>],
@@ -809,7 +817,7 @@ fn reply_target<'a, Img, Set>(
     });
     let replyable = |message: &&&Arc<Message<Img, Set>>| {
         matches!(
-            message.is_replyable(now_ms),
+            reply_status(message, now_ms),
             ReplyStatus::Replyable | ReplyStatus::ReplyableWithThread
         )
     };
@@ -870,7 +878,7 @@ fn reply_items<Img, Set>(message: &Arc<Message<Img, Set>>) -> Vec<(SharedString,
         },
         false => Action::Disabled,
     };
-    let (own, root) = match message.is_replyable(now_ms()) {
+    let (own, root) = match reply_status(message, now_ms()) {
         ReplyStatus::Replyable => (true, None),
         ReplyStatus::NotReplyable => (false, None),
         ReplyStatus::ReplyableWithThread => (true, Some(true)),
@@ -2410,7 +2418,7 @@ impl<Img: Clone + PaintImage + 'static, Set: ImageLinks + 'static> ChannelView<I
                 if link.kind == LinkType::ViewThread {
                     cx.emit(ViewEvent::ViewThread(message));
                 } else if self.replies
-                    && layout.message().is_replyable(now_ms()) != ReplyStatus::NotReplyable
+                    && reply_status(layout.message(), now_ms()) != ReplyStatus::NotReplyable
                 {
                     cx.emit(ViewEvent::Reply {
                         message,

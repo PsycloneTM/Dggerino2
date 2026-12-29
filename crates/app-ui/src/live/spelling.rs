@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: MIT
 //! Chat spelling preferences and corrections from src/widgets/splits/SplitInput.cpp.
 use super::{ChatWindow, Saved, pages, panes::Pane, tabs, twitch_names};
-use crate::twitch::Chat;
 use gpui::{Context, Pixels, Point, SharedString};
 use platform::spelling::{self, Dictionary};
 use serde_json::Value;
@@ -120,7 +119,9 @@ impl ChatWindow {
         });
     }
 
-    fn checked_words(&self, text: &str, chat: Option<&Chat>) -> Vec<Range<usize>> {
+    fn checked_words(&self, text: &str, pane: &Pane) -> Vec<Range<usize>> {
+        let chat = pane.twitch.as_ref().map(|twitch| &twitch.chat);
+        let kick = pane.source.kick_slug();
         let mut commands: Vec<_> = self
             .commands()
             .list()
@@ -128,9 +129,10 @@ impl ChatWindow {
             .map(|c| c.name.clone())
             .collect();
         if let Some(first) = text.split_whitespace().next()
-            && match chat {
-                Some(_) => twitch_names::is_command(first),
-                None => chat_rules::builtins::run(&[first], None).is_some(),
+            && if chat.is_some() || kick.is_some() {
+                twitch_names::is_command(first)
+            } else {
+                chat_rules::builtins::run(&[first], None).is_some()
             }
         {
             commands.push(first.to_owned());
@@ -138,6 +140,9 @@ impl ChatWindow {
         chat_rules::spelling::words(text, &commands, |s| {
             if let Some(chat) = chat {
                 return self.is_twitch_name(chat, s);
+            }
+            if let Some(slug) = kick {
+                return self.is_kick_name(slug, s);
             }
             self.emotes.iter().any(|e| e.name == s)
                 || self.users.iter().any(|u| u.nick.eq_ignore_ascii_case(s))
@@ -171,7 +176,7 @@ impl ChatWindow {
         }
         let text = input.content.clone();
         let errors = self
-            .checked_words(&text, pane.twitch.as_ref().map(|twitch| &twitch.chat))
+            .checked_words(&text, pane)
             .into_iter()
             .filter(|r| !dict.contains(&text[r.clone()]))
             .collect();
@@ -192,7 +197,10 @@ impl ChatWindow {
         let input = self.input.read(cx);
         let cursor = input.index_for_mouse_position(position);
         let text = input.content.clone();
-        let words = self.checked_words(&text, self.active_twitch().as_ref());
+        let Some(pane) = self.pane_of(self.view.entity_id()) else {
+            return;
+        };
+        let words = self.checked_words(&text, pane);
         if let Some(range) = chat_rules::spelling::at(&words, cursor) {
             let mut choices = dict.suggest(&text[range.clone()]).words;
             choices.truncate(usize::try_from(self.spelling.count).unwrap_or(usize::MAX));

@@ -17,6 +17,11 @@ use serde_json::{Value, json};
 
 struct Host;
 
+/// Knows two emotes that all channels have, one without a width.
+struct WithGlobals {
+    layers: bool,
+}
+
 impl KickHost<(), ()> for Host {
     fn time_of_day(&self, _timestamp_ms: i64) -> TimeOfDay {
         TimeOfDay {
@@ -36,6 +41,34 @@ impl KickHost<(), ()> for Host {
 
     fn site_badge(&self, file: &str, title: &str) -> EmotePtr<()> {
         Arc::new(Emote::new(format!("{file}/{title}"), ()))
+    }
+}
+
+impl KickHost<(), ()> for WithGlobals {
+    fn time_of_day(&self, timestamp_ms: i64) -> TimeOfDay {
+        Host.time_of_day(timestamp_ms)
+    }
+
+    fn emote(&self, id: &str, name: &str) -> EmotePtr<()> {
+        Host.emote(id, name)
+    }
+
+    fn other_emote(&self, word: &str) -> Option<EmotePtr<()>> {
+        let mut emote = Emote::new(format!("global:{word}"), ());
+        emote.zero_width = word == "cvHazmat";
+        ["LUL", "cvHazmat"].contains(&word).then(|| Arc::new(emote))
+    }
+
+    fn layers_emotes(&self) -> bool {
+        self.layers
+    }
+
+    fn badge(&self, url: &str, title: &str) -> EmotePtr<()> {
+        Host.badge(url, title)
+    }
+
+    fn site_badge(&self, file: &str, title: &str) -> EmotePtr<()> {
+        Host.site_badge(file, title)
     }
 }
 
@@ -91,6 +124,36 @@ fn a_chat_message() {
             "37226:KEKW",
         ]
     );
+}
+
+#[test]
+fn emotes_that_all_channels_have() {
+    let channel = parse_channel(CHANNEL).expect("channel");
+    let mut said = data(MESSAGE, "ChatMessageEvent");
+    said["content"] = json!("LUL LULW [emote:1:wow] cvHazmat");
+    let line = |layers| {
+        let host = WithGlobals { layers };
+        chat_message(&said, &channel, &host).expect("line")
+    };
+    let apart = line(false);
+    assert_eq!(
+        shown(&apart)[4..],
+        ["global:LUL", "LULW", "1:wow", "global:cvHazmat"]
+    );
+    assert_eq!(apart.message_text, "LUL LULW wow cvHazmat");
+
+    let layered = line(true);
+    assert_eq!(shown(&layered)[4..], ["global:LUL", "LULW"]);
+    let Some(ElementKind::LayeredEmote { emotes, .. }) = layered
+        .elements
+        .iter()
+        .map(|element| &element.kind)
+        .find(|kind| matches!(kind, ElementKind::LayeredEmote { .. }))
+    else {
+        panic!("not layered");
+    };
+    let names: Vec<_> = emotes.iter().map(|layer| layer.ptr.name.as_str()).collect();
+    assert_eq!(names, ["1:wow", "global:cvHazmat"]);
 }
 
 #[test]

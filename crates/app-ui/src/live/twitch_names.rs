@@ -79,10 +79,16 @@ fn emotes(twitch: &Twitch, chat: &Chat) -> Names {
         add_emotes(&mut names, &own.ffz, "Channel FrankerFaceZ");
         add_emotes(&mut names, &own.seventv, "Channel 7TV");
     }
-    let [bttv, ffz, seventv] = providers.global_emotes();
-    add_emotes(&mut names, &bttv, "Global BetterTTV");
-    add_emotes(&mut names, &ffz, "Global FrankerFaceZ");
-    add_emotes(&mut names, &seventv, "Global 7TV");
+    add_everywhere(&mut names, twitch);
+    names
+}
+
+/// The emotes and emoji that work in every chat of Twitch and Kick.
+fn add_everywhere(names: &mut Names, twitch: &Twitch) {
+    let [bttv, ffz, seventv] = twitch.server.providers().global_emotes();
+    add_emotes(names, &bttv, "Global BetterTTV");
+    add_emotes(names, &ffz, "Global FrankerFaceZ");
+    add_emotes(names, &seventv, "Global 7TV");
     for emoji in twitch.emojis() {
         names.extend(emoji.short_codes.iter().map(|code| Name {
             search: code.clone(),
@@ -93,7 +99,6 @@ fn emotes(twitch: &Twitch, chat: &Chat) -> Names {
             emote: emoji.emote.clone(),
         }));
     }
-    names
 }
 
 /// `UserSource::initializeFromChannel`. Whoever spoke last comes first.
@@ -142,13 +147,31 @@ impl ChatWindow {
         }
     }
 
+    /// The names that `:` or `@` lists in the Kick chat of `slug`.
+    pub(super) fn kick_names(&self, kind: NameKind, slug: &str) -> Names {
+        let mut names = self.kick.names(slug, kind);
+        match kind {
+            NameKind::Emote => {
+                if let Some(twitch) = &self.twitch {
+                    add_everywhere(&mut names, twitch);
+                }
+            }
+            NameKind::User => {
+                let streamer = self.kick.display_name(slug);
+                let mut users = names.iter();
+                if !users.any(|name| name.search.eq_ignore_ascii_case(&streamer))
+                    && self.completion_flag(WITH_BROADCASTER, true)
+                {
+                    names.push(Name::user(streamer));
+                }
+            }
+        }
+        names
+    }
+
     /// Whether `word` is an emote or a chatter of `chat`, which the spell checker leaves alone
     /// (`InputHighlighter.cpp`).
     pub(super) fn is_twitch_name(&self, chat: &Chat, word: &str) -> bool {
-        let Some(twitch) = &self.twitch else {
-            return false;
-        };
-        let server = &twitch.server;
         let has = |emotes: &EmoteMap<ImageSet>| emotes.0.contains_key(word);
         if let Chat::Twitch(channel) = chat {
             let own = channel.emotes();
@@ -162,15 +185,37 @@ impl ChatWindow {
                 return true;
             }
         }
-        server.providers().global_emotes().iter().any(|e| has(e))
-            || has(&server.account_emotes().emotes)
+        self.works_everywhere(word)
     }
 
-    /// `TabCompletionModel::updateResults`: what the word before `cursor` can complete to.
-    pub(super) fn twitch_cycle(&self, chat: &Chat, text: &str, cursor: usize) -> Option<Cycle> {
-        let emotes = self.twitch_names(NameKind::Emote, chat);
+    /// The same for the Kick chat of `slug`.
+    pub(super) fn is_kick_name(&self, slug: &str, word: &str) -> bool {
+        let is_streamer = slug.eq_ignore_ascii_case(word);
+        self.kick.knows(slug, word)
+            || (is_streamer && self.completion_flag(WITH_BROADCASTER, true))
+            || self.works_everywhere(word)
+    }
+
+    /// Whether `word` is an emote of the Twitch account or one that all channels have.
+    fn works_everywhere(&self, word: &str) -> bool {
+        self.twitch.as_ref().is_some_and(|twitch| {
+            let server = &twitch.server;
+            let own = server.account_emotes();
+            own.emotes.0.contains_key(word) || server.providers().global_emote(word).is_some()
+        })
+    }
+
+    /// `TabCompletionModel::updateResults`: what the word before `cursor` can complete to in a
+    /// chat of Twitch or Kick, which has the names that `names` gives.
+    pub(super) fn chat_cycle(
+        &self,
+        names: impl Fn(NameKind) -> Names,
+        text: &str,
+        cursor: usize,
+    ) -> Option<Cycle> {
+        let emotes = names(NameKind::Emote);
         let emotes: Vec<EmoteItem<'_>> = emotes.iter().map(Name::emote_item).collect();
-        let users = self.twitch_names(NameKind::User, chat);
+        let users = names(NameKind::User);
         let lower: Vec<String> = users
             .iter()
             .map(|name| name.search.to_lowercase())

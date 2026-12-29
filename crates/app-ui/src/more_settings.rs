@@ -36,6 +36,7 @@ pub(crate) const SEVENTV_AVATARS: &str = "/misc/displaySevenTVAnimatedProfile";
 pub(crate) const THUMBNAIL_SIZE: &str = "/appearance/thumbnailSize";
 pub(crate) const HIDE_THUMBNAILS: &str = "/streamerMode/hideLinkThumbnails";
 pub(crate) const SUPPRESS_LIVE: &str = "/streamerMode/supressLiveNotifications";
+pub(crate) const ZERO_WIDTH: &str = "/emotes/enableZeroWidthEmotes";
 pub(crate) const PAINTS: &str = "/misc/displaySevenTVPaints";
 pub(crate) const PAINT_SHADOWS: &str = "/misc/displaySevenTVPaintShadows";
 pub(crate) const LARGE_SHADOWS: &str = "/misc/largeSevenTVPaintShadows";
@@ -97,7 +98,7 @@ pub(crate) const FLAGS: &[Flag] = &[
     flag("Correct ASCII art wrapping", "/appearance/messages/wrapAsciiArt", false),
     flag("Show watch streak header", WATCH_STREAK_HEADER, true),
     flag("Show Twitch GIFs", "/appearance/messages/showTwitchGifs", true),
-    flag("Enable zero-width emotes", "/emotes/enableZeroWidthEmotes", true),
+    flag("Enable zero-width emotes", ZERO_WIDTH, true),
     flag("Show unlisted 7TV emotes", "/emotes/showUnlistedSevenTVEmotes", false),
     flag("Show BetterTTV global emotes", "/emotes/bttv/global", true),
     flag("Show BetterTTV channel emotes", "/emotes/bttv/channel", true),

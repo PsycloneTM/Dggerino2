@@ -2372,7 +2372,8 @@ fn a_kick_split_shows_its_own_chat(cx: &mut TestAppContext) {
     chat.window.update(chat.cx, |chat, cx| {
         chat.open_list(PanelKind::Emotes, cx);
         assert_eq!(chat.emote_tab, lists::EmoteTab::Global);
-        assert_eq!(chat.free_emotes(lists::EmoteTab::Global).len(), 2);
+        // under the headings of Kick, BetterTTV, FrankerFaceZ and 7TV
+        assert_eq!(chat.free_emotes(lists::EmoteTab::Global).len(), 8);
         assert!(chat.free_emotes(lists::EmoteTab::Channel).is_empty());
     });
 
@@ -2552,6 +2553,142 @@ fn own_and_repeated_kick_messages_are_told_apart(cx: &mut TestAppContext) {
     kick_says(&mut chat, "e", "Another", "the very same words");
     assert!(kick_flags(&mut chat, start + 3).contains(MessageFlags::SIMILAR));
     assert!(!kick_flags(&mut chat, start + 4).contains(MessageFlags::SIMILAR));
+}
+
+/// Gives all channels the emotes "bttvNice", "ffzNice" and "stvNice".
+fn set_global_emotes(chat: &mut Chat) {
+    use chat_model::emote::{Emote, EmoteMap};
+    let emotes = ["bttvNice", "ffzNice", "stvNice"].map(|name| {
+        let emote = Emote::new(name, chat_images::ImageSet::default());
+        let emotes = std::iter::once((emote.name.clone(), Arc::new(emote)));
+        Arc::new(EmoteMap(emotes.collect()))
+    });
+    chat.window.read_with(chat.cx, |chat, _| {
+        let twitch = chat.twitch.as_ref().unwrap();
+        twitch.server.providers().set_global_emotes(emotes);
+    });
+}
+
+#[gpui::test]
+fn a_kick_chat_has_the_emotes_that_all_channels_have(cx: &mut TestAppContext) {
+    use chat_model::element::ElementKind;
+
+    let mut chat = open_kick(cx);
+    set_global_emotes(&mut chat);
+    let start = split_lines(&mut chat, 0).len();
+    kick_says(&mut chat, "a", "Someone", "so ffzNice and nice");
+    let shown = chat.window.read_with(chat.cx, |chat, _| {
+        let line = &chat.kick.backlog("streamer").unwrap()[start];
+        let mut kinds = line.elements.iter().map(|element| &element.kind);
+        kinds.any(|kind| matches!(kind, ElementKind::Emote { emote, .. } if emote.name.as_str() == "ffzNice"))
+    });
+    assert!(shown);
+
+    // the input box offers them, whoever has written, the streamer and the commands
+    for (typed, key, expected) in [
+        ("hi bttvN", "tab", "hi bttvNice "),
+        (":stvN", "enter", "stvNice "),
+        ("@some", "enter", "@Someone, "),
+        ("hi @strea", "enter", "hi @Streamer "),
+        ("/clearmess", "tab", "/clearmessages "),
+    ] {
+        chat.insert(typed);
+        chat.cx.run_until_parked();
+        chat.press(key);
+        assert_eq!(chat.text(), expected, "{typed}");
+        for _ in 0..expected.len() {
+            chat.press("backspace");
+        }
+    }
+
+    chat.window.update(chat.cx, |chat, cx| {
+        for (word, known) in [
+            ("ffzNice", true),
+            ("someone", true),
+            ("STREAMER", true),
+            ("nicee", false),
+        ] {
+            assert_eq!(chat.is_kick_name("streamer", word), known, "{word}");
+        }
+        chat.open_list(PanelKind::Emotes, cx);
+        chat.emote_query = "nice".to_owned();
+        chat.fill_emotes(cx);
+        let lines = chat.emote_view.read(cx).messages();
+        let headings: Vec<_> = lines
+            .map(|line| line.message_text.clone())
+            .filter(|text| !text.is_empty())
+            .collect();
+        assert_eq!(
+            headings[..3],
+            [
+                "BetterTTV (Global)",
+                "FrankerFaceZ (Global)",
+                "7TV (Global)"
+            ]
+        );
+    });
+}
+
+#[gpui::test]
+fn a_kick_message_marks_its_tab_and_is_listed_if_it_mentions(cx: &mut TestAppContext) {
+    use super::tabs::TabMark;
+
+    let mut chat = open_kick(cx);
+    let marks = |chat: &mut Chat| {
+        chat.window.read_with(chat.cx, |chat, _| {
+            chat.marks.values().copied().collect::<Vec<_>>()
+        })
+    };
+    let mentions = |chat: &mut Chat| {
+        chat.window.read_with(chat.cx, |chat, _| {
+            let server = &chat.twitch.as_ref().unwrap().server;
+            let lines = server.special_channels().mentions.message_snapshot();
+            let texts = lines.iter().map(|line| line.message_text.clone());
+            texts.collect::<Vec<_>>()
+        })
+    };
+    chat.window.update(chat.cx, |chat, _| {
+        let row = json!({"id": "a", "type": "message", "pattern": "ping"});
+        chat.rules.set_list("/highlighting/highlights2", &[row]);
+    });
+    kick_says(&mut chat, "a", "Someone", "ping on screen");
+    assert_eq!(marks(&mut chat), []);
+    assert_eq!(mentions(&mut chat), ["ping on screen"]);
+
+    let kick_tab = chat.window.update(chat.cx, |chat, cx| {
+        let kick_tab = chat.tabs.selected().unwrap();
+        let second = chat.tabs.tabs()[1].id;
+        chat.switch_tab(cx, |tabs| tabs.select(second));
+        kick_tab
+    });
+    chat.cx.run_until_parked();
+    // what the window itself says marks nothing
+    chat.window
+        .update(chat.cx, |chat, cx| chat.kick_notice("streamer", "own", cx));
+    assert_eq!(marks(&mut chat), []);
+    kick_says(&mut chat, "b", "Someone", "hi");
+    assert_eq!(marks(&mut chat), [TabMark::NewMessage]);
+    kick_says(&mut chat, "c", "Someone", "ping again");
+    assert_eq!(marks(&mut chat), [TabMark::Highlighted]);
+    assert_eq!(mentions(&mut chat), ["ping on screen", "ping again"]);
+
+    // the name of the channel leads there, and not to one of Twitch
+    let link = chat.window.read_with(chat.cx, |chat, _| {
+        let server = &chat.twitch.as_ref().unwrap().server;
+        let lines = server.special_channels().mentions.message_snapshot();
+        let mut links = lines[0].elements.iter().map(|element| element.link.clone());
+        let is_jump =
+            |link: &chat_model::link::Link| link.kind == chat_model::link::LinkType::JumpToChannel;
+        links.find(is_jump).unwrap()
+    });
+    assert_eq!(link.value, ":kick:streamer");
+    chat.window
+        .update(chat.cx, |chat, cx| chat.follow_link(&link, 0, cx));
+    chat.cx.run_until_parked();
+    let selected = chat
+        .window
+        .read_with(chat.cx, |chat, _| chat.tabs.selected());
+    assert_eq!(selected, Some(kick_tab));
 }
 
 #[gpui::test]

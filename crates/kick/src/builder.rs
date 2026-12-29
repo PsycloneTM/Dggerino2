@@ -17,6 +17,9 @@ use serde_json::Value;
 use crate::api::ChannelInfo;
 use crate::time::parse_iso8601_ms;
 
+/// What the link to a Kick channel begins with, to tell it from one of Twitch.
+pub const LINK_PREFIX: &str = ":kick:";
+
 /// A message that was shown before.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Said {
@@ -42,6 +45,16 @@ pub trait KickHost<Img, Set> {
 
     /// The emote with this id (`KickEmotes::emoteForID`).
     fn emote(&self, id: &str, name: &str) -> EmotePtr<Set>;
+
+    /// The emote of FrankerFaceZ, BetterTTV or 7TV that `word` stands for (`lookupEmote`).
+    fn other_emote(&self, _word: &str) -> Option<EmotePtr<Set>> {
+        None
+    }
+
+    /// Whether emotes without a width go on top of the one before them.
+    fn layers_emotes(&self) -> bool {
+        true
+    }
 
     /// Takes the emoji out of `text` (`Emojis::parse`).
     fn split_emoji<'a>(&self, text: &'a str) -> Vec<Piece<'a, Set>> {
@@ -170,7 +183,10 @@ pub(crate) fn append_content<Img, Set>(
                 Part::Text(piece) => {
                     for piece in host.split_emoji(piece) {
                         match piece {
-                            Piece::Text(word) => builder.add_word_from_user_message(word),
+                            Piece::Text(word) => match host.other_emote(word) {
+                                Some(emote) => builder.append_emote(emote, host.layers_emotes()),
+                                None => builder.add_word_from_user_message(word),
+                            },
                             Piece::Emoji(emoji) => {
                                 let color = builder.text_color();
                                 builder.append(MessageElement::emote(
@@ -351,7 +367,10 @@ pub fn chat_message<Img, Set>(
             MessageColor::System,
             FontStyle::ChatMedium,
         ))
-        .set_link(Link::new(LinkType::JumpToChannel, channel.slug.as_str()));
+        .set_link(Link::new(
+            LinkType::JumpToChannel,
+            format!("{LINK_PREFIX}{}", channel.slug),
+        ));
     builder.append(MessageElement::timestamp(
         host.time_of_day(timestamp_ms),
         MessageElementFlags::empty(),

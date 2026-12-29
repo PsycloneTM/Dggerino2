@@ -564,7 +564,7 @@ impl ChatWindow {
     }
 
     /// Marks the other tabs with chat for a new message.
-    pub(super) fn mark_tabs(&mut self, message: &ChatMessage, cx: &mut Context<Self>) {
+    pub(super) fn mark_dgg_tabs(&mut self, message: &ChatMessage, cx: &mut Context<Self>) {
         let flags = message.flags.get();
         // not for the history shown on connecting
         if flags
@@ -577,29 +577,44 @@ impl ChatWindow {
         } else {
             TabMark::NewMessage
         };
+        self.mark_tabs(&Source::dgg(), message, mark, cx);
+    }
+
+    /// Marks the tabs that have the chat `source`, for a new message there.
+    pub(super) fn mark_tabs(
+        &mut self,
+        source: &Source,
+        message: &ChatMessage,
+        mark: TabMark,
+        cx: &mut Context<Self>,
+    ) {
         // the filters of the chats on screen, in any window
         let mut on_screen = Vec::new();
         for id in self.window_ids() {
             self.in_window(id, |this| {
                 let (_, splits) = indexed(this.selected_root().cloned());
-                let chats = splits.into_iter().filter(|split| split.kind == "dgg");
+                let chats = splits
+                    .into_iter()
+                    .filter(|split| Source::of(split) == *source);
                 on_screen.extend(chats.map(|split| split.filters));
             });
         }
         for id in self.window_ids() {
             self.in_window(id, |this| {
-                this.mark_tabs_here(mark, message, &on_screen, cx);
+                this.mark_tabs_here(source, mark, message, &on_screen, cx);
             });
         }
     }
 
     fn mark_tabs_here(
         &mut self,
+        source: &Source,
         mark: TabMark,
         message: &ChatMessage,
         on_screen: &[Vec<String>],
         cx: &mut Context<Self>,
     ) {
+        let user = self.user_of(source);
         let selected = self.tabs.selected();
         for tab in self.tabs.tabs() {
             if selected == Some(tab.id) || !tab.content.highlights_enabled {
@@ -612,10 +627,9 @@ impl ChatWindow {
             let (_, splits) = indexed(tab.content.root.clone());
             // nor one that is on screen already (`NotebookTab::shouldMessageHighlight`)
             let shown = splits.iter().any(|split| {
-                split.kind == "dgg"
+                Source::of(split) == *source
                     && !on_screen.contains(&split.filters)
-                    && SplitFilters::new(&self.rules, &self.user_name, &split.filters)
-                        .shows(message)
+                    && SplitFilters::new(&self.rules, &user, &split.filters).shows(message)
             });
             if shown {
                 self.marks.insert(tab.id, mark);

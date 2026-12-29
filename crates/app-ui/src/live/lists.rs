@@ -334,7 +334,11 @@ impl ChatWindow {
             (Some(chat), Some(twitch)) => twitch_lists::find(twitch, chat, name),
             _ => {
                 let entry = self.emotes.iter().find(|entry| entry.name == name);
-                entry.map(|entry| entry.emote.clone())
+                let global = || {
+                    let twitch = self.twitch.as_ref().filter(|_| self.emotes_of.is_some())?;
+                    twitch.server.providers().global_emote(name)
+                };
+                entry.map(|entry| entry.emote.clone()).or_else(global)
             }
         }
     }
@@ -409,7 +413,13 @@ impl ChatWindow {
         };
         let mut rows = match (&self.emote_chat, &self.twitch) {
             (Some(chat), Some(twitch)) => twitch_lists::found(twitch, chat, keep),
-            _ => self.emote_groups(|entry| keep(&entry.emote)),
+            (_, twitch) => {
+                let mut rows = self.emote_groups(|entry| keep(&entry.emote));
+                if let Some(twitch) = twitch.as_ref().filter(|_| self.emotes_of.is_some()) {
+                    rows.extend(twitch_lists::found_global(twitch, keep));
+                }
+                rows
+            }
         };
         if tags.is_empty() {
             let table = self.emoji_table();
@@ -440,7 +450,11 @@ impl ChatWindow {
         if tab != place {
             return Vec::new();
         }
-        self.emote_groups(|entry| entry.access == EmoteAccess::Everyone)
+        let mut rows = self.emote_groups(|entry| entry.access == EmoteAccess::Everyone);
+        if let Some(twitch) = self.twitch.as_ref().filter(|_| self.emotes_of.is_some()) {
+            rows.extend(twitch_lists::global(twitch));
+        }
+        rows
     }
 
     pub(super) fn fill_emotes(&mut self, cx: &mut Context<Self>) {

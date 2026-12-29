@@ -1526,7 +1526,7 @@ impl ChatWindow {
                         perf.recent.push_back(message.clone());
                     }
                 }
-                self.mark_tabs(&message, cx);
+                self.mark_dgg_tabs(&message, cx);
                 self.push_message(message, cx);
             }
             Update::Replace {
@@ -3051,15 +3051,13 @@ impl ChatWindow {
             _ => {
                 self.cycle = None;
                 if let Some(chat) = self.active_twitch() {
-                    self.cycle = self.twitch_cycle(&chat, &text, cursor);
+                    let names = |kind| self.twitch_names(kind, &chat);
+                    self.cycle = self.chat_cycle(names, &text, cursor);
                     self.apply_completion(window, cx);
                 } else if let Some(slug) = self.active_kick() {
-                    let of = |kind| {
-                        let names = self.kick.names(&slug, kind);
-                        names.into_iter().map(|name| name.tab).collect::<Vec<_>>()
-                    };
-                    let (emotes, nicks) = (of(NameKind::Emote), of(NameKind::User));
-                    self.start_completion(&text, cursor, &emotes, &nicks, window, cx);
+                    let names = |kind| self.kick_names(kind, &slug);
+                    self.cycle = self.chat_cycle(names, &text, cursor);
+                    self.apply_completion(window, cx);
                 } else {
                     // Fails only if the chat thread is gone.
                     let _ = self.typed.send(Command::Complete { text, cursor });
