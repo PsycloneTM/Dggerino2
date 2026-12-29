@@ -11,8 +11,14 @@ use app_core::{
 use gpui::{Context, Entity, EntityId, Subscription, Window};
 
 use super::{
-    BannerView, ChatMessage, ChatWindow, chat_input_style, chat_view, filters::SplitFilters,
-    menu_commands, scrollback, stream_tip::HeaderThumbnail, tabs, twitch::is_twitch,
+    BannerView, ChatMessage, ChatWindow, chat_input_style, chat_view,
+    filters::SplitFilters,
+    menu_commands,
+    replies::{Reply, ThreadPane, can_reply},
+    scrollback,
+    stream_tip::HeaderThumbnail,
+    tabs,
+    twitch::is_twitch,
 };
 use crate::input;
 use crate::twitch::{Chat, Listening};
@@ -54,6 +60,10 @@ pub(super) struct Pane {
     /// The ids of the split's filters, as saved.
     pub(super) filter_ids: Vec<String>,
     pub(super) filters: SplitFilters,
+    /// What its input box replies to.
+    pub(super) reply: Option<Reply>,
+    /// Set if it is not a split but the window of a reply thread.
+    pub(super) thread: Option<ThreadPane>,
     /// Swapped into the window while this split is the selected one.
     history: InputHistory,
     _events: [Subscription; 2],
@@ -83,6 +93,15 @@ pub(super) fn placeholder(name: &str) -> String {
     }
 }
 
+/// The hint in the window of a reply thread.
+pub(super) fn thread_placeholder(name: &str) -> String {
+    if name == "anonymous" {
+        placeholder(name)
+    } else {
+        format!("Reply as {name}...")
+    }
+}
+
 /// Whether a split below `node` shows something of Twitch.
 fn shows_twitch(node: &LayoutNode) -> bool {
     match &node.node {
@@ -92,11 +111,12 @@ fn shows_twitch(node: &LayoutNode) -> bool {
 }
 
 impl ChatWindow {
-    /// The panes of every tab of every window.
+    /// The panes of every tab of every window, and those of reply threads.
     fn all_panes(&self) -> impl Iterator<Item = &Pane> {
         std::iter::once(&self.panes)
             .chain(self.parked.iter().map(|surface| &surface.panes))
             .flat_map(|panes| panes.values().flatten().flatten())
+            .chain(&self.threads)
     }
 
     /// The pane with the view of this ID, on any tab.
@@ -109,7 +129,15 @@ impl ChatWindow {
         std::iter::once(&mut self.panes)
             .chain(parked)
             .flat_map(|panes| panes.values_mut().flatten().flatten())
+            .chain(&mut self.threads)
             .find(|pane| pane.view.entity_id() == view)
+    }
+
+    /// The ID of the view above `input`.
+    pub(super) fn view_of_input(&self, input: &Entity<input::TextInput>) -> Option<EntityId> {
+        let mut panes = self.all_panes();
+        let pane = panes.find(|pane| pane.input == *input)?;
+        Some(pane.view.entity_id())
     }
 
     /// The input boxes of the splits that `which` picks.
@@ -124,9 +152,15 @@ impl ChatWindow {
         panes.map(|pane| pane.view.clone()).collect()
     }
 
-    /// Every split's view, on any tab.
+    /// Every split's view, on any tab, and those of reply threads.
     pub(super) fn chat_views(&self) -> Vec<Entity<BannerView>> {
         self.all_panes().map(|pane| pane.view.clone()).collect()
+    }
+
+    /// Every split's view, on any tab.
+    pub(super) fn split_views(&self) -> Vec<Entity<BannerView>> {
+        let splits = self.all_panes().filter(|pane| pane.thread.is_none());
+        splits.map(|pane| pane.view.clone()).collect()
     }
 
     /// Every split's input box, on any tab.
@@ -228,6 +262,42 @@ impl ChatWindow {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Pane {
+        let mut pane = self.empty_pane(Source::of(split), &split.filters, window, cx);
+        self.show_source(&mut pane, cx);
+        pane
+    }
+
+    /// The pane of the window of a reply thread, still without its messages.
+    pub(super) fn new_thread_pane(
+        &self,
+        source: Source,
+        thread: ThreadPane,
+        reply: Reply,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Pane {
+        let mut pane = self.empty_pane(source, &[], window, cx);
+        self.show_source(&mut pane, cx);
+        pane.view.update(cx, |view, cx| {
+            view.clear_messages(cx);
+            view.set_replies(false);
+            view.set_thread();
+        });
+        let hint = thread_placeholder(&self.twitch_name());
+        pane.input
+            .update(cx, |input, cx| input.set_placeholder(hint, cx));
+        pane.reply = Some(reply);
+        pane.thread = Some(thread);
+        pane
+    }
+
+    fn empty_pane(
+        &self,
+        source: Source,
+        filters: &[String],
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Pane {
         let (view, view_events) = chat_view(&self.appearance, window, cx);
         let hide = self.hide_settings();
         view.update(cx, |view, cx| {
@@ -242,23 +312,25 @@ impl ChatWindow {
             cx,
         );
         input.update(cx, |input, _| input.set_chat_draft());
-        let input_events = cx.observe(&input, |this: &mut Self, input, cx| {
+        let input_events = cx.observe_in(&input, window, |this: &mut Self, input, window, cx| {
+            this.check_reply(&input, cx);
+            this.complete_whisper(&input, window, cx);
             if input == this.input {
                 this.update_names(cx);
             }
         });
-        let mut pane = Pane {
+        Pane {
             view,
             input,
-            source: Source::of(split),
+            source,
             twitch: None,
-            filter_ids: split.filters.clone(),
+            filter_ids: filters.to_vec(),
             filters: SplitFilters::default(),
+            reply: None,
+            thread: None,
             history: InputHistory::default(),
             _events: [view_events, input_events],
-        };
-        self.show_source(&mut pane, cx);
-        pane
+        }
     }
 
     /// Has the pane show the channel of its `source` (`Split::setChannel`).
@@ -283,7 +355,15 @@ impl ChatWindow {
         } else {
             pane.twitch_messages()
         };
+        // it was in the channel shown before
+        if pane.reply.take().is_some() {
+            pane.input
+                .update(cx, |input, _| input.set_dimmed(String::new()));
+        }
+        let replies = pane.twitch.is_some() && can_reply(&pane.source.kind);
         pane.view.update(cx, |view, cx| {
+            view.set_replies(replies);
+            view.clear_reply_target(false, cx);
             view.clear_messages(cx);
             for message in messages {
                 view.push(message, cx);
@@ -359,6 +439,7 @@ impl ChatWindow {
     /// Makes the panes of the open tab, and turns to that of the selected split.
     pub(super) fn sync_panes(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.panes.retain(|&tab, _| self.tabs.contains(tab));
+        self.close_orphaned_threads(cx);
         self.tell_visible_channels();
         // The channels of the tabs that were not opened yet are joined too.
         let tabs = self.tabs.tabs().iter();
@@ -392,25 +473,32 @@ impl ChatWindow {
             || self.history_search.read(cx).focus_handle.is_focused(window);
         // what belongs to the box left behind
         self.end_history_search(window, cx);
-        self.cycle = None;
-        self.names = None;
-        self.names_for = Default::default();
-        for pane in self.panes.values_mut().flatten().flatten() {
-            if pane.view == self.view {
-                std::mem::swap(&mut self.history, &mut pane.history);
-            }
-        }
-        for pane in self.panes.values_mut().flatten().flatten() {
-            if pane.view == view {
-                std::mem::swap(&mut self.history, &mut pane.history);
-            }
-        }
-        self.view = view;
-        self.input = input;
+        self.switch_input(view, input);
         if typing {
             let focus = self.input.read(cx).focus_handle.clone();
             window.focus(&focus, cx);
         }
+    }
+
+    /// Makes `view` and `input` those in use, with what was sent from there.
+    pub(super) fn switch_input(
+        &mut self,
+        view: Entity<BannerView>,
+        input: Entity<input::TextInput>,
+    ) {
+        self.cycle = None;
+        self.names = None;
+        self.names_for = Default::default();
+        for used in [&self.view, &view] {
+            let splits = self.panes.values_mut().flatten().flatten();
+            for pane in splits.chain(&mut self.threads) {
+                if pane.view == *used {
+                    std::mem::swap(&mut self.history, &mut pane.history);
+                }
+            }
+        }
+        self.view = view;
+        self.input = input;
     }
 
     /// Selects the split that `view` is in, for what was clicked in it.
@@ -420,6 +508,10 @@ impl ChatWindow {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if let Some(thread) = self.threads.iter().find(|pane| pane.view == *view) {
+            self.activate(view.clone(), thread.input.clone(), window, cx);
+            return;
+        }
         let found = self.panes.iter().find_map(|(&tab, panes)| {
             panes.iter().enumerate().find_map(|(index, pane)| {
                 pane.as_ref()

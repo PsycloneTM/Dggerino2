@@ -9,6 +9,8 @@ use app_core::SettingsStore;
 use serde_json::Value;
 
 pub(crate) const REPLY_BUTTON: &str = "/appearance/showReplyButton";
+pub(crate) const REPLY_CONTEXT: &str = "/appearance/hideReplyContext";
+pub(crate) const AUTO_CLOSE_THREADS: &str = "/behaviour/autoCloseThreadPopup";
 pub(crate) const HIDE_SIMILAR: &str = "/similarity/hideSimilar";
 pub(crate) const WATCH_STREAK_HEADER: &str = "/appearance/messages/watchstreaks/showHeader";
 pub(crate) const HIDE_RESTRICTED: &str = "/streamerMode/hideRestrictedUsers";
@@ -110,6 +112,9 @@ pub(crate) const FLAGS: &[Flag] = &[
     flag("Load message history on connect", "/misc/twitch/loadMessageHistoryOnConnect", true),
     flag("Combine multiple bit tips into one", "/emotes/stackBits", false),
     flag("Messages in /mentions highlights tab", "/highlighting/mentions", true),
+    inverted("Show message reply context", REPLY_CONTEXT),
+    flag("Show message reply button", REPLY_BUTTON, false),
+    flag("Automatically close reply thread popup when it loses focus", AUTO_CLOSE_THREADS, false),
     flag("Strip leading mention in replies", "/appearance/stripReplyMention", true),
     flag("Show shared chat badge for all messages", "/behaviour/sharedChatAlwaysShowBadge", true),
 ];

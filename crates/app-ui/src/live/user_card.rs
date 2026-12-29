@@ -325,7 +325,12 @@ impl ChatWindow {
     }
 
     /// A small picture that is clicked, with a tooltip.
-    fn card_icon(&self, id: &'static str, path: &'static str, tip: &'static str) -> Stateful<Div> {
+    pub(super) fn card_icon(
+        &self,
+        id: &'static str,
+        path: &'static str,
+        tip: &'static str,
+    ) -> Stateful<Div> {
         let background = self.color("splits.background");
         let foreground = self.color("messages.textColors.regular");
         div()

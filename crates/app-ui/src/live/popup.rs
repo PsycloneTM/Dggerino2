@@ -45,6 +45,8 @@ pub(super) enum PopupKind {
     Moving,
     /// "How to... add/split" (`Split::explainSplitting`).
     Splitting,
+    /// A reply thread, by its number (see `replies`).
+    Thread(u64),
     /// A popup chat window with its own tabs (see `surfaces`).
     Window(u64),
 }
@@ -89,6 +91,8 @@ impl PopupKind {
             Self::ChangeChannel => "Change channel",
             Self::Moving => "Moving",
             Self::Splitting => "Splitting",
+            // followed by its author and channel
+            Self::Thread(_) => "Reply Thread",
             Self::Window(_) => "Dggerino",
         }
     }
@@ -112,6 +116,7 @@ impl PopupKind {
             Self::RenameTab => (240.0, 108.0),
             Self::ChangeChannel => (300.0, 320.0),
             Self::Moving | Self::Splitting => (470.0, 420.0),
+            Self::Thread(_) => (402.0, 165.0),
             Self::Window(_) => (300.0, 500.0),
         }
     }
@@ -207,6 +212,7 @@ impl Popup {
                 Some(chat.search_input.clone()),
             ),
             PopupKind::UserCard => (Some(chat.card_view.clone()), None),
+            PopupKind::Thread(id) => (chat.thread_pane(id).map(|pane| pane.view.clone()), None),
             PopupKind::Embeds => (None, Some(chat.embeds_search.clone())),
             PopupKind::FontPicker => (None, Some(chat.dialogs.search_input())),
             PopupKind::Login => (None, Some(chat.login.key_input())),
@@ -228,6 +234,12 @@ impl Popup {
             if let (Some(chat), "openTab", Some(tab)) = (&emotes, hotkey.action.as_str(), first) {
                 // fails only once the application is going
                 let _ = chat.update(cx, |chat, cx| chat.emote_tab_hotkey(tab, cx));
+                cx.stop_propagation();
+                return;
+            }
+            if let (PopupKind::Thread(id), "pin") = (self.kind, hotkey.action.as_str()) {
+                // fails only once the application is going
+                let _ = self.chat.update(cx, |chat, cx| chat.pin_thread(id, cx));
                 cx.stop_propagation();
                 return;
             }
@@ -305,7 +317,10 @@ pub(super) fn window_popup(
         cx.observe(chat, |_, _, cx| cx.notify()).detach();
         cx.observe_window_activation(window, move |popup: &mut Popup, window, cx| {
             if window.is_window_active() {
-                let _ = popup.chat.update(cx, |chat, _| chat.enter(id));
+                let _ = popup.chat.update(cx, |chat, _| {
+                    chat.enter(id);
+                    chat.leave_thread();
+                });
             } else {
                 let _ = popup.chat.update(cx, |chat, cx| {
                     chat.mark_last_read(id, cx);
@@ -330,7 +345,7 @@ pub(super) fn window_popup(
 
 impl ChatWindow {
     /// What a popup shows, in the theme's colours and fonts.
-    fn popup_body(&mut self, kind: PopupKind, window: &Window, cx: &mut Context<Self>) -> Div {
+    fn popup_body(&mut self, kind: PopupKind, window: &mut Window, cx: &mut Context<Self>) -> Div {
         let body = div()
             .size_full()
             .overflow_hidden()
@@ -352,6 +367,7 @@ impl ChatWindow {
             }
             PopupKind::Search => body.child(self.search_body()),
             PopupKind::UserCard => body.child(self.user_card_body(cx)),
+            PopupKind::Thread(id) => body.child(self.thread_body(id, window, cx)),
             PopupKind::Embeds => body.child(self.embeds_body(window, cx)),
             PopupKind::Filters => body.child(self.filters_body(cx)),
             PopupKind::FontPicker
@@ -418,7 +434,7 @@ impl ChatWindow {
     fn open_now(&mut self, kind: PopupKind, cx: &mut Context<Self>) {
         if kind == PopupKind::Search {
             self.search_sources = if self.search_everywhere {
-                self.chat_views()
+                self.split_views()
             } else {
                 let pane = self.pane(self.selected_split());
                 pane.map(|pane| pane.view.clone()).into_iter().collect()
@@ -482,6 +498,7 @@ impl ChatWindow {
             | PopupKind::Filters
             | PopupKind::Moving
             | PopupKind::Splitting
+            | PopupKind::Thread(_)
             | PopupKind::Window(_) => None,
         };
         // filled once there is a window; noted first, so that filling them changes nothing
@@ -499,20 +516,34 @@ impl ChatWindow {
             PopupKind::ChangeChannel => self.channel_dialog.texts(),
             _ => Vec::new(),
         };
-        let (width, height) = kind.size();
+        let thread = match kind {
+            PopupKind::Thread(id) => self.thread_window(id),
+            _ => None,
+        };
+        let (mut width, mut height) = kind.size();
         let title: SharedString = match kind {
             PopupKind::Highlight => self.highlight_editor.title(),
             PopupKind::Hotkey => self.hotkey_title().into(),
             PopupKind::ChangeChannel => self.channel_dialog.title().into(),
             PopupKind::Window(_) => super::window_title().into(),
-            _ => kind.title().into(),
+            _ => match &thread {
+                Some((title, ..)) => title.clone().into(),
+                None => kind.title().into(),
+            },
         };
         // As in C++, a card that closes by itself has no title bar.
-        let frameless = kind == PopupKind::UserCard && self.card_auto_closes();
+        let thread_closes = thread.as_ref().is_some_and(|(_, closes, _)| *closes);
+        if thread_closes {
+            // its margins are 14 px wider
+            (width, height) = (width + 28.0, height + 28.0);
+        }
+        let frameless = thread_closes || kind == PopupKind::UserCard && self.card_auto_closes();
         let size = size(px(width), px(height));
         let parent = self.dialog_parent(kind, cx);
         let bounds = if kind == PopupKind::List(PanelKind::Viewers) {
             self.user_list_bounds(cx)
+        } else if let Some((_, _, corner)) = thread {
+            Bounds::new(corner, size)
         } else {
             let over_chat = [
                 PopupKind::Settings,
@@ -602,6 +633,27 @@ impl ChatWindow {
                         {
                             window.remove_window();
                         }
+                    })
+                    .detach();
+                }
+                if let PopupKind::Thread(id) = kind {
+                    let mut was_active = window.is_window_active();
+                    cx.observe_window_activation(window, move |popup: &mut Popup, window, cx| {
+                        if window.is_window_active() {
+                            was_active = true;
+                            return;
+                        }
+                        let chat = popup.chat.upgrade();
+                        if was_active
+                            && chat.is_some_and(|chat| chat.read(cx).thread_closes_on_blur(id))
+                        {
+                            window.remove_window();
+                        }
+                    })
+                    .detach();
+                    cx.on_release(move |popup: &mut Popup, cx| {
+                        // fails only once the application is going
+                        let _ = popup.chat.update(cx, |chat, _| chat.thread_closed(id));
                     })
                     .detach();
                 }

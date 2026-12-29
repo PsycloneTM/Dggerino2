@@ -52,7 +52,10 @@ pub(super) fn chat_flags(appearance: &Appearance) -> Flags {
     } else {
         Flags::EMOTE_TEXT
     };
-    flags |= Flags::MENTION | Flags::BITS_AMOUNT | Flags::REPLIED_MESSAGE | Flags::COLLAPSED;
+    flags |= Flags::MENTION | Flags::BITS_AMOUNT | Flags::COLLAPSED;
+    if !appearance.more.is_on(more::REPLY_CONTEXT) {
+        flags |= Flags::REPLIED_MESSAGE;
+    }
     flags |= Flags::CHANNEL_POINT_REWARD | Flags::TWITCH_GIF | Flags::BADGE_SHARED_CHANNEL;
     flags |= if appearance.animate {
         Flags::BITS_ANIMATED

@@ -51,6 +51,7 @@ mod menus;
 mod pages;
 mod panes;
 mod popup;
+mod replies;
 mod resize;
 mod ripple;
 mod search;
@@ -1222,6 +1223,9 @@ struct ChatWindow {
     unopened: Vec<surfaces::Unopened>,
     /// The other windows. No handle yet while one is opening.
     popups: Vec<(PopupKind, Option<WindowHandle<popup::Popup>>)>,
+    /// The windows of reply threads.
+    threads: Vec<panes::Pane>,
+    unopened_threads: Vec<replies::UnopenedThread>,
     accounts: AccountManager,
     /// `None` if it could not start.
     twitch: Option<Twitch>,
@@ -1697,9 +1701,19 @@ impl ChatWindow {
             ViewEvent::Insert(text) => {
                 let focus = self.input.read(cx).focus_handle.clone();
                 window.focus(&focus, cx);
-                self.input
+                self.click_input()
                     .update(cx, |input, cx| input.insert(text, window, cx));
             }
+            ViewEvent::Mention(name) => {
+                let focus = self.input.read(cx).focus_handle.clone();
+                window.focus(&focus, cx);
+                self.mention(name, window, cx);
+            }
+            ViewEvent::Reply { message, to_root } => {
+                self.reply_to(*message, *to_root, window, cx);
+            }
+            ViewEvent::ViewThread(message) => self.view_thread(*message, window, cx),
+            ViewEvent::Follow(link, message) => self.follow_link(link, *message, cx),
             ViewEvent::Reconnect => self.request_reconnect(cx),
             ViewEvent::UserCard(nick) => self.open_user_card(nick, cx),
             ViewEvent::MessageCommand(run) => self.run_message_command(run, cx),
@@ -1731,7 +1745,7 @@ impl ChatWindow {
         };
         if let Some(line) = self.execute(&value, cx)
             && !line.is_empty()
-            && !self.say(line)
+            && !self.say(line, None)
         {
             tracing::warn!("could not send the command: the chat thread is gone");
         }
@@ -2253,11 +2267,16 @@ impl ChatWindow {
                 })
                 .child(length.to_string())
         });
+        let in_thread = pane.thread.is_some();
         let row = div()
             .debug_selector(|| "input-row".to_owned())
             .on_mouse_down(
                 gpui::MouseButton::Right,
                 cx.listener(move |this, event: &gpui::MouseDownEvent, window, cx| {
+                    // the window of a thread draws no menus
+                    if in_thread {
+                        return;
+                    }
                     this.activate(menu_view.clone(), menu_input.clone(), window, cx);
                     let mut can = this.input.read(cx).editable();
                     can.paste = cx
@@ -2322,6 +2341,7 @@ impl ChatWindow {
         div()
             .flex_none()
             .when(hidden, |frame| frame.h(px(0.0)).overflow_hidden())
+            .children(self.reply_box(pane, cx))
             .child(row)
     }
 
@@ -2843,13 +2863,13 @@ impl ChatWindow {
     }
 
     /// Sends a line to the split's chat. Returns false if the chat thread is gone.
-    fn say(&self, line: String) -> bool {
+    fn say(&self, line: String, reply_to: Option<&str>) -> bool {
         let Some(chat) = self.active_twitch() else {
             return self.typed.send(Command::Say(line)).is_ok();
         };
         // nothing can be sent to the other ones
         if let (Chat::Twitch(channel), Some(twitch)) = (chat, &self.twitch) {
-            twitch.server.send_message(channel.name(), &line, None);
+            twitch.server.send_message(channel.name(), &line, reply_to);
         }
         true
     }
@@ -2858,13 +2878,18 @@ impl ChatWindow {
     fn send(&mut self, keep: bool, window: &mut Window, cx: &mut Context<Self>) {
         self.end_history_search(window, cx);
         // Line breaks are sent as spaces (`SplitInput::handleSendMessage`).
+        let reply = self.reply().cloned();
         let text = self.input.read(cx).content.replace('\n', " ");
-        if text.is_empty() {
+        let text = reply
+            .as_ref()
+            .map_or(text.as_str(), |reply| reply.body(&text));
+        let text = text.to_owned();
+        if text.is_empty() && reply.is_none() {
             return;
         }
         // Kept in the box if the chat thread is gone.
         let sent = match self.execute(&text, cx) {
-            Some(line) => self.say(line),
+            Some(line) => self.say(line, reply.as_ref().map(replies::Reply::id)),
             None => true,
         };
         if sent {
@@ -3244,6 +3269,7 @@ pub(crate) fn open_chat(saved: Option<Saved>, replaced: Option<AnyWindowHandle>,
                 cx.observe_window_activation(window, |this: &mut ChatWindow, window, cx| {
                     if window.is_window_active() {
                         this.enter(surfaces::MAIN);
+                        this.leave_thread();
                     } else {
                         this.mark_last_read(surfaces::MAIN, cx);
                         this.in_window(surfaces::MAIN, |this| this.close_menus_later(cx));
@@ -3503,6 +3529,8 @@ pub(crate) fn open_chat(saved: Option<Saved>, replaced: Option<AnyWindowHandle>,
                     parked: Vec::new(),
                     unopened: popups,
                     popups: Vec::new(),
+                    threads: Vec::new(),
+                    unopened_threads: Vec::new(),
                     accounts,
                     twitch,
                     _twitch_updates: twitch_updates,

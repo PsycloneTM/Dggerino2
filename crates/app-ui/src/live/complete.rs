@@ -18,7 +18,7 @@ use gpui::{
     size,
 };
 
-use super::{ChatWindow, Command};
+use super::{ChatWindow, Command, replies::Reply};
 use crate::{
     images::{PaintImage, RenderCache},
     twitch::Chat,
@@ -122,6 +122,8 @@ pub(super) struct NameList {
     wheel: f32,
     /// `None` on destiny.gg.
     mention: Option<Mention>,
+    /// The mention that a reply begins with.
+    reply: String,
     images: Rc<RefCell<RenderCache>>,
 }
 
@@ -134,7 +136,7 @@ impl NameList {
         }
         let names = self.names.as_ref()?;
         let mention = self.mention.filter(|_| self.kind == NameKind::User);
-        let first = is_first_word(text.get(..self.range.end)?, "");
+        let first = is_first_word(text.get(..self.range.end)?, &self.reply);
         let written = |name: &Name| match mention {
             Some(mention) if mention.comma && first => format!("@{}, ", name.shown),
             Some(_) => format!("@{} ", name.shown),
@@ -253,6 +255,7 @@ impl ChatWindow {
                     first: 0,
                     wheel: 0.0,
                     mention,
+                    reply: self.reply().map(Reply::mention).unwrap_or_default(),
                     images: Default::default(),
                 });
                 if let Some(chat) = twitch {
@@ -500,6 +503,7 @@ mod tests {
             query,
             names: Some(names),
             mention: None,
+            reply: String::new(),
             selected: 0,
             first: 0,
             wheel: 0.0,
@@ -538,8 +542,11 @@ mod tests {
             ("@paj", true, "@pajlada, "),
             ("@paj", false, "@pajlada "),
             ("hi @paj", true, "hi @pajlada "),
+            ("@forsen @paj", true, "@forsen @pajlada, "),
+            ("@forsen test @paj", true, "@forsen test @pajlada "),
         ] {
             let mut list = popup(text, &["pajlada"]);
+            list.reply = "@forsen ".to_owned();
             list.mention = Some(Mention { comma });
             let mut cycle = list.choice(text, Some(text.len()), 0).unwrap();
             let mut draft = text.to_owned();

@@ -11,6 +11,7 @@ use chat_rules::completion::{EmoteItem, UserItem};
 use super::{
     ChatWindow,
     complete::{Name, Names},
+    replies::Reply,
 };
 use crate::twitch::{Chat, Twitch};
 
@@ -165,6 +166,7 @@ impl ChatWindow {
         let mut options = self.completion;
         options.users_only_with_at = self.completion_flag(ONLY_WITH_AT, false);
         options.mention_with_comma = self.mentions_with_comma();
-        Cycle::start_from(text, cursor, "", lists, options)
+        let reply = self.reply().map(Reply::mention).unwrap_or_default();
+        Cycle::start_from(text, cursor, &reply, lists, options)
     }
 }

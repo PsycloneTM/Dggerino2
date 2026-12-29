@@ -68,6 +68,8 @@ pub(crate) struct TextInput {
     pub(crate) focus_handle: FocusHandle,
     pub(crate) content: SharedString,
     placeholder: SharedString,
+    /// Drawn like the placeholder where the text begins with it: whom a reply is to.
+    dimmed: String,
     /// Accessible name.
     label: &'static str,
     selected_range: Range<usize>,
@@ -173,6 +175,28 @@ fn unmasked_offset(content: &str, offset: usize) -> usize {
         .char_indices()
         .nth(offset / MASK.len())
         .map_or(content.len(), |(at, _)| at)
+}
+
+/// Gives the first `to` bytes of `runs` another colour.
+fn dim(runs: &mut Vec<TextRun>, to: usize, color: gpui::Hsla) {
+    let mut start = 0;
+    for run in std::mem::take(runs) {
+        let dimmed = to.saturating_sub(start).min(run.len);
+        start += run.len;
+        if dimmed > 0 {
+            runs.push(TextRun {
+                len: dimmed,
+                color,
+                ..run.clone()
+            });
+        }
+        if dimmed < run.len {
+            runs.push(TextRun {
+                len: run.len - dimmed,
+                ..run
+            });
+        }
+    }
 }
 
 /// Colours the text of `runs` from byte `from` on red.
@@ -587,6 +611,11 @@ impl TextInput {
         self.replace(0..self.content.len(), text, window, cx);
     }
 
+    /// Chooses the start of the text that is drawn like the placeholder.
+    pub(crate) fn set_dimmed(&mut self, dimmed: String) {
+        self.dimmed = dimmed;
+    }
+
     /// Empties the box once its window is gone.
     pub(crate) fn wipe(&mut self) {
         self.history = DraftHistory::default();
@@ -891,6 +920,14 @@ impl Element for TextElement {
             .and_then(|limit| content.char_indices().nth(limit))
             .map(|(at, _)| at);
 
+        let name = input.dimmed.trim_end();
+        let dimmed_to = match content.strip_prefix(name) {
+            _ if name.is_empty() => 0,
+            Some(rest) if rest.is_empty() || rest.starts_with(' ') => name.len(),
+            _ => 0,
+        };
+        let dimmed_color = input.style.placeholder.into();
+
         let segments: Vec<&str> = display_text.split('\n').collect();
         // Byte offset where each `\n`-separated line starts within `content`.
         let mut line_starts = Vec::with_capacity(segments.len());
@@ -945,6 +982,9 @@ impl Element for TextElement {
                     len: segment.len(),
                     ..base_run.clone()
                 });
+            }
+            if dimmed_to > seg_start {
+                dim(&mut runs, dimmed_to - seg_start, dimmed_color);
             }
             if let Some(from) = red_from.filter(|&from| from < seg_end) {
                 redden(&mut runs, from.saturating_sub(seg_start));
@@ -1274,6 +1314,7 @@ pub(crate) fn new(
         focus_handle: cx.focus_handle().tab_stop(true),
         content,
         placeholder: hint.into(),
+        dimmed: String::new(),
         label,
         selected_range: 0..0,
         selection_reversed: false,

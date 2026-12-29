@@ -15,7 +15,7 @@ use chat_rules::{
 use gpui::{Bounds, Context, Keystroke, Size, Window, point, px};
 
 use super::{
-    ChatWindow, Command, PanelKind, PopupKind,
+    ChatWindow, PanelKind, PopupKind,
     account_menu::LEFT_OF_NAME,
     tabs::{TabChoice, Visibility},
 };
@@ -117,6 +117,15 @@ impl ChatWindow {
                 });
             }
             "openEmotesPopup" => self.open_list(PanelKind::Emotes, cx),
+            "cancelReply" => return self.cancel_reply(window, cx),
+            "selectReplyTarget" => {
+                let older = match first {
+                    Some("older") => true,
+                    Some("newer") => false,
+                    _ => return false,
+                };
+                self.navigate_reply(older, window, cx);
+            }
             _ => return false,
         }
         true
@@ -274,20 +283,19 @@ impl ChatWindow {
         };
         let command = command.replace('\n', " ");
         let input = self.input.read(cx).content.clone();
-        let account = self.accounts.current();
-        let variables = Variables {
-            channel: "destiny.gg",
-            my_name: (!account.is_anonymous()).then(|| account.username()),
-            input_text: Some(&input),
-            ..Default::default()
-        };
         let words: Vec<&str> = command.split(' ').collect();
-        let message = self.commands().expand(&words, &command, &variables);
+        let message = self.with_variables(|variables| {
+            let variables = Variables {
+                input_text: Some(&input),
+                ..variables
+            };
+            self.commands().expand(&words, &command, &variables)
+        });
         // Fails only if the chat thread is gone.
         if !message.is_empty()
             && let Some(message) = self.execute(&message, cx)
         {
-            let _ = self.typed.send(Command::Say(message));
+            self.say(message, None);
         }
         true
     }

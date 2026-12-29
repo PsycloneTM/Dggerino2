@@ -37,6 +37,7 @@ use twitch_chat::channel::TwitchChannel;
 use twitch_chat::host::TwitchHost;
 use twitch_chat::images::ImageUrl;
 use twitch_chat::message_builder::{HighlightAlert, WordPart};
+use twitch_chat::server::commands::Place;
 use twitch_chat::server::{ServerOptions, TwitchServer};
 use twitch_chat::system_messages::Moderation;
 use twitch_helix::Helix;
@@ -46,7 +47,8 @@ use crate::appearance::Saved;
 use crate::saved::{self, Rules};
 use settings::Values;
 
-pub(crate) type ChatMessage = Arc<chat_model::message::Message<ImagePtr, ImageSet>>;
+pub(crate) type ChatLine = chat_model::message::Message<ImagePtr, ImageSet>;
+pub(crate) type ChatMessage = Arc<ChatLine>;
 pub(crate) type Server = TwitchServer<ImagePtr, ImageSet>;
 pub(crate) type ServerChannel = TwitchChannel<ImagePtr, ImageSet>;
 pub(crate) type AnyChannel = Channel<ImagePtr, ImageSet>;
@@ -617,6 +619,14 @@ impl Chat {
         match self {
             Self::Twitch(channel) => channel.channel(),
             Self::Special(channel) => channel,
+        }
+    }
+
+    /// Where a command typed here runs.
+    pub(crate) fn place(&self) -> Place<ImagePtr, ImageSet> {
+        match self {
+            Self::Twitch(channel) => Place::Twitch(channel.clone()),
+            Self::Special(channel) => Place::Other(channel.clone()),
         }
     }
 }

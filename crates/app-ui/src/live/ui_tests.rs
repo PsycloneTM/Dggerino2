@@ -1057,11 +1057,298 @@ fn the_general_page_changes_twitch_settings(cx: &mut TestAppContext) {
     chat.window.update(chat.cx, |chat, cx| {
         let checked = |chat: &ChatWindow, label| chat.display_check(label).map(|(_, on)| on);
         assert_eq!(checked(chat, "Authority"), Some(true));
-        assert_eq!(checked(chat, "Show deletions of single messages"), Some(true));
+        assert_eq!(
+            checked(chat, "Show deletions of single messages"),
+            Some(true)
+        );
         chat.set_display_option(more::AUTHORITY_BADGES, false.into(), cx);
         assert_eq!(checked(chat, "Authority"), Some(false));
         let badge = Flags::BADGE_GLOBAL_AUTHORITY;
         assert!(!super::display::chat_flags(&chat.appearance).contains(badge));
         assert!(super::display::chat_flags(&chat.appearance).contains(Flags::BADGE_FFZ));
+    });
+}
+
+/// Adds a message of `author` that can be replied to.
+fn write_line(
+    twitch: &crate::twitch::Chat,
+    author: &str,
+    text: &str,
+    change: impl FnOnce(&mut crate::twitch::ChatLine),
+) -> ChatMessage {
+    let mut line = Messages.system_message(text);
+    line.flags.set(chat_model::flags::MessageFlags::empty());
+    line.id = format!("{author}-{text}");
+    author.clone_into(&mut line.login_name);
+    author.clone_into(&mut line.display_name);
+    "forsen".clone_into(&mut line.channel_name);
+    line.timestamp_ms = crate::channel_view::now_ms();
+    change(&mut line);
+    let line = Arc::new(line);
+    let context = chat_model::message_sink::MessageContext::Repost;
+    twitch.channel().add_message(line.clone(), context, None);
+    line
+}
+
+fn reply_to(chat: &mut Chat<'_>, message: &ChatMessage) {
+    let window = chat.window.clone();
+    let key = crate::channel_view::message_key(message);
+    chat.cx.update(|gpui_window, cx| {
+        window.update(cx, |chat, cx| chat.reply_to(key, false, gpui_window, cx));
+    });
+    chat.cx.run_until_parked();
+}
+
+/// Replaces the text of the input box, with the cursor at its end.
+fn set_input(chat: &mut Chat<'_>, text: &str) {
+    let window = chat.window.clone();
+    chat.cx.update(|gpui_window, cx| {
+        let input = window.read(cx).input.clone();
+        input.update(cx, |input, cx| input.set_text(text, gpui_window, cx));
+    });
+    chat.cx.run_until_parked();
+}
+
+// SelectReplyTarget
+#[gpui::test]
+fn the_reply_hotkeys_go_through_the_messages(cx: &mut TestAppContext) {
+    let mut chat = open(cx, json!([]));
+    let twitch = show_forsen(&mut chat);
+    write_line(&twitch, "older", "1", |_| ());
+    write_line(&twitch, "system", "2", |line| {
+        line.flags.set(chat_model::flags::MessageFlags::SYSTEM);
+    });
+    write_line(&twitch, "newer", "3", |_| ());
+    chat.cx.run_until_parked();
+    for (keys, expected) in [
+        ("ctrl-down", ""),
+        ("ctrl-up", "@newer "),
+        ("ctrl-up", "@older "),
+        ("ctrl-up", "@older "),
+        ("ctrl-down", "@newer "),
+        ("ctrl-down", ""),
+    ] {
+        chat.press(keys);
+        chat.cx.run_until_parked();
+        assert_eq!(chat.text(), expected, "{keys}");
+    }
+}
+
+// ReplyTargetScrolling
+#[gpui::test]
+fn choosing_a_reply_scrolls_the_chat(cx: &mut TestAppContext) {
+    let mut chat = open(cx, json!([]));
+    let twitch = show_forsen(&mut chat);
+    for number in 0..100 {
+        write_line(&twitch, "user", &number.to_string(), |_| ());
+    }
+    chat.cx.run_until_parked();
+    let state = |chat: &mut Chat<'_>| {
+        chat.cx.run_until_parked();
+        chat.window
+            .read_with(chat.cx, |chat, cx| chat.view.read(cx).scroll_state())
+    };
+    let (start, _, bottom) = state(&mut chat);
+    assert!(start >= bottom && bottom > 0.0);
+    for _ in 0..80 {
+        chat.press("ctrl-up");
+        chat.cx.run_until_parked();
+    }
+    let (mut now, _, bottom) = state(&mut chat);
+    assert!(now < bottom);
+    let mut adjusted = false;
+    for newer in 21..99 {
+        chat.press("ctrl-down");
+        let (next, ..) = state(&mut chat);
+        if next > now {
+            adjusted = true;
+            assert!(next < f64::from(newer));
+        }
+        now = next;
+    }
+    assert!(adjusted);
+
+    // the chat was at its end before
+    chat.press("escape");
+    let (now, _, bottom) = state(&mut chat);
+    assert!(now >= bottom);
+
+    // scrolled away, it stays there
+    chat.press("ctrl-up");
+    chat.cx.run_until_parked();
+    chat.window.update(chat.cx, |chat, cx| {
+        chat.view
+            .update(cx, |view, cx| view.scroll_to_end(true, cx));
+    });
+    let (now, minimum, _) = state(&mut chat);
+    assert_eq!(now, minimum);
+    chat.press("escape");
+    assert_eq!(chat.text(), "");
+    let (now, minimum, _) = state(&mut chat);
+    assert_eq!(now, minimum);
+}
+
+// EscapeCancelsReply, EscapeClosesCompletionWithoutCancellingReply, ReplyPrefixFormatting
+#[gpui::test]
+fn escape_cancels_a_reply_after_the_popup(cx: &mut TestAppContext) {
+    let mut chat = open(cx, json!([]));
+    let twitch = show_forsen(&mut chat);
+    let line = write_line(&twitch, "forsen", "hello", |_| ());
+    chat.cx.run_until_parked();
+    let replies = |chat: &mut Chat<'_>| {
+        chat.window
+            .read_with(chat.cx, |chat, _| chat.reply().is_some())
+    };
+    reply_to(&mut chat, &line);
+    chat.bounds("reply-box");
+    chat.insert("FeelsWeirdMan");
+    assert_eq!(chat.text(), "@forsen FeelsWeirdMan");
+    chat.press("escape");
+    assert_eq!(chat.text(), "FeelsWeirdMan");
+    assert!(!replies(&mut chat));
+
+    set_input(&mut chat, "");
+    reply_to(&mut chat, &line);
+    chat.insert(":thinking");
+    chat.press("escape");
+    assert_eq!(chat.text(), "@forsen :thinking");
+    chat.press("escape");
+    assert_eq!(chat.text(), ":thinking");
+
+    // another name ends the reply, and writing the old one again does not bring it back
+    reply_to(&mut chat, &line);
+    set_input(&mut chat, "@forsenX hi");
+    assert!(!replies(&mut chat));
+    set_input(&mut chat, "@forsen hi");
+    assert!(!replies(&mut chat));
+
+    set_input(&mut chat, "");
+    reply_to(&mut chat, &line);
+    let button = chat.bounds("cancel-reply").center();
+    chat.cx.simulate_click(button, Modifiers::default());
+    assert_eq!(chat.text(), "");
+    assert!(!replies(&mut chat));
+
+    // sending ends it too, and the history has the text alone
+    reply_to(&mut chat, &line);
+    chat.insert("sent");
+    chat.press("enter");
+    chat.cx.run_until_parked();
+    assert_eq!(chat.text(), "");
+    assert!(!replies(&mut chat));
+    chat.press("up");
+    assert_eq!(chat.text(), "sent");
+}
+
+// ReboundCancelReplyShortcut
+#[gpui::test]
+fn cancelling_a_reply_can_have_another_key(cx: &mut TestAppContext) {
+    let hotkeys = json!({"addedDefaults": ["cancel reply"], "cancel reply": {
+        "category": "splitInput",
+        "keySequence": "Ctrl+Alt+Y",
+        "action": "cancelReply",
+        "arguments": [],
+    }});
+    let mut chat = open(cx, hotkeys);
+    let twitch = show_forsen(&mut chat);
+    let line = write_line(&twitch, "forsen", "hello", |_| ());
+    chat.cx.run_until_parked();
+    reply_to(&mut chat, &line);
+    chat.insert("FeelsWeirdMan");
+    chat.press("escape");
+    assert_eq!(chat.text(), "@forsen FeelsWeirdMan");
+    chat.press("ctrl-alt-y");
+    assert_eq!(chat.text(), "FeelsWeirdMan");
+}
+
+// ReplyCommandCompletion, EmptyReplyUsernameCompletion, ReplyBodyUsernameCompletion
+#[gpui::test]
+fn the_text_of_a_reply_completes_as_if_alone(cx: &mut TestAppContext) {
+    let mut chat = open(cx, json!([]));
+    let twitch = show_forsen(&mut chat);
+    let line = write_line(&twitch, "forsen", "hello", |_| ());
+    let crate::twitch::Chat::Twitch(channel) = &twitch else {
+        panic!("not a Twitch channel");
+    };
+    channel.chatters().add_recent_chatter("pajlada");
+    chat.cx.run_until_parked();
+    reply_to(&mut chat, &line);
+    chat.press("tab");
+    assert_eq!(chat.text(), "@forsen ");
+    for (typed, expected) in [
+        ("@forsen /clearmess", "@forsen /clearmessages "),
+        ("@forsen test /clearmess", "@forsen test /clearmess"),
+        ("@forsen paj", "@forsen pajlada, "),
+        ("@forsen @paj", "@forsen @pajlada, "),
+        ("@forsen test @paj", "@forsen test @pajlada "),
+    ] {
+        set_input(&mut chat, typed);
+        chat.press("tab");
+        assert_eq!(chat.text(), expected, "{typed}");
+    }
+}
+
+#[gpui::test]
+fn a_thread_opens_in_a_window_and_follows_its_replies(cx: &mut TestAppContext) {
+    let mut chat = open(cx, json!([]));
+    let twitch = show_forsen(&mut chat);
+    let root = write_line(&twitch, "forsen", "hello", |_| ());
+    let thread = Arc::new(chat_model::message_thread::MessageThread::new(root.clone()));
+    let answer = |text: &str| {
+        let line = write_line(&twitch, "pajlada", text, |line| {
+            line.reply_thread = Some(thread.clone());
+        });
+        thread.add_to_thread(&line);
+        line
+    };
+    let first = answer("first");
+    chat.cx.run_until_parked();
+    let windows = chat.cx.windows().len();
+    let window = chat.window.clone();
+    let key = crate::channel_view::message_key(&first);
+    chat.cx.update(|gpui_window, cx| {
+        window.update(cx, |chat, cx| chat.view_thread(key, gpui_window, cx));
+    });
+    chat.cx.run_until_parked();
+    assert_eq!(chat.cx.windows().len(), windows + 1);
+    let handle = *chat.cx.windows().last().unwrap();
+    let mut popup = VisualTestContext::from_window(handle, chat.cx);
+    popup.run_until_parked();
+    let shown = |chat: &ChatWindow, cx: &gpui::App| {
+        let view = chat.thread_pane(0).unwrap().view.read(cx);
+        let texts = view.messages().map(|line| line.message_text.clone());
+        texts.collect::<Vec<_>>()
+    };
+    let texts = window.read_with(&popup, shown);
+    assert_eq!(texts, ["hello", "first"]);
+    write_line(&twitch, "somebody", "else", |_| ());
+    answer("second");
+    popup.run_until_parked();
+    let texts = window.read_with(&popup, shown);
+    assert_eq!(texts, ["hello", "first", "second"]);
+
+    let subscribe = popup.debug_bounds("subscribe-to-thread").unwrap().center();
+    popup.simulate_click(subscribe, Modifiers::default());
+    assert!(thread.subscribed());
+
+    // what is typed there is a reply, without the name of the author
+    popup.simulate_input("hi");
+    popup.run_until_parked();
+    let (text, id) = window.read_with(&popup, |chat, cx| {
+        let pane = chat.thread_pane(0).unwrap();
+        let id = pane.reply.as_ref().map(|reply| reply.id().to_owned());
+        (pane.input.read(cx).content.to_string(), id)
+    });
+    assert_eq!((text.as_str(), id), ("hi", Some(root.id.clone())));
+
+    // Escape closes the window, and the split has its input box again
+    popup.simulate_keystrokes("escape");
+    popup.run_until_parked();
+    assert_eq!(chat.cx.windows().len(), windows);
+    chat.cx.run_until_parked();
+    assert_eq!(chat.text(), "");
+    chat.window.read_with(chat.cx, |chat, _| {
+        assert!(chat.threads.is_empty());
+        assert!(chat.pane(0).is_some_and(|pane| pane.input == chat.input));
     });
 }

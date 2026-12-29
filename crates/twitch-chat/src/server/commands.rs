@@ -58,7 +58,7 @@ impl<Img: Send + Sync, Set: Send + Sync> Clone for Place<Img, Set> {
 }
 
 impl<Img: Send + Sync, Set: Send + Sync> Place<Img, Set> {
-    fn channel(&self) -> &Channel<Img, Set> {
+    pub(super) fn channel(&self) -> &Channel<Img, Set> {
         match self {
             Self::Twitch(channel) => channel.channel(),
             Self::Other(channel) => channel,

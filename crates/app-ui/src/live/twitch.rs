@@ -5,25 +5,25 @@
 use std::sync::Arc;
 
 use app_core::{
-    SettingsStore, accounts::twitch as twitch_accounts, window_layout::SplitDescriptor,
+    SettingsStore, accounts::twitch as twitch_accounts, completion::is_first_word,
+    window_layout::SplitDescriptor,
 };
 use chat_model::enums::UsernameDisplayMode;
 use chat_model::flags::MessageFlags;
 use chat_rules::builtins;
 use chat_rules::commands::Variables;
 use chat_util::format_time::format_duration_exact;
-use chat_util::helpers::localize_number;
+use chat_util::helpers::{format_user_mention, localize_number};
 use gpui::prelude::*;
 use gpui::{Context, Div, Entity, EntityId, Task, Window, div};
 use tokio::sync::mpsc::unbounded_channel;
 use twitch_chat::accounts::{AccountManager, TwitchAccount};
 use twitch_chat::channel::{RoomModes, StreamStatus};
-use twitch_chat::server::commands::Place;
 use twitch_helix::MinimalUser;
 
 use super::{
-    BannerView, ChatMessage, ChatWindow, HeaderParts, panes, scrollback, stream_tip::StreamFacts,
-    tabs::TabMark,
+    BannerView, ChatMessage, ChatWindow, HeaderParts, panes, replies::Reply, scrollback,
+    stream_tip::StreamFacts, tabs::TabMark,
 };
 use crate::appearance::Saved;
 use crate::saved::Rules;
@@ -213,6 +213,9 @@ impl ChatWindow {
     /// The Twitch chat of the split in use. `None` for destiny.gg.
     pub(super) fn active_twitch(&self) -> Option<Chat> {
         let pane = self.pane_of(self.view.entity_id())?;
+        if let Some(reply) = &pane.reply {
+            return Some(Chat::Twitch(reply.channel.clone()));
+        }
         pane.twitch.as_ref().map(|twitch| twitch.chat.clone())
     }
 
@@ -276,6 +279,23 @@ impl ChatWindow {
             return;
         };
         let view = pane.view.clone();
+        if let Some(thread) = &pane.thread {
+            // a thread keeps what the channel forgets
+            match change {
+                MessagesChange::Added(message, _)
+                    if thread.has(&message) && !holds(&view, &message, cx) =>
+                {
+                    view.update(cx, |view, cx| view.push(message, cx));
+                    cx.notify();
+                }
+                MessagesChange::Replaced {
+                    previous,
+                    replacement,
+                } => view.update(cx, |view, cx| view.replace(&previous, replacement, cx)),
+                _ => {}
+            }
+            return;
+        }
         match change {
             MessagesChange::Added(message, flags) => {
                 if !pane.filters.shows(&message) || holds(&view, &message, cx) {
@@ -331,7 +351,11 @@ impl ChatWindow {
             twitch.set_username(if name == "anonymous" { "" } else { &name });
         }
         let hint = panes::placeholder(&name);
-        for input in self.inputs_of(|pane| !pane.is_dgg()) {
+        for input in self.inputs_of(|pane| !pane.is_dgg() && pane.thread.is_none()) {
+            input.update(cx, |input, cx| input.set_placeholder(hint.clone(), cx));
+        }
+        let hint = panes::thread_placeholder(&name);
+        for input in self.inputs_of(|pane| pane.thread.is_some()) {
             input.update(cx, |input, cx| input.set_placeholder(hint.clone(), cx));
         }
         self.refresh_filters(cx);
@@ -458,6 +482,111 @@ impl ChatWindow {
         })
     }
 
+    /// `/r ` becomes a whisper to who whispered last (`SplitInput::editTextChanged`).
+    pub(super) fn complete_whisper(
+        &mut self,
+        input: &Entity<crate::input::TextInput>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let text = input.read(cx).content.clone();
+        let starts = text
+            .get(..3)
+            .is_some_and(|start| start.eq_ignore_ascii_case("/r "));
+        if !starts {
+            return;
+        }
+        let pane = self
+            .view_of_input(input)
+            .and_then(|view| self.pane_of(view));
+        let user = self
+            .twitch
+            .as_ref()
+            .filter(|_| pane.is_some_and(|pane| !pane.is_dgg()));
+        let user = user.map(|twitch| twitch.server.last_whisperer());
+        if let Some(user) = user.filter(|user| !user.is_empty()) {
+            let text = format!("/w {user}{}", &text[2..]);
+            input.update(cx, |input, cx| input.set_text(&text, window, cx));
+        }
+    }
+
+    /// Mentions `name` in the input box, as its chat writes it.
+    pub(super) fn mention(&mut self, name: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let input = self.click_input();
+        let twitch = self.active_twitch().is_some();
+        let comma = self.mentions_with_comma();
+        let reply = self
+            .view_of_input(&input)
+            .and_then(|view| self.pane_of(view));
+        let reply = reply.and_then(|pane| pane.reply.as_ref());
+        let reply = reply.map(Reply::mention).unwrap_or_default();
+        input.update(cx, |input, cx| {
+            let text = if twitch {
+                let cursor = input.cursor().unwrap_or(input.content.len());
+                let first = is_first_word(&input.content[..cursor], &reply);
+                format!("@{} ", format_user_mention(name, first, comma))
+            } else {
+                // destiny.gg has no `@`
+                format!("{name} ")
+            };
+            input.insert(&text, window, cx);
+        });
+    }
+
+    /// Goes to a split that shows the Twitch channel `name`, in the main window.
+    pub(super) fn jump_to_channel(&mut self, name: &str, cx: &mut Context<Self>) {
+        let name = name.to_owned();
+        self.in_main(cx, move |this, window, cx| {
+            this.enter(super::surfaces::MAIN);
+            let shows = |root: &app_core::window_layout::LayoutNode| {
+                let (_, splits) = super::tabs::indexed(Some(root.clone()));
+                splits
+                    .iter()
+                    .position(|split| split.kind == "twitch" && split.channel == name)
+            };
+            let place = this.tabs.tabs().iter().find_map(|tab| {
+                let index = tab.content.root.as_ref().and_then(shows)?;
+                Some((tab.id, index))
+            });
+            if let Some((tab, index)) = place {
+                this.switch_tab(cx, |tabs| tabs.select(tab));
+                this.select_split(index, cx);
+                this.sync_panes(window, cx);
+            }
+        });
+    }
+
+    /// Has Twitch let the message `id` that AutoMod held through, or not.
+    pub(super) fn answer_automod(&self, id: &str, allow: bool) {
+        let chat = self.active_twitch();
+        if let (Some(twitch), Some(chat)) = (&self.twitch, chat) {
+            twitch.server.answer_automod(&chat.place(), id, allow);
+        }
+    }
+
+    /// Runs the `action` of a moderation button on `message`.
+    pub(super) fn run_user_action(
+        &mut self,
+        action: &str,
+        message: &ChatMessage,
+        cx: &mut Context<Self>,
+    ) {
+        let line = self.with_variables(|variables| {
+            let variables = Variables {
+                user_name: Some(&message.login_name),
+                message_id: Some(&message.id),
+                message_text: Some(&message.message_text),
+                ..variables
+            };
+            self.commands().expand(&[], action, &variables)
+        });
+        if let Some(line) = self.execute(&line, cx)
+            && !line.is_empty()
+        {
+            self.say(line, None);
+        }
+    }
+
     /// Runs `words` as a built-in command in a Twitch chat. Returns whether it is one.
     pub(super) fn run_in_twitch(
         &mut self,
@@ -468,11 +597,11 @@ impl ChatWindow {
         let Some(twitch) = &self.twitch else {
             return false;
         };
-        let (place, channel) = match chat {
-            Chat::Twitch(channel) => (Place::Twitch(channel.clone()), Some(channel.name())),
-            Chat::Special(channel) => (Place::Other(channel.clone()), None),
+        let channel = match chat {
+            Chat::Twitch(channel) => Some(channel.name()),
+            Chat::Special(_) => None,
         };
-        if twitch.server.run_command(&place, words) {
+        if twitch.server.run_command(&chat.place(), words) {
             return true;
         }
         let Some(builtin) = builtins::run(words, channel) else {

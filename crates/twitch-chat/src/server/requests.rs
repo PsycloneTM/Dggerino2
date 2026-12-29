@@ -14,6 +14,7 @@ use chat_net::{NetworkRequestType, NetworkResult};
 use chat_util::helpers::now_ms;
 use twitch_helix::{ErrorKind, HelixError, MinimalUser, Stream};
 
+use super::commands::Place;
 use super::{TwitchServer, lock, set};
 use crate::badges::TwitchBadges;
 use crate::channel::TwitchChannel;
@@ -529,6 +530,31 @@ impl<Img: Send + Sync + Clone, Set: Send + Sync + Clone + PartialEq> TwitchServe
             };
             channel.add_message(Arc::new(line), MessageContext::Original, None);
             channel.finish_clip();
+        });
+    }
+
+    /// Allows or denies the message `id` that AutoMod held (`TwitchAccount::autoModAllow`).
+    pub fn answer_automod(&self, place: &Place<Img, Set>, id: &str, allow: bool) {
+        let (place, id) = (place.clone(), id.to_owned());
+        self.spawn(|server| async move {
+            let user = server.user();
+            let action = if allow { "ALLOW" } else { "DENY" };
+            let answered = server
+                .helix
+                .manage_automod_message(&user.user_id, &id, action);
+            let Err(error) = answered.await else {
+                return;
+            };
+            let reason = match error.kind {
+                ErrorKind::MessageAlreadyProcessed => "message has already been processed.",
+                ErrorKind::UserNotAuthenticated => "you need to re-authenticate.",
+                ErrorKind::UserNotAuthorized => "you don't have permission to perform that action",
+                ErrorKind::MessageNotFound => "target message not found.",
+                _ => "an unknown error occurred.",
+            };
+            let action = action.to_lowercase();
+            let text = format!("Failed to {action} AutoMod message - {reason}");
+            place.channel().add_system_message(&text);
         });
     }
 

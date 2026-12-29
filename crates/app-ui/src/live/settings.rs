@@ -465,7 +465,7 @@ impl ChatWindow {
             .child(text.into())
     }
 
-    fn check_box(&self, on: bool) -> Div {
+    pub(super) fn check_box(&self, on: bool) -> Div {
         let pixel = self.scaled(1.0);
         let tick = move || {
             canvas(
