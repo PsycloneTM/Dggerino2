@@ -50,7 +50,7 @@ enum Subject {
     /// `settings.json`, with the directory of the custom themes.
     Settings(PathBuf),
     /// `window-layout.json`, with the settings, which are loaded by then.
-    Layout(Option<Saved>),
+    Layout(Option<Box<Saved>>),
 }
 
 impl Subject {
@@ -188,8 +188,10 @@ pub(crate) fn open_with_layout(
     replaced: Option<AnyWindowHandle>,
     cx: &mut App,
 ) {
+    // with `--channels` the layout is not used
     let file = saved
         .as_ref()
+        .filter(|saved| saved.channels.is_empty())
         .map(|saved| saved.settings.file().with_file_name(LAYOUT_FILE));
     let damaged = file.and_then(|file| layout_error(&file).map(|error| (file, error)));
     let Some((file, error)) = damaged else {
@@ -199,7 +201,7 @@ pub(crate) fn open_with_layout(
     tracing::warn!(%error, "the window layout can't be loaded; asking about the backups");
     let may_save = saved.as_ref().is_some_and(|saved| saved.file.is_some());
     let backups = layout_backups(&file);
-    let subject = Subject::Layout(saved);
+    let subject = Subject::Layout(saved.map(Box::new));
     ask(subject, file, error, may_save, backups, replaced, cx);
 }
 
@@ -327,7 +329,7 @@ impl RestoreDialog {
                     settings.map(|settings| Saved::new(settings, file, themes, self.may_save));
                 open_with_layout(saved, this, cx);
             }
-            Subject::Layout(saved) => open_chat(saved.take(), this, cx),
+            Subject::Layout(saved) => open_chat(saved.take().map(|saved| *saved), this, cx),
         }
     }
 

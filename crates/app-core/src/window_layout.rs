@@ -312,7 +312,110 @@ impl TabDescriptor {
     }
 }
 
+impl TabDescriptor {
+    /// An open tab with one split of a Twitch channel.
+    #[must_use]
+    pub fn twitch(channel: &str) -> Self {
+        Self {
+            custom_title: None,
+            selected: true,
+            highlights_enabled: true,
+            always_show: false,
+            root: Some(LayoutNode {
+                flex_h: 1.0,
+                flex_v: 1.0,
+                node: Node::Split(SplitDescriptor {
+                    kind: "twitch".to_owned(),
+                    channel: channel.to_owned(),
+                    ..SplitDescriptor::default()
+                }),
+            }),
+        }
+    }
+}
+
+/// How many splits a tab has, twice, and one more for each of `channel` that has filters. `None`
+/// for a tab without the channel.
+fn score(root: &LayoutNode, channel: &str) -> Option<usize> {
+    fn visit(node: &Node, channel: &str, score: &mut usize, found: &mut bool) {
+        match node {
+            Node::Split(split) => {
+                *score += 2;
+                if split.channel == channel {
+                    *found = true;
+                    *score += usize::from(!split.filters.is_empty());
+                }
+            }
+            Node::Container { items, .. } => {
+                for item in items {
+                    visit(&item.node, channel, score, found);
+                }
+            }
+        }
+    }
+    let (mut score, mut found) = (0, false);
+    visit(&root.node, channel, &mut score, &mut found);
+    found.then_some(score)
+}
+
 impl WindowLayout {
+    /// Only the main window, with a tab for each of these Twitch channels
+    /// (`Args::makeCustomChannelLayout`). It stays where it was in `saved`.
+    #[must_use]
+    pub fn of_channels(channels: &[String], saved: Option<&Self>) -> Self {
+        let windows = saved.map_or(&[][..], |saved| &saved.windows);
+        let main = windows
+            .iter()
+            .find(|window| window.kind == WindowType::Main);
+        let unknown = Rect {
+            x: -1,
+            y: -1,
+            width: -1,
+            height: -1,
+        };
+        let tabs = channels.iter().enumerate().map(|(index, channel)| {
+            let selected = index == 0;
+            TabDescriptor {
+                selected,
+                ..TabDescriptor::twitch(channel)
+            }
+        });
+        Self {
+            windows: vec![WindowDescriptor {
+                kind: WindowType::Main,
+                state: WindowState::Normal,
+                geometry: main.map_or(unknown, |window| window.geometry),
+                popup_id: None,
+                tabs: tabs.collect(),
+            }],
+            ..Self::default()
+        }
+    }
+
+    /// Opens the tab of the main window that shows this Twitch channel best, or a new one
+    /// (`activateOrAddChannel`). The one with the fewest splits is best.
+    pub fn activate_or_add(&mut self, channel: &str) {
+        if channel.starts_with(['/', '$']) {
+            tracing::warn!("only Twitch channels can be opened at the start");
+            return;
+        }
+        let mut windows = self.windows.iter_mut();
+        let Some(main) = windows.find(|window| window.kind == WindowType::Main) else {
+            let main = Self::of_channels(&[channel.to_owned()], None);
+            self.windows.extend(main.windows);
+            return;
+        };
+        for tab in &mut main.tabs {
+            tab.selected = false;
+        }
+        let tabs = main.tabs.iter_mut();
+        let scored = tabs.filter_map(|tab| Some((score(tab.root.as_ref()?, channel)?, tab)));
+        match scored.min_by_key(|(score, _)| *score) {
+            Some((_, tab)) => tab.selected = true,
+            None => main.tabs.push(TabDescriptor::twitch(channel)),
+        }
+    }
+
     /// Reads the file's text. A second main window becomes a popup, and only one tab of a
     /// window stays selected.
     ///
@@ -444,6 +547,49 @@ mod tests {
         ]},
         {"type":"main"}
     ]}"#;
+
+    #[test]
+    fn opens_the_best_tab_of_a_channel_or_adds_one() {
+        let two = LayoutNode {
+            flex_h: 1.0,
+            flex_v: 1.0,
+            node: Node::Container {
+                vertical: false,
+                items: ["a", "b"]
+                    .into_iter()
+                    .filter_map(|name| TabDescriptor::twitch(name).root)
+                    .collect(),
+            },
+        };
+        let channels = ["b".to_owned(), "c".to_owned()];
+        let mut layout = WindowLayout::of_channels(&channels, None);
+        layout.windows[0].tabs[0].root = Some(two);
+        layout.windows[0].tabs.push(TabDescriptor::twitch("a"));
+        let selected = |layout: &WindowLayout| {
+            let tabs = layout.windows[0].tabs.iter();
+            let selected = tabs.map(|tab| tab.selected);
+            selected.collect::<Vec<_>>()
+        };
+        layout.activate_or_add("b");
+        assert_eq!(selected(&layout), [true, false, false]);
+        layout.activate_or_add("a");
+        assert_eq!(selected(&layout), [false, false, true]);
+        layout.activate_or_add("d");
+        assert_eq!(selected(&layout), [false, false, false, true]);
+        layout.activate_or_add("/live");
+        assert_eq!(selected(&layout), [false, false, false, true]);
+    }
+
+    #[test]
+    fn a_layout_of_channels_keeps_the_place() {
+        let saved = WindowLayout::parse(SAMPLE).unwrap();
+        let channels = ["a".to_owned(), "b".to_owned()];
+        let layout = WindowLayout::of_channels(&channels, Some(&saved));
+        assert_eq!(layout.windows.len(), 1);
+        assert_eq!(layout.windows[0].geometry, saved.windows[0].geometry);
+        let tabs = &layout.windows[0].tabs;
+        assert!(tabs[0].selected && !tabs[1].selected);
+    }
 
     #[test]
     fn reads_windows_tabs_and_splits() {

@@ -34,7 +34,12 @@ fn start(args: &Args) -> Option<Start> {
         // as in C++, a file that is gone while its backups are there counts as a failure
         Ok(_) if has_backups && !file.exists() => "the file is missing".to_owned(),
         Ok(settings) => {
-            let saved = Saved::new(settings, file, paths.themes, may_save);
+            if let Some(login) = &args.initial_login {
+                log_in_as(login, &settings, may_save);
+            }
+            let mut saved = Saved::new(settings, file, paths.themes, may_save);
+            saved.channels.clone_from(&args.channels);
+            saved.activate.clone_from(&args.activate);
             return Some(Start::Chat(Some(saved)));
         }
         Err(error) if has_backups => error.to_string(),
@@ -50,6 +55,16 @@ fn start(args: &Args) -> Option<Start> {
         error,
         may_save,
     }))
+}
+
+/// Uses the Twitch account with this name, also from now on, as the C++ does
+/// (`TwitchAccountManager::load`).
+fn log_in_as(login: &str, settings: &SettingsStore, may_save: bool) {
+    let chosen = settings.set_value("/accounts/current", login.into());
+    let result = chosen.and_then(|()| if may_save { settings.save() } else { Ok(false) });
+    if let Err(error) = result {
+        tracing::warn!(%error, "could not choose the Twitch account");
+    }
 }
 
 fn main() {

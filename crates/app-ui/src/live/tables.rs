@@ -1230,7 +1230,7 @@ impl ChatWindow {
         let link = "Logs are saved at\u{a0}".len();
         let text = format!(
             "Logs are saved at\u{a0}{shortened} They are saved as plain text files per channel, \
-             containing the messages with timestamps. This version doesn't write them yet."
+             containing the messages with timestamps."
         );
         let path = link..link + shortened.len();
         let underlined = HighlightStyle {
@@ -1312,8 +1312,7 @@ impl ChatWindow {
             .child(self.table(LOG_CHANNELS, cx).mt(self.scaled(2.0)))
     }
 
-    /// The "Users" tab of the ignores. Twitch's list of blocked users is empty for a guest,
-    /// which everybody is until Twitch accounts are ported.
+    /// The "Users" tab of the ignores. Twitch's list of blocked users is empty for a guest.
     fn ignored_users_tab(&self, cx: &mut Context<Self>) -> Div {
         let shown = self
             .tables
@@ -1334,6 +1333,8 @@ impl ChatWindow {
             |this, place: u8, cx| this.put(SHOW_BLOCKED, place.into(), cx),
             cx,
         );
+        let twitch = self.twitch.as_ref();
+        let blocked = twitch.map_or_else(Vec::new, |twitch| twitch.server.blocks().logins());
         div()
             .gap(self.scaled(6.0))
             .child(
@@ -1354,11 +1355,14 @@ impl ChatWindow {
             .child("List of blocked users:")
             .child(
                 div()
+                    .id("blocked-users")
                     .flex_1()
                     .min_h_0()
+                    .overflow_y_scroll()
                     .bg(rgb(0x33_33_33))
                     .border_1()
-                    .border_color(rgb(0x11_11_11)),
+                    .border_color(rgb(0x11_11_11))
+                    .children(blocked),
             )
     }
 

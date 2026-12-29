@@ -27,6 +27,10 @@ pub struct Saved {
     pub file: Option<PathBuf>,
     /// The directory of the custom themes.
     pub themes: PathBuf,
+    /// Opens these Twitch channels instead of the saved tabs (`--channels`).
+    pub channels: Vec<String>,
+    /// Shows this Twitch channel first (`--activate`).
+    pub activate: Option<String>,
 }
 
 impl Saved {
@@ -44,6 +48,8 @@ impl Saved {
             settings,
             file: may_save.then_some(file),
             themes,
+            channels: Vec::new(),
+            activate: None,
         }
     }
 }
@@ -998,6 +1004,8 @@ mod tests {
             settings,
             file: None,
             themes: std::env::temp_dir(),
+            channels: Vec::new(),
+            activate: None,
         };
         let appearance = Appearance::load(Some(&saved), false);
         assert_eq!(appearance.modified_name_click, 2);

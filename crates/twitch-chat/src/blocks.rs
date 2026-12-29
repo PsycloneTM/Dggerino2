@@ -38,6 +38,13 @@ impl Blocks {
         self.state().logins.contains(login)
     }
 
+    /// The names of all blocked users, sorted.
+    pub fn logins(&self) -> Vec<String> {
+        let mut logins: Vec<_> = self.state().logins.iter().cloned().collect();
+        logins.sort_unstable();
+        logins
+    }
+
     /// Forgets all, as nobody is logged in any more.
     pub fn clear(&self) {
         *self.state() = State::default();

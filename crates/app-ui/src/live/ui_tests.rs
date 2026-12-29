@@ -35,6 +35,8 @@ fn open<'a>(cx: &'a mut TestAppContext, hotkeys: serde_json::Value) -> Chat<'a> 
         settings,
         file: None,
         themes: root.join("Themes"),
+        channels: Vec::new(),
+        activate: None,
     };
     cx.update(|cx| {
         input::bind(cx);

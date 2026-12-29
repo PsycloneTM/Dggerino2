@@ -170,9 +170,22 @@ pub(super) fn empty_tab() -> TabDescriptor {
     }
 }
 
-/// The saved window layout, if there is one that can be read.
+/// The saved window layout, if there is one that can be read, changed as the arguments of the
+/// application say.
 pub(super) fn layout(saved: Option<&Saved>) -> Option<WindowLayout> {
-    let file = saved?.settings.file().with_file_name(LAYOUT_FILE);
+    let saved = saved?;
+    let mut layout = saved_layout(saved);
+    if !saved.channels.is_empty() {
+        layout = Some(WindowLayout::of_channels(&saved.channels, layout.as_ref()));
+    }
+    if let Some(channel) = &saved.activate {
+        layout.get_or_insert_default().activate_or_add(channel);
+    }
+    layout
+}
+
+fn saved_layout(saved: &Saved) -> Option<WindowLayout> {
+    let file = saved.settings.file().with_file_name(LAYOUT_FILE);
     match WindowLayout::load(&file) {
         Ok(layout) => Some(layout),
         Err(error) => {

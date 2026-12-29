@@ -3,7 +3,7 @@
 //! (WP-306).
 //!
 //! The controller does nothing itself: it returns [`Effect`]s for the caller to carry out, in
-//! order. Fetching streams, the minute timer and the live channel arrive with Twitch (WP-411).
+//! order. Fetching streams, the minute timer and the live channel are in `app-ui` (WP-411).
 
 use std::collections::{BTreeMap, HashMap};
 
