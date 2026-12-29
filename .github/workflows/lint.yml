@@ -90,6 +90,8 @@ jobs:
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           workspaces: .
+          # All branches can restore the default branch's cache. Keep writes on that branch.
+          save-if: ${{ github.ref == format('refs/heads/{0}', github.event.repository.default_branch) }}
 
       - name: cargo clippy
         run: cargo clippy --workspace --all-targets --locked -- -D warnings

@@ -58,13 +58,12 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { os: ubuntu-22.04, name: Ubuntu-22.04 }
           - { os: ubuntu-24.04, name: Ubuntu-24.04, check: true }
           - { os: ubuntu-26.04, name: Ubuntu-26.04 }
           - { os: windows-latest, name: Windows-x86-64, check: true }
           - { os: windows-11-arm, name: Windows-ARM64 }
           - { os: macos-latest, name: macOS, check: true }
-    steps:
+    steps: &package_steps
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
@@ -94,11 +93,14 @@ jobs:
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           workspaces: .
+          # All branches can restore the default branch's cache. Keep writes on that branch.
+          save-if: ${{ github.ref == format('refs/heads/{0}', github.event.repository.default_branch) }}
           # the runner's system is not part of the default key
           key: ${{ matrix.os }}
 
       - name: cargo build
-        if: matrix.check
+        # Normal runs build debug targets in the test jobs. Tags have no test jobs.
+        if: matrix.check && startsWith(github.ref, 'refs/tags/')
         run: cargo build --workspace --all-targets --locked
 
       - name: Build release binaries
@@ -121,7 +123,8 @@ jobs:
           done
 
       - name: Install cargo-about
-        run: cargo install cargo-about --version 0.9.3 --locked --features cli
+        shell: bash
+        run: bash tools/beta/install-cargo-about.sh
 
       - name: Collect files
         shell: bash
@@ -249,10 +252,19 @@ jobs:
           path: dist/
           if-no-files-found: error
 
+  # Flatpak needs only this archive. Share the packaging steps with the other runners.
+  ubuntu22:
+    name: "Build ${{ matrix.name }}"
+    runs-on: ${{ matrix.os }}
+    strategy:
+      matrix:
+        include:
+          - { os: ubuntu-22.04, name: Ubuntu-22.04, check: false }
+    steps: *package_steps
+
   flatpak:
     name: Build Flatpak
-    needs: build
-    if: ${{ !cancelled() }}
+    needs: ubuntu22
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -285,7 +297,7 @@ jobs:
 
   nightly:
     name: Publish nightly build
-    needs: [build, flatpak]
+    needs: [build, ubuntu22, flatpak]
     # One system failing to build doesn't hold back the others.
     if: ${{ !cancelled() && github.ref == 'refs/heads/dgg' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch') }}
     runs-on: ubuntu-latest
@@ -322,7 +334,7 @@ jobs:
 
   release:
     name: Publish release
-    needs: [build, flatpak]
+    needs: [build, ubuntu22, flatpak]
     # Unlike a nightly it is not replaced soon, so every system must have built.
     if: ${{ github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v') }}
     runs-on: ubuntu-latest
