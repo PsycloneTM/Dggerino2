@@ -37,6 +37,8 @@ impl<Img: Send + Sync + Clone, Set: Send + Sync + Clone + PartialEq> TwitchServe
         let providers = &self.providers;
         if let Some(id) = providers.load_own_user(Platform::Twitch, &user_id).await {
             *lock(&self.seventv_user_id) = id;
+            // the emote menu may be open already
+            self.host.account_emotes_changed();
         }
     }
 
@@ -211,7 +213,10 @@ impl<Img: Send + Sync + Clone, Set: Send + Sync + Clone + PartialEq> TwitchServe
                 let special = self.special.all().into_iter().map(|channel| &**channel);
                 let channels: Vec<_> = open.chain(special).collect();
                 for user in users {
-                    if let SeventvUser::Twitch { name, .. } = user {
+                    if let SeventvUser::Twitch { id, name } = user {
+                        if *id == self.user().user_id {
+                            self.host.account_emotes_changed();
+                        }
                         for channel in &channels {
                             channel.upsert_personal_seventv_emotes(name, emotes);
                         }

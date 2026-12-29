@@ -27,17 +27,18 @@ impl<Set> Default for PersonalEmotes<Set> {
     }
 }
 
-impl<Set> PersonalEmotes<Set> {
+impl<Set: Clone> PersonalEmotes<Set> {
     /// Adds an emote set that has no emotes yet.
     pub(crate) fn create(&mut self, set_id: &str) {
         self.sets.entry(set_id.to_owned()).or_default();
     }
 
-    /// Adds an emote set with its emotes, unless they are known.
+    /// Adds an emote set with its emotes. Those that are known stay.
     pub(crate) fn add(&mut self, set_id: &str, emotes: EmoteMap<Set>) {
         let set = self.sets.entry(set_id.to_owned()).or_default();
-        if set.0.is_empty() {
-            *set = Arc::new(emotes);
+        let set = &mut Arc::make_mut(set).0;
+        for (name, emote) in emotes.0 {
+            set.entry(name).or_insert(emote);
         }
     }
 
@@ -101,18 +102,22 @@ mod tests {
     use super::PersonalEmotes;
 
     #[test]
-    fn a_set_known_without_its_emotes_gets_them() {
-        let emotes = |name: &str| {
+    fn a_set_gets_the_emotes_it_lacks() {
+        let emotes = |names: &[&str], id: &str| {
             let mut emotes = EmoteMap::default();
-            let emote = Arc::new(Emote::new(name, ()));
-            emotes.0.insert(emote.name.clone(), emote);
+            for name in names {
+                let mut emote = Emote::new(*name, ());
+                emote.id = id.into();
+                emotes.0.insert(emote.name.clone(), Arc::new(emote));
+            }
             emotes
         };
         let mut personal = PersonalEmotes::default();
         personal.create("set");
-        personal.add("set", emotes("first"));
-        personal.add("set", emotes("second"));
+        personal.add("set", emotes(&["first"], "old"));
+        personal.add("set", emotes(&["first", "second"], "new"));
         let set = personal.set("set").unwrap();
-        assert!(set.0.contains_key("first") && !set.0.contains_key("second"));
+        assert_eq!(set.0.get("first").unwrap().id.0, "old");
+        assert_eq!(set.0.get("second").unwrap().id.0, "new");
     }
 }
