@@ -401,7 +401,7 @@ impl Image {
             return;
         };
         // Another message already has these frames: no need to fetch or decode.
-        if self.take_shared_frames() {
+        if self.take_shared_frames(true) {
             return;
         }
         let weak = Arc::downgrade(self);
@@ -430,7 +430,7 @@ impl Image {
             max_bytes: MAX_BYTES_RAM,
         };
         match decode_image(bytes, options) {
-            Ok(decoded) => self.assign_frames(decoded.frames, false),
+            Ok(decoded) => self.assign_frames(decoded.frames, false, false),
             Err(error) => {
                 tracing::debug!(url = %self.url, %error, "image could not be decoded");
                 self.empty.store(true, Ordering::Relaxed);
@@ -445,7 +445,7 @@ impl Image {
     /// C++ `Image::actuallyLoad`).
     fn finish_load_sprite(&self, bytes: &[u8], spec: &Arc<SpriteSheetSpec>) {
         // Loads that started together: only the first has to decode.
-        if self.take_shared_frames() {
+        if self.take_shared_frames(false) {
             return;
         }
         let options = DecodeOptions {
@@ -512,7 +512,7 @@ impl Image {
             }
             let art = Arc::new(PosedArt::new(&decoded.frames, spec.glow_margin));
             self.share_posed(&art);
-            self.store_posed(art, spec);
+            self.store_posed(art, spec, false);
             return;
         }
 
@@ -596,7 +596,7 @@ impl Image {
     }
 
     /// Shows the frames another image has cut already, from their start. `false` if none has.
-    fn take_shared_frames(&self) -> bool {
+    fn take_shared_frames(&self, at_once: bool) -> bool {
         let Some(key) = self.frames_key() else {
             return false;
         };
@@ -607,12 +607,12 @@ impl Image {
             && let Some(spec) = &self.sprite
         {
             *lock(&self.shared) = Some(Arc::clone(&shared));
-            self.store_posed(Arc::clone(art), spec);
+            self.store_posed(Arc::clone(art), spec, at_once);
             return true;
         }
         let (frames, one_shot) = (shared.frames.clone(), shared.one_shot);
         *lock(&self.shared) = Some(shared);
-        self.assign_frames(frames, one_shot);
+        self.assign_frames(frames, one_shot, at_once);
         true
     }
 
@@ -628,7 +628,7 @@ impl Image {
                 },
             );
         }
-        self.assign_frames(frames, one_shot);
+        self.assign_frames(frames, one_shot, false);
     }
 
     /// Keeps the frames and poses of a posed emote for the images still to come.
@@ -654,7 +654,7 @@ impl Image {
     }
 
     /// Shows `art` with the poses of `spec`, anchored to the CSS animation start when supplied.
-    fn store_posed(&self, art: Arc<PosedArt>, spec: &Arc<SpriteSheetSpec>) {
+    fn store_posed(&self, art: Arc<PosedArt>, spec: &Arc<SpriteSheetSpec>, at_once: bool) {
         let now = runtime().map_or(0, |runtime| runtime.clock.position());
         let start = self.animation_start_position.unwrap_or(now);
         let frames = if self.animation_start_position.is_some() {
@@ -662,12 +662,12 @@ impl Image {
         } else {
             Frames::new_posed(art, Arc::clone(spec), now)
         };
-        self.store_frames(frames);
+        self.store_frames(frames, at_once);
     }
 
     /// Stores decoded frames and asks for a new layout. A finite CSS animation uses the message's
     /// insertion time, not the time its asynchronously loaded sprite sheet became available.
-    pub(crate) fn assign_frames(&self, frames: Vec<Frame>, one_shot: bool) {
+    pub(crate) fn assign_frames(&self, frames: Vec<Frame>, one_shot: bool, at_once: bool) {
         let now = runtime().map_or(0, |runtime| runtime.clock.position());
         let frames = if one_shot {
             if let Some(start) = self.animation_start_position {
@@ -678,10 +678,13 @@ impl Image {
         } else {
             Frames::new(frames, false, now)
         };
-        self.store_frames(frames);
+        self.store_frames(frames, at_once);
     }
 
-    fn store_frames(&self, frames: Frames) {
+    /// `at_once` if whoever asked for the load gets the frames right away. Then a new layout is only
+    /// needed when the picture takes other room than expected.
+    fn store_frames(&self, frames: Frames, at_once: bool) {
+        let expected = self.room();
         {
             let mut state = lock(&self.state);
             if let (Some(auto_scale), Some((w, h))) = (state.auto_scale, frames.frame_size()) {
@@ -690,7 +693,18 @@ impl Image {
             }
             state.frames = Some(frames);
         }
-        invalidate_layouts();
+        if !at_once || self.room() != expected {
+            invalidate_layouts();
+        }
+    }
+
+    /// The room the image takes in a line, in whole pixels.
+    fn room(&self) -> (i64, i64) {
+        let ((width, height), margins) = (self.size(), self.canvas_margins());
+        (
+            (width - margins.left - margins.right).round() as i64,
+            (height - margins.top - margins.bottom).round() as i64,
+        )
     }
 }
 
@@ -832,10 +846,10 @@ mod tests {
         spec.instance_id = 2;
         let second = Image::from_sprite_sheet(&url, &spec);
         assert!(!Arc::ptr_eq(&first, &second));
-        assert!(!second.take_shared_frames());
+        assert!(!second.take_shared_frames(true));
 
         first.finish_load(png.get_ref());
-        assert!(second.take_shared_frames());
+        assert!(second.take_shared_frames(true));
         assert!(Arc::ptr_eq(&current(&first), &current(&second)));
     }
 
@@ -864,7 +878,7 @@ mod tests {
         let second = Image::from_sprite_sheet(&url, &spec);
 
         first.finish_load(&gif);
-        assert!(second.take_shared_frames());
+        assert!(second.take_shared_frames(true));
         assert!(Arc::ptr_eq(&current(&first), &current(&second)));
     }
 }
