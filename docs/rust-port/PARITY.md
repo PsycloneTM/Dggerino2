@@ -116,9 +116,9 @@ Extracted from `src/singletons/Settings.hpp`. **Path** is the on-disk JSON path 
 | 104 | `showUsernameCompletionMenu` | `/behaviour/autocompletion/showUsernameCompletionMenu` | `BoolSetting` | `true` | WP-302 (+UI: GeneralPage) | TODO |
 | 105 | `alwaysIncludeBroadcasterInUserCompletions` | `/behaviour/autocompletion/alwaysIncludeBroadcasterInUserCompletions` | `BoolSetting` | `true` | WP-305, WP-302 (+UI: GeneralPage) | TODO |
 | 106 | `useSmartEmoteCompletion` | `/experiments/useSmartEmoteCompletion` | `BoolSetting` | `false` | WP-305, WP-302 (+UI: GeneralPage) | TODO |
-| 107 | `enableSpellChecking` | `/behaviour/spellChecking/enabled` | `BoolSetting` | `false` | WP-302 (+UI: ExternalToolsPage) | TODO |
-| 108 | `spellCheckingDefaultDictionary` | `/behaviour/spellChecking/defaultDictionary` | `QStringSetting` | `""` | WP-502 (+UI: ExternalToolsPage) | TODO |
-| 109 | `nSpellCheckingSuggestions` | `/behaviour/spellChecking/suggestions/count` | `IntSetting` | `-1` | WP-302 (+UI: ExternalToolsPage) | TODO |
+| 107 | `enableSpellChecking` | `/behaviour/spellChecking/enabled` | `BoolSetting` | `false` | WP-302 (+UI: ExternalToolsPage) | DONE |
+| 108 | `spellCheckingDefaultDictionary` | `/behaviour/spellChecking/defaultDictionary` | `QStringSetting` | `""` | WP-502 (+UI: ExternalToolsPage) | DONE |
+| 109 | `nSpellCheckingSuggestions` | `/behaviour/spellChecking/suggestions/count` | `IntSetting` | `-1` | WP-302 (+UI: ExternalToolsPage) | DONE |
 | 110 | `pauseOnHoverDuration` | `/behaviour/pauseOnHoverDuration` | `FloatSetting` | `0` | WP-203 (+UI: GeneralPage) | TODO |
 | 111 | `pauseChatModifier` | `/behaviour/pauseChatModifier` | `EnumSetting<Qt::KeyboardModifier>` | `Qt::KeyboardModifier::NoModifier` | WP-301 (+UI: GeneralPage) | TODO |
 | 112 | `autorun` | `/behaviour/autorun` | `BoolSetting` | `false` | WP-108 (no direct reader found; verify when porting) (+UI: GeneralPage) | TODO |
@@ -182,7 +182,7 @@ Extracted from `src/singletons/Settings.hpp`. **Path** is the on-disk JSON path 
 | 170 | `separatelyStoreStreamLogs` | `/logging/separatelyStoreStreamLogs` | `BoolSetting` | `false` | WP-306 (+UI: ModerationPage) | TODO |
 | 171 | `logTimestampFormat` | `/logging/logTimestampFormat` | `QStringSetting` | `"hh:mm:ss"` | WP-306 (+UI: ModerationPage) | TODO |
 | 172 | `tryUseTwitchTimestamps` | `/logging/tryUseTwitchTimestamps` | `BoolSetting` | `false` | WP-306 (+UI: ModerationPage) | TODO |
-| 173 | `logPath` | `/logging/path` | `QStringSetting` | `""` | WP-504, WP-306 (+UI: ModerationPage) | TODO |
+| 173 | `logPath` | `/logging/path` | `QStringSetting` | `""` | WP-504, WP-306 (+UI: ModerationPage) | Implemented, CI pending |
 | 174 | `highlightAlwaysPlaySound` | `/highlighting/alwaysPlaySound` | `BoolSetting` | `false` | WP-404 (+UI: HighlightingPage) | TODO |
 | 175 | `inlineWhispers` | `/whispers/enableInlineWhispers` | `BoolSetting` | `true` | WP-409, WP-401 (+UI: GeneralPage) | TODO |
 | 176 | `notificationFlashTaskbar` | `/notifications/enableFlashTaskbar` | `BoolSetting` | `false` | WP-306 (+UI: NotificationPage) | TODO |
@@ -193,18 +193,18 @@ Extracted from `src/singletons/Settings.hpp`. **Path** is the on-disk JSON path 
 | 181 | `suppressInitialLiveNotification` | `/notifications/suppressInitialLive` | `BoolSetting` | `false` | WP-306 (+UI: NotificationPage) | TODO |
 | 182 | `notificationToast` | `/notifications/enableToast` | `BoolSetting` | `false` | WP-306 (+UI: NotificationPage) | TODO |
 | 183 | `openFromToast` | `/notifications/openFromToast` | `IntSetting` | `static_cast<int>(ToastReaction::Ope…` | WP-306 (+UI: NotificationPage) | TODO |
-| 184 | `streamlinkUseCustomPath` | `/external/streamlink/useCustomPath` | `BoolSetting` | `false` | WP-506 (+UI: ExternalToolsPage) | TODO |
-| 185 | `streamlinkPath` | `/external/streamlink/customPath` | `QStringSetting` | `""` | WP-506 (+UI: ExternalToolsPage) | TODO |
-| 186 | `preferredQuality` | `/external/streamlink/quality` | `EnumStringSetting<StreamLinkPreferredQuality>` | `StreamLinkPreferredQuality::Choose` | WP-506 (+UI: ExternalToolsPage) | TODO |
-| 187 | `streamlinkOpts` | `/external/streamlink/options` | `QStringSetting` | `""` | WP-506 (+UI: ExternalToolsPage) | TODO |
+| 184 | `streamlinkUseCustomPath` | `/external/streamlink/useCustomPath` | `BoolSetting` | `false` | WP-506 (+UI: ExternalToolsPage) | Implemented, CI pending |
+| 185 | `streamlinkPath` | `/external/streamlink/customPath` | `QStringSetting` | `""` | WP-506 (+UI: ExternalToolsPage) | Implemented, CI pending |
+| 186 | `preferredQuality` | `/external/streamlink/quality` | `EnumStringSetting<StreamLinkPreferredQuality>` | `StreamLinkPreferredQuality::Choose` | WP-506 (+UI: ExternalToolsPage) | Implemented, CI pending |
+| 187 | `streamlinkOpts` | `/external/streamlink/options` | `QStringSetting` | `""` | WP-506 (+UI: ExternalToolsPage) | Implemented, CI pending |
 | 188 | `customURIScheme` | `/external/urischeme` | `QStringSetting` | `` | WP-306, WP-506, WP-410, WP-203 (+UI: ExternalToolsPage) | TODO |
-| 189 | `imageUploaderEnabled` | `/external/imageUploader/enabled` | `BoolSetting` | `false` | WP-302, WP-504, WP-301 (+UI: ExternalToolsPage) | TODO |
-| 190 | `imageUploaderUrl` | `/external/imageUploader/url` | `QStringSetting` | `""` | WP-504 (+UI: ExternalToolsPage) | TODO |
-| 191 | `imageUploaderFormField` | `/external/imageUploader/formField` | `QStringSetting` | `""` | WP-504 (+UI: ExternalToolsPage) | TODO |
-| 192 | `imageUploaderHeaders` | `/external/imageUploader/headers` | `QStringSetting` | `""` | WP-504 (+UI: ExternalToolsPage) | TODO |
-| 193 | `imageUploaderLink` | `/external/imageUploader/link` | `QStringSetting` | `""` | WP-504 (+UI: ExternalToolsPage) | TODO |
-| 194 | `imageUploaderDeletionLink` | `/external/imageUploader/deletionLink` | `QStringSetting` | `""` | WP-504 (+UI: ExternalToolsPage) | TODO |
-| 195 | `betaUpdates` | `/misc/beta` | `BoolSetting` | `false` | WP-505 (+UI: GeneralPage) | TODO |
+| 189 | `imageUploaderEnabled` | `/external/imageUploader/enabled` | `BoolSetting` | `false` | WP-302, WP-504, WP-301 (+UI: ExternalToolsPage) | Implemented, CI pending |
+| 190 | `imageUploaderUrl` | `/external/imageUploader/url` | `QStringSetting` | `""` | WP-504 (+UI: ExternalToolsPage) | Implemented, CI pending |
+| 191 | `imageUploaderFormField` | `/external/imageUploader/formField` | `QStringSetting` | `""` | WP-504 (+UI: ExternalToolsPage) | Implemented, CI pending |
+| 192 | `imageUploaderHeaders` | `/external/imageUploader/headers` | `QStringSetting` | `""` | WP-504 (+UI: ExternalToolsPage) | Implemented, CI pending |
+| 193 | `imageUploaderLink` | `/external/imageUploader/link` | `QStringSetting` | `""` | WP-504 (+UI: ExternalToolsPage) | Implemented, CI pending |
+| 194 | `imageUploaderDeletionLink` | `/external/imageUploader/deletionLink` | `QStringSetting` | `""` | WP-504 (+UI: ExternalToolsPage) | Implemented, CI pending |
+| 195 | `betaUpdates` | `/misc/beta` | `BoolSetting` | `false` | WP-505 (+UI: GeneralPage) | DONE |
 | 196 | `startUpNotification` | `/misc/startUpNotification` | `IntSetting` | `0` | WP-108 (no direct reader found; verify when porting) | TODO |
 | 197 | `currentVersion` | `/misc/currentVersion` | `QStringSetting` | `""` | WP-108 | TODO |
 | 198 | `overlayKnowledgeLevel` | `/misc/overlayKnowledgeLevel` | `IntSetting` | `0` | WP-503 | TODO |
@@ -222,7 +222,7 @@ Extracted from `src/singletons/Settings.hpp`. **Path** is the on-disk JSON path 
 | 210 | `emotesTooltipPreview` | `/misc/emotesTooltipPreview` | `EnumSetting<ThumbnailPreviewMode>` | `ThumbnailPreviewMode::AlwaysShow` | WP-203 (+UI: GeneralPage) | TODO |
 | 211 | `cachePath` | `/cache/path` | `QStringSetting` | `""` | WP-108 (no direct reader found; verify when porting) (+UI: GeneralPage) | TODO |
 | 212 | `attachExtensionToAnyProcess` | `/misc/attachExtensionToAnyProcess` | `BoolSetting` | `false` | WP-503 (+UI: GeneralPage) | TODO |
-| 213 | `askOnImageUpload` | `/misc/askOnImageUpload` | `BoolSetting` | `true` | WP-302 (+UI: ExternalToolsPage) | TODO |
+| 213 | `askOnImageUpload` | `/misc/askOnImageUpload` | `BoolSetting` | `true` | WP-302 (+UI: ExternalToolsPage) | Implemented, CI pending |
 | 214 | `informOnTabVisibilityToggle` | `/misc/askOnTabVisibilityToggle` | `BoolSetting` | `true` | WP-301 | TODO |
 | 215 | `lockNotebookLayout` | `/misc/lockNotebookLayout` | `BoolSetting` | `false` | WP-301 | TODO |
 | 216 | `showPronouns` | `/misc/showPronouns` | `BoolSetting` | `false` | WP-410 (+UI: GeneralPage) | TODO |
@@ -288,7 +288,7 @@ From `CommandController.cpp` (`registerCommand`). Plus: `/w` and `.w` (the `TWIT
 | 16 | `/mods` | `getModerators` | `builtin/twitch/GetModerators.cpp` | WP-409 |  | PORTED |
 | 17 | `/clip` | `clip` | `builtin/Misc.cpp` | WP-305 |  | PORTED |
 | 18 | `/marker` | `marker` | `builtin/Misc.cpp` | WP-305 |  | PORTED |
-| 19 | `/streamlink` | `streamlink` | `builtin/Misc.cpp` | WP-506 |  | TODO |
+| 19 | `/streamlink` | `streamlink` | `builtin/Misc.cpp` | WP-506 |  | Implemented, CI pending |
 | 20 | `/popout` | `popout` | `builtin/Misc.cpp` | WP-305 |  | PORTED |
 | 21 | `/popup` | `popup` | `builtin/Misc.cpp` | WP-305 |  | PORTED |
 | 22 | `/clearmessages` | `clearmessages` | `builtin/Misc.cpp` | WP-305 |  | PORTED |
@@ -541,10 +541,10 @@ Every C++ test **case** (`TEST/TEST_F/TEST_P`) is in scope for porting unless it
 | `tests/src/Hotkeys.cpp` | 1 | chat-rules | WP-305 | PORTED (all 12 argument examples pass) |
 | `tests/src/IgnoreController.cpp` | 1 | chat-rules | WP-304 | DONE |
 | `tests/src/Image.cpp` | 4 | chat-images | WP-105 | PORTED (written 2026-12-24, not run) |
-| `tests/src/ImageUploader.cpp` | 9 | platform | WP-504 | TODO |
-| `tests/src/IncognitoBrowser.cpp` | 1 | platform | WP-506 | TODO |
+| `tests/src/ImageUploader.cpp` | 9 | platform | WP-504 | Implemented, CI pending |
+| `tests/src/IncognitoBrowser.cpp` | 1 | platform | WP-506 | DONE (Windows unit tests, 2026-12-28) |
 | `tests/src/InputCompletion.cpp` | 16 | chat-rules | WP-302 | 15 strategy cases covered by chat-rules and app-ui tests. EmptyPopupDoesNotConsumeEnter is covered through GPUI key delivery in app-ui |
-| `tests/src/InputHighlighter.cpp` | 3 | app-ui | WP-302 | TODO |
+| `tests/src/InputHighlighter.cpp` | 3 | app-ui | WP-302 | DONE |
 | `tests/src/IrcHelpers.cpp` | 1 | chat-util | WP-101 | PORTED (written 2026-12-24, not run) |
 | `tests/src/IrcMessageHandler.cpp` | 4 | twitch-irc | WP-401 | DONE in twitch-chat (all 120 snapshots match) |
 | `tests/src/LimitedQueue.cpp` | 6 | chat-model | WP-103 | DONE |
@@ -576,13 +576,13 @@ Every C++ test **case** (`TEST/TEST_F/TEST_P`) is in scope for porting unless it
 | `tests/src/TwitchIrc.cpp` | 3 | twitch-irc | WP-401 | DONE |
 | `tests/src/TwitchPubSubClient.cpp` | 4 | twitch-chat | WP-406 | PORTED (`tests/pubsub.rs`; the test server is written in Rust) |
 | `tests/src/TwitchUserColor.cpp` | 5 | twitch-chat | WP-404 | DONE |
-| `tests/src/Updates.cpp` | 3 | platform | WP-505 | TODO |
+| `tests/src/Updates.cpp` | 3 | platform | WP-505 | DONE (in `app-core`, Windows unit tests, 2026-12-28) |
 | `tests/src/UtilSerializeList.cpp` | 3 | chat-util | WP-101 | DROPPED (no Rust type: std, serde or bitflags replace it) |
 | `tests/src/UtilTwitch.cpp` | 6 | twitch-chat | WP-404 | DONE |
 | `tests/src/WebSocketPool.cpp` | 2 | chat-net | WP-102 | PORTED (with `src/websocket.rs` echo tests; written 2026-12-24, not run) |
-| `tests/src/XDGDesktopFile.cpp` | 1 | platform | WP-506 | TODO |
-| `tests/src/XDGDirectory.cpp` | 12 | platform | WP-506 | TODO |
-| `tests/src/XDGHelper.cpp` | 1 | platform | WP-506 | TODO |
+| `tests/src/XDGDesktopFile.cpp` | 1 | platform | WP-506 | DONE (Windows unit tests, 2026-12-28) |
+| `tests/src/XDGDirectory.cpp` | 12 | platform | WP-506 | DONE (Windows unit tests, 2026-12-28) |
+| `tests/src/XDGHelper.cpp` | 1 | platform | WP-506 | DONE (Windows unit tests, 2026-12-28) |
 | `tests/src/controllers/plugins/LuaUtilitiesTest.cpp` | 6 | — | WP-701 | TODO |
 <!-- tests:end -->
 

@@ -43,7 +43,7 @@ pub(super) const HOTKEYS: &str = "/hotkeys";
 const ACTIONS: &str = "/moderation/actions";
 const LOG_CHANNELS: &str = "/logging/channels";
 const LOG_ENABLED: &str = "/logging/enabled";
-const LOG_PATH: &str = "/logging/path";
+pub(super) const LOG_PATH: &str = "/logging/path";
 const LOG_FORMAT: &str = "/logging/logTimestampFormat";
 const LOG_ONLY_LISTED: &str = "/logging/onlyLogListedChannels";
 const LOG_SEPARATE: &str = "/logging/separatelyStoreStreamLogs";
@@ -403,6 +403,14 @@ impl ChatWindow {
         tables.insert(CHANNELS, Value::Array(channels));
         let family = value(FONT_FAMILY).unwrap_or_else(|| crate::fonts::DEFAULT_FAMILY.into());
         tables.insert(FONT_FAMILY, family);
+        // Session-only uploads also work with --dont-save-settings.
+        if self.settings_file.is_none() {
+            for key in super::upload::KEYS {
+                if let Some(v) = self.tables.get(key) {
+                    tables.insert(key, v.clone());
+                }
+            }
+        }
         self.tables = tables;
         self.table_row = None;
     }
@@ -416,6 +424,7 @@ impl ChatWindow {
 
     /// Saves a value and puts it in use.
     pub(super) fn put(&mut self, path: &'static str, value: Value, cx: &mut Context<Self>) {
+        self.spelling.changed(path, &value, cx);
         self.tables.insert(path, value.clone());
         let rows = value.as_array().map_or(&[][..], Vec::as_slice);
         match path {

@@ -12,7 +12,6 @@ use gpui::{
 };
 
 use platform::streamlink;
-use tokio::sync::oneshot;
 use url::Url;
 
 use super::{
@@ -75,6 +74,31 @@ fn caption_lines(
 }
 
 impl ChatWindow {
+    /// Opens the selected Twitch or Kick channel with the configured custom player URI.
+    pub(super) fn open_custom_player(&mut self, cx: &mut Context<Self>) {
+        let Some(scheme) = self
+            .settings_file
+            .as_ref()
+            .and_then(|file| SettingsStore::load(file).ok())
+            .and_then(|store| store.value("/external/urischeme"))
+            .and_then(|value| value.as_str().map(str::to_owned))
+            .filter(|scheme| !scheme.is_empty())
+        else {
+            return;
+        };
+        let indexed = super::tabs::indexed(self.selected_root().cloned());
+        let Some(split) = indexed.1.get(self.selected_split()) else {
+            return;
+        };
+        let kick = split.kind == "kick";
+        if !kick && split.kind != "twitch" {
+            return;
+        }
+        let Some(uri) = platform::custom_player::uri(&scheme, &split.channel, kick) else {
+            return;
+        };
+        cx.open_url(&uri);
+    }
     /// The platforms the stream is live on, or none while offline.
     pub(super) fn live_streams(&self) -> &[DggLiveStream] {
         if self.stream.is_live {
@@ -85,7 +109,7 @@ impl ChatWindow {
     }
 
     /// Starts Streamlink as `/external/streamlink` says, read now so that edits to the file
-    /// count. A failure is told in the chat.
+    /// count. The quality is asked for, and a failure told, in a window of its own.
     pub(super) fn open_streamlink(&mut self, url: &Url, cx: &mut Context<Self>) {
         let store = self
             .settings_file
@@ -106,18 +130,12 @@ impl ChatWindow {
             options: text("/external/streamlink/options").unwrap_or_default(),
         };
         self.notice(&format!("Opening {url} in Streamlink ..."), cx);
-        let (failed, failure) = oneshot::channel();
-        streamlink::open(&settings, url.as_str(), move |message| {
-            // fails only once the window is gone
-            let _ = failed.send(message);
-        });
-        cx.spawn(async move |this, cx| {
-            // an error means Streamlink ended well
-            if let Ok(message) = failure.await {
-                let _ = this.update(cx, |this: &mut Self, cx| this.notice(&message, cx));
-            }
-        })
-        .detach();
+        crate::streamlink_dialog::start(
+            settings,
+            url.to_string(),
+            self.appearance.theme.clone(),
+            cx,
+        );
     }
 
     /// The height of the window's own title bar, which popups don't have.

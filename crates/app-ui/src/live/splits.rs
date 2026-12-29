@@ -295,6 +295,7 @@ impl ChatWindow {
                 let content = match self.pane(index).filter(|_| split.kind == "dgg") {
                     Some(pane) => {
                         let banners = !std::mem::replace(banners_placed, true);
+                        self.check_input(&pane.input, split.spell_check, cx);
                         self.chat_split(pane, selected, banners, cx)
                     }
                     None => self.other_split(split, selected),
@@ -360,7 +361,27 @@ impl ChatWindow {
         cx: &mut Context<Self>,
     ) -> Div {
         let active = pane.input == self.input;
+        let target = pane.input.clone();
         div()
+            .when(self.upload_enabled(), |split| {
+                split.on_drop(
+                    cx.listener(move |this, paths: &gpui::ExternalPaths, window, cx| {
+                        let source = platform::uploader::Source {
+                            paths: paths.paths().to_vec(),
+                            ..Default::default()
+                        };
+                        #[cfg(windows)]
+                        let source = if !source.has_image() {
+                            gpui_platform_windows::dropped_image()
+                                .and_then(|entry| super::upload::clipboard(entry.into()))
+                                .unwrap_or(source)
+                        } else {
+                            source
+                        };
+                        this.upload_images(&target, source, window, cx);
+                    }),
+                )
+            })
             // `Split` keeps its parts 1 px in from its edges
             .p(px(1.0))
             .flex()

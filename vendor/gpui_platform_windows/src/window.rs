@@ -1182,6 +1182,41 @@ impl WindowsDragDropHandler {
     }
 }
 
+thread_local! {
+    // GPUI's FileDrop carries paths only. Expose the OLE source synchronously
+    // while dispatching Submit, so only an enabled drop target reads the bytes.
+    static DROPPED_OBJECT: std::cell::RefCell<Option<IDataObject>> = const { std::cell::RefCell::new(None) };
+}
+
+fn image_format(object: &IDataObject) -> Option<FORMATETC> {
+    crate::drop_formats().into_iter().map(|cf_format| FORMATETC {
+        cfFormat: cf_format,
+        ptd: std::ptr::null_mut(),
+        dwAspect: DVASPECT_CONTENT.0,
+        lindex: -1,
+        tymed: TYMED_HGLOBAL.0 as _,
+    }).find(|format| {
+        // SAFETY: the format descriptor and object are live throughout this synchronous call.
+        unsafe { object.QueryGetData(format as _) == S_OK }
+    })
+}
+
+/// Copy the image offered by the current Windows drop, without touching the clipboard.
+pub fn dropped_image() -> Option<gpui::ClipboardEntry> {
+    let object = DROPPED_OBJECT.with_borrow(Clone::clone)?;
+    let format = image_format(&object)?;
+    // SAFETY: GetData returns an owned HGLOBAL medium. Copy while locked,
+    // then release the medium exactly once after the lock has been dropped.
+    unsafe {
+        let mut data = object.GetData(&format as _).ok()?;
+        let entry = if data.tymed == TYMED_HGLOBAL.0 as u32 && !data.u.hGlobal.is_invalid() {
+            crate::dropped_image_entry(format.cfFormat, data.u.hGlobal)
+        } else { None };
+        ReleaseStgMedium(&mut data);
+        entry
+    }
+}
+
 #[allow(non_snake_case)]
 impl IDropTarget_Impl for WindowsDragDropHandler_Impl {
     fn DragEnter(
@@ -1231,6 +1266,14 @@ impl IDropTarget_Impl for WindowsDragDropHandler_Impl {
                     paths: ExternalPaths(paths),
                 });
                 self.handle_drag_drop(input);
+            } else if image_format(idata_obj).is_some() {
+                *pdweffect = DROPEFFECT_COPY;
+                let mut pos = cursor_position;
+                ScreenToClient(self.0.hwnd, &mut pos).ok().log_err();
+                self.handle_drag_drop(PlatformInput::FileDrop(FileDropEvent::Entered {
+                    position: logical_point(pos.x as f32, pos.y as f32, self.0.state.scale_factor.get()),
+                    paths: ExternalPaths::default(),
+                }));
             } else {
                 *pdweffect = DROPEFFECT_NONE;
             }
@@ -1309,7 +1352,9 @@ impl IDropTarget_Impl for WindowsDragDropHandler_Impl {
                 scale_factor,
             ),
         });
+        let previous = DROPPED_OBJECT.replace(Some(idata_obj.clone()));
         self.handle_drag_drop(input);
+        DROPPED_OBJECT.replace(previous);
 
         Ok(())
     }

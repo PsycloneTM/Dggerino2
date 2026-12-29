@@ -26,4 +26,6 @@ pub mod notifications;
 mod pattern;
 pub mod predicates;
 pub mod sounds;
+/// Spell-checking ranges in chat drafts.
+pub mod spelling;
 pub mod userdata;

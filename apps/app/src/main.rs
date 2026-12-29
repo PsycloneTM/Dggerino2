@@ -58,8 +58,11 @@ fn main() {
             .skip(1)
             .map(|arg| arg.to_string_lossy().into_owned()),
     );
-    // as in the C++, the version is printed and nothing opens; a release build on Windows
-    // has no console, so there it shows only when the output is piped or redirected
+    // Ported from src/main.cpp: attach before version output or verbose logging.
+    if args.print_version || args.verbose {
+        let _ = app_ui::attach_to_parent_console();
+    }
+    // As in C++, printing the version does not open the application.
     if args.print_version {
         let version = app_core::version::full_version();
         let _ = writeln!(std::io::stdout(), "{version}");

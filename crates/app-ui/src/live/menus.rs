@@ -279,6 +279,20 @@ fn beside(parent: f32, parent_width: f32, width: f32, room: f32) -> Option<f32> 
 }
 
 impl ChatWindow {
+    fn custom_player_available(&self) -> bool {
+        let configured = self
+            .settings_file
+            .as_ref()
+            .and_then(|file| app_core::SettingsStore::load(file).ok())
+            .and_then(|store| store.value("/external/urischeme"))
+            .and_then(|value| value.as_str().map(|value| !value.is_empty()))
+            .unwrap_or(false);
+        let indexed = super::tabs::indexed(self.selected_root().cloned());
+        let Some(split) = indexed.1.get(self.selected_split()) else {
+            return false;
+        };
+        configured && matches!(split.kind.as_str(), "twitch" | "kick")
+    }
     /// Opens a menu at the pointer, kept inside the window.
     pub(super) fn open_menu(
         &mut self,
@@ -661,7 +675,29 @@ impl ChatWindow {
             item.letter = letter;
             item.keys(Some(keys.to_owned())).enabled(enabled).into()
         };
-        vec![
+        let mut entries: Vec<Entry> = Vec::new();
+        if let Some((draft, range, choices)) = &self.spelling.suggestions {
+            for choice in choices {
+                let draft = draft.clone();
+                let range = range.clone();
+                let replacement = choice.clone();
+                entries.push(
+                    item(choice.clone(), move |this, window, cx| {
+                        this.input.update(cx, |input, cx| {
+                            if input.content == draft {
+                                window.focus(&input.focus_handle, cx);
+                                input.replace(range.clone(), &replacement, window, cx);
+                            }
+                        });
+                    })
+                    .into(),
+                );
+            }
+            if !choices.is_empty() {
+                entries.push(Entry::Line);
+            }
+        }
+        entries.extend([
             entry("\u{e7a7}", "&Undo", "Ctrl+Z", can.undo, || {
                 Box::new(input::Undo)
             }),
@@ -686,9 +722,11 @@ impl ChatWindow {
                 Box::new(input::SelectAll)
             }),
             Entry::Line,
-            // this version checks no spelling yet
-            disabled("Check spelling").check(false).into(),
-        ]
+            item("Check spelling", |this, _, cx| this.toggle_spelling(cx))
+                .check(self.spelling_enabled())
+                .into(),
+        ]);
+        entries
     }
 
     fn tab_entries(&self, id: TabId) -> Vec<Entry> {
@@ -780,6 +818,15 @@ impl ChatWindow {
                 .into_iter()
                 .map(|link| stream_item(link, streams).into()),
         );
+        if self.custom_player_available() {
+            entries.extend([
+                item("Open in custom player", |this, _, cx| {
+                    this.open_custom_player(cx)
+                })
+                .into(),
+                Entry::Line,
+            ]);
+        }
         entries.extend([
             item("DGG embeds", |this, _, cx| {
                 this.open_popup(PopupKind::Embeds, cx);
