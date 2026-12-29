@@ -11,6 +11,7 @@ use chat_model::emote::EmotePtr;
 use chat_model::flags::MessageFlags;
 use chat_model::message::Message;
 use chat_rules::{filters::Subject, highlights::Highlights, highlights::Line};
+use dgg::stream::format_uptime;
 use gpui::{AnyWindowHandle, Context, Task, Window};
 use kick::api::{ChannelInfo, clean_slug};
 use kick::builder::{KickHost, ban_message, chat_message};
@@ -19,7 +20,7 @@ use serde_json::Value;
 use tokio::sync::mpsc::{UnboundedSender, unbounded_channel};
 
 use super::{ChannelMessages, ChatMessage, ChatWindow, Command, HighlightAlert, Messages};
-use super::{NetworkClient, local_time, scrollback, tabs};
+use super::{NetworkClient, grouped, local_time, scrollback, tabs};
 use crate::emotes;
 use chat_images::{ImagePtr, ImageSet};
 
@@ -173,6 +174,42 @@ impl ChatWindow {
         }
     }
 
+    /// The title of a split that shows `slug`.
+    pub(super) fn kick_title(&self, slug: &str) -> String {
+        let info = self
+            .kick
+            .chats
+            .get(slug)
+            .and_then(|chat| chat.info.as_ref());
+        let mut title = format!("{slug} (Kick)");
+        let Some(stream) = info.and_then(|info| info.stream.as_ref()) else {
+            return title;
+        };
+        title.push_str(" (live)");
+        let parts = self.appearance.header;
+        let now = jiff::Timestamp::now().as_millisecond();
+        let chosen = [
+            stream
+                .started_at_ms
+                .filter(|_| parts.uptime)
+                .map(|at| format_uptime((now - at) / 1000)),
+            parts.viewers.then(|| grouped(stream.viewers)),
+            parts.game.then(|| stream.category.clone()),
+            parts.title.then(|| {
+                stream
+                    .title
+                    .split_whitespace()
+                    .collect::<Vec<_>>()
+                    .join(" ")
+            }),
+        ];
+        for part in chosen.into_iter().flatten().filter(|part| !part.is_empty()) {
+            title.push_str(" - ");
+            title.push_str(&part);
+        }
+        title
+    }
+
     fn kick_line(&mut self, slug: &str, message: ChatMessage, cx: &mut Context<Self>) {
         let Some(chat) = self.kick.chats.get_mut(slug) else {
             return;
@@ -205,8 +242,23 @@ impl ChatWindow {
     pub(super) fn kick_event(&mut self, event: Event, window: &mut Window, cx: &mut Context<Self>) {
         match event {
             Event::Found { slug, info } => {
-                if let Some(chat) = self.kick.chats.get_mut(&slug) {
-                    chat.info = Some(info);
+                let Some(chat) = self.kick.chats.get_mut(&slug) else {
+                    return;
+                };
+                let was_live = chat.info.as_ref().map(|info| info.stream.is_some());
+                let is_live = info.stream.is_some();
+                let name = info.username.clone();
+                chat.info = Some(info);
+                // the header shows the stream
+                cx.notify();
+                // nothing is said of a stream that was already on
+                if was_live.unwrap_or(false) != is_live {
+                    let text = if is_live {
+                        format!("{name} is live!")
+                    } else {
+                        format!("{name} is now offline.")
+                    };
+                    self.kick_line(&slug, system(&text), cx);
                 }
             }
             Event::Joined { slug } => self.kick_line(&slug, system("connected"), cx),

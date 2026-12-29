@@ -3,6 +3,8 @@
 
 use serde::Deserialize;
 
+use crate::time::parse_iso8601_ms;
+
 /// Where channels are described: add `/` and a [`clean_slug`].
 pub const CHANNELS: &str = "https://kick.com/api/v2/channels";
 
@@ -26,6 +28,19 @@ pub struct SubscriberBadge {
     pub url: String,
 }
 
+/// A stream that is on.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Stream {
+    /// Its title.
+    pub title: String,
+    /// What is being streamed, empty if unsaid.
+    pub category: String,
+    /// How many are watching.
+    pub viewers: u64,
+    /// Unix time in milliseconds.
+    pub started_at_ms: Option<i64>,
+}
+
 /// What chat needs to know of a channel.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ChannelInfo {
@@ -41,6 +56,8 @@ pub struct ChannelInfo {
     pub username: String,
     /// Lowest number of months first.
     pub subscriber_badges: Vec<SubscriberBadge>,
+    /// `None` while the channel is offline.
+    pub stream: Option<Stream>,
 }
 
 impl ChannelInfo {
@@ -63,6 +80,46 @@ struct RawChannel {
     chatroom: RawChatroom,
     #[serde(default)]
     subscriber_badges: Vec<RawBadge>,
+    #[serde(default)]
+    livestream: Option<RawStream>,
+}
+
+#[derive(Deserialize)]
+struct RawStream {
+    #[serde(default)]
+    is_live: bool,
+    #[serde(default)]
+    session_title: Option<String>,
+    #[serde(default)]
+    viewer_count: u64,
+    #[serde(default)]
+    start_time: Option<String>,
+    #[serde(default)]
+    created_at: Option<String>,
+    #[serde(default)]
+    categories: Vec<RawCategory>,
+}
+
+#[derive(Deserialize)]
+struct RawCategory {
+    name: String,
+}
+
+impl RawStream {
+    fn into_stream(self) -> Stream {
+        // written `2026-12-29 12:12:53`, in UTC
+        let started = self.start_time.or(self.created_at);
+        Stream {
+            title: self.session_title.unwrap_or_default(),
+            category: self
+                .categories
+                .into_iter()
+                .next()
+                .map_or_else(String::new, |category| category.name),
+            viewers: self.viewer_count,
+            started_at_ms: started.as_deref().and_then(parse_iso8601_ms),
+        }
+    }
 }
 
 #[derive(Deserialize)]
@@ -108,5 +165,9 @@ pub fn parse_channel(json: &str) -> Result<ChannelInfo, serde_json::Error> {
         slug: raw.slug,
         username: raw.user.username,
         subscriber_badges,
+        stream: raw
+            .livestream
+            .filter(|stream| stream.is_live)
+            .map(RawStream::into_stream),
     })
 }

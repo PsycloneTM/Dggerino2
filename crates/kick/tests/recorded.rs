@@ -124,6 +124,32 @@ fn the_sites_badges_in_their_order() {
 }
 
 #[test]
+fn a_stream_that_is_on() {
+    let described = |live: bool| {
+        format!(
+            r#"{{"id":11,"user_id":33,"slug":"streamer","user":{{"username":"Streamer"}},
+            "chatroom":{{"id":22}},"livestream":{{"is_live":{live},"session_title":"Title",
+            "viewer_count":12,"start_time":"2026-12-29 02:05:38",
+            "categories":[{{"name":"Chess"}}]}}}}"#
+        )
+    };
+    let channel = parse_channel(&described(true)).expect("channel");
+    let stream = channel.stream.expect("live");
+    assert_eq!(
+        (stream.title.as_str(), stream.category.as_str()),
+        ("Title", "Chess")
+    );
+    assert_eq!(
+        (stream.viewers, stream.started_at_ms),
+        (12, Some(1_798_509_938_000))
+    );
+    assert_eq!(
+        parse_channel(&described(false)).expect("channel").stream,
+        None
+    );
+}
+
+#[test]
 fn bans_and_timeouts() {
     let ban = ban_message(&data(BAN, "UserBannedEvent"), 0, &Host).expect("line");
     assert_eq!(ban.message_text, "Mod permanently banned Spammer.");

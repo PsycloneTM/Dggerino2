@@ -1979,7 +1979,7 @@ impl ChatWindow {
         // the stream, the pin and the viewer list are destiny.gg's
         let dgg = kick.is_none();
         let mut title = match kick {
-            Some(slug) => format!("{slug} (Kick)"),
+            Some(slug) => self.kick_title(slug),
             None => header_title(&self.stream, self.appearance.header),
         };
         if filtered {

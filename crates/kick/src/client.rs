@@ -19,6 +19,8 @@ use crate::socket::{self, Frame};
 
 /// How long the server may stay quiet before it is pinged (`MAX_HEARTBEAT_INTERVAL`).
 const HEARTBEAT: Duration = Duration::from_secs(20);
+/// How often channels are looked up again, for their streams.
+const REFRESH: Duration = Duration::from_secs(60);
 /// The longest wait before connecting again.
 const MAX_RETRY: Duration = Duration::from_secs(30);
 
@@ -34,7 +36,7 @@ pub enum Command {
 /// What the connection reports. `slug` is the one of [`Command::Join`].
 #[derive(Debug, Clone, PartialEq)]
 pub enum Event {
-    /// The channel was looked up.
+    /// The channel was looked up. Sent again as it is looked up again.
     Found {
         /// The channel asked for.
         slug: String,
@@ -143,6 +145,22 @@ fn send(handle: Option<&WebSocketHandle>, frame: &str) {
     }
 }
 
+/// Looks `slug` up on a task of its own.
+fn ask(
+    network: &NetworkClient,
+    channels: &str,
+    slug: String,
+    answered: &UnboundedSender<(String, Result<ChannelInfo, String>)>,
+) {
+    let network = network.clone();
+    let url = format!("{channels}/{}", api::clean_slug(&slug));
+    let answered = answered.clone();
+    tokio::spawn(async move {
+        let answer = look_up(network, url).await;
+        let _ = answered.send((slug, answer));
+    });
+}
+
 /// Serves `commands` until their sender is dropped. There is a socket only while a channel that
 /// was found is wanted. Must run on a Tokio runtime.
 pub async fn run(
@@ -162,6 +180,7 @@ pub async fn run(
     let mut retry_at: Option<Instant> = None;
     let mut heard_at = Instant::now();
     let mut heartbeat = tokio::time::interval(HEARTBEAT);
+    let mut refresh = tokio::time::interval_at(Instant::now() + REFRESH, REFRESH);
     loop {
         let needed = wanted.values().any(|wanted| wanted.chatroom_id.is_some());
         if !needed {
@@ -191,13 +210,7 @@ pub async fn run(
                 Some(Command::Join(slug)) => {
                     if !wanted.contains_key(&slug) {
                         wanted.insert(slug.clone(), Wanted::default());
-                        let network = network.clone();
-                        let url = format!("{}/{}", config.channels, api::clean_slug(&slug));
-                        let answered = answered.clone();
-                        tokio::spawn(async move {
-                            let answer = look_up(network, url).await;
-                            let _ = answered.send((slug, answer));
-                        });
+                        ask(&network, &config.channels, slug, &answered);
                     }
                 }
                 Some(Command::Leave(slug)) => {
@@ -211,6 +224,12 @@ pub async fn run(
                 // it may have been left while it was looked up
                 let Some(channel) = wanted.get_mut(&slug) else { continue };
                 match answer {
+                    // looked up again, for its stream
+                    Ok(info) if channel.chatroom_id.is_some() => {
+                        report(Event::Found { slug, info });
+                    }
+                    // the chat goes on without
+                    Err(_) if channel.chatroom_id.is_some() => {}
                     Ok(info) => {
                         channel.chatroom_id = Some(info.chatroom_id);
                         if open {
@@ -284,6 +303,13 @@ pub async fn run(
                 }
             }
             () = tokio::time::sleep_until(wake), if retry_at.is_some() => {}
+            _ = refresh.tick() => {
+                for (slug, channel) in &wanted {
+                    if channel.chatroom_id.is_some() {
+                        ask(&network, &config.channels, slug.clone(), &answered);
+                    }
+                }
+            }
         }
     }
     if let Some(handle) = handle {
