@@ -34,6 +34,7 @@ mod change_channel;
 mod chrome;
 mod complete;
 mod confirm;
+mod debug;
 mod dialogs;
 mod display;
 mod editors;
@@ -1145,6 +1146,8 @@ struct ChatWindow {
     streamlink: streamlink::StreamlinkDialogs,
     /// When the time to wait was last looked at, and whether there was any.
     wait_tick: (Instant, bool),
+    /// Reads the theme again and again, for its author.
+    theme_reload: Option<Task<()>>,
     /// Sorting, selection, pictures and connection state of the embeds window.
     embeds_view: EmbedsView,
     header_thumbnail: stream_tip::HeaderThumbnail,
@@ -3006,6 +3009,7 @@ impl ChatWindow {
             Builtin::UserCard { user, channel } => {
                 self.run_user_card(&user, channel.as_deref(), cx)
             }
+            Builtin::Debug(name, words) => self.run_debug(name, &words, cx),
             Builtin::Nothing => {}
         }
     }
@@ -3690,6 +3694,7 @@ pub(crate) fn open_chat(saved: Option<Saved>, replaced: Option<AnyWindowHandle>,
                     followed,
                     streamlink: streamlink::StreamlinkDialogs::default(),
                     wait_tick: (Instant::now(), false),
+                    theme_reload: None,
                     embeds_view: EmbedsView::default(),
                     header_thumbnail: stream_tip::HeaderThumbnail::default(),
                     main: window.window_handle(),

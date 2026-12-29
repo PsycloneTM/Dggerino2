@@ -6,7 +6,8 @@ use serde_json::Value;
 use twitch_irc::IrcMessage;
 use url::Url;
 
-const DEFAULT_URL: &str = "https://recent-messages.robotty.de/api/v2/recent-messages/%1";
+/// The usual API. `%1` stands for the channel.
+pub const DEFAULT_URL: &str = "https://recent-messages.robotty.de/api/v2/recent-messages/%1";
 
 /// What to load. Times are Unix times in milliseconds.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]

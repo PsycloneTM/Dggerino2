@@ -510,6 +510,15 @@ impl<S: Subscription> PubSubManager<S> {
         }
     }
 
+    /// Closes the connections, or only one if `one` is set. Others take over their topics.
+    pub fn reconnect(&self, one: bool) {
+        let g = lock(&self.shared);
+        let count = if one { 1 } else { g.clients.len() };
+        for client in g.clients.values().take(count) {
+            client.handle.close();
+        }
+    }
+
     /// Returns `true` if the topic is subscribed on a connection or pending.
     pub fn is_subscribed(&self, sub: &S) -> bool {
         lock(&self.shared).is_subscribed(sub)

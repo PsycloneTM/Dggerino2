@@ -131,4 +131,9 @@ impl PubSub {
     pub fn connection_count(&self) -> usize {
         self.connections.manager().client_count()
     }
+
+    /// Closes the connections, so that they are made again.
+    pub fn reconnect(&self) {
+        self.connections.manager().reconnect(false);
+    }
 }

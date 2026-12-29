@@ -95,6 +95,7 @@ enum Command {
     Deleted(SubscriptionRequest),
     Text(SessionKey, Vec<u8>),
     Closed(SessionKey),
+    Log,
 }
 
 /// Keeps a subscription until it is dropped.
@@ -158,6 +159,11 @@ impl EventSub {
         };
         tokio::spawn(task.run(receiver));
         Self { commands }
+    }
+
+    /// Writes the subscriptions and connections to the log.
+    pub fn log(&self) {
+        let _ = self.commands.send(Command::Log);
     }
 
     /// Asks for events, until the handle is dropped. Asking for the same twice is fine.
@@ -302,6 +308,21 @@ impl<A: SubscriptionApi> Task<A> {
             }
             Command::Text(session, data) => self.receive(session, &data),
             Command::Closed(session) => self.close(session),
+            Command::Log => self.log(),
+        }
+    }
+
+    /// `Controller::debug`.
+    fn log(&self) {
+        for (request, subscription) in &self.subscriptions {
+            let mut sessions = self.sessions.values();
+            let session = sessions.find(|session| session.subscriptions.contains(request));
+            let session = session.map_or("DEAD", |session| session.id.as_deref().unwrap_or("-"));
+            tracing::info!("{request:?} ({:?}) -> {session}", subscription.state);
+        }
+        for session in self.sessions.values() {
+            let count = session.subscriptions.len();
+            tracing::info!("session {:?} has {count} subscriptions", session.id);
         }
     }
 

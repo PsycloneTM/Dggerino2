@@ -15,6 +15,21 @@ pub fn attach_to_parent() -> bool {
     }
 }
 
+/// Opens a console window of its own for the process.
+#[cfg(windows)]
+#[must_use]
+pub fn open() -> bool {
+    // SAFETY: AllocConsole takes nothing.
+    unsafe { windows_sys::Win32::System::Console::AllocConsole() != 0 }
+}
+
+/// There are no such windows on other platforms.
+#[cfg(not(windows))]
+#[must_use]
+pub fn open() -> bool {
+    false
+}
+
 /// No console attachment is needed on non-Windows platforms.
 #[cfg(not(windows))]
 #[must_use]

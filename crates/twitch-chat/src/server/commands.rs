@@ -214,6 +214,24 @@ impl<Img: Send + Sync + Clone, Set: Send + Sync + Clone + PartialEq> TwitchServe
                 }
             },
             "/debug-seventv-presence" => self.update_presence(place, args),
+            "/debug-eventsub" => {
+                let connections = self.connections.get();
+                if let Some(event_sub) = connections.and_then(|c| c.event_sub.as_ref()) {
+                    event_sub.log();
+                }
+            }
+            "/debug-test" if args.first() == Some(&"pubsub-reconnect") => {
+                let connections = self.connections.get();
+                if let Some(pub_sub) = connections.and_then(|c| c.pub_sub.as_ref()) {
+                    pub_sub.reconnect();
+                }
+            }
+            "/debug-test" if args.first() == Some(&"7tv-reconnect") => {
+                self.providers.reconnect_seventv(false);
+            }
+            "/debug-test" if args.first() == Some(&"7tv-reconnect-random") => {
+                self.providers.reconnect_seventv(true);
+            }
             "/debug-test" if args.first() == Some(&"timeout-irc") => {
                 let time = now_ms() / 1000;
                 self.handle_text(&format!(

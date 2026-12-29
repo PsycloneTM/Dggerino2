@@ -68,6 +68,10 @@ fn main() {
         let _ = writeln!(std::io::stdout(), "{version}");
         return;
     }
+    // after `/debug-relaunch-with-console`; Qt names it so
+    if std::env::var("QT_WIN_DEBUG_CONSOLE").is_ok_and(|kind| kind == "new") {
+        let _ = app_ui::open_console();
+    }
     let log_file = Env::from_process().log_to_file;
     if logging::init(args.verbose, log_file.as_deref()).is_err() {
         // The log file can't be opened: log without it. Fails only if logging is set up.

@@ -4,8 +4,7 @@
 //! `twitch_chat::server::commands`. This module decides what a command does and the
 //! application does it.
 //!
-//! Not here: `/usercard id:<id>`, `/raw` (in a destiny.gg chat
-//! it goes to the server as typed, as in C++) and the debug commands other than `/fakemsg`.
+//! Not here: `/raw`, which in a destiny.gg chat goes to the server as typed, as in C++.
 
 use url::Url;
 
@@ -40,6 +39,8 @@ pub enum Builtin {
     Streamlink(String),
     /// Empty the chat.
     ClearMessages,
+    /// A command for debugging, without its slash, and what follows it.
+    Debug(&'static str, Vec<String>),
     /// The command is swallowed.
     Nothing,
 }
@@ -105,9 +106,35 @@ pub fn run(words: &[&str], twitch_channel: Option<&str>) -> Option<Builtin> {
         "/unstable-set-user-color" => {
             notice("The /unstable-set-user-color command only works in Twitch channels.")
         }
-        _ => return None,
+        _ => {
+            let known = DEBUG
+                .iter()
+                .find(|known| name.strip_prefix('/') == Some(**known))?;
+            let arguments = arguments.iter().map(|&argument| argument.to_owned());
+            Builtin::Debug(known, arguments.collect())
+        }
     })
 }
+
+/// The commands of `builtin/chatterino/Debugging.cpp` that are about the application.
+const DEBUG: &[&str] = &[
+    "c2-set-logging-rules",
+    "c2-theme-autoreload",
+    "debug-args",
+    "debug-env",
+    "debug-force-image-gc",
+    "debug-force-image-unload",
+    "debug-force-layout-channel-views",
+    "debug-increment-image-generation",
+    "debug-invalidate-buffers",
+    "debug-eventsub",
+    "debug-test",
+    #[cfg(windows)]
+    "debug-relaunch-with-console",
+    "debug-disable-logfile",
+    "debug-enable-logfile",
+    "debug-relaunch-with-logfile",
+];
 
 fn notice(text: &str) -> Builtin {
     Builtin::Notice(text.to_owned())
@@ -304,6 +331,14 @@ mod tests {
             run(&["/popup", "#Destiny.gg,"], None),
             Some(Builtin::PopupChannel("Destiny.gg".to_owned()))
         );
+        assert_eq!(
+            run(&["/debug-test", "a", "b"], None),
+            Some(Builtin::Debug(
+                "debug-test",
+                vec!["a".to_owned(), "b".to_owned()]
+            ))
+        );
+        assert_eq!(run(&["debug-args"], None), None);
         assert_eq!(run(&["/me", "waves"], None), None);
         assert_eq!(run(&["/Copy", "a"], None), None);
         assert_eq!(run(&[], None), None);

@@ -793,7 +793,7 @@ fn number(settings: &SettingsStore, path: &str) -> Option<f64> {
     settings.value(path)?.as_f64()
 }
 
-fn theme_key(settings: &SettingsStore, dark_system: bool) -> String {
+pub(crate) fn theme_key(settings: &SettingsStore, dark_system: bool) -> String {
     let name = text(settings, "/appearance/theme/name", "Dark");
     if name != "System" {
         name

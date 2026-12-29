@@ -588,6 +588,13 @@ impl<Set: Clone + PartialEq + Send + Sync> EmoteProviders<Set> {
         }
     }
 
+    /// Closes the connections for live updates of 7TV, or only one, so that they are made again.
+    pub fn reconnect_seventv(&self, one: bool) {
+        if let Some(events) = &self.seventv_events {
+            events.manager().reconnect(one);
+        }
+    }
+
     /// How the name of a user looks, by their login name.
     pub fn paint(&self, platform: Platform, name: &str) -> Option<Arc<Paint>> {
         let paints = self.paints.read().unwrap_or_else(PoisonError::into_inner);
