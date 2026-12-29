@@ -1866,3 +1866,35 @@ fn channels_that_go_live_are_listed_in_the_live_split(cx: &mut TestAppContext) {
         });
     });
 }
+
+#[gpui::test]
+fn prevent_overflow_only_cuts_messages_for_twitch(cx: &mut TestAppContext) {
+    let mut chat = open(cx, serde_json::json!({}));
+    let long = "é".repeat(501);
+    chat.window
+        .update(chat.cx, |chat, _| chat.appearance.message_overflow = 1);
+    // destiny.gg has no such limit here
+    chat.insert(&long);
+    assert_eq!(chat.text().chars().count(), 501);
+
+    chat.window.update(chat.cx, |chat, cx| {
+        let mut tab = tabs::empty_tab();
+        tab.selected = true;
+        tab.root = Some(LayoutNode {
+            flex_h: 1.0,
+            flex_v: 1.0,
+            node: Node::Split(SplitDescriptor {
+                kind: "twitch".to_owned(),
+                channel: "forsen".to_owned(),
+                ..SplitDescriptor::default()
+            }),
+        });
+        chat.tabs = tabs::book(vec![tab]);
+        cx.notify();
+    });
+    chat.cx.run_until_parked();
+    chat.insert("");
+    chat.press("ctrl-a");
+    chat.insert(&long);
+    assert_eq!(chat.text().chars().count(), 500);
+}

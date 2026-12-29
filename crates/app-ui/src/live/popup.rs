@@ -85,7 +85,8 @@ impl PopupKind {
             Self::List(PanelKind::Emotes) => "Emotes",
             Self::List(PanelKind::Viewers) => "Chatter List",
             Self::Settings => "Dggerino Settings",
-            Self::Search => "Search destiny.gg",
+            // followed by what is searched (see `list_title`)
+            Self::Search => "Search",
             // followed by its user
             Self::UserCard => "Usercard",
             Self::Embeds => "DGG Embeds",

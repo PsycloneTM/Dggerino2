@@ -307,8 +307,23 @@ impl ChatWindow {
                 let name = chatters.map_or("destiny.gg", |chatters| chatters.channel.name());
                 Some(format!("Chatter List - {name}"))
             }
+            PopupKind::Search => Some(self.search_title()),
             _ => None,
         }
+    }
+
+    /// `SearchPopup::updateWindowTitle`.
+    fn search_title(&self) -> String {
+        let several = self.search_everywhere && self.split_views().len() > 1;
+        let chat = self.active_twitch();
+        let name = chat.as_ref().map(|chat| chat.channel().name());
+        let history = match name {
+            _ if several => "multiple channels'".to_owned(),
+            Some(name @ ("/automod" | "/mentions" | "/whispers")) => name[1..].to_owned(),
+            Some(name) => format!("{name}'s"),
+            None => "destiny.gg's".to_owned(),
+        };
+        format!("Searching in {history} history")
     }
 
     /// Someone in the chatter list was clicked twice.

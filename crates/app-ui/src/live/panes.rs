@@ -323,6 +323,7 @@ impl ChatWindow {
         );
         input.update(cx, |input, _| input.set_chat_draft());
         let input_events = cx.observe_in(&input, window, |this: &mut Self, input, window, cx| {
+            this.limit_input(&input, window, cx);
             this.check_reply(&input, cx);
             this.complete_whisper(&input, window, cx);
             if input == this.input {

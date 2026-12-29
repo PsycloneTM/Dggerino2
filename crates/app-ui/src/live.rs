@@ -1043,7 +1043,7 @@ fn chat_input_style(appearance: &Appearance) -> input::InputStyle {
         appearance.scale,
     );
     input::InputStyle {
-        // only "Highlight" does anything here; "Prevent" is for Twitch chats in C++
+        // "Prevent" is for Twitch chats only, see `limit_input`
         limit: (appearance.message_overflow == 0).then_some(MESSAGE_LIMIT),
         size,
         ..input_style(appearance)

@@ -15,7 +15,10 @@ use gpui::{
     WindowControlArea, div, px, rgb,
 };
 
-use super::{BannerView, ChatMessage, ChatWindow, panes::Pane, popup::PopupKind, settings::Page};
+use super::{
+    BannerView, ChatMessage, ChatWindow, MESSAGE_LIMIT, panes::Pane, popup::PopupKind,
+    settings::Page,
+};
 use crate::channel_view::{message_key, now_ms};
 use crate::more_settings::AUTO_CLOSE_THREADS;
 use crate::twitch::{Chat, ServerChannel};
@@ -215,6 +218,30 @@ impl ChatWindow {
             view.update(cx, |view, cx| view.clear_reply_target(true, cx));
             input.update(cx, |input, _| input.set_dimmed(String::new()));
             cx.notify();
+        }
+    }
+
+    /// With `/appearance/messages/messageOverflow` at "Prevent", cuts off what is too long for
+    /// a Twitch chat (`SplitInput::shouldPreventInput`).
+    pub(super) fn limit_input(
+        &mut self,
+        input: &Entity<crate::input::TextInput>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.appearance.message_overflow != 1 {
+            return;
+        }
+        let pane = self
+            .view_of_input(input)
+            .and_then(|view| self.pane_of(view));
+        let twitch = pane.and_then(|pane| pane.twitch.as_ref());
+        if !twitch.is_some_and(|twitch| matches!(twitch.chat, Chat::Twitch(_))) {
+            return;
+        }
+        let content = input.read(cx).content.clone();
+        if let Some((end, _)) = content.char_indices().nth(MESSAGE_LIMIT) {
+            input.update(cx, |input, cx| input.set_text(&content[..end], window, cx));
         }
     }
 
