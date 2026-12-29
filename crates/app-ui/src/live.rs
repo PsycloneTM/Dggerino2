@@ -1353,10 +1353,10 @@ impl ChatWindow {
 
     /// Whether a split of any window shows the chat.
     fn any_window_shows_chat(&self) -> bool {
-        self.count_chats() + self.overlays.len() > 0
+        self.count_chats() > 0
     }
 
-    /// How many splits of all windows show the chat.
+    /// How many splits and overlays of all windows show the chat of destiny.gg.
     fn count_chats(&self) -> usize {
         let parked = self.parked.iter().map(|surface| &surface.tabs);
         let unopened = self.unopened.iter().map(|popup| &popup.tabs);
@@ -1364,13 +1364,18 @@ impl ChatWindow {
             .chain(parked)
             .chain(unopened)
             .map(tabs::count_chats)
-            .sum()
+            .sum::<usize>()
+            + self
+                .overlays
+                .iter()
+                .filter(|overlay| overlay.source.is_none())
+                .count()
     }
 
     /// Has the chat connected while a split shows it, and only then. For after the splits change.
     fn update_chat_shown(&mut self, cx: &mut Context<Self>) {
         self.sync_kick(cx);
-        let chats = self.count_chats() + self.overlays.len();
+        let chats = self.count_chats();
         let added = chats > std::mem::replace(&mut self.chats, chats);
         let shown = chats > 0;
         // A chat that gave up (banned, too many connections) is tried again for a new split.

@@ -1006,6 +1006,25 @@ fn split_lines(chat: &mut Chat<'_>, index: usize) -> Vec<String> {
     })
 }
 
+/// With no destiny.gg split beside it, the box still takes what is typed.
+#[gpui::test]
+fn a_tab_with_only_a_kick_split_can_be_typed_in(cx: &mut TestAppContext) {
+    let mut chat = open(cx, json!({}));
+    let window = chat.window.clone();
+    chat.cx.update(|gpui_window, cx| {
+        window.update(cx, |chat, cx| {
+            chat.channel_target = Some((chat.current, chat.tabs.selected().unwrap(), 0));
+            chat.channel_tab = change_channel::Tab::Kick;
+            chat.channel_input = change_channel::new_input("streamer", cx);
+            chat.confirm_channel(cx);
+            chat.sync_panes(gpui_window, cx);
+        });
+    });
+    chat.cx.run_until_parked();
+    chat.cx.simulate_input("hello");
+    assert_eq!(chat.text(), "hello");
+}
+
 #[gpui::test]
 fn a_kick_split_shows_its_own_chat(cx: &mut TestAppContext) {
     let mut chat = open(cx, json!({}));

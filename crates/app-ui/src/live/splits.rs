@@ -44,12 +44,12 @@ impl Render for DragLabel {
 
 pub(super) fn has_chat(node: &LayoutNode) -> bool {
     match &node.node {
-        Node::Split(split) => split.kind == "dgg",
+        Node::Split(split) => split.kind == "dgg" || super::kick_chat::source_of(split).is_some(),
         Node::Container { items, .. } => items.iter().any(has_chat),
     }
 }
 
-/// How many splits below `node` show the chat.
+/// How many splits below `node` show the chat of destiny.gg.
 pub(super) fn count_chats(node: &LayoutNode) -> usize {
     match &node.node {
         Node::Split(split) => usize::from(split.kind == "dgg"),
