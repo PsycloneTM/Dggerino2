@@ -149,6 +149,103 @@ fn streamer_options(settings: &SettingsStore) -> StreamerOptions {
     }
 }
 
+pub(crate) const OVERLAY_SCALE: &str = "/appearance/overlay/scaleFactor";
+pub(crate) const OVERLAY_OPACITY: &str = "/appearance/overlay/backgroundOpacity";
+pub(crate) const OVERLAY_SHADOW: &str = "/appearance/overlay/shadow";
+
+/// The shadow under an overlay's text: its colour and how far it is moved.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) struct Shadow {
+    pub color: Rgba,
+    pub x: f32,
+    pub y: f32,
+}
+
+/// `/appearance/overlay/*`.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) struct OverlaySettings {
+    /// On top of the UI scale.
+    pub scale: f32,
+    pub background_opacity: u8,
+    /// `None` if turned off.
+    pub shadow: Option<Shadow>,
+    /// The shadow the saved settings describe, for turning it on again.
+    saved_shadow: Shadow,
+}
+
+impl Default for OverlaySettings {
+    fn default() -> Self {
+        let shadow = Shadow {
+            color: Rgba::new(0, 0, 0, 0xff),
+            x: 2.0,
+            y: 2.0,
+        };
+        Self {
+            scale: 1.0,
+            background_opacity: 50,
+            shadow: Some(shadow),
+            saved_shadow: shadow,
+        }
+    }
+}
+
+impl OverlaySettings {
+    /// `getClampedOverlayScale`.
+    pub(crate) fn clamp_scale(scale: f32) -> f32 {
+        scale.clamp(0.2, 10.0)
+    }
+
+    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+    fn load(settings: &SettingsStore) -> Self {
+        let default = Self::default();
+        let byte = |path, default: u8| {
+            number(settings, path).map_or(default, |value| value.clamp(0.0, 255.0) as u8)
+        };
+        let offset = |path, default| number(settings, path).map_or(default, |v| v as f32);
+        let mut color = hex_color(&text(
+            settings,
+            "/appearance/overlay/shadowColor",
+            "#000000",
+        ))
+        .unwrap_or(default.saved_shadow.color);
+        color.a = byte("/appearance/overlay/shadowOpacity", 0xff);
+        let shadow = Shadow {
+            color,
+            x: offset("/appearance/overlay/shadowOffsetX", default.saved_shadow.x),
+            y: offset("/appearance/overlay/shadowOffsetY", default.saved_shadow.y),
+        };
+        Self {
+            scale: number(settings, OVERLAY_SCALE)
+                .map_or(default.scale, |scale| Self::clamp_scale(scale as f32)),
+            background_opacity: byte(OVERLAY_OPACITY, default.background_opacity),
+            shadow: flag(settings, OVERLAY_SHADOW, true).then_some(shadow),
+            saved_shadow: shadow,
+        }
+    }
+
+    #[allow(clippy::cast_possible_truncation)]
+    fn set(&mut self, path: &str, value: &Value) {
+        match path {
+            OVERLAY_SCALE => {
+                if let Some(scale) = value.as_f64() {
+                    self.scale = Self::clamp_scale(scale as f32);
+                }
+            }
+            OVERLAY_OPACITY => {
+                if let Some(opacity) = value.as_u64() {
+                    self.background_opacity = u8::try_from(opacity).unwrap_or(0xff);
+                }
+            }
+            OVERLAY_SHADOW => {
+                if let Some(on) = value.as_bool() {
+                    self.shadow = on.then_some(self.saved_shadow);
+                }
+            }
+            _ => {}
+        }
+    }
+}
+
 /// The looks of a window.
 #[derive(Debug, Clone)]
 pub(crate) struct Appearance {
@@ -165,6 +262,7 @@ pub(crate) struct Appearance {
     pub emoji_set: String,
     /// `/appearance/windowAlwaysOnTop`.
     pub always_on_top: bool,
+    pub overlay: OverlaySettings,
     /// `/ui/showSendButton`.
     pub send_button: bool,
     /// `/appearance/hidePreferencesButton`: not on Windows, as in C++.
@@ -270,6 +368,7 @@ impl Appearance {
                 header: HeaderParts::default(),
                 emoji_set: "Twitter".to_owned(),
                 always_on_top: false,
+                overlay: OverlaySettings::default(),
                 send_button: false,
                 hide_preferences_button: false,
                 hide_user_button: false,
@@ -325,6 +424,7 @@ impl Appearance {
             theme: theme(dark_system),
             emoji_set: text(settings, EMOJI_SET, "Twitter"),
             always_on_top: flag(settings, "/appearance/windowAlwaysOnTop", false),
+            overlay: OverlaySettings::load(settings),
             send_button: flag(settings, SEND_BUTTON, false),
             hide_preferences_button: flag(settings, HIDE_PREFERENCES_BUTTON, false),
             hide_user_button: flag(settings, HIDE_USER_BUTTON, false),
@@ -497,6 +597,7 @@ impl Appearance {
     pub fn set_option(&mut self, path: &str, value: &Value) {
         let flag = |field: &mut bool| *field = value.as_bool().unwrap_or(*field);
         match path {
+            OVERLAY_SCALE | OVERLAY_OPACITY | OVERLAY_SHADOW => self.overlay.set(path, value),
             SMOOTH => flag(&mut self.scrolling.smooth),
             SMOOTH_NEW => flag(&mut self.scrolling.smooth_new_messages),
             HIDE_THUMB => flag(&mut self.scrolling.hide_thumb),

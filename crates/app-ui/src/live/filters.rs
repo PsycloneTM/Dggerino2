@@ -79,6 +79,9 @@ impl ChatWindow {
         for pane in self.panes.values_mut().chain(parked).flatten().flatten() {
             pane.filters = SplitFilters::new(&self.rules, &self.user_name, &pane.filter_ids);
         }
+        for overlay in &mut self.overlays {
+            overlay.filters = SplitFilters::new(&self.rules, &self.user_name, &overlay.filter_ids);
+        }
         cx.notify();
     }
 

@@ -966,3 +966,31 @@ fn a_poll_option_votes_and_copies(cx: &mut TestAppContext) {
         assert_eq!(kind, menus::MenuKind::PollOption);
     });
 }
+
+/// The overlay gets the backlog and later messages, and both hotkeys' actions reach it.
+#[gpui::test]
+fn overlay_follows_the_chat(cx: &mut TestAppContext) {
+    let mut chat = open(cx, json!({}));
+    chat.update(Update::Add(Arc::new(Messages.system_message("before"))));
+    let window = chat.window.clone();
+    window.update(chat.cx, |chat, cx| chat.popup_overlay(cx));
+    chat.cx.run_until_parked();
+    // a second time only brings it forward
+    window.update(chat.cx, |chat, cx| chat.popup_overlay(cx));
+    chat.cx.run_until_parked();
+    chat.update(Update::Add(Arc::new(Messages.system_message("after"))));
+
+    window.read_with(chat.cx, |chat, cx| {
+        assert_eq!(chat.overlays.len(), 1);
+        assert_eq!(chat.overlays[0].view.read(cx).messages().count(), 2);
+    });
+    window.update(chat.cx, |chat, cx| {
+        assert!(chat.toggle_overlay_inertia("this", cx));
+        assert!(chat.toggle_overlay_inertia("all", cx));
+        assert!(!chat.toggle_overlay_inertia("nonsense", cx));
+    });
+    chat.cx.run_until_parked();
+    let id = window.read_with(chat.cx, |chat, _| chat.overlays[0].id);
+    window.update(chat.cx, |chat, _| chat.overlay_closed(id));
+    window.read_with(chat.cx, |chat, _| assert!(chat.overlays.is_empty()));
+}

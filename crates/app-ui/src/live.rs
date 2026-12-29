@@ -48,6 +48,7 @@ mod hotkeys;
 mod lists;
 mod login;
 mod menus;
+mod overlay;
 mod pages;
 mod panes;
 mod popup;
@@ -1221,6 +1222,9 @@ struct ChatWindow {
     unopened: Vec<surfaces::Unopened>,
     /// The other windows. No handle yet while one is opening.
     popups: Vec<(PopupKind, Option<WindowHandle<popup::Popup>>)>,
+    /// The open overlays, and the number of the last one opened.
+    overlays: Vec<overlay::Overlay>,
+    last_overlay: u64,
     accounts: AccountManager,
     /// Who the chat is connected as, for the title bar.
     user_name: String,
@@ -1340,7 +1344,7 @@ impl ChatWindow {
 
     /// Whether a split of any window shows the chat.
     fn any_window_shows_chat(&self) -> bool {
-        self.count_chats() > 0
+        self.count_chats() + self.overlays.len() > 0
     }
 
     /// How many splits of all windows show the chat.
@@ -1356,7 +1360,7 @@ impl ChatWindow {
 
     /// Has the chat connected while a split shows it, and only then. For after the splits change.
     fn update_chat_shown(&mut self) {
-        let chats = self.count_chats();
+        let chats = self.count_chats() + self.overlays.len();
         let added = chats > std::mem::replace(&mut self.chats, chats);
         let shown = chats > 0;
         // A chat that gave up (banned, too many connections) is tried again for a new split.
@@ -1679,7 +1683,8 @@ impl ChatWindow {
     fn view_event(&mut self, event: &ViewEvent, window: &mut Window, cx: &mut Context<Self>) {
         match event {
             // only a split's own chat takes it, where it subscribes
-            ViewEvent::Pressed => {}
+            // as is zooming, by an overlay's
+            ViewEvent::Pressed | ViewEvent::Zoom(_) => {}
             ViewEvent::Insert(text) => {
                 let focus = self.input.read(cx).focus_handle.clone();
                 window.focus(&focus, cx);
@@ -2875,35 +2880,38 @@ fn grouped(number: u64) -> String {
 }
 
 /// The chat's own view, and the window's ear on it.
+/// An empty chat view with the window's settings.
+fn styled_view(appearance: &Appearance, cx: &mut Context<BannerView>) -> BannerView {
+    let mut view = BannerView::new(
+        scrollback(),
+        appearance.theme.clone(),
+        Box::new(ImageSetSource),
+    );
+    view.set_fonts(appearance.fonts.clone(), appearance.scale);
+    view.set_elements(appearance.elements.clone());
+    view.set_scrolling(appearance.scrolling);
+    view.set_flags(display::chat_flags(appearance));
+    view.set_look(appearance.look, cx);
+    view.set_clicks(display::chat_clicks(appearance));
+    let hide = HideSettings {
+        moderated: appearance.hide_deleted,
+        moderation_actions: appearance.hide_moderation,
+        ..HideSettings::default()
+    };
+    view.set_hide(hide, cx);
+    view.set_pause(
+        appearance.pause_on_hover,
+        display::pause_modifiers(appearance),
+    );
+    view
+}
+
 fn chat_view(
     appearance: &Appearance,
     window: &Window,
     cx: &mut Context<ChatWindow>,
 ) -> (Entity<BannerView>, Subscription) {
-    let view = cx.new(|cx| {
-        let mut view = BannerView::new(
-            scrollback(),
-            appearance.theme.clone(),
-            Box::new(ImageSetSource),
-        );
-        view.set_fonts(appearance.fonts.clone(), appearance.scale);
-        view.set_elements(appearance.elements.clone());
-        view.set_scrolling(appearance.scrolling);
-        view.set_flags(display::chat_flags(appearance));
-        view.set_look(appearance.look, cx);
-        view.set_clicks(display::chat_clicks(appearance));
-        let hide = HideSettings {
-            moderated: appearance.hide_deleted,
-            moderation_actions: appearance.hide_moderation,
-            ..HideSettings::default()
-        };
-        view.set_hide(hide, cx);
-        view.set_pause(
-            appearance.pause_on_hover,
-            display::pause_modifiers(appearance),
-        );
-        view
-    });
+    let view = cx.new(|cx| styled_view(appearance, cx));
     let events = cx.subscribe_in(
         &view,
         window,
@@ -3502,6 +3510,8 @@ pub(crate) fn open_chat(saved: Option<Saved>, replaced: Option<AnyWindowHandle>,
                     parked: Vec::new(),
                     unopened: popups,
                     popups: Vec::new(),
+                    overlays: Vec::new(),
+                    last_overlay: 0,
                     accounts,
                     user_name: "anonymous".to_owned(),
                     theme_name,

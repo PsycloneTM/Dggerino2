@@ -633,7 +633,7 @@ impl ChatWindow {
         Some(found.key_sequence.clone())
     }
 
-    fn split_keys(&self, action: &str) -> Option<String> {
+    pub(super) fn split_keys(&self, action: &str) -> Option<String> {
         self.keys_of(HotkeyCategory::Split, action, None)
     }
 
@@ -799,8 +799,7 @@ impl ChatWindow {
             item("Popup", |this, _, cx| this.popup_split(cx))
                 .keys(self.keys_of(HotkeyCategory::Window, "popup", Some(&["split"])))
                 .into(),
-            // the overlay is not ported yet
-            disabled("Popup overlay")
+            item("Popup overlay", |this, _, cx| this.popup_overlay(cx))
                 .keys(self.split_keys("popupOverlay"))
                 .into(),
             item("Search…", |this, _, cx| {

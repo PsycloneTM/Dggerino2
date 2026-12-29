@@ -237,14 +237,14 @@ subsection so the item has a future home rather than disappearing from the plan.
 
 #### Overlay, browser, updater and external tools (WP-503 / WP-504 / WP-505 / WP-506)
 
-- [ ] Zoom factor (overlay) (WP-503)
-- [ ] Background opacity (0-255) (overlay) (WP-503)
-- [ ] Enable Shadow (overlay) (WP-503)
-- [ ] Shadow opacity (0-255) (overlay) (WP-503)
-- [ ] Shadow color (overlay) (WP-503)
+- [x] Zoom factor (overlay) (WP-503)
+- [x] Background opacity (0-255) (overlay) (WP-503)
+- [x] Enable Shadow (overlay) (WP-503)
+- [ ] Shadow opacity (0-255) (overlay) (WP-503): saved value is used; no control in the page
+- [ ] Shadow color (overlay) (WP-503): saved value is used; no control in the page
 - [ ] Shadow radius (overlay) (WP-503)
-- [ ] Shadow offset x (overlay) (WP-503)
-- [ ] Shadow offset y (overlay) (WP-503)
+- [ ] Shadow offset x (overlay) (WP-503): saved value is used; no control in the page
+- [ ] Shadow offset y (overlay) (WP-503): saved value is used; no control in the page
 - [x] Restart on crash (requires restart) (WP-505, Rust panics only)
 - [x] Receive beta updates (WP-505)
 - [ ] Register browser integration (WP-503)

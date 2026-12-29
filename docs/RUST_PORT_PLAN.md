@@ -380,7 +380,7 @@ Checked against the code. A tick means it is written and compiles, not that it w
 - [x] WP-301 tabs, splits, windows
   - [x] Tabs, splits, drag and drop, search popup, quick switcher (including New Tab), saved layout, tab selection, off-screen question
   - [x] Channel dialog (popup and extra windows and Popup Tab are done)
-  - [x] Split menu: Change channel, moderation mode (saved with the selected split; regression tested), Popup and Set filters are done; How to compiles. Popup overlay belongs to WP-503 with `OverlayWindow`.
+  - [x] Split menu: Change channel, moderation mode (saved with the selected split; regression tested), Popup and Set filters are done; How to compiles. Popup overlay is done (`app-ui/src/live/overlay.rs`).
     - [x] DGG Embeds popup backed by live-socket data (build checks passed; compared on screen; the owner accepted the styling fixes in a test copy on 2026-12-28)
   - [x] `NotebookTab` tests (tab-mark upgrades cover the five C++ highlight-state cases; the strip switches tabs on wheel input and accumulates partial precise deltas; GPUI tests for scrolling over a tab, strip background and page pass; they use GPUI's `test-support` feature as a dev-dependency, which adds 41 packages to `Cargo.lock` and none to the app; the `Notebook` model has 13 unit tests, and all 15 C++ `TabHistory` cases are ported and pass)
 - [x] WP-302 input and completion
@@ -428,7 +428,7 @@ Checked against the code. A tick means it is written and compiles, not that it w
 |---|---|---|---|---|---|
 | WP-501 | `kick` | XL | WP-102, WP-404 (patterns) | API, websocket (`providers/kick/ws`), accounts + `KickLoginPage`, channel, emotes, badges, live updates, predictions + `KickPredictionWidget`, message builder, moderation commands, `KickRawEvent`. **No C++ tests exist — write new ones from recorded payloads.** | TODO |
 | WP-502 | Spellcheck | M | WP-302 | Hunspell-compatible spellcheck in the input box; dictionary handling. Input highlighting and the `InputHighlighter` tests (from WP-302). | Implemented. Offline GPUI tests cover split overrides, underlines, menu corrections and undo. Manual checks with installed dictionaries remain. |
-| WP-503 | Native messaging + single instance | M | WP-108 | `NativeMessaging`, `BrowserExtension`, IPC queue/single-instance, `AttachedWindow`/`FramelessEmbedWindow`/`OverlayWindow` behaviours where the platform allows. | TODO |
+| WP-503 | Native messaging + single instance | M | WP-108 | `NativeMessaging`, `BrowserExtension`, IPC queue/single-instance, `AttachedWindow`/`FramelessEmbedWindow`/`OverlayWindow` behaviours where the platform allows. | Overlay window done (not yet checked on screen); native messaging, browser extension, single instance and attached windows left |
 | WP-504 | Image uploader | S | WP-102 | `ImageUploader` + paste/drag integration. Snapshots in fixtures. Acting on the image uploader settings (from WP-303). | IN PROGRESS. Implemented and tested on Windows with 16 fixture snapshots, loopback HTTP and offline GPUI events. Native clipboard and drop checks and three-OS CI remain. See `DEVIATIONS.md` for differences. |
 | WP-505 | Updater + crash handler | M | WP-108 | Update check/apply (`Updates`), crash reporting (replaces Crashpad), `LastRunCrashDialog`. | IN PROGRESS (the update check, its button and the Windows installer are done, in `app-ui`; the crash handler covers Rust panics only: a report in `Crashes`, a restart if "Restart on crash" is ticked, and the "last run crashed" window after it, see `DEVIATIONS.md`; Crashpad minidumps are not ported) |
 | WP-506 | Platform extras | M | WP-101 | Stream-link launching, incognito browser, XDG desktop file/directory helpers, Windows/macOS helpers, Unix signal handler, console attach. Acting on the custom player URI setting, and `/streamlink <target>` (from WP-303, WP-305). | IN PROGRESS. Console attach is wired before version/verbose output; Unix SIGINT/SIGTERM request normal GUI shutdown. Windows startup uses one platform implementation. All 15 listed C++ test cases are ported; XDG MIME lookup, escaping and custom-player encoding gaps are fixed. The Streamlink quality and error windows and the Flatpak launch are written but not run with Streamlink. Native three-OS verification, X11 PRIMARY mirroring and the macOS window helpers remain. See `crates/platform/README.md` for checks and limits. |
@@ -1149,13 +1149,13 @@ Extracted from `src/singletons/Settings.hpp`. **Path** is the on-disk JSON path 
 | 55 | `headerGame` | `/appearance/splitheader/showGame` | `BoolSetting` | `false` | WP-301 (+UI: GeneralPage) | TODO |
 | 56 | `headerUptime` | `/appearance/splitheader/showUptime` | `BoolSetting` | `false` | WP-301 (+UI: GeneralPage) | TODO |
 | 57 | `customThemeMultiplier` | `/appearance/customThemeMultiplier` | `FloatSetting` | `-0.5f` | WP-108 (no direct reader found; verify when porting) | TODO |
-| 58 | `overlayScaleFactor` | `/appearance/overlay/scaleFactor` | `FloatSetting` | `1` | WP-503 (+UI: GeneralPage) | TODO |
-| 59 | `overlayBackgroundOpacity` | `/appearance/overlay/backgroundOpacity` | `IntSetting` | `50` | WP-503, WP-203 (+UI: GeneralPage) | TODO |
-| 60 | `enableOverlayShadow` | `/appearance/overlay/shadow` | `BoolSetting` | `true` | WP-503 (+UI: GeneralPage) | TODO |
-| 61 | `overlayShadowOpacity` | `/appearance/overlay/shadowOpacity` | `IntSetting` | `255` | WP-503 (+UI: GeneralPage) | TODO |
-| 62 | `overlayShadowColor` | `/appearance/overlay/shadowColor` | `QStringSetting` | `"#000"` | WP-503 (+UI: GeneralPage) | TODO |
-| 63 | `overlayShadowOffsetX` | `/appearance/overlay/shadowOffsetX` | `IntSetting` | `2` | WP-503 (+UI: GeneralPage) | TODO |
-| 64 | `overlayShadowOffsetY` | `/appearance/overlay/shadowOffsetY` | `IntSetting` | `2` | WP-503 (+UI: GeneralPage) | TODO |
+| 58 | `overlayScaleFactor` | `/appearance/overlay/scaleFactor` | `FloatSetting` | `1` | WP-503 (+UI: GeneralPage) | Implemented |
+| 59 | `overlayBackgroundOpacity` | `/appearance/overlay/backgroundOpacity` | `IntSetting` | `50` | WP-503, WP-203 (+UI: GeneralPage) | Implemented |
+| 60 | `enableOverlayShadow` | `/appearance/overlay/shadow` | `BoolSetting` | `true` | WP-503 (+UI: GeneralPage) | Implemented |
+| 61 | `overlayShadowOpacity` | `/appearance/overlay/shadowOpacity` | `IntSetting` | `255` | WP-503 (+UI: GeneralPage) | Implemented |
+| 62 | `overlayShadowColor` | `/appearance/overlay/shadowColor` | `QStringSetting` | `"#000"` | WP-503 (+UI: GeneralPage) | Implemented |
+| 63 | `overlayShadowOffsetX` | `/appearance/overlay/shadowOffsetX` | `IntSetting` | `2` | WP-503 (+UI: GeneralPage) | Implemented |
+| 64 | `overlayShadowOffsetY` | `/appearance/overlay/shadowOffsetY` | `IntSetting` | `2` | WP-503 (+UI: GeneralPage) | Implemented |
 | 65 | `overlayShadowRadius` | `/appearance/overlay/shadowRadius` | `IntSetting` | `8` | WP-503 (+UI: GeneralPage) | TODO |
 | 66 | `showBadgesGlobalAuthority` | `/appearance/badges/GlobalAuthority` | `BoolSetting` | `true` | WP-301 (+UI: GeneralPage) | TODO |
 | 67 | `showBadgesPredictions` | `/appearance/badges/predictions` | `BoolSetting` | `true` | WP-301 (+UI: GeneralPage) | TODO |
@@ -1289,7 +1289,7 @@ Extracted from `src/singletons/Settings.hpp`. **Path** is the on-disk JSON path 
 | 195 | `betaUpdates` | `/misc/beta` | `BoolSetting` | `false` | WP-505 (+UI: GeneralPage) | DONE |
 | 196 | `startUpNotification` | `/misc/startUpNotification` | `IntSetting` | `0` | WP-108 (no direct reader found; verify when porting) | TODO |
 | 197 | `currentVersion` | `/misc/currentVersion` | `QStringSetting` | `""` | WP-108 | TODO |
-| 198 | `overlayKnowledgeLevel` | `/misc/overlayKnowledgeLevel` | `IntSetting` | `0` | WP-503 | TODO |
+| 198 | `overlayKnowledgeLevel` | `/misc/overlayKnowledgeLevel` | `IntSetting` | `0` | WP-503 | Implemented |
 | 199 | `loadTwitchMessageHistoryOnConnect` | `/misc/twitch/loadMessageHistoryOnConnect` | `BoolSetting` | `true` | WP-501, WP-404 (+UI: GeneralPage) | TODO |
 | 200 | `messageHistoryUrl` | `/misc/twitch/messageHistoryUrl` | `QStringSetting` | `""` | WP-408 (+UI: GeneralPage) | TODO |
 | 201 | `twitchMessageHistoryLimit` | `/misc/twitch/messageHistoryLimit` | `IntSetting` | `800` | WP-404 (+UI: GeneralPage) | TODO |
@@ -1490,8 +1490,8 @@ From `controllers/hotkeys/ActionNames.hpp` (WP-305 model/dispatch; action implem
 | 29 | Split | `showSearch` | Search current channel | Split, SplitHeader | TODO |
 | 30 | Split | `showGlobalSearch` | Search all channels | Split | TODO |
 | 31 | Split | `debug` | Show debug popup | Split | TODO |
-| 32 | Split | `popupOverlay` | New overlay popup | Split, SplitHeader | TODO |
-| 33 | Split | `toggleOverlayInertia` | Toggle overlay click-through | OverlayWindow, Split | TODO |
+| 32 | Split | `popupOverlay` | New overlay popup | Split, SplitHeader | Implemented |
+| 33 | Split | `toggleOverlayInertia` | Toggle overlay click-through | OverlayWindow, Split | Implemented |
 | 34 | Split | `setHighlightSounds` | Set highlight sounds | Split, SplitHeader | TODO |
 | 35 | Split | `openSubscriptionPage` | Open subscription page | Split, SplitHeader | TODO |
 | 36 | Split | `changeMultichannelContext` | Change multi channel context | Split | TODO |

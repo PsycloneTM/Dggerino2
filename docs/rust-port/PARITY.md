@@ -67,13 +67,13 @@ Extracted from `src/singletons/Settings.hpp`. **Path** is the on-disk JSON path 
 | 55 | `headerGame` | `/appearance/splitheader/showGame` | `BoolSetting` | `false` | WP-301 (+UI: GeneralPage) | TODO |
 | 56 | `headerUptime` | `/appearance/splitheader/showUptime` | `BoolSetting` | `false` | WP-301 (+UI: GeneralPage) | TODO |
 | 57 | `customThemeMultiplier` | `/appearance/customThemeMultiplier` | `FloatSetting` | `-0.5f` | WP-108 (no direct reader found; verify when porting) | TODO |
-| 58 | `overlayScaleFactor` | `/appearance/overlay/scaleFactor` | `FloatSetting` | `1` | WP-503 (+UI: GeneralPage) | TODO |
-| 59 | `overlayBackgroundOpacity` | `/appearance/overlay/backgroundOpacity` | `IntSetting` | `50` | WP-503, WP-203 (+UI: GeneralPage) | TODO |
-| 60 | `enableOverlayShadow` | `/appearance/overlay/shadow` | `BoolSetting` | `true` | WP-503 (+UI: GeneralPage) | TODO |
-| 61 | `overlayShadowOpacity` | `/appearance/overlay/shadowOpacity` | `IntSetting` | `255` | WP-503 (+UI: GeneralPage) | TODO |
-| 62 | `overlayShadowColor` | `/appearance/overlay/shadowColor` | `QStringSetting` | `"#000"` | WP-503 (+UI: GeneralPage) | TODO |
-| 63 | `overlayShadowOffsetX` | `/appearance/overlay/shadowOffsetX` | `IntSetting` | `2` | WP-503 (+UI: GeneralPage) | TODO |
-| 64 | `overlayShadowOffsetY` | `/appearance/overlay/shadowOffsetY` | `IntSetting` | `2` | WP-503 (+UI: GeneralPage) | TODO |
+| 58 | `overlayScaleFactor` | `/appearance/overlay/scaleFactor` | `FloatSetting` | `1` | WP-503 (+UI: GeneralPage) | Implemented |
+| 59 | `overlayBackgroundOpacity` | `/appearance/overlay/backgroundOpacity` | `IntSetting` | `50` | WP-503, WP-203 (+UI: GeneralPage) | Implemented |
+| 60 | `enableOverlayShadow` | `/appearance/overlay/shadow` | `BoolSetting` | `true` | WP-503 (+UI: GeneralPage) | Implemented |
+| 61 | `overlayShadowOpacity` | `/appearance/overlay/shadowOpacity` | `IntSetting` | `255` | WP-503 (+UI: GeneralPage) | Implemented |
+| 62 | `overlayShadowColor` | `/appearance/overlay/shadowColor` | `QStringSetting` | `"#000"` | WP-503 (+UI: GeneralPage) | Implemented |
+| 63 | `overlayShadowOffsetX` | `/appearance/overlay/shadowOffsetX` | `IntSetting` | `2` | WP-503 (+UI: GeneralPage) | Implemented |
+| 64 | `overlayShadowOffsetY` | `/appearance/overlay/shadowOffsetY` | `IntSetting` | `2` | WP-503 (+UI: GeneralPage) | Implemented |
 | 65 | `overlayShadowRadius` | `/appearance/overlay/shadowRadius` | `IntSetting` | `8` | WP-503 (+UI: GeneralPage) | TODO |
 | 66 | `showBadgesGlobalAuthority` | `/appearance/badges/GlobalAuthority` | `BoolSetting` | `true` | WP-301 (+UI: GeneralPage) | TODO |
 | 67 | `showBadgesPredictions` | `/appearance/badges/predictions` | `BoolSetting` | `true` | WP-301 (+UI: GeneralPage) | TODO |
@@ -207,7 +207,7 @@ Extracted from `src/singletons/Settings.hpp`. **Path** is the on-disk JSON path 
 | 195 | `betaUpdates` | `/misc/beta` | `BoolSetting` | `false` | WP-505 (+UI: GeneralPage) | DONE |
 | 196 | `startUpNotification` | `/misc/startUpNotification` | `IntSetting` | `0` | WP-108 (no direct reader found; verify when porting) | TODO |
 | 197 | `currentVersion` | `/misc/currentVersion` | `QStringSetting` | `""` | WP-108 | TODO |
-| 198 | `overlayKnowledgeLevel` | `/misc/overlayKnowledgeLevel` | `IntSetting` | `0` | WP-503 | TODO |
+| 198 | `overlayKnowledgeLevel` | `/misc/overlayKnowledgeLevel` | `IntSetting` | `0` | WP-503 | Implemented |
 | 199 | `loadTwitchMessageHistoryOnConnect` | `/misc/twitch/loadMessageHistoryOnConnect` | `BoolSetting` | `true` | WP-501, WP-404 (+UI: GeneralPage) | TODO |
 | 200 | `messageHistoryUrl` | `/misc/twitch/messageHistoryUrl` | `QStringSetting` | `""` | WP-408 (+UI: GeneralPage) | TODO |
 | 201 | `twitchMessageHistoryLimit` | `/misc/twitch/messageHistoryLimit` | `IntSetting` | `800` | WP-404 (+UI: GeneralPage) | TODO |
@@ -408,8 +408,8 @@ From `controllers/hotkeys/ActionNames.hpp` (WP-305 model/dispatch; action implem
 | 29 | Split | `showSearch` | Search current channel | Split, SplitHeader | TODO |
 | 30 | Split | `showGlobalSearch` | Search all channels | Split | TODO |
 | 31 | Split | `debug` | Show debug popup | Split | TODO |
-| 32 | Split | `popupOverlay` | New overlay popup | Split, SplitHeader | TODO |
-| 33 | Split | `toggleOverlayInertia` | Toggle overlay click-through | OverlayWindow, Split | TODO |
+| 32 | Split | `popupOverlay` | New overlay popup | Split, SplitHeader | Implemented |
+| 33 | Split | `toggleOverlayInertia` | Toggle overlay click-through | OverlayWindow, Split | Implemented |
 | 34 | Split | `setHighlightSounds` | Set highlight sounds | Split, SplitHeader | TODO |
 | 35 | Split | `openSubscriptionPage` | Open subscription page | Split, SplitHeader | TODO |
 | 36 | Split | `changeMultichannelContext` | Change multi channel context | Split | TODO |

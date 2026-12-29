@@ -82,7 +82,9 @@
 | `src/widgets/helper/ChannelView.cpp` `addCommandExecutionContextMenuItems` | "Execute command" replaces the menu with the commands instead of opening a submenu beside it | the chat menu displays one level at a time | none yet |
 | `QMenu` of `createMainMenu` and the tab menus | Outside Windows these menus are drawn inside the window, so a submenu can't reach beyond it | their own windows rely on a Windows window style to leave the keyboard where it is | none yet |
 | `src/widgets/dialogs/SelectChannelDialog.cpp` | The "Twitch", "Kick" and "Multi" tabs are shown greyed | the chat here is destiny.gg's only | none |
-| `src/widgets/splits/SplitHeader.cpp` `createMainMenu` | "Popup overlay" is shown greyed | the overlay window isn't ported (WP-503) | none |
+| `src/widgets/OverlayWindow.cpp` drop shadow | The shadow is under the text only and is not blurred, so the radius does nothing; images have none | GPUI has no drop-shadow effect for a view | `app-ui/src/live/overlay.rs` |
+| `src/widgets/OverlayWindow.cpp` | Click-through does nothing on Wayland, and a click on a name opens no user card from the overlay | Wayland applications cannot set it here; the card belongs to a chat window | none |
+| `src/widgets/settingspages/GeneralPage.cpp` overlay section | Background opacity is a list of steps, not a number box; the shadow's colour, opacity and offset are read but have no control | The page's number and colour controls are not wired for these | none |
 | `src/widgets/settingspages/HighlightingWidget.cpp` | "Badge highlight" in the Add menu is greyed | it lists the badges of Twitch | none |
 | `src/widgets/dialogs/EditHotkeyDialog.cpp`, `src/widgets/settingspages/KeyboardSettingsPage.cpp` | The key boxes take one key combination, where `QKeySequenceEdit` takes up to four in a row | hotkeys here are single combinations | `live::editors` tests |
 | `src/widgets/helper/EditableModelView.cpp` | Rows are moved with the buttons only, not by dragging | not ported yet | none |

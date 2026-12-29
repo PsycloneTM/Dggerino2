@@ -40,9 +40,13 @@ impl ChatWindow {
             .flat_map(|panes| panes.values().flatten().flatten())
     }
 
-    /// Every split's view, on any tab.
+    /// Every split's view, on any tab, and every overlay's.
     pub(super) fn chat_views(&self) -> Vec<Entity<BannerView>> {
-        self.all_panes().map(|pane| pane.view.clone()).collect()
+        let overlays = self.overlays.iter().map(|overlay| overlay.view.clone());
+        self.all_panes()
+            .map(|pane| pane.view.clone())
+            .chain(overlays)
+            .collect()
     }
 
     /// Every split's input box, on any tab.
@@ -68,7 +72,12 @@ impl ChatWindow {
             .filter(|pane| pane.filters.shows(&message))
             .map(|pane| pane.view.clone())
             .collect();
-        for view in shown {
+        let overlaid = self.overlays.iter();
+        let overlaid = overlaid.filter(|overlay| overlay.filters.shows(&message));
+        for view in shown
+            .into_iter()
+            .chain(overlaid.map(|overlay| overlay.view.clone()))
+        {
             view.update(cx, |view, cx| view.push(message.clone(), cx));
         }
     }
@@ -83,10 +92,13 @@ impl ChatWindow {
             view.replace(previous, replacement.clone(), cx);
         });
         // a split whose filters reject the new version keeps the old one
+        let overlaid = self.overlays.iter();
+        let overlaid = overlaid.filter(|overlay| overlay.filters.shows(&replacement));
         let views: Vec<_> = self
             .all_panes()
             .filter(|pane| pane.filters.shows(&replacement))
             .map(|pane| pane.view.clone())
+            .chain(overlaid.map(|overlay| overlay.view.clone()))
             .collect();
         for view in views {
             view.update(cx, |view, cx| {

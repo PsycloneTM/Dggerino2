@@ -53,9 +53,10 @@ need platform smoke tests. Only the Windows target is installed here, so the Uni
 and Linux/macOS builds were not run. Streamlink's `Choose` window, its error window and Flatpak host launching
 were added afterwards and have not been run with Streamlink. macOS default-browser discovery still uses command-line metadata
 rather than the native C++ helper (a temporary-string lifetime bug was fixed, but not built on
-macOS). X11 PRIMARY-selection mirroring and the explicit
-macOS managed-window/activation-policy helpers are still absent; those native UI behaviors need
-separate platform work. `--help` remains the existing unimplemented Args feature; console wiring
+macOS). On Linux and FreeBSD, selections and copies are also the X11 or Wayland selection,
+and a middle click pastes it; on macOS a window kept on top stays managed (both in `app-ui`,
+not tried by hand). The activation-policy helper is only for the browser extension host, which is
+not ported. `--help` remains the existing unimplemented Args feature; console wiring
 here covers the implemented version and verbose paths.
 
 **Unsafe code:** `console.rs` allows the Windows `AttachConsole` call with the documented parent

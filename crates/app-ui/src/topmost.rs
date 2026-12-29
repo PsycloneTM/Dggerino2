@@ -5,6 +5,161 @@
 
 use gpui::{App, Window};
 
+/// Lets the mouse through `window` to what is under it, or takes it again
+/// (`Qt::WindowTransparentForInput`).
+#[cfg(windows)]
+#[allow(unsafe_code)]
+pub(crate) fn set_click_through(window: &Window, on: bool, cx: &mut App) {
+    use windows_sys::Win32::UI::WindowsAndMessaging::{
+        GWL_EXSTYLE, GetWindowLongPtrW, LWA_ALPHA, SetLayeredWindowAttributes, SetWindowLongPtrW,
+        WS_EX_LAYERED, WS_EX_TRANSPARENT,
+    };
+
+    let Some(hwnd) = hwnd(window) else {
+        return;
+    };
+    cx.foreground_executor()
+        .spawn(async move {
+            let through = (WS_EX_LAYERED | WS_EX_TRANSPARENT) as isize;
+            // SAFETY: the calls take no pointers, and fail for a window that is gone.
+            unsafe {
+                let style = GetWindowLongPtrW(hwnd as _, GWL_EXSTYLE);
+                let style = if on {
+                    style | through
+                } else {
+                    style & !through
+                };
+                SetWindowLongPtrW(hwnd as _, GWL_EXSTYLE, style);
+                // A layered window shows nothing until it is told how opaque it is.
+                if on && SetLayeredWindowAttributes(hwnd as _, 0, 0xff, LWA_ALPHA) == 0 {
+                    tracing::warn!("could not let the mouse through the window");
+                }
+            }
+        })
+        .detach();
+}
+
+/// Lets the mouse through `window` to what is under it, or takes it again.
+#[cfg(target_os = "macos")]
+#[allow(unsafe_code)]
+pub(crate) fn set_click_through(window: &Window, on: bool, _cx: &mut App) {
+    use objc2::{msg_send, runtime::AnyObject, runtime::Bool};
+    use raw_window_handle::{HasWindowHandle, RawWindowHandle};
+
+    let Ok(handle) = HasWindowHandle::window_handle(window) else {
+        tracing::warn!("no native window to let the mouse through");
+        return;
+    };
+    let RawWindowHandle::AppKit(handle) = handle.as_raw() else {
+        return;
+    };
+    let view = handle.ns_view.as_ptr().cast::<AnyObject>();
+    // SAFETY: as in `set_on_top`; `setIgnoresMouseEvents:` takes a `BOOL`.
+    unsafe {
+        let native: *mut AnyObject = msg_send![view, window];
+        let _: () = msg_send![native, setIgnoresMouseEvents: Bool::new(on)];
+    }
+}
+
+/// Lets the mouse through `window` to what is under it, or takes it again. Only for X11
+/// windows, including those under `XWayland`: an empty input shape takes no clicks.
+#[cfg(any(target_os = "linux", target_os = "freebsd"))]
+pub(crate) fn set_click_through(window: &Window, on: bool, cx: &mut App) {
+    use raw_window_handle::{HasWindowHandle, RawWindowHandle};
+
+    let Ok(handle) = HasWindowHandle::window_handle(window) else {
+        tracing::warn!("no native window to let the mouse through");
+        return;
+    };
+    let RawWindowHandle::Xcb(handle) = handle.as_raw() else {
+        tracing::warn!("this window system can't let the mouse through a window");
+        return;
+    };
+    let id = handle.window.get();
+    cx.background_executor()
+        .spawn(async move {
+            if let Err(error) = shape_input(id, on) {
+                tracing::warn!(%error, "could not let the mouse through the window");
+            }
+        })
+        .detach();
+}
+
+#[cfg(any(target_os = "linux", target_os = "freebsd"))]
+fn shape_input(window: u32, through: bool) -> Result<(), Box<dyn std::error::Error>> {
+    use x11rb::connection::Connection as _;
+    use x11rb::protocol::shape::{ConnectionExt as _, SK, SO};
+    use x11rb::protocol::xproto::ClipOrdering;
+
+    let (connection, _) = x11rb::connect(None)?;
+    if through {
+        connection
+            .shape_rectangles(
+                SO::SET,
+                SK::INPUT,
+                ClipOrdering::UNSORTED,
+                window,
+                0,
+                0,
+                &[],
+            )?
+            .check()?;
+    } else {
+        connection
+            .shape_mask(SO::SET, SK::INPUT, window, 0, 0, x11rb::NONE)?
+            .check()?;
+    }
+    connection.flush()?;
+    Ok(())
+}
+
+#[cfg(not(any(
+    windows,
+    target_os = "macos",
+    target_os = "linux",
+    target_os = "freebsd"
+)))]
+pub(crate) fn set_click_through(_window: &Window, _on: bool, _cx: &mut App) {
+    tracing::warn!("click-through is not done on this system");
+}
+
+/// Takes the maximize box from a window on Windows, so that a double click on an overlay
+/// doesn't fill the screen with it. Nothing elsewhere.
+#[cfg(windows)]
+#[allow(unsafe_code)]
+pub(crate) fn no_maximize(window: &Window, cx: &mut App) {
+    use windows_sys::Win32::UI::WindowsAndMessaging::{
+        GWL_STYLE, GetWindowLongPtrW, SetWindowLongPtrW, WS_MAXIMIZEBOX,
+    };
+
+    let Some(hwnd) = hwnd(window) else {
+        return;
+    };
+    cx.foreground_executor()
+        .spawn(async move {
+            // SAFETY: the calls take no pointers, and fail for a window that is gone.
+            unsafe {
+                let style = GetWindowLongPtrW(hwnd as _, GWL_STYLE);
+                SetWindowLongPtrW(hwnd as _, GWL_STYLE, style & !(WS_MAXIMIZEBOX as isize));
+            }
+        })
+        .detach();
+}
+
+#[cfg(not(windows))]
+pub(crate) fn no_maximize(_window: &Window, _cx: &mut App) {}
+
+#[cfg(windows)]
+fn hwnd(window: &Window) -> Option<isize> {
+    use raw_window_handle::{HasWindowHandle, RawWindowHandle};
+
+    // Not `window.window_handle()`, which is GPUI's own kind of handle.
+    match HasWindowHandle::window_handle(window).ok()?.as_raw() {
+        RawWindowHandle::Win32(handle) => Some(handle.hwnd.get()),
+        _ => None,
+    }
+}
+
 /// Puts `window` above all windows that aren't kept on top themselves, or stops doing so.
 #[cfg(windows)]
 #[allow(unsafe_code)]
