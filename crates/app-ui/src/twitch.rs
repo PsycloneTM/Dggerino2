@@ -726,6 +726,14 @@ pub(crate) struct Listening {
     forwarding: Option<AbortHandle>,
 }
 
+#[cfg(test)]
+impl Listening {
+    /// Stops the events that come from another thread, so that a test can tell the window itself.
+    pub(crate) fn stop_forwarding(&self) {
+        self.forwarding.iter().for_each(AbortHandle::abort);
+    }
+}
+
 impl Drop for Listening {
     fn drop(&mut self) {
         self.chat.channel().unsubscribe(self.subscription);

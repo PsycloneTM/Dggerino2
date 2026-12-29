@@ -53,6 +53,13 @@ pub(super) struct TwitchPane {
     _listening: Listening,
 }
 
+#[cfg(test)]
+impl TwitchPane {
+    pub(super) fn stop_forwarding(&self) {
+        self._listening.stop_forwarding();
+    }
+}
+
 pub(super) struct Pane {
     pub(super) view: Entity<BannerView>,
     pub(super) input: Entity<input::TextInput>,

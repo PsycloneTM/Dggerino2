@@ -1692,7 +1692,11 @@ fn a_pinned_message_shows_for_a_while(cx: &mut TestAppContext) {
         chat.window
             .read_with(chat.cx, |chat, _| chat.split_pane().unwrap().shows_pin())
     };
-    // told directly, as the events come from another thread
+    // told directly, as an event from the other thread could come late and show the pin again
+    chat.window.read_with(chat.cx, |chat, _| {
+        let pane = chat.split_pane().unwrap();
+        pane.twitch.as_ref().unwrap().stop_forwarding();
+    });
     let pin = |chat: &mut Chat<'_>, text: &str| {
         let pin = twitch_helix::PinnedChatMessage {
             message_id: "1".to_owned(),
