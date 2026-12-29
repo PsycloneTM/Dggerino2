@@ -26,7 +26,7 @@ use serde_json::{Value, json};
 use tokio::net::TcpListener;
 use tokio::runtime::Handle;
 use tokio_tungstenite::tungstenite::Message;
-use twitch_chat::accounts::AccountManager;
+use twitch_chat::accounts::{AccountManager, TwitchAccount};
 use twitch_chat::channel::TwitchChannel;
 use twitch_chat::host::{LiveChange, TwitchHost, TwitchSettings};
 use twitch_chat::images::ImageUrl;
@@ -202,7 +202,7 @@ type Chat = TwitchServer<(), ()>;
 
 struct Setup {
     irc: Server,
-    _http: HttpServer,
+    http: HttpServer,
     host: Arc<Host>,
     chat: Arc<Chat>,
 }
@@ -274,7 +274,7 @@ async fn setup_with_helix(helix_url: Option<&str>) -> Setup {
     chat.start(options);
     Setup {
         irc,
-        _http: http,
+        http,
         host,
         chat,
     }
@@ -388,6 +388,30 @@ async fn shows_emotes_of_other_providers() {
     read.send(&format!("@user-id=2;id=e {line}")).await;
     until("message", || channel.find_message_by_id("e").is_some()).await;
     assert_eq!(emote_names(&channel), ["bttvEmote", "other", "ffzEmote"]);
+}
+
+/// Twitch gives badges only to someone who is logged in, which can be long after the start.
+#[tokio::test]
+async fn loads_badges_again_for_another_account() {
+    let setup = setup().await;
+    assert!(setup.chat.global_badges().get("vip", "1").is_none());
+    setup.http.set_handler(|target| {
+        let badges = json!({ "data": [{ "set_id": "vip", "versions": [{ "id": "1" }] }] });
+        let asks = target.starts_with("/chat/badges/global");
+        let answer = if asks { badges } else { answer(target) };
+        HttpResponse::new(200, "application/json", answer.to_string())
+    });
+    setup.chat.with_accounts(|accounts| {
+        accounts.add(TwitchAccount {
+            username: "other".to_owned(),
+            user_id: "2".to_owned(),
+            client_id: "c".to_owned(),
+            oauth_token: "t2".to_owned(),
+        });
+        accounts.set_current("other");
+    });
+    let has_badge = || setup.chat.global_badges().get("vip", "1").is_some();
+    until("badges", has_badge).await;
 }
 
 #[tokio::test]

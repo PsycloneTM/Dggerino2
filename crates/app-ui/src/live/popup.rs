@@ -660,6 +660,7 @@ impl ChatWindow {
             }),
             window_decorations: frameless.then_some(WindowDecorations::Client),
             window_bounds: Some(WindowBounds::Windowed(bounds)),
+            display_id: super::geometry::display_of(bounds, cx),
             app_id: Some("com.chatterino.chatterino".to_owned()),
             // On Windows the window is shown once the main window owns it, and like a dialog
             // of the C++ it can't be minimized by itself.

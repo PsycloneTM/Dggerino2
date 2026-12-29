@@ -583,6 +583,15 @@ impl<Img: Send + Sync + Clone, Set: Send + Sync + Clone + PartialEq> TwitchServe
             self.refresh_follower_emotes(&channel);
             self.refresh_subscriptions(&channel);
         }
+        // Twitch only gives badges to someone who is logged in.
+        if self.is_logged_in() {
+            self.spawn(|server| async move { server.load_global_badges().await });
+            for channel in self.channels() {
+                if !channel.room_id().is_empty() {
+                    self.refresh_badges(&channel);
+                }
+            }
+        }
         if let Some(connections) = self.connections.get() {
             if connections.read_mode == ReadConnectionMode::Authenticated {
                 self.connect();

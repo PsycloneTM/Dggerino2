@@ -266,6 +266,9 @@ impl<Img: Send + Sync + Clone, Set: Send + Sync + Clone + PartialEq> TwitchServe
             Ok(sets) => TwitchBadges::new(&sets, &make_images),
             Err(error) => {
                 tracing::warn!(target: "twitch", "failed to load Twitch badges: {error}");
+                if !self.global_badges().is_empty() {
+                    return;
+                }
                 TwitchBadges::local(&make_images)
             }
         };

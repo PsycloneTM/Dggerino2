@@ -522,6 +522,7 @@ impl ChatWindow {
         let options = WindowOptions {
             titlebar: None,
             window_bounds: Some(WindowBounds::Windowed(at)),
+            display_id: super::geometry::display_of(at, cx),
             kind: WindowKind::PopUp,
             focus: false,
             is_movable: false,

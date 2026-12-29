@@ -96,6 +96,18 @@ pub(super) fn opening(
     (bounds, display, saved_if_out_of_bounds)
 }
 
+/// The display that `bounds` are on. GPUI takes the display of the active window if it isn't told,
+/// and gives a window that isn't on that one another place and size.
+pub(super) fn display_of(bounds: Bounds<Pixels>, cx: &App) -> Option<DisplayId> {
+    let displays = cx.displays();
+    let on = |test: &dyn Fn(Bounds<Pixels>) -> bool| {
+        let found = displays.iter().find(|display| test(display.bounds()));
+        found.map(|display| display.id())
+    };
+    on(&|display| display.contains(&bounds.center()))
+        .or_else(|| on(&|display| display.intersects(&bounds)))
+}
+
 /// The saved place as the bounds to open the window with, for the answer that keeps it.
 /// `WindowManager.cpp` applies the saved geometry unless the out-of-bounds question is
 /// answered with Yes.
@@ -146,6 +158,9 @@ impl ChatWindow {
 
     /// Notes where the emote menu is, and saves that later (`EmotePopup::saveBounds`).
     pub(super) fn emote_popup_moved(&mut self, window: &Window, cx: &mut Context<Self>) {
+        if !crate::owned::is_shown(window) {
+            return;
+        }
         let place = current(window).geometry;
         if self.emote_place != Some(place) {
             self.emote_place = Some(place);

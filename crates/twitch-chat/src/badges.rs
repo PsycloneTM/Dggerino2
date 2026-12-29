@@ -74,6 +74,11 @@ impl<Set> TwitchBadges<Set> {
         set.insert(version.to_owned(), Arc::new(badge));
     }
 
+    /// Whether there are none.
+    pub fn is_empty(&self) -> bool {
+        self.sets.is_empty()
+    }
+
     /// The badge with this ID and version.
     pub fn get(&self, set_id: &str, version: &str) -> Option<&EmotePtr<Set>> {
         self.sets.get(set_id)?.get(version)

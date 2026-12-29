@@ -539,7 +539,8 @@ fn paint_frame<Img: PaintImage + Clone>(
     let Some(frame) = image.current_bitmap() else {
         return;
     };
-    if let Some(under) = under {
+    // As in C++, only a still image gets its background.
+    if let Some(under) = under.filter(|_| !image.animated()) {
         window.paint_quad(under);
     }
     moving.painted(image, &frame);
@@ -1714,7 +1715,10 @@ impl<Img: Clone + PaintImage + 'static, Set: ImageLinks + 'static> ChannelView<I
             .filter(|hit| {
                 matches!(
                     hit.paint,
-                    Paint::Image(_) | Paint::BackedImage { .. } | Paint::Layered(_)
+                    Paint::Image(_)
+                        | Paint::BackedImage { .. }
+                        | Paint::CircularImage { .. }
+                        | Paint::Layered(_)
                 )
             })
             .and_then(|hit| layout.message().elements.get(hit.source?));
