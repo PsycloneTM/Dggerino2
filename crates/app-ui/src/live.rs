@@ -47,6 +47,7 @@ mod history_search;
 mod hotkeys;
 mod kick_account;
 mod kick_chat;
+mod kick_moderation;
 mod kick_prediction;
 mod lists;
 mod login;
@@ -1660,7 +1661,7 @@ impl ChatWindow {
                 cx.notify();
             }
         }
-        if self.poll.tick(now) | self.kick.tick_predictions() {
+        if self.poll.tick(now) | self.kick.tick_timers() {
             cx.notify();
         }
         if now.duration_since(self.cleaned) >= IMAGE_POOL_CLEANUP_INTERVAL {
@@ -2271,6 +2272,16 @@ impl ChatWindow {
                 })
                 .child(length.to_string())
         });
+        let wait = pane
+            .source
+            .as_deref()
+            .filter(|_| self.appearance.show_send_wait)
+            .and_then(|slug| self.kick.send_wait(slug))
+            .map(|left| {
+                div()
+                    .debug_selector(|| "send-wait".to_owned())
+                    .child(left.to_owned())
+            });
         let row = div()
             .debug_selector(|| "input-row".to_owned())
             .capture_action(cx.listener(move |this, _: &input::Paste, window, cx| {
@@ -2343,6 +2354,7 @@ impl ChatWindow {
                     .flex()
                     .flex_col()
                     .items_end()
+                    .children(wait)
                     .children(counter)
                     .child(emotes),
             );

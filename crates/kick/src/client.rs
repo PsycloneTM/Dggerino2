@@ -138,7 +138,8 @@ struct Wanted {
     ids: Option<(u64, u64)>,
 }
 
-/// A subscription the server refused on this socket.
+/// A subscription still to be made on this socket: one the server refused, or one the socket
+/// didn't take.
 struct Refusal {
     /// The chatroom and channel it is for.
     ids: (u64, u64),
@@ -148,6 +149,8 @@ struct Refusal {
     again_at: Option<Instant>,
     /// Asking again can't help.
     for_good: bool,
+    /// Whether the server has refused it, rather than never heard it.
+    said: bool,
 }
 
 /// Whether a refusal with this status stays one: a fault of the request, not of the moment.
@@ -193,6 +196,29 @@ fn send(handle: Option<&WebSocketHandle>, frame: &str) -> bool {
     handle.is_some_and(|handle| handle.send_text(frame.as_bytes()).is_ok())
 }
 
+/// Asks for all of a chat. What the socket doesn't take is kept, to be asked for again.
+fn ask_for(
+    refused: &mut HashMap<String, Refusal>,
+    ids: (u64, u64),
+    now: Instant,
+    mut send: impl FnMut(&str) -> bool,
+) {
+    for channel in socket::channels(ids.0, ids.1) {
+        if !send(&socket::subscribe(&channel)) {
+            let wait = Duration::from_secs(1);
+            let again_at = Some(now + wait);
+            let kept = Refusal {
+                ids,
+                wait,
+                again_at,
+                for_good: false,
+                said: false,
+            };
+            refused.insert(channel, kept);
+        }
+    }
+}
+
 /// Asks again for what is due. One the socket doesn't take stays due, a little later.
 fn ask_again(
     refused: &mut HashMap<String, Refusal>,
@@ -207,10 +233,12 @@ fn ask_again(
     }
 }
 
-fn subscribe(handle: Option<&WebSocketHandle>, (chatroom, channel): (u64, u64)) {
-    for channel in socket::channels(chatroom, channel) {
-        send(handle, &socket::subscribe(&channel));
-    }
+fn subscribe(
+    handle: Option<&WebSocketHandle>,
+    refused: &mut HashMap<String, Refusal>,
+    ids: (u64, u64),
+) {
+    ask_for(refused, ids, Instant::now(), |frame| send(handle, frame));
 }
 
 /// Looks `slug` up on a task of its own.
@@ -343,10 +371,13 @@ pub async fn run(
                         channel.ids = Some(ids);
                         let first = wanted.values().filter(|other| other.ids == Some(ids)).count() == 1;
                         if open && first {
-                            subscribe(handle.as_ref(), ids);
+                            subscribe(handle.as_ref(), &mut refused, ids);
                         }
                         report(Event::Found { slug: slug.clone(), info });
-                        if open && let Some(refusal) = refused.get(&socket::chatroom_channel(ids.0)) {
+                        if open
+                            && let Some(refusal) = refused.get(&socket::chatroom_channel(ids.0))
+                            && refusal.said
+                        {
                             let retrying = !refusal.for_good;
                             report(Event::Refused { slug: slug.clone(), retrying });
                         }
@@ -374,7 +405,7 @@ pub async fn run(
                         refused.clear();
                         let ids = wanted.values().filter_map(|wanted| wanted.ids);
                         for ids in ids.collect::<HashSet<_>>() {
-                            subscribe(handle.as_ref(), ids);
+                            subscribe(handle.as_ref(), &mut refused, ids);
                         }
                     }
                     Socket::Text(data) => {
@@ -411,7 +442,7 @@ pub async fn run(
                                 // it may have been left in the meantime
                                 let Some(ids) = ids else { continue };
                                 let for_good = for_good(status);
-                                let before = refused.get(&channel);
+                                let before = refused.get(&channel).filter(|before| before.said);
                                 // said once, and again only if it has become hopeless
                                 let news = before.is_none_or(|before| for_good && !before.for_good);
                                 let wait = before.map_or(Duration::from_secs(1), |before| {
@@ -419,7 +450,8 @@ pub async fn run(
                                 });
                                 let messages = channel == socket::chatroom_channel(ids.0);
                                 let again_at = (!for_good).then(|| Instant::now() + wait);
-                                refused.insert(channel, Refusal { ids, wait, again_at, for_good });
+                                let kept = Refusal { ids, wait, again_at, for_good, said: true };
+                                refused.insert(channel, kept);
                                 // the chat is there without the other channels
                                 if messages {
                                     joined.remove(&ids.0);
@@ -486,6 +518,7 @@ mod tests {
             wait: Duration::from_secs(1),
             again_at: Some(now),
             for_good: false,
+            said: true,
         };
         let mut refused = HashMap::from([("chatrooms.22.v2".to_owned(), refusal)]);
         ask_again(&mut refused, now, |_| false);
@@ -499,5 +532,26 @@ mod tests {
         });
         assert_eq!(sent, [socket::subscribe("chatrooms.22.v2")]);
         assert_eq!(refused["chatrooms.22.v2"].again_at, None);
+    }
+
+    #[test]
+    fn a_first_subscription_the_socket_does_not_take_is_kept() {
+        let now = Instant::now();
+        let mut refused = HashMap::new();
+        let mut room = 2;
+        ask_for(&mut refused, (22, 11), now, |_| {
+            let taken = room > 0;
+            room -= i32::from(taken);
+            taken
+        });
+        assert_eq!(refused.len(), 4);
+
+        let mut sent = 0;
+        ask_again(&mut refused, now + Duration::from_secs(1), |_| {
+            sent += 1;
+            true
+        });
+        assert_eq!(sent, 4);
+        assert!(refused.values().all(|kept| kept.again_at.is_none()));
     }
 }

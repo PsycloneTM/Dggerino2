@@ -8,6 +8,7 @@ use app_core::{
     SettingsStore,
     window_layout::{LayoutNode, Node, SplitDescriptor},
 };
+use chat_model::flags::MessageFlags;
 use gpui::{
     Bounds, Entity, Modifiers, Pixels, Point, ScrollDelta, ScrollEvent, TestAppContext,
     VisualTestContext, point,
@@ -1236,4 +1237,161 @@ fn a_kick_split_shows_its_own_chat(cx: &mut TestAppContext) {
     chat.cx
         .simulate_click(button.center(), Modifiers::default());
     assert!(!shown(&mut chat));
+}
+
+/// A Kick split as the first one, with "somebody" (5) signed in.
+fn open_kick(cx: &mut TestAppContext) -> Chat<'_> {
+    let chat = open(cx, json!({}));
+    let window = chat.window.clone();
+    let info = kick::api::parse_channel(
+        r#"{"id":1,"user_id":2,"slug":"streamer","user":{"username":"Streamer"},
+            "chatroom":{"id":3}}"#,
+    )
+    .unwrap();
+    let account = kick::account::Account {
+        username: "somebody".to_owned(),
+        user_id: 5,
+        client_id: "made-up-id".to_owned(),
+        client_secret: String::new(),
+        public_proxy: "https://proxy.test".to_owned(),
+        auth_token: "made-up".to_owned(),
+        refresh_token: "made-up-too".to_owned(),
+        expires_at: 0,
+    };
+    chat.cx.update(|gpui_window, cx| {
+        window.update(cx, |chat, cx| {
+            chat.channel_target = Some((chat.current, chat.tabs.selected().unwrap(), 0));
+            chat.channel_tab = change_channel::Tab::Kick;
+            chat.channel_input = change_channel::new_input("streamer", cx);
+            chat.confirm_channel(cx);
+            chat.sync_panes(gpui_window, cx);
+            let slug = "streamer".to_owned();
+            chat.kick_event(kick::client::Event::Found { slug, info }, gpui_window, cx);
+            let signed = kick::worker::Event::SignedIn(Ok(Box::new(account)));
+            chat.kick_account_event(signed, cx);
+        });
+    });
+    chat.cx.run_until_parked();
+    chat
+}
+
+fn kick_event(chat: &mut Chat, name: &str, data: serde_json::Value) {
+    let window = chat.window.clone();
+    let (slug, name) = ("streamer".to_owned(), name.to_owned());
+    chat.cx.update(|gpui_window, cx| {
+        window.update(cx, |chat, cx| {
+            let event = kick::client::Event::Chat { slug, name, data };
+            chat.kick_event(event, gpui_window, cx);
+        });
+    });
+    chat.cx.run_until_parked();
+}
+
+fn kick_says(chat: &mut Chat, id: &str, user: &str, text: &str) {
+    let said = json!({
+        "id": id, "content": text, "type": "message",
+        "created_at": jiff::Timestamp::now().to_string(),
+        "sender": {"id": 7, "username": user},
+    });
+    kick_event(chat, "ChatMessageEvent", said);
+}
+
+/// The flags of the line at `index` of the Kick chat.
+fn kick_flags(chat: &mut Chat, index: usize) -> MessageFlags {
+    chat.window.read_with(chat.cx, |chat, _| {
+        chat.kick.backlog("streamer").unwrap()[index].flags.get()
+    })
+}
+
+#[gpui::test]
+fn a_kick_timeout_is_counted_and_counted_down(cx: &mut TestAppContext) {
+    let mut chat = open_kick(cx);
+    let start = split_lines(&mut chat, 0).len();
+    let ban = |id: u64, name: &str| {
+        json!({"user": {"id": id, "username": name}, "banned_by": {"username": "Mod"},
+               "permanent": false, "duration": 10})
+    };
+    kick_says(&mut chat, "a", "Someone", "hello");
+    kick_event(&mut chat, "UserBannedEvent", ban(7, "Someone"));
+    kick_event(&mut chat, "UserBannedEvent", ban(7, "Someone"));
+    let lines = split_lines(&mut chat, 0);
+    assert_eq!(
+        lines[start..],
+        ["hello", "Mod timed out Someone for 10m. (2 times)"]
+    );
+    let gone = MessageFlags::DISABLED | MessageFlags::INVALID_REPLY_TARGET;
+    assert!(kick_flags(&mut chat, start).contains(gone));
+
+    let wait = |chat: &mut Chat| {
+        chat.window.read_with(chat.cx, |chat, _| {
+            chat.kick.send_wait("streamer").map(str::to_owned)
+        })
+    };
+    // only the signed-in user's own timeout counts down
+    assert_eq!(wait(&mut chat), None);
+    kick_event(&mut chat, "UserBannedEvent", ban(5, "somebody"));
+    assert!(wait(&mut chat).is_some());
+    let unban = json!({"user": {"id": 5, "username": "somebody"}, "permanent": false});
+    kick_event(&mut chat, "UserUnbannedEvent", unban);
+    assert_eq!(wait(&mut chat), None);
+
+    kick_event(&mut chat, "ChatroomClearEvent", json!({}));
+    kick_event(&mut chat, "ChatroomClearEvent", json!({}));
+    assert_eq!(
+        split_lines(&mut chat, 0).last().unwrap(),
+        "Chat has been cleared by a moderator. (2 times)"
+    );
+}
+
+#[gpui::test]
+fn a_deleted_kick_message_is_no_reply_target_and_may_go_unsaid(cx: &mut TestAppContext) {
+    let mut chat = open_kick(cx);
+    let start = split_lines(&mut chat, 0).len();
+    kick_says(&mut chat, "a", "Someone", "one");
+    kick_says(&mut chat, "b", "Someone", "two");
+    let before = split_lines(&mut chat, 0).len();
+    kick_event(
+        &mut chat,
+        "MessageDeletedEvent",
+        json!({"message": {"id": "a"}}),
+    );
+    assert_eq!(split_lines(&mut chat, 0).len(), before + 1);
+    chat.window.update(chat.cx, |chat, _| {
+        chat.appearance.hide_deletion_actions = true;
+    });
+    kick_event(
+        &mut chat,
+        "MessageDeletedEvent",
+        json!({"message": {"id": "b"}}),
+    );
+    assert_eq!(split_lines(&mut chat, 0).len(), before + 1);
+    let gone = MessageFlags::DISABLED | MessageFlags::INVALID_REPLY_TARGET;
+    for index in [start, start + 1] {
+        assert!(kick_flags(&mut chat, index).contains(gone));
+    }
+}
+
+#[gpui::test]
+fn own_and_repeated_kick_messages_are_told_apart(cx: &mut TestAppContext) {
+    let mut chat = open_kick(cx);
+    let start = split_lines(&mut chat, 0).len();
+    chat.window.update(chat.cx, |chat, _| {
+        let own = json!({"id": "yourmessages", "enabled": true});
+        chat.rules.set_list("/highlighting/highlights2", &[own]);
+    });
+    kick_says(&mut chat, "a", "Somebody", "mine");
+    kick_says(&mut chat, "b", "Someone", "the very same words");
+    assert!(kick_flags(&mut chat, start).contains(MessageFlags::HIGHLIGHTED));
+    assert!(!kick_flags(&mut chat, start + 1).contains(MessageFlags::HIGHLIGHTED));
+
+    // off unless it is asked for
+    kick_says(&mut chat, "c", "Someone", "the very same words");
+    assert!(!kick_flags(&mut chat, start + 2).contains(MessageFlags::SIMILAR));
+    chat.window.update(chat.cx, |chat, _| {
+        chat.appearance.similarity.enabled = true;
+    });
+    kick_says(&mut chat, "d", "Someone", "the very same words");
+    kick_says(&mut chat, "e", "Another", "the very same words");
+    assert!(kick_flags(&mut chat, start + 3).contains(MessageFlags::SIMILAR));
+    assert!(!kick_flags(&mut chat, start + 4).contains(MessageFlags::SIMILAR));
 }

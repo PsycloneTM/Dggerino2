@@ -12,6 +12,7 @@ use chat_model::element::TimeOfDay;
 use chat_model::emote::EmotePtr;
 use chat_model::flags::MessageFlags;
 use chat_model::message::Message;
+use chat_model::message_similarity::set_similarity_flags;
 use chat_rules::{filters::Subject, highlights::Highlights, highlights::Line};
 use chat_util::helpers::grouped;
 use dgg::stream::format_uptime;
@@ -26,6 +27,7 @@ use serde_json::Value;
 use tokio::sync::mpsc::{UnboundedSender, unbounded_channel};
 
 use super::complete::Names;
+use super::kick_moderation::{SendWait, clear_message};
 use super::lists::EmoteEntry;
 use super::{ChannelMessages, ChatMessage, ChatWindow, Command, HighlightAlert, Messages};
 use super::{NetworkClient, kick_prediction, local_time, scrollback, tabs};
@@ -44,6 +46,8 @@ struct KickChat {
     /// `None` until the site has described the channel.
     info: Option<ChannelInfo>,
     prediction: kick_prediction::Shown,
+    /// Set while the signed-in user is timed out here.
+    wait: SendWait,
 }
 
 /// The chats, and the connection that feeds them once a split has asked for one.
@@ -70,12 +74,24 @@ impl KickChats {
         self.chats.get_mut(slug).map(|chat| &mut chat.prediction)
     }
 
-    /// Whether what a banner shows has changed with the time.
-    pub(super) fn tick_predictions(&mut self) -> bool {
+    /// Whether what a banner or a countdown shows has changed with the time.
+    pub(super) fn tick_timers(&mut self) -> bool {
         let now = jiff::Timestamp::now().as_millisecond();
-        self.chats
-            .values_mut()
-            .fold(false, |changed, chat| chat.prediction.tick(now) | changed)
+        self.chats.values_mut().fold(false, |changed, chat| {
+            chat.prediction.tick(now) | chat.wait.tick(now) | changed
+        })
+    }
+
+    /// The countdown to show in the box of a split on `slug`.
+    pub(super) fn send_wait(&self, slug: &str) -> Option<&str> {
+        self.chats.get(slug).and_then(|chat| chat.wait.shown())
+    }
+
+    pub(super) fn set_line(&mut self, slug: &str, index: usize, line: ChatMessage) {
+        let chat = self.chats.get_mut(slug);
+        if let Some(old) = chat.and_then(|chat| chat.backlog.get_mut(index)) {
+            *old = line;
+        }
     }
 
     /// What Tab, `:` and `@` offer in the chat of `slug`: Kick's emotes, or who has written there.
@@ -384,7 +400,7 @@ impl ChatWindow {
         title
     }
 
-    fn kick_line(&mut self, slug: &str, message: ChatMessage, cx: &mut Context<Self>) {
+    pub(super) fn kick_line(&mut self, slug: &str, message: ChatMessage, cx: &mut Context<Self>) {
         let Some(chat) = self.kick.chats.get_mut(slug) else {
             return;
         };
@@ -395,10 +411,11 @@ impl ChatWindow {
         self.show_message(Some(slug), &message, cx);
     }
 
-    /// Greys out the lines of `slug` that `of` picks.
+    /// Greys out the lines of `slug` that `of` picks, marking them with `flags`.
     fn kick_disable(
         &mut self,
         slug: &str,
+        flags: MessageFlags,
         of: impl Fn(&Message<ImagePtr, ImageSet>) -> bool,
         cx: &mut Context<Self>,
     ) {
@@ -406,7 +423,7 @@ impl ChatWindow {
             return;
         };
         for message in chat.backlog.iter().filter(|message| of(message)) {
-            message.flags.insert(MessageFlags::DISABLED);
+            message.flags.insert(flags);
         }
         for view in self.chat_views() {
             view.update(cx, |view, cx| view.relayout(cx));
@@ -487,17 +504,34 @@ impl ChatWindow {
                 {
                     return true;
                 }
+                let message = Arc::new(message);
+                self.kick_similarity(slug, &message);
+                let similar = message.flags.get().contains(MessageFlags::SIMILAR);
+                // not yet in any view, so nothing else holds it
+                let Some(message) = Arc::into_inner(message) else {
+                    return true;
+                };
                 let (message, alert) = self.kick_highlighted(message);
-                if let Some(alert) = alert {
+                // a repeat is coloured all the same, but keeps quiet unless asked not to
+                let quiet = similar
+                    && (self.appearance.hide_similar || !self.appearance.similar_highlights);
+                if let Some(alert) = alert.filter(|_| !quiet) {
                     self.alert_in(slug, &alert, window, cx);
                 }
                 self.kick_line(slug, Arc::new(message), cx);
             }
             "UserBannedEvent" => {
                 if let Some(message) = ban_message(data, now, &Host(chat)) {
-                    let user = message.timeout_user.clone();
-                    self.kick_disable(slug, |line| line.login_name == user, cx);
-                    self.kick_line(slug, Arc::new(message), cx);
+                    self.kick_merge(slug, Arc::new(message), now, cx);
+                }
+                // `duration` is in minutes
+                if let Some(minutes) = data["duration"].as_i64().filter(|&minutes| minutes > 0)
+                    && self.is_kick_user(&data["user"]["id"])
+                    && let Some(chat) = self.kick.chats.get_mut(slug)
+                {
+                    let until = now.saturating_add(minutes.saturating_mul(60_000));
+                    chat.wait.set(Some(until), now);
+                    cx.notify();
                 }
             }
             "PredictionCreated" | "PredictionUpdated" => {
@@ -507,9 +541,11 @@ impl ChatWindow {
                 }
             }
             "ChatroomClearEvent" => {
-                self.kick_disable(slug, |_| true, cx);
-                let text = "The chat has been cleared by a moderator.";
-                self.kick_line(slug, system(text), cx);
+                let kept = MessageFlags::SYSTEM | MessageFlags::TIMEOUT | MessageFlags::WHISPER;
+                let cleared =
+                    |line: &Message<ImagePtr, ImageSet>| !line.flags.get().intersects(kept);
+                self.kick_disable(slug, MessageFlags::DISABLED, cleared, cx);
+                self.kick_merge(slug, clear_message(now), now, cx);
             }
             _ => {
                 let Some(lines) = event_lines(name, data, info, now, &Host(chat)) else {
@@ -523,7 +559,18 @@ impl ChatWindow {
                 if let Some(id) = data["message"]["id"].as_str()
                     && name == "MessageDeletedEvent"
                 {
-                    self.kick_disable(slug, |line| line.id == id, cx);
+                    let flags = MessageFlags::DISABLED | MessageFlags::INVALID_REPLY_TARGET;
+                    self.kick_disable(slug, flags, |line| line.id == id, cx);
+                    if self.appearance.hide_deletion_actions {
+                        return true;
+                    }
+                }
+                if name == "UserUnbannedEvent"
+                    && self.is_kick_user(&data["user"]["id"])
+                    && let Some(chat) = self.kick.chats.get_mut(slug)
+                {
+                    chat.wait.set(None, now);
+                    cx.notify();
                 }
                 for mut line in lines {
                     let flags = line.flags.get();
@@ -544,6 +591,28 @@ impl ChatWindow {
         true
     }
 
+    /// Whether `id` is the signed-in user's number.
+    fn is_kick_user(&self, id: &Value) -> bool {
+        let account = self.kick_accounts.current();
+        account.is_some_and(|account| id.as_u64() == Some(account.user_id))
+    }
+
+    /// Marks `message` if it repeats a recent one of `slug` (`applySimilarityFilters`).
+    fn kick_similarity(&self, slug: &str, message: &ChatMessage) {
+        let config = &self.appearance.similarity;
+        let Some(backlog) = self.kick.backlog(slug).filter(|_| config.enabled) else {
+            return;
+        };
+        // the newest ones are all that is looked at
+        let skipped = backlog.len().saturating_sub(config.max_messages_to_check);
+        let history: Vec<ChatMessage> = backlog.iter().skip(skipped).cloned().collect();
+        let account = self.kick_accounts.current();
+        let user = account.map_or("", |account| account.username.as_str());
+        let mut flags = message.flags.get();
+        set_similarity_flags(&mut flags, message, &history, config, user);
+        message.flags.set(flags);
+    }
+
     /// The message coloured as the user's highlights say, and what they ask to be played.
     fn kick_highlighted(
         &mut self,
@@ -558,12 +627,14 @@ impl ChatWindow {
         {
             self.kick.highlights = Some((revision, self.rules.highlighter(None)));
         }
+        let account = self.kick_accounts.current();
+        let is_self = account.is_some_and(|account| account.username == message.login_name);
         let found = self.kick.highlights.as_ref().and_then(|(_, highlights)| {
             highlights.check(&Line {
                 sender: &message.login_name,
                 text: &message.message_text,
                 flags: message.flags.get(),
-                is_self: false,
+                is_self,
                 received_whisper: false,
                 subject: Subject::of(&message),
             })

@@ -221,6 +221,7 @@ impl ChatWindow {
             moderated: self.appearance.hide_deleted,
             moderation_actions: self.appearance.hide_moderation
                 || (self.streaming && self.appearance.streamer.hide_mod_actions),
+            similar: self.appearance.hide_similar,
             ..HideSettings::default()
         }
     }
@@ -353,6 +354,10 @@ impl ChatWindow {
                 (keys::ANIMATE_FOCUSED, appearance.animate_focused_only)
             }
             "Hide deleted messages" => (keys::HIDE_DELETED, appearance.hide_deleted),
+            "Show countdown on slow mode or when timed out" => {
+                (keys::SEND_WAIT, appearance.show_send_wait)
+            }
+            "Enable similarity checks" => (keys::SIMILARITY, appearance.similarity.enabled),
             "Show header timestamps" => (keys::HEADER_TIMESTAMPS, appearance.header_timestamps),
             "Show announcement header" => {
                 (keys::ANNOUNCEMENT_HEADER, appearance.announcement_header)

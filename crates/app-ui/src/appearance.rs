@@ -8,6 +8,7 @@ use std::path::PathBuf;
 use app_core::SettingsStore;
 use chat_layout::ElementSettings;
 use chat_model::color::Rgba;
+use chat_model::message_similarity::SimilarityConfig;
 use serde_json::Value;
 
 use crate::{
@@ -279,6 +280,16 @@ pub(crate) struct Appearance {
     pub hide_deleted: bool,
     /// `/appearance/messages/hideModerationActions`.
     pub hide_moderation: bool,
+    /// `/appearance/messages/hideDeletionActions`.
+    pub hide_deletion_actions: bool,
+    /// `/appearance/messages/showSendWaitTimer`.
+    pub show_send_wait: bool,
+    /// The settings under `/similarity`.
+    pub similarity: SimilarityConfig,
+    /// `/similarity/hideSimilar`.
+    pub hide_similar: bool,
+    /// `/similarity/shownSimilarTriggerHighlights`.
+    pub similar_highlights: bool,
     /// `/appearance/messages/header/showTimestamps`.
     pub header_timestamps: bool,
     /// `/appearance/messages/announcements/showHeader`.
@@ -378,6 +389,11 @@ impl Appearance {
                 look: MessageLook::default(),
                 hide_deleted: false,
                 hide_moderation: false,
+                hide_deletion_actions: false,
+                show_send_wait: false,
+                similarity: similarity(None),
+                hide_similar: false,
+                similar_highlights: false,
                 header_timestamps: false,
                 announcement_header: true,
                 subscription_header: true,
@@ -434,6 +450,11 @@ impl Appearance {
             look: message_look(settings),
             hide_deleted: flag(settings, HIDE_DELETED, false),
             hide_moderation: flag(settings, HIDE_MODERATION, false),
+            hide_deletion_actions: flag(settings, HIDE_DELETION_ACTIONS, false),
+            show_send_wait: flag(settings, SEND_WAIT, false),
+            similarity: similarity(Some(settings)),
+            hide_similar: flag(settings, "/similarity/hideSimilar", false),
+            similar_highlights: flag(settings, "/similarity/shownSimilarTriggerHighlights", false),
             header_timestamps: flag(settings, HEADER_TIMESTAMPS, false),
             announcement_header: flag(settings, ANNOUNCEMENT_HEADER, true),
             subscription_header: flag(settings, SUBSCRIPTION_HEADER, true),
@@ -546,6 +567,8 @@ impl Appearance {
             ),
             (HIDE_DELETED, self.hide_deleted.into()),
             (HIDE_MODERATION, self.hide_moderation.into()),
+            (SEND_WAIT, self.show_send_wait.into()),
+            (SIMILARITY, self.similarity.enabled.into()),
             (HEADER_TIMESTAMPS, self.header_timestamps.into()),
             (ANNOUNCEMENT_HEADER, self.announcement_header.into()),
             (SUBSCRIPTION_HEADER, self.subscription_header.into()),
@@ -635,6 +658,8 @@ impl Appearance {
             }
             HIDE_DELETED => flag(&mut self.hide_deleted),
             HIDE_MODERATION => flag(&mut self.hide_moderation),
+            SEND_WAIT => flag(&mut self.show_send_wait),
+            SIMILARITY => flag(&mut self.similarity.enabled),
             HEADER_TIMESTAMPS => flag(&mut self.header_timestamps),
             ANNOUNCEMENT_HEADER => flag(&mut self.announcement_header),
             SUBSCRIPTION_HEADER => flag(&mut self.subscription_header),
@@ -813,6 +838,9 @@ pub(crate) const FONT_WEIGHT: &str = "/appearance/currentFontWeight";
 pub(crate) const EMOJI_SET: &str = "/emotes/emojiSet";
 pub(crate) const HIDE_DELETED: &str = "/appearance/messages/hideModerated";
 pub(crate) const HIDE_MODERATION: &str = "/appearance/messages/hideModerationActions";
+const HIDE_DELETION_ACTIONS: &str = "/appearance/messages/hideDeletionActions";
+pub(crate) const SEND_WAIT: &str = "/appearance/messages/showSendWaitTimer";
+pub(crate) const SIMILARITY: &str = "/similarity/similarityEnabled";
 pub(crate) const HEADER_TIMESTAMPS: &str = "/appearance/messages/header/showTimestamps";
 pub(crate) const ANNOUNCEMENT_HEADER: &str = "/appearance/messages/announcements/showHeader";
 pub(crate) const SUBSCRIPTION_HEADER: &str = "/appearance/messages/subscriptions/showHeader";
@@ -860,7 +888,7 @@ pub(crate) const DEFAULT_SCROLLBACK: u64 = 1000;
 /// `Qt::ShiftModifier`.
 const SHIFT_MODIFIER: u64 = 0x0200_0000;
 /// How many settings [`Appearance::options`] lists.
-pub(crate) const OPTIONS: usize = 66;
+pub(crate) const OPTIONS: usize = 68;
 
 fn whole(settings: &SettingsStore, path: &str, default: u64) -> u64 {
     settings
@@ -953,6 +981,28 @@ fn elements(settings: &SettingsStore) -> ElementSettings {
             "/appearance/messages/boldUsernames",
             default.bold_usernames,
         ),
+    }
+}
+
+/// The similarity settings, with the C++ defaults where there are none saved.
+fn similarity(settings: Option<&SettingsStore>) -> SimilarityConfig {
+    let on = |path, default| settings.map_or(default, |settings| flag(settings, path, default));
+    let number = |path| settings.and_then(|settings| number(settings, path));
+    let whole = |path, default: u32| {
+        number(path).map_or(i64::from(default), |number| number.max(0.0) as i64)
+    };
+    SimilarityConfig {
+        enabled: on(SIMILARITY, false),
+        hide_myself: on("/similarity/hideSimilarMyself", false),
+        by_same_user: on("/similarity/hideSimilarBySameUser", true),
+        max_messages_to_check: usize::try_from(whole(
+            "/similarity/hideSimilarMaxMessagesToCheck",
+            3,
+        ))
+        .unwrap_or(3),
+        max_delay_secs: whole("/similarity/hideSimilarMaxDelay", 5),
+        percentage: number("/similarity/similarityPercentage").map_or(0.9, |number| number as f32),
+        color_disabled: on("/similarity/colorSimilarDisabled", true),
     }
 }
 
