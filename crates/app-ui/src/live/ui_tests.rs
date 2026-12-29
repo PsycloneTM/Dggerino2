@@ -3211,3 +3211,61 @@ fn a_card_of_kick_moderates_for_moderators_only(cx: &mut TestAppContext) {
     };
     assert_eq!(action, expected);
 }
+
+#[gpui::test]
+fn a_moderator_deletes_a_kick_message_from_its_menu(cx: &mut TestAppContext) {
+    let mut chat = open_kick(cx);
+    let (commands, mut sent) = unbounded_channel();
+    chat.window.update(chat.cx, |chat, _| {
+        chat.kick_accounts.set_worker(commands);
+    });
+    let own = json!({
+        "id": "own", "content": "hi", "type": "message",
+        "created_at": jiff::Timestamp::now().to_string(),
+        "sender": {"id": 5, "username": "Somebody", "identity": {
+            "color": "#ffffff", "badges": [{"type": "moderator", "text": "Moderator"}]}},
+    });
+    // where the entry is after a right click below the last message
+    let entry = |chat: &mut Chat, label: &str| {
+        let view = chat.window.read_with(chat.cx, |chat, _| chat.view.clone());
+        view.read_with(chat.cx, |view, _| view.menu_entry(label))
+    };
+    let open_menu = |chat: &mut Chat| {
+        let view = chat.window.read_with(chat.cx, |chat, _| chat.view.clone());
+        let area = view.read_with(chat.cx, |view, _| view.area());
+        let at = gpui::point(area.center().x, area.bottom() - px(4.0));
+        chat.cx
+            .simulate_mouse_down(at, MouseButton::Right, Modifiers::default());
+        chat.cx.run_until_parked();
+    };
+    kick_says(&mut chat, "theirs", "Someone", "hello");
+    open_menu(&mut chat);
+    assert!(entry(&mut chat, "Copy message").is_some());
+    assert!(entry(&mut chat, "Moderate").is_none());
+    // the first click only closes the menu
+    let copy = entry(&mut chat, "Copy message").unwrap();
+    chat.cx.simulate_click(copy, Modifiers::default());
+
+    let offers_mod_view = |chat: &mut Chat| {
+        let menu = super::menus::MenuKind::Split;
+        let labels = |chat: &ChatWindow, _: &gpui::App| chat.labels(menu, None);
+        let labels = chat.window.read_with(chat.cx, labels);
+        labels.contains(&"Open mod view in browser".to_owned())
+    };
+    assert!(!offers_mod_view(&mut chat));
+    kick_event(&mut chat, "ChatMessageEvent", own);
+    assert!(offers_mod_view(&mut chat));
+    kick_says(&mut chat, "bad", "Someone", "worse");
+    open_menu(&mut chat);
+    for label in ["Moderate", "Delete message"] {
+        let at = entry(&mut chat, label).expect(label);
+        chat.cx.simulate_click(at, Modifiers::default());
+        chat.cx.run_until_parked();
+    }
+    let Ok(kick::worker::Command::Moderate { action, slug, .. }) = sent.try_recv() else {
+        panic!("not moderated");
+    };
+    let message = "bad".to_owned();
+    let expected = kick::moderation::Action::Delete { message };
+    assert_eq!((action, slug.as_str()), (expected, "streamer"));
+}

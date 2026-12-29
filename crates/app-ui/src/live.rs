@@ -3148,7 +3148,15 @@ impl ChatWindow {
         if let Some(chat) = self.active_twitch() {
             return self.run_in_twitch(&chat, words, cx);
         }
-        let Some(builtin) = builtins::run(words, None) else {
+        let builtin = match self.active_kick() {
+            Some(slug) => {
+                let words = kick_chat::words_on_kick(words, &slug);
+                let words: Vec<&str> = words.iter().map(String::as_str).collect();
+                builtins::run(&words, None)
+            }
+            None => builtins::run(words, None),
+        };
+        let Some(builtin) = builtin else {
             return false;
         };
         self.run_builtin(builtin, cx);

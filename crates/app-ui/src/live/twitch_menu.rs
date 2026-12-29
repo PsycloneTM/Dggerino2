@@ -132,7 +132,12 @@ impl ChatWindow {
             let keys = self.split_keys("openInCustomPlayer");
             entries.push(open.keys(keys).into());
         }
-        if channel.is_some_and(|channel| channel.has_mod_rights()) {
+        let moderates = match (&channel, self.split_kick()) {
+            (Some(channel), _) => channel.has_mod_rights(),
+            (None, Some(slug)) => self.moderates_on_kick(slug),
+            (None, None) => false,
+        };
+        if moderates {
             let open = item("Open mod view in browser", |this, _, cx| {
                 this.open_mod_view(cx)
             });
@@ -372,6 +377,8 @@ impl ChatWindow {
         if let Some(channel) = self.split_channel() {
             let name = channel.name();
             cx.open_url(&format!("https://www.twitch.tv/moderator/{name}"));
+        } else if let Some(slug) = self.split_kick() {
+            cx.open_url(&format!("https://dashboard.kick.com/moderator/{slug}"));
         }
     }
 

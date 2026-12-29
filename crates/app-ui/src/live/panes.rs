@@ -23,6 +23,7 @@ use super::{
     twitch_menu::Reloaded,
     twitch_pin::PinBanner,
 };
+use crate::channel_view::Rights;
 use crate::input;
 use crate::twitch::{Chat, Listening};
 
@@ -211,6 +212,20 @@ impl ChatWindow {
             .map(|pane| pane.view.clone())
             .chain(overlays.map(|overlay| overlay.view.clone()))
             .collect()
+    }
+
+    /// What the user may do to the messages in the chat of `pane`.
+    fn rights_in(&self, pane: &Pane) -> Rights {
+        let twitch = pane.twitch.as_ref().map(|twitch| &twitch.chat);
+        if let Some(Chat::Twitch(channel)) = twitch
+            && channel.channel().has_mod_rights()
+        {
+            return Rights::DeleteAndPin;
+        }
+        match pane.source.kick_slug() {
+            Some(slug) if self.moderates_on_kick(slug) => Rights::Delete,
+            _ => Rights::None,
+        }
     }
 
     /// The Kick channel of the split in use, if it shows one.
@@ -552,6 +567,10 @@ impl ChatWindow {
                 pane.moderation = split.moderation_mode;
                 let on = pane.moderation;
                 pane.view.update(cx, |view, cx| view.set_moderation(on, cx));
+            }
+            if let Some(pane) = pane {
+                let rights = self.rights_in(pane);
+                pane.view.update(cx, |view, _| view.set_rights(rights));
             }
         }
         let selected = self

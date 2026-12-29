@@ -14,7 +14,7 @@ use chat_model::message::Message;
 use chat_model::message_similarity::set_similarity_flags;
 use chat_model::message_sink::MessageContext;
 use chat_rules::{filters::Subject, highlights::Highlights, highlights::Line};
-use chat_util::helpers::grouped;
+use chat_util::{helpers::grouped, link_parser};
 use dgg::stream::format_uptime;
 use emote_providers::EmoteProviders;
 use gpui::{AnyWindowHandle, Context, Task, Window};
@@ -300,6 +300,30 @@ fn connect(
         }
     });
     (commands, task)
+}
+
+/// The `words` of a built-in command in the Kick chat of `slug`, with that channel where the
+/// command would take one of Twitch (`builtin/Misc.cpp`).
+pub(super) fn words_on_kick(words: &[&str], slug: &str) -> Vec<String> {
+    let mut found: Vec<String> = words.iter().map(|&word| word.to_owned()).collect();
+    match words {
+        ["/streamlink", rest @ ..] => {
+            let target = rest.first().map_or(slug, |target| {
+                let target = target.strip_prefix(['@', '#']).unwrap_or(target);
+                target.strip_suffix(',').unwrap_or(target)
+            });
+            let is_link = link_parser::parse(target).is_some();
+            found.truncate(1);
+            found.push(if is_link {
+                target.to_owned()
+            } else {
+                format!("kick.com/{target}")
+            });
+        }
+        ["/user", _] => found.push(slug.to_owned()),
+        _ => {}
+    }
+    found
 }
 
 impl ChatWindow {
@@ -867,5 +891,25 @@ impl ChatWindow {
             window_alert: found.alert,
         };
         (message, Some(alert))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::words_on_kick;
+
+    #[test]
+    fn commands_for_a_channel_take_that_of_kick() {
+        let words = |line: &str| {
+            let words: Vec<&str> = line.split(' ').collect();
+            words_on_kick(&words, "streamer").join(" ")
+        };
+        assert_eq!(words("/streamlink"), "/streamlink kick.com/streamer");
+        assert_eq!(words("/streamlink @other,"), "/streamlink kick.com/other");
+        let link = "/streamlink https://www.twitch.tv/forsen";
+        assert_eq!(words(link), link);
+        assert_eq!(words("/user someone"), "/user someone streamer");
+        assert_eq!(words("/user someone other"), "/user someone other");
+        assert_eq!(words("/copy text"), "/copy text");
     }
 }

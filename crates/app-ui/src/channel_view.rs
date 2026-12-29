@@ -453,6 +453,11 @@ enum Action {
         to_root: bool,
     },
     ViewThread(usize),
+    /// Runs the line, which can have the variables of a moderation button.
+    Moderate {
+        message: usize,
+        line: String,
+    },
     /// Shown but can't be chosen.
     Disabled,
 }
@@ -470,6 +475,48 @@ const BADGE_LABELS: [&str; 4] = [
     "Open badge page",
     "Copy badge page link",
 ];
+
+/// What the user may do to other people's messages in a chat.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Rights {
+    /// Nothing.
+    #[default]
+    None,
+    /// Delete them.
+    Delete,
+    /// Delete and pin them, as on Twitch.
+    DeleteAndPin,
+}
+
+/// The entries for moderating the message with this key (the "Moderate" menu of
+/// `ChannelView::addMessageContextMenuItems`).
+fn moderate_items(rights: Rights, message: usize) -> Vec<(SharedString, Action)> {
+    let run = |label: &'static str, line: &str| {
+        let line = line.to_owned();
+        (label.into(), Action::Moderate { message, line })
+    };
+    if rights == Rights::None {
+        return Vec::new();
+    }
+    let mut items = vec![run("Delete message", "/delete {msg.id}")];
+    if rights == Rights::DeleteAndPin {
+        let pins = [
+            ("Until stream ends", "until-end"),
+            ("1 minute", "60"),
+            ("10 minutes", "600"),
+            ("30 minutes", "1800"),
+        ];
+        let pins = pins.map(|(label, duration)| {
+            run(
+                label,
+                &format!("/pin --id {{msg.id}} --duration {duration}"),
+            )
+        });
+        items.push(("Pin".into(), Action::Submenu(pins.into())));
+        items.push(run("Unpin", "/unpin {msg.id}"));
+    }
+    items
+}
 
 struct Menu {
     /// Where it was asked for, in the window.
@@ -679,6 +726,8 @@ pub struct ChannelView<Img, Set> {
     thread: bool,
     /// Shows the moderation buttons.
     moderation: bool,
+    /// What the user may do to the messages.
+    rights: Rights,
     /// Shows which channel each message is from.
     channel_names: bool,
     /// The message chosen with the hotkeys to reply to.
@@ -938,6 +987,7 @@ impl<Img: Clone + PaintImage + 'static, Set: ImageLinks + 'static> ChannelView<I
             replies: false,
             thread: false,
             moderation: false,
+            rights: Rights::None,
             channel_names: false,
             reply_target: None,
             rows: Vec::new(),
@@ -1127,6 +1177,11 @@ impl<Img: Clone + PaintImage + 'static, Set: ImageLinks + 'static> ChannelView<I
     pub fn set_moderation(&mut self, on: bool, cx: &mut Context<Self>) {
         self.moderation = on;
         self.relayout(cx);
+    }
+
+    /// What the menu of a message offers to moderators.
+    pub fn set_rights(&mut self, rights: Rights) {
+        self.rights = rights;
     }
 
     /// Whether each message names its channel, as in a list of messages from several.
@@ -1737,6 +1792,21 @@ impl<Img: Clone + PaintImage + 'static, Set: ImageLinks + 'static> ChannelView<I
         self.hovered.is_some()
     }
 
+    /// Where the entry with this label of the open menu is, in the window.
+    #[cfg(test)]
+    pub(crate) fn menu_entry(&self, label: &str) -> Option<gpui::Point<Pixels>> {
+        let menu = self.menu.as_ref()?;
+        let index = menu.items.iter().position(|(text, _)| text == label)?;
+        let below = menu.row * (index as f32 + 0.5);
+        Some(menu.area.origin + point(px(5.0), below))
+    }
+
+    /// Where the messages are, in the window.
+    #[cfg(test)]
+    pub(crate) fn area(&self) -> Bounds<Pixels> {
+        self.bounds
+    }
+
     /// Where the chat goes to, and where its first and its newest message are shown.
     #[cfg(test)]
     pub(crate) fn scroll_state(&self) -> (f64, f64, f64) {
@@ -2000,6 +2070,10 @@ impl<Img: Clone + PaintImage + 'static, Set: ImageLinks + 'static> ChannelView<I
                         cx.emit(ViewEvent::Reply { message, to_root });
                     }
                     Action::ViewThread(key) => cx.emit(ViewEvent::ViewThread(key)),
+                    Action::Moderate { message, line } => {
+                        let link = Link::new(LinkType::UserAction, line);
+                        cx.emit(ViewEvent::Follow(link, message));
+                    }
                     Action::Disabled => {}
                 }
             }
@@ -2207,6 +2281,14 @@ impl<Img: Clone + PaintImage + 'static, Set: ImageLinks + 'static> ChannelView<I
             row.and_then(|(index, _)| self.command_entries(index, event.position, window));
         if let Some(commands) = commands {
             items.push(("Execute command".into(), Action::Submenu(commands)));
+        }
+        if let Some(layout) = row.and_then(|(index, _)| self.layouts.get(index))
+            && !layout.message().id.is_empty()
+        {
+            let entries = moderate_items(self.rights, message_key(layout.message()));
+            if !entries.is_empty() {
+                items.push(("Moderate".into(), Action::Submenu(entries)));
+            }
         }
         if self.offers_go_to
             && let Some((index, _)) = row
@@ -3136,7 +3218,45 @@ impl<Img: Clone + PaintImage + 'static, Set: ImageLinks + 'static> Render
 
 #[cfg(test)]
 mod tests {
-    use super::{is_web_url, revealed_position, scrolled, tip_layers, tooltip_lines};
+    use super::{
+        Action, Rights, is_web_url, moderate_items, revealed_position, scrolled, tip_layers,
+        tooltip_lines,
+    };
+
+    #[test]
+    fn only_twitch_has_pins_in_the_menu_of_a_message() {
+        let labels = |rights| {
+            let items = moderate_items(rights, 1).into_iter();
+            items
+                .map(|(label, _)| label.to_string())
+                .collect::<Vec<_>>()
+        };
+        assert!(labels(Rights::None).is_empty());
+        assert_eq!(labels(Rights::Delete), ["Delete message"]);
+        let all = ["Delete message", "Pin", "Unpin"];
+        assert_eq!(labels(Rights::DeleteAndPin), all);
+
+        let lines: Vec<_> = moderate_items(Rights::DeleteAndPin, 1)
+            .into_iter()
+            .flat_map(|(label, action)| match action {
+                Action::Submenu(entries) => entries,
+                action => vec![(label, action)],
+            })
+            .filter_map(|(label, action)| match action {
+                Action::Moderate { line, .. } => Some(format!("{label}: {line}")),
+                _ => None,
+            })
+            .collect();
+        let expected = [
+            "Delete message: /delete {msg.id}",
+            "Until stream ends: /pin --id {msg.id} --duration until-end",
+            "1 minute: /pin --id {msg.id} --duration 60",
+            "10 minutes: /pin --id {msg.id} --duration 600",
+            "30 minutes: /pin --id {msg.id} --duration 1800",
+            "Unpin: /unpin {msg.id}",
+        ];
+        assert_eq!(lines, expected);
+    }
 
     #[test]
     fn only_web_addresses_open() {
