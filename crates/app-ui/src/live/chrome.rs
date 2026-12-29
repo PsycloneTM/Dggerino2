@@ -12,7 +12,6 @@ use gpui::{
 };
 
 use platform::streamlink;
-use tokio::sync::oneshot;
 use url::Url;
 
 use super::{
@@ -110,7 +109,7 @@ impl ChatWindow {
     }
 
     /// Starts Streamlink as `/external/streamlink` says, read now so that edits to the file
-    /// count. A failure is told in the chat.
+    /// count. The quality is asked for, and a failure told, in a window of its own.
     pub(super) fn open_streamlink(&mut self, url: &Url, cx: &mut Context<Self>) {
         let store = self
             .settings_file
@@ -131,18 +130,12 @@ impl ChatWindow {
             options: text("/external/streamlink/options").unwrap_or_default(),
         };
         self.notice(&format!("Opening {url} in Streamlink ..."), cx);
-        let (failed, failure) = oneshot::channel();
-        streamlink::open(&settings, url.as_str(), move |message| {
-            // fails only once the window is gone
-            let _ = failed.send(message);
-        });
-        cx.spawn(async move |this, cx| {
-            // an error means Streamlink ended well
-            if let Ok(message) = failure.await {
-                let _ = this.update(cx, |this: &mut Self, cx| this.notice(&message, cx));
-            }
-        })
-        .detach();
+        crate::streamlink_dialog::start(
+            settings,
+            url.to_string(),
+            self.appearance.theme.clone(),
+            cx,
+        );
     }
 
     /// The height of the window's own title bar, which popups don't have.

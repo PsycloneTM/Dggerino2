@@ -24,6 +24,7 @@ mod rainbow;
 mod restore;
 mod saved;
 pub mod scrollbar;
+mod streamlink_dialog;
 pub mod theme;
 mod tooltip;
 mod topmost;

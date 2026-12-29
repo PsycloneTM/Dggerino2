@@ -193,10 +193,10 @@ Extracted from `src/singletons/Settings.hpp`. **Path** is the on-disk JSON path 
 | 181 | `suppressInitialLiveNotification` | `/notifications/suppressInitialLive` | `BoolSetting` | `false` | WP-306 (+UI: NotificationPage) | TODO |
 | 182 | `notificationToast` | `/notifications/enableToast` | `BoolSetting` | `false` | WP-306 (+UI: NotificationPage) | TODO |
 | 183 | `openFromToast` | `/notifications/openFromToast` | `IntSetting` | `static_cast<int>(ToastReaction::Ope…` | WP-306 (+UI: NotificationPage) | TODO |
-| 184 | `streamlinkUseCustomPath` | `/external/streamlink/useCustomPath` | `BoolSetting` | `false` | WP-506 (+UI: ExternalToolsPage) | TODO |
-| 185 | `streamlinkPath` | `/external/streamlink/customPath` | `QStringSetting` | `""` | WP-506 (+UI: ExternalToolsPage) | TODO |
-| 186 | `preferredQuality` | `/external/streamlink/quality` | `EnumStringSetting<StreamLinkPreferredQuality>` | `StreamLinkPreferredQuality::Choose` | WP-506 (+UI: ExternalToolsPage) | TODO |
-| 187 | `streamlinkOpts` | `/external/streamlink/options` | `QStringSetting` | `""` | WP-506 (+UI: ExternalToolsPage) | TODO |
+| 184 | `streamlinkUseCustomPath` | `/external/streamlink/useCustomPath` | `BoolSetting` | `false` | WP-506 (+UI: ExternalToolsPage) | Implemented, CI pending |
+| 185 | `streamlinkPath` | `/external/streamlink/customPath` | `QStringSetting` | `""` | WP-506 (+UI: ExternalToolsPage) | Implemented, CI pending |
+| 186 | `preferredQuality` | `/external/streamlink/quality` | `EnumStringSetting<StreamLinkPreferredQuality>` | `StreamLinkPreferredQuality::Choose` | WP-506 (+UI: ExternalToolsPage) | Implemented, CI pending |
+| 187 | `streamlinkOpts` | `/external/streamlink/options` | `QStringSetting` | `""` | WP-506 (+UI: ExternalToolsPage) | Implemented, CI pending |
 | 188 | `customURIScheme` | `/external/urischeme` | `QStringSetting` | `` | WP-306, WP-506, WP-410, WP-203 (+UI: ExternalToolsPage) | TODO |
 | 189 | `imageUploaderEnabled` | `/external/imageUploader/enabled` | `BoolSetting` | `false` | WP-302, WP-504, WP-301 (+UI: ExternalToolsPage) | Implemented, CI pending |
 | 190 | `imageUploaderUrl` | `/external/imageUploader/url` | `QStringSetting` | `""` | WP-504 (+UI: ExternalToolsPage) | Implemented, CI pending |
@@ -288,7 +288,7 @@ From `CommandController.cpp` (`registerCommand`). Plus: `/w` and `.w` (the `TWIT
 | 16 | `/mods` | `getModerators` | `builtin/twitch/GetModerators.cpp` | WP-409 |  | TODO |
 | 17 | `/clip` | `clip` | `builtin/Misc.cpp` | WP-305 |  | PORTED |
 | 18 | `/marker` | `marker` | `builtin/Misc.cpp` | WP-305 |  | PORTED |
-| 19 | `/streamlink` | `streamlink` | `builtin/Misc.cpp` | WP-506 |  | TODO |
+| 19 | `/streamlink` | `streamlink` | `builtin/Misc.cpp` | WP-506 |  | Implemented, CI pending |
 | 20 | `/popout` | `popout` | `builtin/Misc.cpp` | WP-305 |  | PORTED |
 | 21 | `/popup` | `popup` | `builtin/Misc.cpp` | WP-305 |  | PORTED |
 | 22 | `/clearmessages` | `clearmessages` | `builtin/Misc.cpp` | WP-305 |  | PORTED |

@@ -431,7 +431,7 @@ Checked against the code. A tick means it is written and compiles, not that it w
 | WP-503 | Native messaging + single instance | M | WP-108 | `NativeMessaging`, `BrowserExtension`, IPC queue/single-instance, `AttachedWindow`/`FramelessEmbedWindow`/`OverlayWindow` behaviours where the platform allows. | TODO |
 | WP-504 | Image uploader | S | WP-102 | `ImageUploader` + paste/drag integration. Snapshots in fixtures. Acting on the image uploader settings (from WP-303). | IN PROGRESS. Implemented and tested on Windows with 16 fixture snapshots, loopback HTTP and offline GPUI events. Native clipboard and drop checks and three-OS CI remain. See `DEVIATIONS.md` for differences. |
 | WP-505 | Updater + crash handler | M | WP-108 | Update check/apply (`Updates`), crash reporting (replaces Crashpad), `LastRunCrashDialog`. | IN PROGRESS (the update check, its button and the Windows installer are done, in `app-ui`; the crash handler covers Rust panics only: a report in `Crashes`, a restart if "Restart on crash" is ticked, and the "last run crashed" window after it, see `DEVIATIONS.md`; Crashpad minidumps are not ported) |
-| WP-506 | Platform extras | M | WP-101 | Stream-link launching, incognito browser, XDG desktop file/directory helpers, Windows/macOS helpers, Unix signal handler, console attach. Acting on the custom player URI setting, and `/streamlink <target>` (from WP-303, WP-305). | IN PROGRESS. Console attach is wired before version/verbose output; Unix SIGINT/SIGTERM request normal GUI shutdown. Windows startup uses one platform implementation. All 15 listed C++ test cases are ported; XDG MIME lookup, escaping and custom-player encoding gaps are fixed. Streamlink quality selection/Flatpak integration and native three-OS verification remain. See `crates/platform/README.md` for checks and limits. |
+| WP-506 | Platform extras | M | WP-101 | Stream-link launching, incognito browser, XDG desktop file/directory helpers, Windows/macOS helpers, Unix signal handler, console attach. Acting on the custom player URI setting, and `/streamlink <target>` (from WP-303, WP-305). | IN PROGRESS. Console attach is wired before version/verbose output; Unix SIGINT/SIGTERM request normal GUI shutdown. Windows startup uses one platform implementation. All 15 listed C++ test cases are ported; XDG MIME lookup, escaping and custom-player encoding gaps are fixed. The Streamlink quality and error windows and the Flatpak launch are written but not run with Streamlink. Native three-OS verification, X11 PRIMARY mirroring and the macOS window helpers remain. See `crates/platform/README.md` for checks and limits. |
 | WP-507 | Packaging for all OSes | L | WP-309 | AppImage, deb, Flatpak (`.CI/com.chatterino.chatterino.yml`), Windows installer (Inno), portable bundle, macOS DMG + signing/notarisation, nightly build. Port `.CI/*` and `.github/workflows/*` equivalents. | TODO |
 
 ### Settings explicitly deferred beyond M3
@@ -1275,10 +1275,10 @@ Extracted from `src/singletons/Settings.hpp`. **Path** is the on-disk JSON path 
 | 181 | `suppressInitialLiveNotification` | `/notifications/suppressInitialLive` | `BoolSetting` | `false` | WP-306 (+UI: NotificationPage) | TODO |
 | 182 | `notificationToast` | `/notifications/enableToast` | `BoolSetting` | `false` | WP-306 (+UI: NotificationPage) | TODO |
 | 183 | `openFromToast` | `/notifications/openFromToast` | `IntSetting` | `static_cast<int>(ToastReaction::Ope…` | WP-306 (+UI: NotificationPage) | TODO |
-| 184 | `streamlinkUseCustomPath` | `/external/streamlink/useCustomPath` | `BoolSetting` | `false` | WP-506 (+UI: ExternalToolsPage) | TODO |
-| 185 | `streamlinkPath` | `/external/streamlink/customPath` | `QStringSetting` | `""` | WP-506 (+UI: ExternalToolsPage) | TODO |
-| 186 | `preferredQuality` | `/external/streamlink/quality` | `EnumStringSetting<StreamLinkPreferredQuality>` | `StreamLinkPreferredQuality::Choose` | WP-506 (+UI: ExternalToolsPage) | TODO |
-| 187 | `streamlinkOpts` | `/external/streamlink/options` | `QStringSetting` | `""` | WP-506 (+UI: ExternalToolsPage) | TODO |
+| 184 | `streamlinkUseCustomPath` | `/external/streamlink/useCustomPath` | `BoolSetting` | `false` | WP-506 (+UI: ExternalToolsPage) | Implemented, CI pending |
+| 185 | `streamlinkPath` | `/external/streamlink/customPath` | `QStringSetting` | `""` | WP-506 (+UI: ExternalToolsPage) | Implemented, CI pending |
+| 186 | `preferredQuality` | `/external/streamlink/quality` | `EnumStringSetting<StreamLinkPreferredQuality>` | `StreamLinkPreferredQuality::Choose` | WP-506 (+UI: ExternalToolsPage) | Implemented, CI pending |
+| 187 | `streamlinkOpts` | `/external/streamlink/options` | `QStringSetting` | `""` | WP-506 (+UI: ExternalToolsPage) | Implemented, CI pending |
 | 188 | `customURIScheme` | `/external/urischeme` | `QStringSetting` | `` | WP-306, WP-506, WP-410, WP-203 (+UI: ExternalToolsPage) | TODO |
 | 189 | `imageUploaderEnabled` | `/external/imageUploader/enabled` | `BoolSetting` | `false` | WP-302, WP-504, WP-301 (+UI: ExternalToolsPage) | Implemented, CI pending |
 | 190 | `imageUploaderUrl` | `/external/imageUploader/url` | `QStringSetting` | `""` | WP-504 (+UI: ExternalToolsPage) | Implemented, CI pending |
@@ -1370,7 +1370,7 @@ From `CommandController.cpp` (`registerCommand`). Plus: `/w` and `.w` (the `TWIT
 | 16 | `/mods` | `getModerators` | `builtin/twitch/GetModerators.cpp` | WP-409 |  | TODO |
 | 17 | `/clip` | `clip` | `builtin/Misc.cpp` | WP-305 |  | PORTED |
 | 18 | `/marker` | `marker` | `builtin/Misc.cpp` | WP-305 |  | PORTED |
-| 19 | `/streamlink` | `streamlink` | `builtin/Misc.cpp` | WP-506 |  | TODO |
+| 19 | `/streamlink` | `streamlink` | `builtin/Misc.cpp` | WP-506 |  | Implemented, CI pending |
 | 20 | `/popout` | `popout` | `builtin/Misc.cpp` | WP-305 |  | PORTED |
 | 21 | `/popup` | `popup` | `builtin/Misc.cpp` | WP-305 |  | PORTED |
 | 22 | `/clearmessages` | `clearmessages` | `builtin/Misc.cpp` | WP-305 |  | PORTED |

@@ -46,7 +46,12 @@ fn user_directories_with(
     };
     env(user_var)
         .map(PathBuf::from)
-        .or_else(|| env("HOME").map(|home| PathBuf::from(home).join(user_default)))
+        .or_else(|| {
+            let home = env("HOME").map(PathBuf::from);
+            // as `QDir::homePath`: the account's entry when the variable is missing
+            home.or_else(std::env::home_dir)
+                .map(|home| home.join(user_default))
+        })
         .into_iter()
         .collect()
 }
