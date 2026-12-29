@@ -123,11 +123,11 @@ pub(crate) fn set_click_through(_window: &Window, _on: bool, _cx: &mut App) {
     tracing::warn!("click-through is not done on this system");
 }
 
-/// Takes the maximize box from a window on Windows, so that a double click on an overlay
-/// doesn't fill the screen with it. Nothing elsewhere.
+/// Fits the frame of a new overlay. On Windows its maximize box goes, so that a double click
+/// doesn't fill the screen with it.
 #[cfg(windows)]
 #[allow(unsafe_code)]
-pub(crate) fn no_maximize(window: &Window, cx: &mut App) {
+pub(crate) fn frame_overlay(window: &Window, cx: &mut App) {
     use windows_sys::Win32::UI::WindowsAndMessaging::{
         GWL_STYLE, GetWindowLongPtrW, SetWindowLongPtrW, WS_MAXIMIZEBOX,
     };
@@ -146,8 +146,50 @@ pub(crate) fn no_maximize(window: &Window, cx: &mut App) {
         .detach();
 }
 
-#[cfg(not(windows))]
-pub(crate) fn no_maximize(_window: &Window, _cx: &mut App) {}
+/// On X11 the title bar and border go. GPUI leaves them where there is no compositor, and Qt
+/// takes them away everywhere.
+#[cfg(any(target_os = "linux", target_os = "freebsd"))]
+pub(crate) fn frame_overlay(window: &Window, cx: &mut App) {
+    use raw_window_handle::{HasWindowHandle, RawWindowHandle};
+
+    let Ok(handle) = HasWindowHandle::window_handle(window) else {
+        return;
+    };
+    let RawWindowHandle::Xcb(handle) = handle.as_raw() else {
+        return;
+    };
+    let id = handle.window.get();
+    cx.background_executor()
+        .spawn(async move {
+            if let Err(error) = remove_decorations(id) {
+                tracing::warn!(%error, "could not remove the overlay's title bar");
+            }
+        })
+        .detach();
+}
+
+#[cfg(any(target_os = "linux", target_os = "freebsd"))]
+fn remove_decorations(window: u32) -> Result<(), Box<dyn std::error::Error>> {
+    use x11rb::connection::Connection as _;
+    use x11rb::protocol::xproto::{ConnectionExt as _, PropMode};
+    use x11rb::wrapper::ConnectionExt as _;
+
+    let (connection, _) = x11rb::connect(None)?;
+    let hints = connection
+        .intern_atom(false, b"_MOTIF_WM_HINTS")?
+        .reply()?
+        .atom;
+    // the flags say that the decorations field counts, and it is 0
+    let value: [u32; 5] = [1 << 1, 0, 0, 0, 0];
+    connection
+        .change_property32(PropMode::REPLACE, window, hints, hints, &value)?
+        .check()?;
+    connection.flush()?;
+    Ok(())
+}
+
+#[cfg(not(any(windows, target_os = "linux", target_os = "freebsd")))]
+pub(crate) fn frame_overlay(_window: &Window, _cx: &mut App) {}
 
 #[cfg(windows)]
 fn hwnd(window: &Window) -> Option<isize> {

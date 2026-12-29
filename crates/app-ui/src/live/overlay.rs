@@ -10,7 +10,7 @@ use std::time::Duration;
 use app_core::settings::SettingsStore;
 use chat_rules::hotkeys::HotkeyCategory;
 use gpui::{
-    Bounds, EntityId, FocusHandle, KeyDownEvent, MouseMoveEvent, PromptLevel, WeakEntity,
+    Bounds, EntityId, FocusHandle, KeyDownEvent, MouseMoveEvent, WeakEntity,
     WindowBackgroundAppearance, WindowDecorations, WindowHandle, point,
 };
 
@@ -120,19 +120,8 @@ impl ChatWindow {
                 cx.open_window(options, move |window, cx| {
                     window.set_window_title("Chatterino - Overlay");
                     topmost::set_on_top(window, true, cx);
-                    topmost::no_maximize(window, cx);
-                    let root = cx.new(|cx| OverlayRoot::new(&chat, id, view, window, cx));
-                    if let Some(text) = welcome {
-                        // `QMessageBox::open`; the only answer is OK
-                        drop(window.prompt(
-                            PromptLevel::Info,
-                            "Chatterino - Overlay",
-                            Some(&text),
-                            &["OK"],
-                            cx,
-                        ));
-                    }
-                    root
+                    topmost::frame_overlay(window, cx);
+                    cx.new(|cx| OverlayRoot::new(&chat, id, view, welcome, window, cx))
                 })
             });
             let opened = opened.await;
@@ -301,6 +290,8 @@ pub(super) struct OverlayRoot {
     id: u64,
     view: Entity<BannerView>,
     focus: FocusHandle,
+    /// The message shown over the first overlay ever opened, until OK.
+    welcome: Option<String>,
     /// Set while the outline and the close button show; dropping it stops the timer.
     interaction: Option<Task<()>>,
 }
@@ -310,6 +301,7 @@ impl OverlayRoot {
         chat: &Entity<ChatWindow>,
         id: u64,
         view: Entity<BannerView>,
+        welcome: Option<String>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
@@ -327,6 +319,7 @@ impl OverlayRoot {
             id,
             view,
             focus,
+            welcome,
             interaction: None,
         }
     }
@@ -351,6 +344,43 @@ impl OverlayRoot {
         let id = self.id;
         let _ = self.chat.update(cx, |chat, _| chat.overlay_closed(id));
         window.remove_window();
+    }
+
+    /// The first overlay's message. Drawn here: a system prompt cut it off at this width.
+    fn welcome_box(text: &str, cx: &mut Context<Self>) -> Stateful<Div> {
+        div()
+            .id("overlay-welcome")
+            .absolute()
+            .inset_0()
+            .occlude()
+            .overflow_y_scroll()
+            .p(px(12.0))
+            .flex()
+            .flex_col()
+            .gap(px(10.0))
+            .bg(gpui::rgba(0x2020_20f2))
+            .text_color(gpui::white())
+            .text_size(px(13.0))
+            .line_height(px(18.0))
+            .child("Chatterino - Overlay")
+            .children(text.split("\n\n").map(|part| div().child(part.to_owned())))
+            .child(
+                div()
+                    .id("overlay-welcome-ok")
+                    .flex()
+                    .flex_none()
+                    .justify_center()
+                    .py(px(4.0))
+                    .border_1()
+                    .border_color(gpui::rgba(0xffff_ff60))
+                    .cursor_pointer()
+                    .hover(|ok| ok.bg(gpui::rgba(0xffff_ff20)))
+                    .child("OK")
+                    .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
+                        this.welcome = None;
+                        cx.notify();
+                    })),
+            )
     }
 
     /// The layer over the chat that moves and resizes the window.
@@ -475,6 +505,9 @@ impl Render for OverlayRoot {
                             this.close(window, cx);
                         })),
                 )
+            })
+            .when_some(self.welcome.clone(), |root, text| {
+                root.child(Self::welcome_box(&text, cx))
             })
     }
 }
