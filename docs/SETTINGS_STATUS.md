@@ -140,7 +140,7 @@ Counts are for Windows.
 
 - [x] Ignores: replacements apply to Twitch chat (WP-404). The C++ DGG path does not apply them, so destiny.gg chat does not either.
 - [x] Moderation: moderation buttons are shown in Twitch chat, and Twitch chats are logged (2026-12-29, WP-410, WP-404). The C++ DGG channel does not write chat logs (WP-306 scope note).
-- [x] Live Notifications: sounds, desktop notifications, the taskbar and the `/live` split (2026-12-29, WP-411; not tried against real Twitch).
+- [x] Live Notifications: sounds, desktop notifications, the taskbar and the `/live` split (2026-12-29, WP-411; a notification seen on Windows, not on Linux and macOS).
 - [ ] External tools: custom player URI and Streamlink settings are wired to their launchers
   (WP-506). Custom-player URI encoding is unit-tested; the Streamlink quality and error
   windows and the Flatpak launch are written too. Native player launches have not been verified.
