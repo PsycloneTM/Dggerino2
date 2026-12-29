@@ -235,7 +235,10 @@ impl<Img: Send + Sync + Clone, Set: Send + Sync + Clone + PartialEq> TwitchServe
         let limit = settings.scrollback_limit;
         let special = |name: &str, kind| {
             let channel = Channel::new(name, kind, limit, builder.clone());
-            Arc::new(channel)
+            Arc::new(match host.chat_logger() {
+                Some(logger) => channel.with_logger(logger),
+                None => channel,
+            })
         };
         let special = SpecialChannels {
             whispers: special("/whispers", ChannelType::TwitchWhispers),
@@ -624,7 +627,8 @@ impl<Img: Send + Sync + Clone, Set: Send + Sync + Clone + PartialEq> TwitchServe
             }
             let limit = self.settings().scrollback_limit;
             let backend = Arc::new(Backend(self.this.clone()));
-            let channel = TwitchChannel::new(&name, limit, self.builder.clone(), backend);
+            let logger = self.host.chat_logger();
+            let channel = TwitchChannel::new(&name, limit, self.builder.clone(), backend, logger);
             let channel = Arc::new(channel);
             channels.insert(name.clone(), Arc::downgrade(&channel));
             channel

@@ -5,7 +5,7 @@
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use chat_rules::{
-    highlights::SavedHighlight,
+    highlights::{BADGES, SavedHighlight},
     sounds::{DEFAULT_SOUNDS, resolve_default_sound},
 };
 use gpui::prelude::*;
@@ -181,7 +181,7 @@ fn subject_of(saved: &SavedHighlight) -> Option<(&'static str, &'static str)> {
         "message" => Some(("pattern", "Pattern")),
         "user" => Some(("username", "Username")),
         "filter" => Some(("filterText", "Filter")),
-        // badges are Twitch's
+        // a badge is picked from a list
         _ => None,
     }
 }
@@ -434,12 +434,10 @@ impl ChatWindow {
         let kinds = [
             ("buttons/text.svg", "Message highlight", "message"),
             ("settings/accounts.svg", "User highlight", "user"),
-            // it lists the badges of Twitch, which isn't ported yet
-            ("buttons/shield.svg", "Badge highlight", ""),
+            ("buttons/shield.svg", "Badge highlight", "badge"),
             ("settings/filters.svg", "Filter highlight", "filter"),
         ];
         let entries = kinds.map(|(icon, label, kind)| {
-            let enabled = !kind.is_empty();
             div()
                 .id(label)
                 .flex()
@@ -449,14 +447,10 @@ impl ChatWindow {
                 .px(self.scaled(8.0))
                 .child(sharp_svg(icon, self.scaled(16.0)))
                 .child(label)
-                .when(!enabled, |entry| entry.text_color(rgb(DIMMED)))
-                .when(enabled, |entry| {
-                    entry
-                        .hover(|style| style.bg(rgb(SELECTED)))
-                        .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
-                            this.add_highlight(kind, cx);
-                        }))
-                })
+                .hover(|style| style.bg(rgb(SELECTED)))
+                .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                    this.add_highlight(kind, cx);
+                }))
         });
         deferred(
             self.popup_menu()
@@ -493,6 +487,7 @@ impl ChatWindow {
         let mut row = json!({ "id": new_id(), "type": kind });
         let (key, text) = match kind {
             "user" => ("username", "highlighted user"),
+            "badge" => ("badgeName", BADGES[0].1),
             "filter" => ("filterText", "message.content contains \"my phrase\""),
             _ => ("pattern", "my phrase"),
         };
@@ -675,6 +670,9 @@ impl ChatWindow {
         if let Some((_, label)) = subject_of(&saved) {
             form = form.child(self.draft_box(label, &self.highlight_editor.subject));
         }
+        if saved.is_user_defined() && saved.kind == "badge" {
+            form = form.child(self.badge_row(&saved, cx));
+        }
         if saved.is_user_defined() && saved.kind == "filter" {
             form = form.child(
                 div()
@@ -757,6 +755,30 @@ impl ChatWindow {
                     ),
             )
             .children(menu)
+    }
+
+    /// The list of badges.
+    fn badge_row(&self, saved: &SavedHighlight, cx: &mut Context<Self>) -> Div {
+        let choices = BADGES.iter().zip(0..);
+        let choices = choices.map(|((shown, _), index)| ((*shown).to_owned(), index));
+        let pick = |this: &mut Self, index: usize, cx: &mut Context<Self>| {
+            let Some(draft) = &mut this.highlight_editor.draft else {
+                return;
+            };
+            let (shown, name) = BADGES[index];
+            draft.row.insert("badgeName".to_owned(), name.into());
+            let input = &this.highlight_editor.name;
+            input.update(cx, |input, cx| input.set_placeholder(shown.to_owned(), cx));
+            cx.notify();
+        };
+        let shown = saved.default_name().to_owned();
+        let list = self.dropdown_box("Badge", shown, choices.collect(), pick, cx);
+        div()
+            .flex()
+            .items_center()
+            .gap(self.scaled(6.0))
+            .child(div().flex_none().min_w(self.scaled(98.0)).child("Badge"))
+            .child(list)
     }
 
     /// "When highlight matches:"

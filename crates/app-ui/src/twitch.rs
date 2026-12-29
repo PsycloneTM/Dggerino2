@@ -13,12 +13,14 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError, RwLock};
 
+use app_core::SettingsStore;
 use app_core::accounts::twitch as twitch_accounts;
+use app_core::chat_log::{ChatLogs, LogSettings};
 use chat_images::{
     Bitmap, DecodeOptions, Image, ImagePtr, ImageSet,
     emoji::{EmojiData, EmojiPart, Emojis},
 };
-use chat_model::channel::{Channel, ChannelEvent, ChannelSubscription};
+use chat_model::channel::{Channel, ChannelEvent, ChannelSubscription, ChatLogger};
 use chat_model::color::Rgba;
 use chat_model::element::TimeOfDay;
 use chat_model::flags::MessageFlags;
@@ -185,6 +187,8 @@ struct Host {
     /// `user-data.json`, unless this run must not save.
     user_data: Option<PathBuf>,
     links: Arc<LinkResolver>,
+    /// `None` if this run must not write anything.
+    logs: Option<Arc<ChatLogs>>,
     suppress_whispers: AtomicBool,
     hide_blocked_terms: AtomicBool,
     /// The channels of the splits on screen.
@@ -335,6 +339,11 @@ impl TwitchHost<ImagePtr, ImageSet> for Host {
         self.send(TwitchUpdate::Alert { channel, alert });
     }
 
+    fn chat_logger(&self) -> Option<Arc<dyn ChatLogger<ImagePtr, ImageSet>>> {
+        let logs = self.logs.clone()?;
+        Some(logs)
+    }
+
     fn live_changed(&self, change: &LiveChange) {
         self.send(TwitchUpdate::Live(change.clone()));
     }
@@ -351,6 +360,11 @@ impl TwitchHost<ImagePtr, ImageSet> for Host {
     fn save_accounts(&self, accounts: &AccountManager) {
         self.send(TwitchUpdate::SaveAccounts(accounts.clone()));
     }
+}
+
+/// The `Logs` folder beside `Themes`.
+fn log_folder(themes: &Path) -> PathBuf {
+    themes.with_file_name("Logs")
 }
 
 /// The colours in `user-data.json`.
@@ -448,6 +462,10 @@ impl Twitch {
             colors: RwLock::new(data_file.as_deref().map(user_colors).unwrap_or_default()),
             user_data: data_file.filter(|_| may_save),
             links: links.clone(),
+            logs: start.saved.filter(|_| may_save).map(|saved| {
+                let settings = LogSettings::read(&saved.settings, &log_folder(&saved.themes));
+                Arc::new(ChatLogs::new(settings))
+            }),
             suppress_whispers: values.flag(SUPPRESS_WHISPERS, true).into(),
             hide_blocked_terms: values.flag(HIDE_BLOCKED_TERMS, true).into(),
             visible: RwLock::default(),
@@ -536,6 +554,14 @@ impl Twitch {
         providers.set_settings(settings::provider_settings(&values));
         if self.connected.load(Relaxed) {
             self.load_changed_emotes(&before);
+        }
+    }
+
+    /// Takes the settings of the chat logs. `folder` is where they go unless the user chose
+    /// another place.
+    pub(crate) fn log_settings_changed(&self, settings: &SettingsStore, folder: &Path) {
+        if let Some(logs) = &self.host.logs {
+            logs.set_settings(LogSettings::read(settings, folder));
         }
     }
 

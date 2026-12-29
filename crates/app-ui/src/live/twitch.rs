@@ -226,7 +226,12 @@ impl ChatWindow {
             return;
         };
         match SettingsStore::load(file) {
-            Ok(settings) => twitch.settings_changed(&|path| settings.value(path), scrollback()),
+            Ok(settings) => {
+                twitch.settings_changed(&|path| settings.value(path), scrollback());
+                if let Some(folder) = &self.uploader.default_logs {
+                    twitch.log_settings_changed(&settings, folder);
+                }
+            }
             Err(error) => tracing::warn!(%error, "could not read the settings for Twitch"),
         }
     }

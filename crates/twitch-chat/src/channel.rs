@@ -10,7 +10,7 @@ use std::ops::Deref;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError, Weak};
 use std::time::{Duration, Instant};
 
-use chat_model::channel::{Channel, ChannelHooks, ChannelMessages, ChannelType};
+use chat_model::channel::{Channel, ChannelHooks, ChannelMessages, ChannelType, ChatLogger};
 use chat_model::channel_chatters::ChannelChatters;
 use chat_model::element::TimeOfDay;
 use chat_model::emote::{EmoteMap, EmotePtr};
@@ -363,12 +363,13 @@ impl<Img, Set> Drop for TwitchChannel<Img, Set> {
 }
 
 impl<Img: Send + Sync, Set: Send + Sync> TwitchChannel<Img, Set> {
-    /// A channel by its login name, before anything is known about it.
+    /// A channel by its login name, before anything is known about it. `logger` logs its messages.
     pub fn new(
         name: &str,
         scrollback_limit: usize,
         builder: Arc<dyn ChannelMessages<Img, Set>>,
         backend: Arc<dyn TwitchChannelBackend>,
+        logger: Option<Arc<dyn ChatLogger<Img, Set>>>,
     ) -> Self {
         let state = State {
             room_id: String::new(),
@@ -415,9 +416,13 @@ impl<Img: Send + Sync, Set: Send + Sync> TwitchChannel<Img, Set> {
             events: broadcast::channel(EVENT_BACKLOG).0,
             backend,
         });
+        let channel = Channel::new(name, ChannelType::Twitch, scrollback_limit, builder)
+            .with_hooks(shared.clone());
         Self {
-            channel: Channel::new(name, ChannelType::Twitch, scrollback_limit, builder)
-                .with_hooks(shared.clone()),
+            channel: match logger {
+                Some(logger) => channel.with_logger(logger),
+                None => channel,
+            },
             shared,
             chatters: ChannelChatters::new(),
         }
@@ -1095,7 +1100,7 @@ mod tests {
             style: TimeoutStackStyle::default(),
             time_of_day: |_| TimeOfDay::default(),
         };
-        TwitchChannel::new(name, 100, Arc::new(messages), Arc::new(Backend))
+        TwitchChannel::new(name, 100, Arc::new(messages), Arc::new(Backend), None)
     }
 
     /// `TwitchChannel.LiveUpdateGrouping`

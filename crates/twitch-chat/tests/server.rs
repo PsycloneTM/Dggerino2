@@ -10,6 +10,7 @@ mod common;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
+use chat_model::channel::ChatLogger;
 use chat_model::color::Rgba;
 use chat_model::element::{ElementKind, TimeOfDay};
 use chat_model::flags::MessageFlags;
@@ -38,6 +39,22 @@ use twitch_irc::pool::ReadConnectionMode;
 #[derive(Default)]
 struct Host {
     live: Mutex<Vec<LiveChange>>,
+    log: Arc<Log>,
+}
+
+type Line = chat_model::message::Message<(), ()>;
+
+/// The channel, platform and text of what was logged.
+#[derive(Default)]
+struct Log(Mutex<Vec<[String; 3]>>);
+
+impl ChatLogger<(), ()> for Log {
+    fn add_message(&self, channel: &str, message: &Arc<Line>, platform: &str, _: &str) {
+        let line = [channel, platform, &message.message_text].map(str::to_owned);
+        self.0.lock().unwrap().push(line);
+    }
+
+    fn close_channel(&self, _channel: &str, _platform: &str) {}
 }
 
 impl TwitchHost<(), ()> for Host {
@@ -87,6 +104,10 @@ impl TwitchHost<(), ()> for Host {
     }
 
     fn alert(&self, _channel: &str, _alert: &HighlightAlert) {}
+
+    fn chat_logger(&self) -> Option<Arc<dyn ChatLogger<(), ()>>> {
+        Some(self.log.clone())
+    }
 
     fn live_changed(&self, change: &LiveChange) {
         self.live.lock().unwrap().push(change.clone());
@@ -432,4 +453,15 @@ async fn loads_what_it_missed_after_a_reconnect() {
     assert!(!texts(&channel).contains(&"disconnected".to_owned()));
     read.send(":me!me@me JOIN #chan").await;
     until_shown(&channel, "while away").await;
+}
+
+#[tokio::test]
+async fn logs_all_channels() {
+    let setup = setup().await;
+    setup.chat.open_channel("chan").add_system_message("one");
+    let special = setup.chat.special_channels();
+    special.mentions.add_system_message("two");
+    let logged = setup.host.log.0.lock().unwrap().clone();
+    let expected = [["chan", "twitch", "one"], ["/mentions", "twitch", "two"]];
+    assert_eq!(logged, expected.map(|line| line.map(str::to_owned)));
 }

@@ -4,6 +4,7 @@
 
 use std::sync::Arc;
 
+use chat_model::channel::ChatLogger;
 use chat_model::color::Rgba;
 use chat_model::element::TimeOfDay;
 use chat_model::emote::EmotePtr;
@@ -178,6 +179,11 @@ pub trait TwitchHost<Img, Set>: Send + Sync {
 
     /// A channel went live or offline.
     fn live_changed(&self, _change: &LiveChange) {}
+
+    /// Where the messages of the channels are logged. Asked once for each channel.
+    fn chat_logger(&self) -> Option<Arc<dyn ChatLogger<Img, Set>>> {
+        None
+    }
 }
 
 /// What the lines of one channel need, at the time of one line.

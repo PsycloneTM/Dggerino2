@@ -336,7 +336,7 @@ impl ChatWindow {
             .child(self.note(
                 "You can open Twitch streams directly in any video player that has built-in \
                  Twitch support and its own URI Scheme.\nE.g.: IINA for macOS and PotPlayer (with \
-                 extension) for Windows.\n\nThe split menu of this version doesn't offer it yet.",
+                 extension) for Windows.",
             ))
             .child(self.field_row(
                 None,

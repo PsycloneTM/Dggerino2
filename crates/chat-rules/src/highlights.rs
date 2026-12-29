@@ -457,6 +457,11 @@ impl SavedHighlight {
         match self.kind.as_str() {
             "user" => &self.username,
             "filter" => &self.filter_text,
+            "badge" => {
+                let mut badges = BADGES.iter();
+                let badge = badges.find(|(_, name)| *name == self.badge_name);
+                badge.map_or("", |(shown, _)| shown)
+            }
             _ => &self.pattern,
         }
     }
@@ -724,6 +729,21 @@ fn rule(username: Option<&str>, saved: &SavedHighlight) -> Option<(Matcher, High
     };
     Some((matcher, outcome))
 }
+
+/// The Twitch badges to choose from (`twitchBadges`): how each is shown, and how it is saved.
+pub const BADGES: [(&str, &str); 11] = [
+    ("Broadcaster", "broadcaster"),
+    ("Admin", "admin"),
+    ("Staff", "staff"),
+    ("Moderator", "moderator"),
+    ("Lead Moderator", "lead_moderator"),
+    ("Verified", "partner"),
+    ("VIP", "vip"),
+    ("Founder", "founder"),
+    ("Subscriber", "subscriber"),
+    ("Predicted Blue", "predictions/blue-1,predictions/blue-2"),
+    ("Predicted Pink", "predictions/pink-2,predictions/pink-1"),
+];
 
 /// Reads a comma-separated list of badges. If one has a version, all are compared with theirs.
 fn wanted_badges(names: &str) -> Vec<(String, Option<String>)> {
@@ -1032,6 +1052,20 @@ mod tests {
         assert_eq!(color("[]", AnnouncementColor::Blue), blue);
         let overridden = r#"[{"id":"announcements","overrideColoredAnnouncements":true}]"#;
         assert_eq!(color(overridden, AnnouncementColor::Blue), own);
+    }
+
+    #[test]
+    fn badge_highlights_are_called_like_their_badge() {
+        let saved = |name: &str| SavedHighlight {
+            id: "own".to_owned(),
+            kind: "badge".to_owned(),
+            badge_name: name.to_owned(),
+            ..SavedHighlight::default()
+        };
+        for (shown, name) in BADGES {
+            assert_eq!(saved(name).default_name(), shown);
+        }
+        assert_eq!(saved("unknown").default_name(), "");
     }
 
     #[test]
