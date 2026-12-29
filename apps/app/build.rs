@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-//! Puts the application icon into the Windows executable.
+//! Puts the application icon and name into the Windows executable.
 
 fn main() -> std::io::Result<()> {
     println!("cargo:rerun-if-changed=build.rs");
@@ -9,6 +9,9 @@ fn main() -> std::io::Result<()> {
         // Resource 1, which is the one GPUI gives its windows.
         winresource::WindowsResource::new()
             .set_icon("../../resources/icon.ico")
+            // Task Manager lists the program by this; it would be the crate's name otherwise.
+            .set("FileDescription", "Dggerino")
+            .set("ProductName", "Dggerino")
             .compile()?;
     }
     Ok(())
