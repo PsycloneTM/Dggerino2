@@ -174,11 +174,62 @@ jobs:
         if: matrix.os == 'ubuntu-22.04'
         run: bash tools/beta/appimage.sh
 
-      - name: Upload nightly files
+      # Each file is a download of its own, under its own name and not zipped again. The upload
+      # takes one file at a time.
+      - name: Upload the Windows installer
+        if: runner.os == 'Windows'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: nightly-${{ matrix.name }}
-          path: beta/
+          path: beta/*Installer.exe
+          archive: false
+          if-no-files-found: error
+
+      - name: Upload the portable Windows zip
+        if: runner.os == 'Windows'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          path: beta/*Portable.zip
+          archive: false
+          if-no-files-found: error
+
+      - name: Upload the plain Windows zip
+        if: runner.os == 'Windows'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          path: beta/*dggerino-windows*.zip
+          archive: false
+          if-no-files-found: error
+
+      - name: Upload the Windows debug symbols
+        if: runner.os == 'Windows'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          path: beta/*.pdb.7z
+          archive: false
+          if-no-files-found: error
+
+      - name: Upload the disk image
+        if: runner.os == 'macOS'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          path: beta/*.dmg
+          archive: false
+          if-no-files-found: error
+
+      - name: Upload the Ubuntu package
+        if: runner.os == 'Linux'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          path: beta/*.deb
+          archive: false
+          if-no-files-found: error
+
+      - name: Upload the AppImage
+        if: matrix.os == 'ubuntu-22.04'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          path: beta/*.AppImage
+          archive: false
           if-no-files-found: error
 
       - name: Prepare archive
@@ -194,7 +245,7 @@ jobs:
       - name: Upload archive
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: dggerino-${{ matrix.name }}
+          name: with-cli-${{ matrix.name }}
           path: dist/
           if-no-files-found: error
 
@@ -211,7 +262,7 @@ jobs:
       - name: Download the Ubuntu 22.04 build
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          name: dggerino-Ubuntu-22.04
+          name: with-cli-Ubuntu-22.04
           path: flatpak-files
 
       - name: Build the bundle
@@ -228,8 +279,8 @@ jobs:
       - name: Upload the Flatpak
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: nightly-flatpak
-          path: beta/
+          path: beta/dggerino.flatpak
+          archive: false
           if-no-files-found: error
 
   nightly:
@@ -244,9 +295,11 @@ jobs:
       - name: Download the installers
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          pattern: nightly-*
+          pattern: "!with-cli-*"
           path: downloads
           merge-multiple: true
+          # or it would unpack the zips that people download
+          skip-decompress: true
 
       - name: Replace the nightly release
         env:
@@ -279,9 +332,11 @@ jobs:
       - name: Download the installers
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          pattern: nightly-*
+          pattern: "!with-cli-*"
           path: downloads
           merge-multiple: true
+          # or it would unpack the zips that people download
+          skip-decompress: true
 
       - name: Create the release
         env:

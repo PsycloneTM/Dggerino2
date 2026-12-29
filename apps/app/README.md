@@ -22,5 +22,7 @@ The builds are unsigned. Each Build run uses its run number as the last version 
 newer package to upgrade manually.
 
 The installed beta shares settings with the C++ app. Close it and back up your settings before first
-launch. The portable zip keeps its settings beside the program. The separate `dggerino-<system>`
-artifact of a Build run also includes the CLI.
+launch. The portable zip keeps its settings beside the program.
+
+A Build run offers the same files, each as a download of its own. Its `with-cli-<system>` downloads
+hold the bare programs, including the CLI.
