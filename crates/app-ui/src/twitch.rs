@@ -155,6 +155,11 @@ pub(crate) fn delete_icon() -> ImagePtr {
     resource!("buttons/trashCan.png", 1.0)
 }
 
+/// The icon of streamer mode, which stands for thumbnails of links then.
+pub(crate) fn streamer_icon() -> ImagePtr {
+    resource!("streamerMode.png", 1.0)
+}
+
 /// What Twitch channels ask of the application.
 struct Host {
     updates: UnboundedSender<TwitchUpdate>,

@@ -70,6 +70,8 @@ pub(super) struct Pane {
     pub(super) moderation: bool,
     pub(super) pin: PinBanner,
     pub(super) reloaded: Reloaded,
+    /// The input box pulses since then, for a message of the user. Counted, to tell them apart.
+    pub(super) pulse: Option<(usize, std::time::Instant)>,
     /// Swapped into the window while this split is the selected one.
     history: InputHistory,
     _events: [Subscription; 2],
@@ -118,7 +120,7 @@ fn shows_twitch(node: &LayoutNode) -> bool {
 
 impl ChatWindow {
     /// The panes of every tab of every window, and those of reply threads.
-    fn all_panes(&self) -> impl Iterator<Item = &Pane> {
+    pub(super) fn all_panes(&self) -> impl Iterator<Item = &Pane> {
         std::iter::once(&self.panes)
             .chain(self.parked.iter().map(|surface| &surface.panes))
             .flat_map(|panes| panes.values().flatten().flatten())
@@ -306,8 +308,10 @@ impl ChatWindow {
     ) -> Pane {
         let (view, view_events) = chat_view(&self.appearance, window, cx);
         let hide = self.hide_settings();
+        let (online, paints) = self.online();
         view.update(cx, |view, cx| {
             view.set_hide(hide, cx);
+            view.set_online(online, paints);
             view.set_menu_commands(menu_commands(self.rules.clone()));
         });
         let input = input::new(
@@ -337,6 +341,7 @@ impl ChatWindow {
             moderation: false,
             pin: PinBanner::default(),
             reloaded: Reloaded::default(),
+            pulse: None,
             history: InputHistory::default(),
             _events: [view_events, input_events],
         }

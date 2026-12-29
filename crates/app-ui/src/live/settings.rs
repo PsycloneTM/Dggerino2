@@ -26,7 +26,7 @@ use super::{
 use crate::{
     appearance::{HeaderParts, TabPosition, TabSettings},
     icons::sharp_svg,
-    more_settings::{HISTORY_URL, PERSONAL_EMOTES, PICKS},
+    more_settings::{HISTORY_URL, LINK_TIPS, PERSONAL_EMOTES, PICKS},
     poll_banner::PollSize,
     theme::Theme,
 };
@@ -1607,7 +1607,7 @@ impl ChatWindow {
                         cx.notify();
                     }))
             }
-            // "Enable" is also the label of the link previews box, which is off by default.
+            // the box of the emotes; that of the link previews is off by default
             "Enable" if default => {
                 let on = self.appearance.emote_images;
                 self.checkbox("emote-images", label, on)
@@ -1615,6 +1615,14 @@ impl ChatWindow {
                         let key = crate::appearance::EMOTE_IMAGES;
                         this.set_display_option(key, (!on).into(), cx);
                     }))
+            }
+            "Enable" => {
+                let on = self.appearance.more.is_on(LINK_TIPS.path);
+                self.checkbox("link-tips", label, on).on_click(cx.listener(
+                    move |this, _: &ClickEvent, _, cx| {
+                        this.set_display_option(LINK_TIPS.path, (!on).into(), cx);
+                    },
+                ))
             }
             // the second checkbox of this name
             label if label == PERSONAL_EMOTES.label && hint => {

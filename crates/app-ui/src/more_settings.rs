@@ -28,6 +28,14 @@ pub(crate) const FFZ_BADGES: &str = "/appearance/badges/ffz";
 pub(crate) const SEVENTV_BADGES: &str = "/appearance/badges/seventv";
 pub(crate) const BTTV_BADGES: &str = "/appearance/badges/bttv";
 pub(crate) const SEVENTV_AVATARS: &str = "/misc/displaySevenTVAnimatedProfile";
+/// How large thumbnails of links are, or 0.
+pub(crate) const THUMBNAIL_SIZE: &str = "/appearance/thumbnailSize";
+pub(crate) const HIDE_THUMBNAILS: &str = "/streamerMode/hideLinkThumbnails";
+pub(crate) const PAINTS: &str = "/misc/displaySevenTVPaints";
+pub(crate) const PAINT_SHADOWS: &str = "/misc/displaySevenTVPaintShadows";
+pub(crate) const LARGE_SHADOWS: &str = "/misc/largeSevenTVPaintShadows";
+pub(crate) const SEND_WAIT: &str = "/appearance/messages/showSendWaitTimer";
+pub(crate) const PULSE: &str = "/appearance/pulseTextInputOnSelfMessage";
 pub(crate) const PRONOUNS: &str = "/misc/showPronouns";
 pub(crate) const INLINE_WHISPERS: &str = "/whispers/enableInlineWhispers";
 pub(crate) const HIGHLIGHT_MENTIONS: &str = "/highlighting/mentions";
@@ -68,8 +76,18 @@ const fn inverted(label: &'static str, path: &'static str) -> Flag {
 pub(crate) const PERSONAL_EMOTES: Flag =
     flag("Show 7TV channel emotes", "/emotes/seventv/personal", true);
 
+/// Shares its label with the checkbox for emotes.
+pub(crate) const LINK_TIPS: Flag = flag("Enable", "/links/linkInfoTooltip", false);
+
 #[rustfmt::skip]
 pub(crate) const FLAGS: &[Flag] = &[
+    flag("Show countdown on slow mode or when timed out", SEND_WAIT, false),
+    flag("Pulse text input when one of your messages is successfully sent", PULSE, false),
+    flag("Hide link thumbnails", HIDE_THUMBNAILS, true),
+    flag("Unshorten links", "/links/unshortLinks", false),
+    flag("Display 7TV Paints", PAINTS, true),
+    flag("Display 7TV Paint Shadows", PAINT_SHADOWS, true),
+    flag("Use larger 7TV Paint Shadows", LARGE_SHADOWS, true),
     flag("Allow sending duplicate messages", "/behaviour/allowDuplicateMessages", true),
     flag("Correct ASCII art wrapping", "/appearance/messages/wrapAsciiArt", false),
     flag("Show watch streak header", WATCH_STREAK_HEADER, true),
@@ -227,6 +245,9 @@ pub(crate) const PICKS: &[Pick] = &[
     number("Max number of history messages to load on connect", "/misc/twitch/messageHistoryLimit", 800, &[
         ("10", 10), ("50", 50), ("100", 100), ("200", 200), ("400", 400), ("800", 800),
     ]),
+    number("Also show thumbnails if available", THUMBNAIL_SIZE, 0, &[
+        ("Off", 0), ("Small", 100), ("Medium", 200), ("Large", 300),
+    ]),
     named("Show blocked term automod messages", BLOCKED_TERM_MESSAGES, &["Always", "Never"]),
     number("Stack timeouts", "/moderation/timeoutStackStyle", 1, &[
         ("Stack", 0), ("Stack until timeout", 1), ("Don't stack", 2),
@@ -248,6 +269,7 @@ fn paths() -> impl Iterator<Item = &'static str> {
     let picks = PICKS.iter().map(|pick| pick.path);
     let others = [
         PERSONAL_EMOTES.path,
+        LINK_TIPS.path,
         REPLY_BUTTON,
         HIDE_SIMILAR,
         CUSTOM_PLAYER,
@@ -357,6 +379,7 @@ mod tests {
                 "3",
                 "Username and localized name",
                 "800",
+                "Off",
                 "Always",
                 "Stack until timeout",
                 "Default",
@@ -368,7 +391,7 @@ mod tests {
         settings.set("/misc/chatSendProtocol", &json!("Helix"));
         settings.set("/unknown", &json!(1));
         assert_eq!(settings.chosen(&PICKS[4]), "0.75");
-        assert_eq!(settings.chosen(&PICKS[11]), "Helix");
+        assert_eq!(settings.chosen(&PICKS[12]), "Helix");
         assert_eq!(settings.0.len(), 2);
     }
 }

@@ -25,7 +25,7 @@ use super::{
     stream_tip::StreamFacts, tabs::TabMark,
 };
 use crate::appearance::Saved;
-use crate::more_settings::HIGHLIGHT_MENTIONS;
+use crate::more_settings::{self as more, HIGHLIGHT_MENTIONS};
 use crate::saved::Rules;
 use crate::twitch::{Chat, MessagesChange, Start, Twitch, TwitchUpdate};
 
@@ -248,6 +248,22 @@ impl ChatWindow {
         twitch.set_visible(names.into_iter().map(str::to_owned).collect());
     }
 
+    /// Whether this is the ID of the user's Twitch account.
+    fn is_own_twitch(&self, user_id: &str) -> bool {
+        let user = self.twitch.as_ref().map(|twitch| twitch.server.user());
+        user.is_some_and(|user| !user.is_anonymous() && user.user_id == user_id)
+    }
+
+    /// How long the user has to wait before writing in the channel of `pane` again.
+    pub(super) fn send_wait(&self, pane: &panes::Pane) -> Option<String> {
+        let shown = self.appearance.more.is_on(more::SEND_WAIT);
+        let twitch = pane.twitch.as_ref().filter(|_| shown)?;
+        let Chat::Twitch(channel) = &twitch.chat else {
+            return None;
+        };
+        Some(channel.send_wait()).filter(|wait| !wait.is_empty())
+    }
+
     /// The name of the user's Twitch account, `anonymous` without one.
     pub(super) fn twitch_name(&self) -> String {
         let user = self.twitch.as_ref().map(|twitch| twitch.server.user());
@@ -315,7 +331,16 @@ impl ChatWindow {
                     return;
                 }
                 let is_mentions = pane.source.kind == "mentions";
+                let own = self.is_own_twitch(&message.user_id);
                 view.update(cx, |view, cx| view.push(message, cx));
+                if own
+                    && self.appearance.more.is_on(more::PULSE)
+                    && let Some(pane) = self.pane_of_mut(id)
+                {
+                    let count = pane.pulse.map_or(0, |(count, _)| count + 1);
+                    pane.pulse = Some((count, std::time::Instant::now()));
+                    cx.notify();
+                }
                 let may_highlight = !is_mentions || self.appearance.more.is_on(HIGHLIGHT_MENTIONS);
                 if let Some(mark) = mark_for(flags, may_highlight) {
                     self.mark_tab_of(id, mark, cx);

@@ -8,6 +8,7 @@
 
 use std::{
     collections::VecDeque,
+    rc::Rc,
     sync::Arc,
     time::{Duration, Instant},
 };
@@ -19,7 +20,7 @@ use chat_layout::{
     message_layout::{HideSettings, MessageLayoutFlags},
 };
 use chat_model::{
-    color::Rgba,
+    color::{MessageColor, Rgba},
     common::CopyMode,
     element::ElementKind,
     element_flags::MessageElementFlags as Flags,
@@ -30,6 +31,7 @@ use chat_model::{
     selection::{Selection, SelectionItem},
 };
 use chat_rules::commands::Command;
+use emote_providers::seventv::paints::PaintKind;
 use gpui::prelude::*;
 use gpui::{
     App, Bounds, ClipboardItem, Context, DispatchPhase, EventEmitter, FocusHandle, KeyDownEvent,
@@ -40,6 +42,8 @@ use gpui::{
 use crate::{
     fonts::{FontSettings, GpuiMeasurer},
     images::{ImageLinks, Moving, PaintImage, RenderCache},
+    online::Online,
+    painted_name::{self, Look, Name},
     rainbow,
     scrollbar::Scrollbar,
     theme::Theme,
@@ -648,6 +652,10 @@ pub struct ChannelView<Img, Set> {
     collapse: i32,
     look: MessageLook,
     clicks: Clicks,
+    /// `None` where nothing is asked of the internet.
+    online: Option<Rc<Online>>,
+    /// `/misc/displaySevenTVPaints`, which is also for the rainbow of destiny.gg.
+    paints: bool,
     /// `None` where messages have no command entry.
     menu_commands: Option<MenuCommands>,
     /// The links of the favourite emotes, in the emote menu only.
@@ -873,6 +881,8 @@ impl<Img: Clone + PaintImage + 'static, Set: ImageLinks + 'static> ChannelView<I
             collapse: 0,
             look: MessageLook::default(),
             clicks: Clicks::default(),
+            online: None,
+            paints: true,
             menu_commands: None,
             favourites: None,
             offers_go_to: false,
@@ -920,6 +930,55 @@ impl<Img: Clone + PaintImage + 'static, Set: ImageLinks + 'static> ChannelView<I
     /// Sets what clicks and the right-click menu do.
     pub fn set_clicks(&mut self, clicks: Clicks) {
         self.clicks = clicks;
+    }
+
+    /// Sets what is shown about links and names.
+    pub(crate) fn set_online(&mut self, online: Option<Rc<Online>>, paints: bool) {
+        self.online = online;
+        self.paints = paints;
+    }
+
+    /// Where a link leads now.
+    fn target(&self, url: &str) -> String {
+        let online = self.online.as_ref();
+        online.map_or_else(|| url.to_owned(), |online| online.target(url))
+    }
+
+    /// Paints a name as 7TV has it. Returns whether that was done.
+    fn paint_name(
+        online: Option<&Online>,
+        moving: &mut Moving<Img>,
+        rendered: &mut RenderCache,
+        (login, name): (&str, &Name<'_>),
+        window: &mut Window,
+        cx: &mut App,
+    ) -> bool {
+        let Some((online, paint)) =
+            online.and_then(|online| online.paint(login).map(|paint| (online, paint)))
+        else {
+            return false;
+        };
+        let picture = match &paint.kind {
+            PaintKind::Image(url) => {
+                let picture = online.picture(url);
+                if picture.moves || picture.frame.is_none() {
+                    moving.painted_text();
+                }
+                picture.frame
+            }
+            _ => None,
+        };
+        let look = Look {
+            paint: &paint,
+            picture,
+            shadows: online.settings.shadows,
+        };
+        let painted = painted_name::paint(name, &look, rendered, window, cx);
+        if !painted {
+            // the fonts are still loading
+            moving.painted_text();
+        }
+        painted
     }
 
     /// Offers these commands in the menu of a message.
@@ -1589,8 +1648,13 @@ impl<Img: Clone + PaintImage + 'static, Set: ImageLinks + 'static> ChannelView<I
                 | ElementKind::LayeredEmote { .. }
                 | ElementKind::TwitchGif { .. }
         );
-        (!container.is_collapsed() && !source.tooltip.is_empty() && (emote || !hit.link.is_valid()))
-            .then_some((index, element))
+        let about_link = matches!(source.kind, ElementKind::Link { .. })
+            && self
+                .online
+                .as_ref()
+                .is_some_and(|online| online.settings.links);
+        let has_tip = about_link || !source.tooltip.is_empty() && (emote || !hit.link.is_valid());
+        (!container.is_collapsed() && has_tip).then_some((index, element))
     }
 
     /// The context menu entries for the emote or badge under `position`.
@@ -1662,6 +1726,8 @@ impl<Img: Clone + PaintImage + 'static, Set: ImageLinks + 'static> ChannelView<I
         let hit = container.elements().get(element)?;
         let source = layout.message().elements.get(hit.source?)?;
         let mut moving = Vec::new();
+        // a thumbnail moves or still loads
+        let mut waits = false;
         let mut picture = |set: &Set, scale: f32| {
             let image = shown.then(|| self.images.exact(set, scale)).flatten()?;
             // starts the load; until then there is only the text
@@ -1677,10 +1743,9 @@ impl<Img: Clone + PaintImage + 'static, Set: ImageLinks + 'static> ChannelView<I
         };
         let lines = tooltip_lines(&source.tooltip);
         let entries = match &source.kind {
-            ElementKind::Emote { emote, .. } | ElementKind::Badge { emote, .. } => vec![Entry {
-                picture: picture(&emote.images, 3.0),
-                lines,
-            }],
+            ElementKind::Emote { emote, .. } | ElementKind::Badge { emote, .. } => {
+                vec![Entry::new(picture(&emote.images, 3.0), lines)]
+            }
             ElementKind::LayeredEmote { emotes, .. } => {
                 let (kept, cut) = tip_layers(emotes.len());
                 let mut entries: Vec<_> = emotes
@@ -1692,31 +1757,42 @@ impl<Img: Clone + PaintImage + 'static, Set: ImageLinks + 'static> ChannelView<I
                         // with their names.
                         let emote = &emote.ptr;
                         if layer == 0 {
-                            Entry {
-                                picture: picture(&emote.images, 3.0),
-                                lines: tooltip_lines(emote.tooltip.as_str()),
-                            }
+                            let lines = tooltip_lines(emote.tooltip.as_str());
+                            Entry::new(picture(&emote.images, 3.0), lines)
                         } else {
-                            Entry {
-                                picture: picture(&emote.images, 1.0),
-                                lines: vec![emote.name.as_str().to_owned()],
-                            }
+                            let lines = vec![emote.name.as_str().to_owned()];
+                            Entry::new(picture(&emote.images, 1.0), lines)
                         }
                     })
                     .collect();
                 if cut {
-                    entries.push(Entry {
-                        picture: None,
-                        lines: vec!["...".to_owned()],
-                    });
+                    entries.push(Entry::new(None, vec!["...".to_owned()]));
                 }
                 entries
             }
-            _ => vec![Entry {
-                picture: None,
-                lines,
-            }],
+            ElementKind::Link { .. } => {
+                let online = self.online.as_ref()?;
+                let found = online.link(&hit.link.value)?;
+                let picture = found.picture.and_then(|picture| {
+                    waits = picture.moves || picture.frame.is_none();
+                    let frame = picture.frame?;
+                    let side = online.settings.thumbnail_size as f32;
+                    let (width, height) = (frame.width() as f32, frame.height() as f32);
+                    let room = tooltip::fitted(width, height, size(side, side));
+                    Some((frame, room))
+                });
+                vec![Entry {
+                    picture,
+                    lines: found.lines,
+                    left: found.left,
+                    wraps: true,
+                }]
+            }
+            _ => vec![Entry::new(None, lines)],
         };
+        if waits {
+            self.moving.painted_text();
+        }
         for (image, frame) in &moving {
             self.moving.painted(image, frame);
         }
@@ -1907,14 +1983,15 @@ impl<Img: Clone + PaintImage + 'static, Set: ImageLinks + 'static> ChannelView<I
         if let Some(link) = link
             && link.is_url()
         {
-            if is_web_url(&link.value) {
-                items.push(("Open link".into(), Action::Open(link.value.clone())));
+            let target = self.target(&link.value);
+            if is_web_url(&target) {
+                items.push(("Open link".into(), Action::Open(target.clone())));
                 if platform::incognito::is_supported() {
-                    let private = Action::OpenPrivate(link.value.clone());
+                    let private = Action::OpenPrivate(target.clone());
                     items.push(("Open link incognito".into(), private));
                 }
             }
-            items.push(("Copy link".into(), Action::Copy(link.value)));
+            items.push(("Copy link".into(), Action::Copy(target)));
         }
         if !self.selection.is_empty() {
             let text = self.selected_text(window);
@@ -2139,7 +2216,7 @@ impl<Img: Clone + PaintImage + 'static, Set: ImageLinks + 'static> ChannelView<I
             return;
         };
         match link.kind {
-            LinkType::Url => crate::links::open(&link.value, cx),
+            LinkType::Url => crate::links::open(&self.target(&link.value), cx),
             LinkType::Reconnect => cx.emit(ViewEvent::Reconnect),
             LinkType::CopyToClipboard => {
                 cx.write_to_clipboard(ClipboardItem::new_string(link.value));
@@ -2614,7 +2691,7 @@ impl<Img: Clone + PaintImage + 'static, Set: ImageLinks + 'static> ChannelView<I
             // `shape_line` takes a single line.
             let text = SharedString::from(text.replace('\n', " "));
             let (font, font_size) = self.fonts.resolve(style, container.scale());
-            if element.flags.contains(Flags::DGG_RAINBOW_USERNAME) {
+            if self.paints && element.flags.contains(Flags::DGG_RAINBOW_USERNAME) {
                 // It scrolls, so the view has to keep painting.
                 self.moving.painted_text();
                 let area = size(
@@ -2624,6 +2701,41 @@ impl<Img: Clone + PaintImage + 'static, Set: ImageLinks + 'static> ChannelView<I
                 let area = Bounds::new(at, area);
                 rainbow::paint(&text, &font, px(font_size), area, window, cx);
                 continue;
+            }
+            let is_name = matches!(
+                element.link.kind,
+                LinkType::UserInfo | LinkType::UserWhisper
+            ) && !matches!(
+                element.paint,
+                Paint::Text {
+                    color: MessageColor::System,
+                    ..
+                }
+            );
+            if is_name {
+                let area = size(
+                    px(element.rect.width as f32),
+                    px(element.rect.height as f32),
+                );
+                let name = Name {
+                    text: &text,
+                    font: &font,
+                    font_size,
+                    area: Bounds::new(at, area),
+                    base: text_color,
+                    colon: colors.regular_text,
+                    scale: container.scale(),
+                };
+                if Self::paint_name(
+                    self.online.as_deref(),
+                    &mut self.moving,
+                    &mut self.rendered,
+                    (&element.link.value, &name),
+                    window,
+                    cx,
+                ) {
+                    continue;
+                }
             }
             let run = TextRun {
                 len: text.len(),

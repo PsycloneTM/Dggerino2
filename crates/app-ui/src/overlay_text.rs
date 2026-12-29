@@ -5,11 +5,11 @@
 //! `drawOverlay`). The overlays are composed into the emote's frames on the image threads, where
 //! GPUI's text system can't be reached, so this has its own font system.
 
-use std::sync::{Mutex, PoisonError};
+use std::sync::{Arc, LazyLock, Mutex, OnceLock, PoisonError};
 
 use chat_images::{OverlayFont, OverlayTextRenderer, TextCanvas, TextMetrics};
 use cosmic_text::{
-    Attrs, Buffer, Family, FontSystem, Metrics, Shaping, SwashCache, SwashContent, Wrap,
+    Attrs, Buffer, Family, FontSystem, Metrics, Shaping, SwashCache, SwashContent, Weight, Wrap,
 };
 
 /// The largest font size drawn; the size comes from a stylesheet.
@@ -17,6 +17,9 @@ const MAX_PX: f64 = 512.0;
 
 /// The families Qt's default application font is likely to be, the first installed one wins.
 const DEFAULT_FAMILIES: [&str; 3] = ["Segoe UI", "Helvetica Neue", "DejaVu Sans"];
+
+/// The weight of normal text.
+const NORMAL: u16 = 400;
 
 /// Scanning the installed fonts is slow, so it happens when the first overlay text is drawn.
 struct Fonts {
@@ -43,7 +46,7 @@ impl Fonts {
     }
 
     /// `text` on one line.
-    fn shape(&mut self, font: &OverlayFont, text: &str) -> Buffer {
+    fn shape(&mut self, font: &OverlayFont, weight: u16, text: &str) -> Buffer {
         let px = pixel_size(font);
         let named = font.families.iter().find_map(|name| self.installed(name));
         let fallback = if named.is_none() && !font.monospace {
@@ -60,13 +63,71 @@ impl Fonts {
         };
         // cosmic-text takes the letter spacing in em
         let spacing = (font.letter_spacing_px / f64::from(px)) as f32;
-        let attrs = Attrs::new().family(family).letter_spacing(spacing);
+        let attrs = Attrs::new()
+            .family(family)
+            .weight(Weight(weight))
+            .letter_spacing(spacing);
         let mut buffer = Buffer::new(&mut self.system, Metrics::new(px, px * 1.25));
         buffer.set_wrap(Wrap::None);
         buffer.set_size(None, None);
         buffer.set_text(text, &attrs, Shaping::Advanced, None);
         buffer.shape_until_scroll(&mut self.system, false);
         buffer
+    }
+
+    /// Draws `text` with its baseline starting at `at`.
+    fn draw(
+        &mut self,
+        font: &OverlayFont,
+        weight: u16,
+        text: &str,
+        color: [u8; 4],
+        canvas: &mut TextCanvas<'_>,
+        at: (f64, f64),
+    ) {
+        let buffer = self.shape(font, weight, text);
+        for run in buffer.layout_runs() {
+            for glyph in run.glyphs {
+                let physical = glyph.physical((at.0 as f32, at.1 as f32), 1.0);
+                let Some(image) = self.cache.get_image(&mut self.system, physical.cache_key) else {
+                    continue;
+                };
+                let left = i64::from(physical.x) + i64::from(image.placement.left);
+                let top = i64::from(physical.y) - i64::from(image.placement.top);
+                let width = image.placement.width as usize;
+                if width == 0 {
+                    continue;
+                }
+                match image.content {
+                    // an outline: the coverage times the text colour
+                    SwashContent::Mask => {
+                        for (i, coverage) in image.data.iter().enumerate() {
+                            let alpha = (u32::from(*coverage) * u32::from(color[3]) + 127) / 255;
+                            blend(
+                                canvas,
+                                left + (i % width) as i64,
+                                top + (i / width) as i64,
+                                [color[0], color[1], color[2], alpha as u8],
+                            );
+                        }
+                    }
+                    // a colour emoji keeps its own colours
+                    SwashContent::Color => {
+                        for (i, pixel) in image.data.as_chunks::<4>().0.iter().enumerate() {
+                            blend(
+                                canvas,
+                                left + (i % width) as i64,
+                                top + (i / width) as i64,
+                                *pixel,
+                            );
+                        }
+                    }
+                    SwashContent::SubpixelMask => {}
+                }
+            }
+        }
+        // the cache would otherwise grow with every new size and letter
+        self.cache.image_cache.clear();
     }
 }
 
@@ -94,6 +155,50 @@ fn blend(canvas: &mut TextCanvas<'_>, x: i64, y: i64, color: [u8; 4]) {
     }
 }
 
+/// Loads the fonts for [`mask`] on a thread of its own.
+static NAME_FONTS: LazyLock<Arc<OnceLock<Mutex<Fonts>>>> = LazyLock::new(|| {
+    let fonts = Arc::new(OnceLock::new());
+    let loaded = fonts.clone();
+    let load = move || {
+        // nobody else sets it
+        let _ = loaded.set(Mutex::new(Fonts::new()));
+    };
+    let thread = std::thread::Builder::new().name("name-fonts".to_owned());
+    if let Err(error) = thread.spawn(load) {
+        tracing::warn!(%error, "could not load the fonts for painted names");
+    }
+    fonts
+});
+
+/// How much of each pixel of an area `text` covers, row after row. `at` is where its baseline
+/// starts. `None` until the fonts are loaded.
+pub(crate) fn mask(
+    text: &str,
+    (family, weight, px): (&str, u16, f64),
+    (width, height): (usize, usize),
+    at: (f64, f64),
+) -> Option<Vec<u8>> {
+    let mut fonts = NAME_FONTS
+        .get()?
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner);
+    let mut data = vec![0; width * height * 4];
+    let mut canvas = TextCanvas {
+        width,
+        height,
+        data: &mut data,
+    };
+    let font = OverlayFont {
+        families: vec![family.to_owned()],
+        monospace: false,
+        px,
+        letter_spacing_px: 0.0,
+    };
+    fonts.draw(&font, weight, text, [255; 4], &mut canvas, at);
+    let pixels = data.as_chunks::<4>().0;
+    Some(pixels.iter().map(|pixel| pixel[3]).collect())
+}
+
 /// The overlay text renderer of the application.
 pub(crate) struct OverlayText {
     fonts: Mutex<Option<Fonts>>,
@@ -116,7 +221,7 @@ impl OverlayTextRenderer for OverlayText {
     fn metrics(&self, font: &OverlayFont) -> TextMetrics {
         let px = pixel_size(font);
         self.with_fonts(|fonts| {
-            let buffer = fonts.shape(font, "x");
+            let buffer = fonts.shape(font, NORMAL, "x");
             let glyph = buffer
                 .layout_runs()
                 .find_map(|run| run.glyphs.first().map(|g| (g.font_id, g.font_weight)));
@@ -135,7 +240,7 @@ impl OverlayTextRenderer for OverlayText {
     fn advance(&self, font: &OverlayFont, text: &str) -> f64 {
         self.with_fonts(|fonts| {
             fonts
-                .shape(font, text)
+                .shape(font, NORMAL, text)
                 .layout_runs()
                 .map(|run| f64::from(run.line_w))
                 .fold(0.0, f64::max)
@@ -152,51 +257,7 @@ impl OverlayTextRenderer for OverlayText {
         baseline: f64,
     ) {
         self.with_fonts(|fonts| {
-            let buffer = fonts.shape(font, text);
-            for run in buffer.layout_runs() {
-                for glyph in run.glyphs {
-                    let physical = glyph.physical((x as f32, baseline as f32), 1.0);
-                    let Some(image) = fonts.cache.get_image(&mut fonts.system, physical.cache_key)
-                    else {
-                        continue;
-                    };
-                    let left = i64::from(physical.x) + i64::from(image.placement.left);
-                    let top = i64::from(physical.y) - i64::from(image.placement.top);
-                    let width = image.placement.width as usize;
-                    if width == 0 {
-                        continue;
-                    }
-                    match image.content {
-                        // an outline: the coverage times the text colour
-                        SwashContent::Mask => {
-                            for (i, coverage) in image.data.iter().enumerate() {
-                                let alpha =
-                                    (u32::from(*coverage) * u32::from(color[3]) + 127) / 255;
-                                blend(
-                                    canvas,
-                                    left + (i % width) as i64,
-                                    top + (i / width) as i64,
-                                    [color[0], color[1], color[2], alpha as u8],
-                                );
-                            }
-                        }
-                        // a colour emoji keeps its own colours
-                        SwashContent::Color => {
-                            for (i, pixel) in image.data.as_chunks::<4>().0.iter().enumerate() {
-                                blend(
-                                    canvas,
-                                    left + (i % width) as i64,
-                                    top + (i / width) as i64,
-                                    *pixel,
-                                );
-                            }
-                        }
-                        SwashContent::SubpixelMask => {}
-                    }
-                }
-            }
-            // the cache would otherwise grow with every new size and letter
-            fonts.cache.image_cache.clear();
+            fonts.draw(font, NORMAL, text, color, canvas, (x, baseline));
         });
     }
 }

@@ -2,6 +2,8 @@
 //! The controls of the General page for how chat looks and moves: scrolling, pausing, emote
 //! size, timestamps, links, names and the send button. A change reaches open chats at once.
 
+use std::rc::Rc;
+
 use app_core::notebook::TabId;
 use gpui::{Context, Div, Entity, Modifiers};
 use serde_json::Value;
@@ -10,6 +12,8 @@ use super::{BannerView, ChatWindow};
 use crate::appearance::{self as keys, Appearance};
 use crate::channel_view::{Clicks, NameClick, Preview, Search};
 use crate::more_settings as more;
+use crate::online::{Online, OnlineSettings};
+use crate::painted_name::Shadows;
 use chat_layout::message_layout::HideSettings;
 use chat_model::element_flags::MessageElementFlags as Flags;
 
@@ -255,6 +259,28 @@ impl ChatWindow {
         }
     }
 
+    /// Where chats look up links and paints, and whether paints are shown.
+    pub(super) fn online(&self) -> (Option<Rc<Online>>, bool) {
+        let more = &self.appearance.more;
+        let paints = more.is_on(more::PAINTS);
+        let size = more.number(more::THUMBNAIL_SIZE).unwrap_or(0);
+        let settings = OnlineSettings {
+            links: more.is_on(more::LINK_TIPS.path),
+            thumbnail_size: size.clamp(0, 1000).unsigned_abs() as u32,
+            hide_thumbnails: self.streaming && more.is_on(more::HIDE_THUMBNAILS),
+            paints,
+            shadows: Shadows {
+                shown: more.is_on(more::PAINT_SHADOWS),
+                large: more.is_on(more::LARGE_SHADOWS),
+            },
+        };
+        let online = self.twitch.as_ref().map(|twitch| {
+            let providers = twitch.server.providers().clone();
+            Rc::new(Online::new(settings, twitch.links.clone(), providers))
+        });
+        (online, paints)
+    }
+
     /// Looks whether streamer mode is on and shows its effect in every chat.
     pub(super) fn apply_streaming(&mut self, cx: &mut Context<Self>) {
         self.streaming = self.rules.is_streaming();
@@ -262,6 +288,11 @@ impl ChatWindow {
         let chats = self.chat_views();
         for view in chats.iter().chain([&self.search_view, &self.card_view]) {
             view.update(cx, |view, cx| view.set_hide(hide, cx));
+        }
+        let (online, paints) = self.online();
+        let others = [&self.search_view, &self.card_view, &self.pin_view];
+        for view in chats.iter().chain(others) {
+            view.update(cx, |view, _| view.set_online(online.clone(), paints));
         }
         cx.notify();
     }

@@ -134,10 +134,10 @@ use dgg::{
 };
 use gpui::prelude::*;
 use gpui::{
-    AnyWindowHandle, App, ClickEvent, ClipboardItem, Context, Div, Entity, FocusHandle, FontWeight,
-    KeyDownEvent, ModifiersChangedEvent, MouseButton, MouseDownEvent, QuitMode, ScrollHandle,
-    Stateful, Subscription, Task, TitlebarOptions, Window, WindowAppearance, WindowBounds,
-    WindowHandle, WindowOptions, div, px, relative, rgb, svg,
+    Animation, AnimationExt, AnyWindowHandle, App, ClickEvent, ClipboardItem, Context, Div, Entity,
+    FocusHandle, FontWeight, KeyDownEvent, ModifiersChangedEvent, MouseButton, MouseDownEvent,
+    QuitMode, ScrollHandle, Stateful, Subscription, Task, TitlebarOptions, Window,
+    WindowAppearance, WindowBounds, WindowHandle, WindowOptions, div, px, relative, rgb, svg,
 };
 use platform::sound::SoundPlayer;
 use tokio::sync::{
@@ -1143,6 +1143,8 @@ struct ChatWindow {
     embed_menu: Option<EmbedMenu>,
     followed: followed::FollowedView,
     streamlink: streamlink::StreamlinkDialogs,
+    /// When the time to wait was last looked at, and whether there was any.
+    wait_tick: (Instant, bool),
     /// Sorting, selection, pictures and connection state of the embeds window.
     embeds_view: EmbedsView,
     header_thumbnail: stream_tip::HeaderThumbnail,
@@ -1628,6 +1630,14 @@ impl ChatWindow {
     /// One step of the animation clock.
     fn tick(&mut self, cx: &mut Context<Self>) {
         let now = Instant::now();
+        if now.duration_since(self.wait_tick.0) >= Duration::from_secs(1) {
+            // once more when it is over, so that it goes away
+            let waits = self.all_panes().any(|pane| self.send_wait(pane).is_some());
+            if waits || self.wait_tick.1 {
+                cx.notify();
+            }
+            self.wait_tick = (now, waits);
+        }
         // the clock follows wall time whether or not emotes move
         let step = self.clock.tick(now);
         // no window of ours is active while another application is in front
@@ -2358,6 +2368,23 @@ impl ChatWindow {
                 })
                 .child(length.to_string())
         });
+        let wait = self.send_wait(pane);
+        let pulse = pane
+            .pulse
+            .filter(|(_, start)| start.elapsed() < PULSE_LENGTH);
+        let pulse = pulse.map(|(count, _)| {
+            div()
+                .absolute()
+                .size_full()
+                .top_0()
+                .left_0()
+                .bg(self.color("splits.input.backgroundPulse"))
+                .with_animation(
+                    ("input-pulse", count),
+                    Animation::new(PULSE_LENGTH),
+                    |pulse, along| pulse.opacity(pulse_strength(along)),
+                )
+        });
         let in_thread = pane.thread.is_some();
         let row = div()
             .debug_selector(|| "input-row".to_owned())
@@ -2388,6 +2415,8 @@ impl ChatWindow {
                     cx.stop_propagation();
                 }),
             )
+            .relative()
+            .children(pulse)
             .flex()
             .items_center()
             .gap(self.scaled(6.0))
@@ -2435,7 +2464,13 @@ impl ChatWindow {
                     .flex()
                     .flex_col()
                     .items_end()
-                    .children(counter)
+                    .child(
+                        div()
+                            .flex()
+                            .gap(self.scaled(6.0))
+                            .children(counter)
+                            .children(wait),
+                    )
                     .child(emotes),
             );
         // A hidden box stays in the window, without height, so that typing still reaches it.
@@ -3054,6 +3089,18 @@ fn grouped(number: u64) -> String {
     out
 }
 
+/// How long the input box is lit after a message of the user (`backgroundColorAnimation`).
+const PULSE_LENGTH: Duration = Duration::from_millis(500);
+
+/// How much the input box is lit (`highlightEasingFunction`).
+fn pulse_strength(along: f32) -> f32 {
+    if along <= 0.1 {
+        (10.0 * along).powi(3)
+    } else {
+        (10.0 / 9.0 * (1.0 - along)).powi(3)
+    }
+}
+
 /// The chat's own view, and the window's ear on it.
 fn chat_view(
     appearance: &Appearance,
@@ -3642,6 +3689,7 @@ pub(crate) fn open_chat(saved: Option<Saved>, replaced: Option<AnyWindowHandle>,
                     embed_menu: None,
                     followed,
                     streamlink: streamlink::StreamlinkDialogs::default(),
+                    wait_tick: (Instant::now(), false),
                     embeds_view: EmbedsView::default(),
                     header_thumbnail: stream_tip::HeaderThumbnail::default(),
                     main: window.window_handle(),
