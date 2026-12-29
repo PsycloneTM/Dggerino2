@@ -417,6 +417,11 @@ impl ChatWindow {
             .children(pane.source.is_none().then(|| self.status_bar(cx)).flatten())
             .children(banners.then(|| self.pin_banner(cx)).flatten())
             .children(banners.then(|| self.poll_banner(cx)).flatten())
+            .children(
+                pane.source
+                    .as_deref()
+                    .and_then(|slug| self.prediction_banner(slug)),
+            )
             .child(
                 div()
                     .relative()

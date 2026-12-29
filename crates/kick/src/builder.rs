@@ -17,6 +17,15 @@ use serde_json::Value;
 use crate::api::ChannelInfo;
 use crate::time::parse_iso8601_ms;
 
+/// A message that was shown before.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Said {
+    /// Who wrote it.
+    pub name: String,
+    /// Its text.
+    pub text: String,
+}
+
 /// What the builder needs from the application.
 pub trait KickHost<Img, Set> {
     /// The local time of day at `timestamp_ms`.
@@ -29,6 +38,16 @@ pub trait KickHost<Img, Set> {
     fn badge(&self, url: &str, title: &str) -> EmotePtr<Set>;
     /// The badge bundled as `kick/badges/{file}-18.webp` and `-36.webp`.
     fn site_badge(&self, file: &str, title: &str) -> EmotePtr<Set>;
+
+    /// The colour of this user, if they have written something.
+    fn user_color(&self, _name: &str) -> Option<Rgba> {
+        None
+    }
+
+    /// The message with this id, if it is still there.
+    fn said(&self, _id: &str) -> Option<Said> {
+        None
+    }
 }
 
 #[derive(Deserialize)]
@@ -125,7 +144,7 @@ fn parts(mut word: &str) -> Vec<Part<'_>> {
 }
 
 /// The words of `content`, emotes as images. Returns the text with emotes as their names.
-fn append_content<Img, Set>(
+pub(crate) fn append_content<Img, Set>(
     builder: &mut MessageBuilder<Img, Set>,
     content: &str,
     host: &dyn KickHost<Img, Set>,

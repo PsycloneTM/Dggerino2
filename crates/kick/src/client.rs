@@ -15,7 +15,7 @@ use tokio::time::Instant;
 use url::Url;
 
 use crate::api::{self, ChannelInfo};
-use crate::socket::{self, Frame};
+use crate::socket::{self, Frame, Source};
 
 /// How long the server may stay quiet before it is pinged (`MAX_HEARTBEAT_INTERVAL`).
 const HEARTBEAT: Duration = Duration::from_secs(20);
@@ -64,6 +64,8 @@ pub enum Event {
         /// Its contents.
         data: Value,
     },
+    /// The emotes that everybody may use, as id and name.
+    Emotes(Vec<(String, String)>),
     /// The socket closed; it is being opened again.
     Lost,
 }
@@ -75,6 +77,8 @@ pub struct Config {
     pub socket: Url,
     /// The address of the channel descriptions, without a trailing `/`.
     pub channels: String,
+    /// The list of emotes that everybody may use.
+    pub emotes: String,
 }
 
 impl Config {
@@ -86,6 +90,7 @@ impl Config {
         Ok(Self {
             socket: Url::parse(socket::URL)?,
             channels: api::CHANNELS.to_owned(),
+            emotes: api::EMOTES.to_owned(),
         })
     }
 }
@@ -121,12 +126,26 @@ impl WebSocketListener for Listener {
 /// A channel somebody wants to see.
 #[derive(Default)]
 struct Wanted {
-    /// `None` until it has been looked up.
-    chatroom_id: Option<u64>,
+    /// The chatroom and the channel; `None` until it has been looked up.
+    ids: Option<(u64, u64)>,
 }
 
-async fn look_up(network: NetworkClient, url: String) -> Result<ChannelInfo, String> {
-    let result = network.get(&url).await.map_err(|error| error.to_string())?;
+/// Describes the channel called `name`. `channels` is as in [`Config`].
+pub(crate) async fn look_up(
+    network: &NetworkClient,
+    channels: &str,
+    name: &str,
+) -> Result<ChannelInfo, String> {
+    let slug = api::clean_slug(name);
+    let mut result = network
+        .get(&format!("{channels}/{slug}"))
+        .await
+        .map_err(|error| error.to_string())?;
+    // `some_user` may be found as `some-user` only (`autoSlugify`)
+    if result.status() == Some(404) && slug.contains('_') {
+        let url = format!("{channels}/{}", slug.replace('_', "-"));
+        result = network.get(&url).await.map_err(|error| error.to_string())?;
+    }
     if !result.is_success() {
         return Err(match result.status() {
             Some(404) => "No such Kick channel.".to_owned(),
@@ -138,10 +157,22 @@ async fn look_up(network: NetworkClient, url: String) -> Result<ChannelInfo, Str
     api::parse_channel(&text).map_err(|error| format!("Unexpected answer from kick.com: {error}"))
 }
 
+async fn emotes(network: NetworkClient, url: String) -> Option<Vec<(String, String)>> {
+    let result = network.get(&url).await.ok()?;
+    let list = result.is_success().then(|| result.get_data())?;
+    api::parse_emotes(&String::from_utf8_lossy(list))
+}
+
 fn send(handle: Option<&WebSocketHandle>, frame: &str) {
     // a socket that can't take it is closing, and the next one subscribes again
     if let Some(handle) = handle {
         let _ = handle.send_text(frame.as_bytes());
+    }
+}
+
+fn subscribe(handle: Option<&WebSocketHandle>, (chatroom, channel): (u64, u64)) {
+    for channel in socket::channels(chatroom, channel) {
+        send(handle, &socket::subscribe(&channel));
     }
 }
 
@@ -153,10 +184,10 @@ fn ask(
     answered: &UnboundedSender<(String, Result<ChannelInfo, String>)>,
 ) {
     let network = network.clone();
-    let url = format!("{channels}/{}", api::clean_slug(&slug));
+    let channels = channels.to_owned();
     let answered = answered.clone();
     tokio::spawn(async move {
-        let answer = look_up(network, url).await;
+        let answer = look_up(&network, &channels, &slug).await;
         let _ = answered.send((slug, answer));
     });
 }
@@ -172,7 +203,10 @@ pub async fn run(
     let pool = WebSocketPool::new("kick");
     let (heard, mut socket_events) = unbounded_channel();
     let (answered, mut answers) = unbounded_channel();
+    let (listed, mut emote_lists) = unbounded_channel();
     let mut wanted: HashMap<String, Wanted> = HashMap::new();
+    // asked for with the first channel, and again until there is an answer
+    let (mut emotes_known, mut emotes_asked) = (false, false);
     let mut handle: Option<WebSocketHandle> = None;
     let mut number = 0;
     let mut open = false;
@@ -182,7 +216,7 @@ pub async fn run(
     let mut heartbeat = tokio::time::interval(HEARTBEAT);
     let mut refresh = tokio::time::interval_at(Instant::now() + REFRESH, REFRESH);
     loop {
-        let needed = wanted.values().any(|wanted| wanted.chatroom_id.is_some());
+        let needed = wanted.values().any(|wanted| wanted.ids.is_some());
         if !needed {
             if let Some(handle) = handle.take() {
                 handle.close();
@@ -212,29 +246,46 @@ pub async fn run(
                         wanted.insert(slug.clone(), Wanted::default());
                         ask(&network, &config.channels, slug, &answered);
                     }
+                    if !emotes_known && !emotes_asked {
+                        emotes_asked = true;
+                        let list = emotes(network.clone(), config.emotes.clone());
+                        let listed = listed.clone();
+                        tokio::spawn(async move {
+                            let _ = listed.send(list.await);
+                        });
+                    }
                 }
                 Some(Command::Leave(slug)) => {
-                    let room = wanted.remove(&slug).and_then(|wanted| wanted.chatroom_id);
-                    if let Some(room) = room.filter(|_| open) {
-                        send(handle.as_ref(), &socket::unsubscribe(&socket::chatroom_channel(room)));
+                    let ids = wanted.remove(&slug).and_then(|wanted| wanted.ids);
+                    if let Some((chatroom, channel)) = ids.filter(|_| open) {
+                        for channel in socket::channels(chatroom, channel) {
+                            send(handle.as_ref(), &socket::unsubscribe(&channel));
+                        }
                     }
                 }
             },
+            Some(list) = emote_lists.recv() => {
+                emotes_asked = false;
+                if let Some(list) = list {
+                    emotes_known = true;
+                    report(Event::Emotes(list));
+                }
+            }
             Some((slug, answer)) = answers.recv() => {
                 // it may have been left while it was looked up
                 let Some(channel) = wanted.get_mut(&slug) else { continue };
                 match answer {
                     // looked up again, for its stream
-                    Ok(info) if channel.chatroom_id.is_some() => {
+                    Ok(info) if channel.ids.is_some() => {
                         report(Event::Found { slug, info });
                     }
                     // the chat goes on without
-                    Err(_) if channel.chatroom_id.is_some() => {}
+                    Err(_) if channel.ids.is_some() => {}
                     Ok(info) => {
-                        channel.chatroom_id = Some(info.chatroom_id);
+                        let ids = (info.chatroom_id, info.channel_id);
+                        channel.ids = Some(ids);
                         if open {
-                            let frame = socket::subscribe(&socket::chatroom_channel(info.chatroom_id));
-                            send(handle.as_ref(), &frame);
+                            subscribe(handle.as_ref(), ids);
                         }
                         report(Event::Found { slug, info });
                     }
@@ -253,28 +304,31 @@ pub async fn run(
                     Socket::Open => {
                         open = true;
                         heard_at = Instant::now();
-                        for room in wanted.values().filter_map(|wanted| wanted.chatroom_id) {
-                            let frame = socket::subscribe(&socket::chatroom_channel(room));
-                            send(handle.as_ref(), &frame);
+                        for ids in wanted.values().filter_map(|wanted| wanted.ids) {
+                            subscribe(handle.as_ref(), ids);
                         }
                     }
                     Socket::Text(data) => {
                         heard_at = Instant::now();
-                        let slug_of = |id: u64| {
+                        let slug_of = |source: Source| {
                             wanted
                                 .iter()
-                                .find(|(_, wanted)| wanted.chatroom_id == Some(id))
+                                .find(|(_, wanted)| match (wanted.ids, source) {
+                                    (Some((room, _)), Source::Chatroom(id)) => room == id,
+                                    (Some((_, channel)), Source::Channel(id)) => channel == id,
+                                    (None, _) => false,
+                                })
                                 .map(|(slug, _)| slug.clone())
                         };
                         match socket::parse(&String::from_utf8_lossy(&data)) {
                             Frame::Joined { chatroom_id } => {
                                 retry = Duration::from_secs(1);
-                                if let Some(slug) = slug_of(chatroom_id) {
+                                if let Some(slug) = slug_of(Source::Chatroom(chatroom_id)) {
                                     report(Event::Joined { slug });
                                 }
                             }
-                            Frame::Event { id, name, data } => {
-                                if let Some(slug) = slug_of(id) {
+                            Frame::Event { source, name, data } => {
+                                if let Some(slug) = slug_of(source) {
                                     report(Event::Chat { slug, name, data });
                                 }
                             }
@@ -305,7 +359,7 @@ pub async fn run(
             () = tokio::time::sleep_until(wake), if retry_at.is_some() => {}
             _ = refresh.tick() => {
                 for (slug, channel) in &wanted {
-                    if channel.chatroom_id.is_some() {
+                    if channel.ids.is_some() {
                         ask(&network, &config.channels, slug.clone(), &answered);
                     }
                 }

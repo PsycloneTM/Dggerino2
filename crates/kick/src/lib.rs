@@ -3,13 +3,18 @@
 //!
 //! Replaces C++ paths under `src/` (unless noted): see README.md. Owner: WP-501.
 //!
-//! Ported so far: the chat socket's frames ([`socket`]), the channel lookup ([`api`]), the chat
-//! and ban lines ([`builder`]) and the connection that reads chat ([`client`]).
+//! The chat socket's frames are in [`socket`], the channel lookup in [`api`], the lines in
+//! [`builder`] and [`events`], predictions in [`prediction`] and the connection that reads chat in
+//! [`client`]. [`account`] signs in and sends, [`moderation`] has the moderators' commands, and
+//! [`worker`] runs both.
 
 pub mod account;
 pub mod api;
 pub mod builder;
 pub mod client;
+pub mod events;
+pub mod moderation;
+pub mod prediction;
 pub mod socket;
 mod time;
 pub mod worker;

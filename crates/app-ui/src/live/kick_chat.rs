@@ -2,25 +2,33 @@
 //! The Kick chats that splits show. One thread holds the connection (`kick::client`); what it
 //! reports is made into lines here. Sending is in `kick_account`.
 
-use std::collections::{BTreeSet, HashMap, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
 use std::sync::Arc;
 
+use app_core::completion::NameKind;
 use app_core::window_layout::SplitDescriptor;
+use chat_model::color::Rgba;
 use chat_model::element::TimeOfDay;
 use chat_model::emote::EmotePtr;
 use chat_model::flags::MessageFlags;
 use chat_model::message::Message;
 use chat_rules::{filters::Subject, highlights::Highlights, highlights::Line};
+use chat_util::helpers::grouped;
 use dgg::stream::format_uptime;
 use gpui::{AnyWindowHandle, Context, Task, Window};
-use kick::api::{ChannelInfo, clean_slug};
-use kick::builder::{KickHost, ban_message, chat_message};
+use kick::api::{ChannelInfo, RoomModes, clean_slug};
+use kick::builder::{KickHost, Said, ban_message, chat_message};
 use kick::client::{self, Event};
+use kick::events::event_lines;
+use kick::prediction::Prediction;
+use kick::{moderation, worker};
 use serde_json::Value;
 use tokio::sync::mpsc::{UnboundedSender, unbounded_channel};
 
+use super::complete::Names;
+use super::lists::EmoteEntry;
 use super::{ChannelMessages, ChatMessage, ChatWindow, Command, HighlightAlert, Messages};
-use super::{NetworkClient, grouped, local_time, scrollback, tabs};
+use super::{NetworkClient, kick_prediction, local_time, scrollback, tabs};
 use crate::emotes;
 use chat_images::{ImagePtr, ImageSet};
 
@@ -35,12 +43,15 @@ struct KickChat {
     backlog: VecDeque<ChatMessage>,
     /// `None` until the site has described the channel.
     info: Option<ChannelInfo>,
+    prediction: kick_prediction::Shown,
 }
 
 /// The chats, and the connection that feeds them once a split has asked for one.
 #[derive(Default)]
 pub(super) struct KickChats {
     chats: HashMap<String, KickChat>,
+    /// The emotes that everybody may use, as id and name.
+    emotes: Vec<(String, String)>,
     connection: Option<(UnboundedSender<client::Command>, Task<()>)>,
     /// Built from the rules, and again when the settings change them.
     highlights: Option<(u64, Highlights)>,
@@ -50,11 +61,92 @@ impl KickChats {
     pub(super) fn backlog(&self, slug: &str) -> Option<&VecDeque<ChatMessage>> {
         self.chats.get(slug).map(|chat| &chat.backlog)
     }
+
+    pub(super) fn prediction(&self, slug: &str) -> Option<&kick_prediction::Shown> {
+        self.chats.get(slug).map(|chat| &chat.prediction)
+    }
+
+    pub(super) fn prediction_mut(&mut self, slug: &str) -> Option<&mut kick_prediction::Shown> {
+        self.chats.get_mut(slug).map(|chat| &mut chat.prediction)
+    }
+
+    /// Whether what a banner shows has changed with the time.
+    pub(super) fn tick_predictions(&mut self) -> bool {
+        let now = jiff::Timestamp::now().as_millisecond();
+        self.chats
+            .values_mut()
+            .fold(false, |changed, chat| chat.prediction.tick(now) | changed)
+    }
+
+    /// What Tab, `:` and `@` offer in the chat of `slug`: Kick's emotes, or who has written there.
+    pub(super) fn names(&self, slug: &str, kind: NameKind) -> Names {
+        match kind {
+            NameKind::Emote => {
+                let emotes = self.emotes.iter();
+                emotes
+                    .map(|(id, name)| (name.clone(), Some(emotes::kick_emote(id, name))))
+                    .collect()
+            }
+            NameKind::User => {
+                let lines = self.backlog(slug).into_iter().flatten();
+                // by the name in lower case
+                let names: BTreeMap<&str, &str> = lines
+                    .filter(|line| !line.user_id.is_empty())
+                    .map(|line| (line.login_name.as_str(), line.display_name.as_str()))
+                    .collect();
+                names
+                    .into_values()
+                    .map(|name| (name.to_owned(), None))
+                    .collect()
+            }
+        }
+    }
+
+    pub(super) fn emote_entries(&self) -> Vec<EmoteEntry> {
+        let emotes = self.emotes.iter();
+        emotes
+            .map(|(id, name)| EmoteEntry {
+                name: name.clone(),
+                emote: emotes::kick_emote(id, name),
+                access: dgg::assets::EmoteAccess::Everyone,
+            })
+            .collect()
+    }
+
+    /// `line` with the emotes written as Kick wants them (`KickChannel::prepareMessage`).
+    fn with_emotes(&self, line: &str) -> String {
+        let words = line.split_whitespace().map(|word| {
+            match self.emotes.iter().find(|(_, name)| name == word) {
+                Some((id, name)) => format!("[emote:{id}:{name}]"),
+                None => word.to_owned(),
+            }
+        });
+        words.collect::<Vec<_>>().join(" ")
+    }
 }
 
-struct Host;
+/// What lines are made with, and the chat they are for.
+struct Host<'a>(&'a KickChat);
 
-impl KickHost<ImagePtr, ImageSet> for Host {
+impl KickHost<ImagePtr, ImageSet> for Host<'_> {
+    fn user_color(&self, name: &str) -> Option<Rgba> {
+        let name = name.to_lowercase();
+        let mut lines = self.0.backlog.iter().rev();
+        lines.find_map(|line| {
+            line.username_color
+                .filter(|_| line.login_name == name && !line.user_id.is_empty())
+        })
+    }
+
+    fn said(&self, id: &str) -> Option<Said> {
+        let mut lines = self.0.backlog.iter().rev();
+        let line = lines.find(|line| line.id == id && !id.is_empty())?;
+        Some(Said {
+            name: line.display_name.clone(),
+            text: line.message_text.clone(),
+        })
+    }
+
     fn time_of_day(&self, timestamp_ms: i64) -> TimeOfDay {
         local_time(timestamp_ms)
     }
@@ -132,6 +224,18 @@ impl ChatWindow {
         if content.is_empty() {
             return false;
         }
+        if let Some(event) = content.strip_prefix("/debug-kick-raw-event") {
+            self.raw_kick_event(slug, event.trim(), cx);
+            return true;
+        }
+        let action = match moderation::parse(&content) {
+            Some(Ok(action)) => Some(action),
+            Some(Err(usage)) => {
+                self.kick_notice(&slug, &usage, cx);
+                return true;
+            }
+            None => None,
+        };
         let Some(account) = self.kick_accounts.current().cloned() else {
             let text = "You need to log in to send messages. You can link your Kick account \
                         in the settings.";
@@ -139,8 +243,9 @@ impl ChatWindow {
             return false;
         };
         // so that a command is not said for all to read
-        if content.starts_with('/') {
-            self.kick_notice(&slug, "Kick commands aren't available yet.", cx);
+        if action.is_none() && content.starts_with('/') {
+            let name = content.split(' ').next().unwrap_or_default();
+            self.kick_notice(&slug, &format!("There is no command {name} on Kick."), cx);
             return false;
         }
         let info = self.kick.chats.get(&slug).and_then(|c| c.info.as_ref());
@@ -148,13 +253,50 @@ impl ChatWindow {
             self.kick_notice(&slug, "The channel isn't connected yet.", cx);
             return false;
         };
-        let command = kick::worker::Command::Send {
-            account: Box::new(account),
-            broadcaster,
-            content,
-            slug,
+        let account = Box::new(account);
+        let command = match action {
+            Some(action) => worker::Command::Moderate {
+                account,
+                broadcaster,
+                action,
+                slug,
+            },
+            None => worker::Command::Send {
+                account,
+                broadcaster,
+                content: self.kick.with_emotes(&content),
+                slug,
+            },
         };
         self.ask_kick_account(command, cx)
+    }
+
+    /// `/debug-kick-raw-event`: takes an event's name and data as if Kick had sent them.
+    fn raw_kick_event(&mut self, slug: String, event: &str, cx: &mut Context<Self>) {
+        let Some((name, data)) = event.split_once(' ') else {
+            let usage = "Usage: /debug-kick-raw-event <event-name> <event-data>";
+            self.kick_notice(&slug, usage, cx);
+            return;
+        };
+        let data: Value = match serde_json::from_str(data) {
+            Ok(data) => data,
+            Err(error) => {
+                self.kick_notice(&slug, &format!("Failed to parse JSON: {error}"), cx);
+                return;
+            }
+        };
+        let (main, name) = (self.main, name.to_owned());
+        let this = cx.weak_entity();
+        // the window is in use until this is over
+        cx.defer(move |cx| {
+            let _ = main.update(cx, |_, window, cx| {
+                this.update(cx, |this, cx| {
+                    if !this.kick_chat_event(&slug, &name, &data, window, cx) {
+                        this.kick_notice(&slug, "Unhandled event.", cx);
+                    }
+                })
+            });
+        });
     }
 
     /// A line of the window's own in the chat of `slug`.
@@ -293,6 +435,7 @@ impl ChatWindow {
                     self.kick_line(&slug, system(&text), cx);
                 }
             }
+            Event::Emotes(emotes) => self.kick.emotes = emotes,
             Event::Joined { slug } => self.kick_line(&slug, system("connected"), cx),
             Event::NotFound { slug, reason } => self.kick_line(&slug, system(&reason), cx),
             Event::Lost => {
@@ -302,11 +445,14 @@ impl ChatWindow {
                 }
             }
             Event::Chat { slug, name, data } => {
-                self.kick_chat_event(&slug, &name, &data, window, cx);
+                if !self.kick_chat_event(&slug, &name, &data, window, cx) {
+                    tracing::debug!(name, "a Kick event that isn't shown");
+                }
             }
         }
     }
 
+    /// Shows what happened in `slug`. False if the event is not one that is shown.
     fn kick_chat_event(
         &mut self,
         slug: &str,
@@ -314,20 +460,24 @@ impl ChatWindow {
         data: &Value,
         window: &mut Window,
         cx: &mut Context<Self>,
-    ) {
+    ) -> bool {
+        let Some(chat) = self.kick.chats.get_mut(slug) else {
+            return true;
+        };
+        let Some(info) = &chat.info else {
+            return true;
+        };
+        let now = jiff::Timestamp::now().as_millisecond();
         match name {
             "ChatMessageEvent" => {
-                let Some(info) = self.kick.chats.get(slug).and_then(|c| c.info.as_ref()) else {
-                    return;
-                };
-                let Some(message) = chat_message(data, info, &Host) else {
-                    return;
+                let Some(message) = chat_message(data, info, &Host(chat)) else {
+                    return true;
                 };
                 if self
                     .rules
                     .blocks(&message.login_name, &message.message_text)
                 {
-                    return;
+                    return true;
                 }
                 let (message, alert) = self.kick_highlighted(message);
                 if let Some(alert) = alert {
@@ -336,16 +486,16 @@ impl ChatWindow {
                 self.kick_line(slug, Arc::new(message), cx);
             }
             "UserBannedEvent" => {
-                let now = jiff::Timestamp::now().as_millisecond();
-                if let Some(message) = ban_message(data, now, &Host) {
+                if let Some(message) = ban_message(data, now, &Host(chat)) {
                     let user = message.timeout_user.clone();
                     self.kick_disable(slug, |line| line.login_name == user, cx);
                     self.kick_line(slug, Arc::new(message), cx);
                 }
             }
-            "MessageDeletedEvent" => {
-                if let Some(id) = data["message"]["id"].as_str() {
-                    self.kick_disable(slug, |line| line.id == id, cx);
+            "PredictionCreated" | "PredictionUpdated" => {
+                if let Some(prediction) = Prediction::from_event(data) {
+                    chat.prediction.set(prediction, now);
+                    cx.notify();
                 }
             }
             "ChatroomClearEvent" => {
@@ -353,8 +503,37 @@ impl ChatWindow {
                 let text = "The chat has been cleared by a moderator.";
                 self.kick_line(slug, system(text), cx);
             }
-            _ => tracing::debug!(name, "a Kick event that isn't shown yet"),
+            _ => {
+                let Some(lines) = event_lines(name, data, info, now, &Host(chat)) else {
+                    return false;
+                };
+                if name == "ChatroomUpdatedEvent"
+                    && let Some(info) = &mut chat.info
+                {
+                    info.modes = RoomModes::from_event(data);
+                }
+                if let Some(id) = data["message"]["id"].as_str()
+                    && name == "MessageDeletedEvent"
+                {
+                    self.kick_disable(slug, |line| line.id == id, cx);
+                }
+                for mut line in lines {
+                    let flags = line.flags.get();
+                    // what a subscriber wrote along with it
+                    if flags.contains(MessageFlags::SUBSCRIPTION)
+                        && !flags.contains(MessageFlags::SYSTEM)
+                    {
+                        let (message, alert) = self.kick_highlighted(line);
+                        line = message;
+                        if let Some(alert) = alert {
+                            self.alert_in(slug, &alert, window, cx);
+                        }
+                    }
+                    self.kick_line(slug, Arc::new(line), cx);
+                }
+            }
         }
+        true
     }
 
     /// The message coloured as the user's highlights say, and what they ask to be played.

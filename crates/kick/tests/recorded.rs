@@ -12,7 +12,7 @@ use chat_model::flags::MessageFlags;
 use chat_model::message::Message;
 use kick::api::parse_channel;
 use kick::builder::{KickHost, ban_message, chat_message};
-use kick::socket::{Frame, parse};
+use kick::socket::{Frame, Source, parse};
 use serde_json::{Value, json};
 
 struct Host;
@@ -51,10 +51,10 @@ const CHANNEL: &str = r#"{"id":11,"user_id":33,"slug":"streamer","user":{"userna
     {"months":1,"badge_image":{"src":"https://example.test/1.png"}}]}"#;
 
 fn data(frame: &str, expected: &str) -> Value {
-    let Frame::Event { id, name, data } = parse(frame) else {
+    let Frame::Event { source, name, data } = parse(frame) else {
         panic!("not an event: {frame}");
     };
-    assert_eq!((id, name.as_str()), (22, expected));
+    assert_eq!((source, name.as_str()), (Source::Chatroom(22), expected));
     data
 }
 

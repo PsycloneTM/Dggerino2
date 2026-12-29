@@ -21,6 +21,10 @@ async fn kick() -> (HttpServer, Endpoints, Arc<Mutex<Vec<String>>>) {
                 r#"{"access_token":"made-up","refresh_token":"made-up-too","expires_in":"7200"}"#
             }
             "/api/users" => r#"{"data":[{"name":"Somebody","user_id":5}]}"#,
+            "/channels/bob" => {
+                r#"{"id":1,"user_id":9,"slug":"bob","user":{"username":"Bob"},"chatroom":{"id":2}}"#
+            }
+            "/api/moderation/bans" | "/api/chat/some-message" => "",
             "/api/chat" => r#"{"data":{"is_sent":true}}"#,
             _ => return HttpResponse::text(401, r#"{"message":"Unauthorized"}"#),
         };
@@ -32,6 +36,7 @@ async fn kick() -> (HttpServer, Endpoints, Arc<Mutex<Vec<String>>>) {
         token: format!("{base}/token"),
         proxy: format!("{base}/proxy"),
         api: format!("{base}/api"),
+        channels: format!("{base}/channels"),
         port: 0,
     };
     (server, endpoints, asked)
@@ -164,4 +169,46 @@ async fn a_renewed_token_is_used_from_then_on() {
     };
     assert_eq!(renewed.auth_token, "made-up");
     assert!(events.recv().await.is_none());
+}
+
+#[tokio::test]
+async fn moderating() {
+    use kick::moderation::{moderate, parse};
+
+    let (_server, endpoints, asked) = kick().await;
+    let network = NetworkClient::new_without_proxy().expect("network");
+    let account = Account {
+        username: "somebody".to_owned(),
+        user_id: 5,
+        client_id: "made-up-id".to_owned(),
+        client_secret: "made-up-secret".to_owned(),
+        public_proxy: String::new(),
+        auth_token: "made-up".to_owned(),
+        refresh_token: "made-up-too".to_owned(),
+        expires_at: 0,
+    };
+    let run = async |line: &str| {
+        let action = parse(line).expect("a command").expect("an action");
+        let done = moderate(&network, &endpoints, &account, 7, &action).await;
+        (done, std::mem::take(&mut *asked.lock().expect("lock")))
+    };
+    // a name is looked up first
+    let bans = "/api/moderation/bans".to_owned();
+    for line in ["/ban Bob rude", "/timeout Bob 5m", "/unban Bob"] {
+        let looked_up = vec!["/channels/bob".to_owned(), bans.clone()];
+        assert_eq!(run(line).await, (Ok(()), looked_up));
+    }
+    assert_eq!(run("/ban id:9").await, (Ok(()), vec![bans]));
+    let (deleted, asked) = run("/delete some-message").await;
+    assert_eq!(
+        (deleted, asked),
+        (Ok(()), vec!["/api/chat/some-message".to_owned()])
+    );
+    let told = run("/ban nobody").await.0.expect_err("refused");
+    assert!(told.starts_with("Failed to find user nobody: "), "{told}");
+    let told = run("/delete other").await.0.expect_err("refused");
+    assert!(
+        told.starts_with("Failed to delete message: Unauthorized"),
+        "{told}"
+    );
 }

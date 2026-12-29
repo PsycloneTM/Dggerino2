@@ -15,6 +15,20 @@ pub fn chatroom_channel(chatroom_id: u64) -> String {
     format!("chatrooms.{chatroom_id}.v2")
 }
 
+/// Every channel that has something of a chat (`KickLiveUpdatesPrivate::joinImpl`). The last
+/// one carries the messages.
+#[must_use]
+pub fn channels(chatroom_id: u64, channel_id: u64) -> [String; 6] {
+    [
+        format!("chatroom_{chatroom_id}"),
+        format!("chatrooms.{chatroom_id}"),
+        format!("channel.{channel_id}"),
+        format!("channel_{channel_id}"),
+        format!("predictions-channel-{channel_id}"),
+        chatroom_channel(chatroom_id),
+    ]
+}
+
 /// The frame that asks for a channel's events.
 #[must_use]
 pub fn subscribe(channel: &str) -> String {
@@ -29,6 +43,15 @@ pub fn unsubscribe(channel: &str) -> String {
 
 /// The heartbeat, answered by [`Frame::Pong`].
 pub const PING: &str = r#"{"event":"pusher:ping","data":0}"#;
+
+/// What an event is about. The two are numbered apart.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Source {
+    /// A chatroom.
+    Chatroom(u64),
+    /// A channel.
+    Channel(u64),
+}
 
 /// Something the server sent.
 #[derive(Debug, Clone, PartialEq)]
@@ -52,8 +75,8 @@ pub enum Frame {
     },
     /// Something happened in a chatroom or channel.
     Event {
-        /// The id in the channel's name.
-        id: u64,
+        /// Where.
+        source: Source,
         /// The event's name without `App\Events\`.
         name: String,
         /// Its contents.
@@ -73,12 +96,17 @@ struct Raw {
     data: Value,
 }
 
-/// The number in `chatrooms.1.v2`, `chatroom_1`, `channel.1` and the like.
-fn channel_id(channel: &str) -> Option<u64> {
-    channel
-        .split(['.', '_'])
+/// What `chatrooms.1.v2`, `chatroom_1`, `channel.1` and the like stand for.
+fn source(channel: &str) -> Option<Source> {
+    let id = channel
+        .split(['.', '_', '-'])
         .find_map(|part| part.parse().ok())
-        .filter(|&id| id > 0)
+        .filter(|&id| id > 0)?;
+    Some(if channel.starts_with("chatroom") {
+        Source::Chatroom(id)
+    } else {
+        Source::Channel(id)
+    })
 }
 
 /// Reads one text frame.
@@ -101,14 +129,14 @@ pub fn parse(text: &str) -> Frame {
         },
         "pusher_internal:subscription_succeeded" => {
             let chat = raw.channel.starts_with("chatrooms.") && raw.channel.ends_with(".v2");
-            match channel_id(&raw.channel) {
-                Some(chatroom_id) if chat => Frame::Joined { chatroom_id },
+            match source(&raw.channel) {
+                Some(Source::Chatroom(chatroom_id)) if chat => Frame::Joined { chatroom_id },
                 _ => Frame::Other,
             }
         }
-        event => match channel_id(&raw.channel) {
-            Some(id) => Frame::Event {
-                id,
+        event => match source(&raw.channel) {
+            Some(source) => Frame::Event {
+                source,
                 name: event
                     .strip_prefix("App\\Events\\")
                     .unwrap_or(event)

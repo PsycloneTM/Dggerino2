@@ -41,6 +41,8 @@ const BAR_GAP: f32 = 4.0;
 
 pub(super) struct NameList {
     kind: NameKind,
+    /// Whether they are Kick's.
+    kick: bool,
     /// The bytes of the input that a choice replaces.
     range: Range<usize>,
     /// Those bytes.
@@ -66,10 +68,16 @@ impl NameList {
             return None;
         }
         let names = self.names.as_ref()?;
+        // Kick only tells users of a mention with it
+        let at_sign = if self.kick && self.kind == NameKind::User {
+            "@"
+        } else {
+            ""
+        };
         let candidates = self
             .found
             .iter()
-            .map(|&at| names.get(at).map(|(name, _)| format!("{name} ")))
+            .map(|&at| names.get(at).map(|(name, _)| format!("{at_sign}{name} ")))
             .collect::<Option<Vec<_>>>()?;
         Cycle::chosen(text, self.range.clone(), candidates, index)
     }
@@ -136,10 +144,10 @@ impl ChatWindow {
                 self.filter_names(cx);
             }
             _ => {
-                // Fails only if the chat thread is gone.
-                let _ = self.typed.send(Command::Names(kind));
+                let source = self.active_kick();
                 self.names = Some(NameList {
                     kind,
+                    kick: source.is_some(),
                     range,
                     query,
                     names: None,
@@ -149,6 +157,13 @@ impl ChatWindow {
                     wheel: 0.0,
                     images: Default::default(),
                 });
+                if let Some(slug) = source {
+                    let names = self.kick.names(&slug, kind);
+                    self.names_arrived(kind, names, cx);
+                } else {
+                    // Fails only if the chat thread is gone.
+                    let _ = self.typed.send(Command::Names(kind));
+                }
                 cx.notify();
             }
         }
@@ -301,7 +316,14 @@ impl ChatWindow {
         // `topRight` of the picture is its last column
         row.pl(px(MARGIN + width - 1.0 + MARGIN))
             .child(picture)
-            .child(format!("{name} - Destiny.gg"))
+            .child(format!(
+                "{name} - {}",
+                if list.kick {
+                    "Kick Emote"
+                } else {
+                    "Destiny.gg"
+                }
+            ))
     }
 
     /// The popup, above the middle of the input box.
@@ -384,6 +406,7 @@ mod tests {
         let query = text[range.clone()].to_owned();
         NameList {
             kind,
+            kick: false,
             range,
             found: listed_names(kind, &query, words, options),
             query,

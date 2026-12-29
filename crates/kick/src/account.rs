@@ -67,6 +67,8 @@ pub struct Endpoints {
     pub proxy: String,
     /// The public API.
     pub api: String,
+    /// The site's channel descriptions, which name an account's number.
+    pub channels: String,
     /// Where the browser's answer is waited for; 0 takes any free port.
     pub port: u16,
 }
@@ -78,6 +80,7 @@ impl Default for Endpoints {
             token: "https://id.kick.com/oauth/token".to_owned(),
             proxy: PROXY.to_owned(),
             api: "https://api.kick.com/public/v1".to_owned(),
+            channels: crate::api::CHANNELS.to_owned(),
             port: REDIRECT_PORT,
         }
     }
@@ -213,7 +216,8 @@ fn failure(result: &NetworkResult) -> String {
     }
 }
 
-async fn answer(request: chat_net::RequestBuilder) -> Result<Value, String> {
+/// The answer to `request`, if it is not a refusal.
+pub(crate) async fn succeed(request: chat_net::RequestBuilder) -> Result<NetworkResult, String> {
     let result = request
         .timeout(20_000)
         .send()
@@ -222,7 +226,12 @@ async fn answer(request: chat_net::RequestBuilder) -> Result<Value, String> {
     if !result.is_success() {
         return Err(failure(&result));
     }
-    result
+    Ok(result)
+}
+
+async fn answer(request: chat_net::RequestBuilder) -> Result<Value, String> {
+    succeed(request)
+        .await?
         .parse_json()
         .ok_or_else(|| "Kick's answer could not be read.".to_owned())
 }

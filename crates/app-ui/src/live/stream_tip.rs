@@ -109,7 +109,7 @@ impl Render for StreamTip {
             div().child(format!(
                 "Live for {} with {} viewers",
                 stream.uptime(),
-                super::grouped(stream.viewers)
+                chat_util::helpers::grouped(stream.viewers)
             ))
         };
         tip.when(!title.is_empty(), |tip| {

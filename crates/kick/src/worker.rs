@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-//! Does what needs an account, one thing after the other: signing in and sending.
+//! Does what needs an account, one thing after the other: signing in, sending and moderating.
 
 use std::collections::HashMap;
 
@@ -9,6 +9,7 @@ use tokio::sync::mpsc::UnboundedReceiver;
 use url::Url;
 
 use crate::account::{Account, Endpoints, Method, refresh, send_message, sign_in};
+use crate::moderation::{Action, moderate};
 
 /// What the application asks for.
 #[derive(Debug)]
@@ -28,6 +29,17 @@ pub enum Command {
         /// The channel, to report a failure in.
         slug: String,
     },
+    /// Do what a moderator asked for.
+    Moderate {
+        /// Who asked.
+        account: Box<Account>,
+        /// The streamer's account.
+        broadcaster: u64,
+        /// What to do.
+        action: Action,
+        /// The channel, to report a failure in.
+        slug: String,
+    },
 }
 
 /// What came of it.
@@ -39,8 +51,8 @@ pub enum Event {
     SignedIn(Result<Box<Account>, String>),
     /// An account has new tokens, which are to be kept.
     Renewed(Box<Account>),
-    /// A message was not sent.
-    SendFailed {
+    /// A message was not sent, or a moderator's action not done.
+    Failed {
         /// The channel.
         slug: String,
         /// Why.
@@ -120,7 +132,24 @@ pub async fn run<R: Fn(Event) + Clone + Send + Sync + 'static>(
                     Err(reason) => Err(reason),
                 };
                 if let Err(reason) = sent {
-                    report(Event::SendFailed { slug, reason });
+                    let reason = format!("Failed to send message: {reason}");
+                    report(Event::Failed { slug, reason });
+                }
+            }
+            Command::Moderate {
+                account,
+                broadcaster,
+                action,
+                slug,
+            } => {
+                let done = match fresh(&network, &endpoints, &mut newest, *account, &report).await {
+                    Ok(account) => {
+                        moderate(&network, &endpoints, &account, broadcaster, &action).await
+                    }
+                    Err(reason) => Err(reason),
+                };
+                if let Err(reason) = done {
+                    report(Event::Failed { slug, reason });
                 }
             }
         }

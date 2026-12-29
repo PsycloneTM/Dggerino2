@@ -80,6 +80,7 @@ async fn joins_reads_and_connects_again() {
 
     let config = Config {
         socket: Url::parse(&format!("ws://{address}")).expect("url"),
+        emotes: format!("{channels}/emotes"),
         channels,
     };
     let network = NetworkClient::new().expect("network");

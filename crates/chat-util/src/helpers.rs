@@ -103,6 +103,20 @@ pub mod detail {
     }
 }
 
+/// `4995` as `4,995` (`localizeNumbers`, for English).
+#[must_use]
+pub fn grouped(number: u64) -> String {
+    let digits = number.to_string();
+    let mut out = String::new();
+    for (index, digit) in digits.chars().enumerate() {
+        if index > 0 && (digits.len() - index).is_multiple_of(3) {
+            out.push(',');
+        }
+        out.push(digit);
+    }
+    out
+}
+
 /// Parses a duration such as `"1w 2h"`, `"5s3h4w"`, `"5 days 12 hours"`, or a bare number
 /// (multiplied by `no_unit_multiplier`). Units are lowercase `w d h m s` (+ `mo`, long forms).
 /// Returns seconds, or -1 if the input is invalid.

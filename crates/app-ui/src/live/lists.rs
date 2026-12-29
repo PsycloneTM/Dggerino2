@@ -452,7 +452,7 @@ impl ChatWindow {
     }
 
     /// Shows another page of the emote menu.
-    fn open_emote_tab(&mut self, tab: EmoteTab, cx: &mut Context<Self>) {
+    pub(super) fn open_emote_tab(&mut self, tab: EmoteTab, cx: &mut Context<Self>) {
         self.emote_tab = tab;
         self.fill_emotes(cx);
     }

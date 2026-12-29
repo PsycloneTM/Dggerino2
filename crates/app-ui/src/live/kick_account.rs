@@ -6,7 +6,7 @@ use std::path::Path;
 
 use app_core::SettingsStore;
 use gpui::prelude::*;
-use gpui::{ClickEvent, ClipboardItem, Context, Div, Entity, Task, div, rgb};
+use gpui::{ClickEvent, ClipboardItem, Context, Entity, Task, div, rgb};
 use kick::account::{Account, Endpoints, Method, REDIRECT_URI};
 use kick::worker::{self, Command, Event};
 use serde_json::{Value, json};
@@ -187,9 +187,7 @@ impl ChatWindow {
                     save(file, Some(&account), None, &accounts.current);
                 }
             }
-            Event::SendFailed { slug, reason } => {
-                self.kick_notice(&slug, &format!("Failed to send message: {reason}"), cx);
-            }
+            Event::Failed { slug, reason } => self.kick_notice(&slug, &reason, cx),
         }
         cx.notify();
     }
@@ -304,16 +302,8 @@ impl ChatWindow {
         } else {
             parts.push(self.kick_proxy_note().into_any_element());
         }
-        parts.push(
-            self.settings_button("kick-start", "Start", true)
-                .h(self.scaled(25.0))
-                .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.sign_in_to_kick(cx)))
-                .into_any_element(),
-        );
-        if let Some(status) = &accounts.status {
-            parts.push(div().child(status.clone()).into_any_element());
-        }
-        if let Some(page) = accounts.page.clone() {
+        // the page may be opened again by hand while its answer is waited for
+        let row = if let Some(page) = accounts.page.clone() {
             let copy = self
                 .settings_button("kick-copy", "Copy URL", true)
                 .flex_1()
@@ -326,8 +316,18 @@ impl ChatWindow {
                 .flex_1()
                 .h(self.scaled(25.0))
                 .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.cancel_kick_sign_in(cx)));
-            let row: Div = div().flex().gap(self.scaled(6.0)).child(copy).child(cancel);
-            parts.push(row.into_any_element());
+            div().child(copy).child(cancel)
+        } else {
+            div().child(
+                self.settings_button("kick-start", "Start", true)
+                    .flex_1()
+                    .h(self.scaled(25.0))
+                    .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.sign_in_to_kick(cx))),
+            )
+        };
+        parts.push(row.flex().gap(self.scaled(6.0)).into_any_element());
+        if let Some(status) = &accounts.status {
+            parts.push(div().child(status.clone()).into_any_element());
         }
         parts
     }

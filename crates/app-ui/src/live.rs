@@ -47,6 +47,7 @@ mod history_search;
 mod hotkeys;
 mod kick_account;
 mod kick_chat;
+mod kick_prediction;
 mod lists;
 mod login;
 mod menus;
@@ -1645,7 +1646,7 @@ impl ChatWindow {
                 cx.notify();
             }
         }
-        if self.poll.tick(now) {
+        if self.poll.tick(now) | self.kick.tick_predictions() {
             cx.notify();
         }
         if now.duration_since(self.cleaned) >= IMAGE_POOL_CLEANUP_INTERVAL {
@@ -1899,10 +1900,18 @@ impl ChatWindow {
 
     /// Opens the list's window and asks for fresh rows.
     fn open_list(&mut self, kind: PanelKind, cx: &mut Context<Self>) {
-        // Fails only if the chat thread is gone.
-        let _ = self.typed.send(Command::List(kind));
+        let kick = kind == PanelKind::Emotes && self.active_kick().is_some();
+        if !kick {
+            // Fails only if the chat thread is gone.
+            let _ = self.typed.send(Command::List(kind));
+        }
         if kind == PanelKind::Emotes && !self.popup_open(PopupKind::List(kind), cx) {
             self.reset_emotes(cx);
+        }
+        if kick {
+            self.emotes = self.kick.emote_entries();
+            // they are free for all, and on that page
+            self.open_emote_tab(lists::EmoteTab::Channel, cx);
         }
         self.open_popup(PopupKind::List(kind), cx);
     }
@@ -2086,6 +2095,7 @@ impl ChatWindow {
                 self.header_button("header-pin", pin, (2.0, 2.0), 2.0)
                     .on_click(cx.listener(Self::toggle_pin))
             }))
+            .children(kick.and_then(|slug| self.prediction_button(slug, cx)))
             .children(dgg.then(|| {
                 self.header_button("header-viewers", viewers, (3.0, 3.0), 4.0)
                     .debug_selector(|| "header-viewers".to_owned())
@@ -2723,6 +2733,15 @@ impl ChatWindow {
             }
             _ => {
                 self.cycle = None;
+                if let Some(slug) = self.active_kick() {
+                    let of = |kind| {
+                        let names = self.kick.names(&slug, kind);
+                        names.into_iter().map(|(name, _)| name).collect::<Vec<_>>()
+                    };
+                    let (emotes, nicks) = (of(NameKind::Emote), of(NameKind::User));
+                    self.start_completion(&text, cursor, &emotes, &nicks, window, cx);
+                    return;
+                }
                 // Fails only if the chat thread is gone.
                 let _ = self.typed.send(Command::Complete { text, cursor });
             }
@@ -2831,9 +2850,16 @@ impl ChatWindow {
     /// `text` with the user's own command filled in, if it starts with one.
     fn expanded(&self, text: &str) -> String {
         let account = self.accounts.current();
+        let kick = self.active_kick();
+        let my_name = if kick.is_some() {
+            let account = self.kick_accounts.current();
+            account.map(|account| account.username.as_str())
+        } else {
+            (!account.is_anonymous()).then(|| account.username())
+        };
         let variables = Variables {
-            channel: "destiny.gg",
-            my_name: (!account.is_anonymous()).then(|| account.username()),
+            channel: kick.as_deref().unwrap_or("destiny.gg"),
+            my_name,
             ..Default::default()
         };
         self.commands()
@@ -2873,7 +2899,9 @@ fn header_title(stream: &DggStreamInfo, parts: HeaderParts) -> String {
     let words = |text: &str| text.split_whitespace().collect::<Vec<_>>().join(" ");
     let chosen = [
         parts.uptime.then(|| stream.uptime()),
-        parts.viewers.then(|| grouped(stream.viewers)),
+        parts
+            .viewers
+            .then(|| chat_util::helpers::grouped(stream.viewers)),
         parts.game.then(|| stream.game.clone()),
         parts.title.then(|| words(&stream.title)),
     ];
@@ -2882,19 +2910,6 @@ fn header_title(stream: &DggStreamInfo, parts: HeaderParts) -> String {
         title.push_str(&part);
     }
     title
-}
-
-/// `4995` as `4,995`.
-fn grouped(number: u64) -> String {
-    let digits = number.to_string();
-    let mut out = String::new();
-    for (index, digit) in digits.chars().enumerate() {
-        if index > 0 && (digits.len() - index).is_multiple_of(3) {
-            out.push(',');
-        }
-        out.push(digit);
-    }
-    out
 }
 
 /// The chat's own view, and the window's ear on it.

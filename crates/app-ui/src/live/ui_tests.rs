@@ -1089,7 +1089,58 @@ fn a_kick_split_shows_its_own_chat(cx: &mut TestAppContext) {
     assert_eq!((broadcaster, &*content, &*slug), (2, "hello", "streamer"));
     assert_eq!(chat.text(), "");
     // a command is not said for all to read
-    chat.insert("/ban someone");
+    chat.insert("/nonsense");
     chat.press("enter");
     assert!(sent.try_recv().is_err());
+    assert_eq!(chat.text(), "/nonsense");
+    for _ in 0.."/nonsense".len() {
+        chat.press("backspace");
+    }
+    chat.insert("/ban someone being rude");
+    chat.press("enter");
+    let Ok(kick::worker::Command::Moderate { action, .. }) = sent.try_recv() else {
+        panic!("not moderated");
+    };
+    let ban = kick::moderation::Action::Ban {
+        user: "someone".to_owned(),
+        minutes: None,
+        reason: "being rude".to_owned(),
+    };
+    assert_eq!(action, ban);
+
+    // an emote is offered by its name and sent as Kick writes it
+    chat.cx.update(|gpui_window, cx| {
+        window.update(cx, |chat, cx| {
+            let emotes = vec![("7".to_owned(), "catKISS".to_owned())];
+            chat.kick_event(kick::client::Event::Emotes(emotes), gpui_window, cx);
+        });
+    });
+    chat.insert("hi catK");
+    chat.press("tab");
+    assert_eq!(chat.text(), "hi catKISS ");
+    chat.press("enter");
+    let Ok(kick::worker::Command::Send { content, .. }) = sent.try_recv() else {
+        panic!("not sent");
+    };
+    assert_eq!(content, "hi [emote:7:catKISS]");
+
+    // a prediction is shown until its button hides it
+    let event = json!({"prediction": {
+        "id": "p", "title": "Win?", "state": "ACTIVE",
+        "outcomes": [{"id": "y", "title": "Yes", "total_vote_amount": 3, "vote_count": 1}],
+    }});
+    chat.insert(&format!("/debug-kick-raw-event PredictionCreated {event}"));
+    chat.press("enter");
+    chat.cx.run_until_parked();
+    let shown = |chat: &mut Chat| {
+        chat.window.read_with(chat.cx, |chat, _| {
+            let shown = chat.kick.prediction("streamer").unwrap();
+            shown.visible().is_some()
+        })
+    };
+    assert!(shown(&mut chat));
+    let button = chat.bounds("header-prediction");
+    chat.cx
+        .simulate_click(button.center(), Modifiers::default());
+    assert!(!shown(&mut chat));
 }
