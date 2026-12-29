@@ -27,6 +27,8 @@ pub trait KickHost<Img, Set> {
 
     /// The badge with this image and name.
     fn badge(&self, url: &str, title: &str) -> EmotePtr<Set>;
+    /// The badge bundled as `kick/badges/{file}-18.webp` and `-36.webp`.
+    fn site_badge(&self, file: &str, title: &str) -> EmotePtr<Set>;
 }
 
 #[derive(Deserialize)]
@@ -68,6 +70,8 @@ struct Badge {
     text: String,
     #[serde(default)]
     count: Option<u64>,
+    #[serde(default)]
+    sort_order: u64,
 }
 
 #[derive(Deserialize)]
@@ -167,15 +171,63 @@ fn append_badges<Img, Set>(
             BadgeVariant::Plain,
         ));
     }
-    for badge in identity.badges.iter().filter(|b| b.kind == "subscriber") {
-        if let Some(image) = channel.subscriber_badge(badge.count.unwrap_or(1)) {
-            builder.append(MessageElement::badge(
-                host.badge(&image.url, &badge.text),
-                MessageElementFlags::BADGE_SUBSCRIPTION,
-                BadgeVariant::Plain,
-            ));
-        }
+    let mut listed: Vec<&Badge> = identity.badges.iter().collect();
+    listed.sort_by_key(|badge| badge.sort_order);
+    for badge in listed {
+        let count = badge.count.unwrap_or(1);
+        // the channel's own image for a subscriber, if it has one
+        let own = (badge.kind == "subscriber")
+            .then(|| channel.subscriber_badge(count))
+            .flatten();
+        let (emote, flags) = if let Some(image) = own {
+            let emote = host.badge(&image.url, &badge.text);
+            (emote, MessageElementFlags::BADGE_SUBSCRIPTION)
+        } else if let Some(step) = gift_step(&badge.kind, count) {
+            let plural = if count == 1 { "" } else { "s" };
+            let title = format!("Gifted {count} sub{plural}");
+            let emote = host.site_badge(&format!("gift-{step}"), &title);
+            (emote, MessageElementFlags::BADGE_VANITY)
+        } else if let Some((title, flags)) = site_badge(&badge.kind) {
+            (host.site_badge(&badge.kind, title), flags)
+        } else {
+            continue;
+        };
+        builder.append(MessageElement::badge(emote, flags, BadgeVariant::Plain));
     }
+}
+
+/// The numbers of gifted subscriptions that have a badge of their own.
+const GIFT_STEPS: [u64; 28] = [
+    1, 5, 10, 25, 50, 100, 150, 200, 250, 300, 350, 400, 450, 500, 550, 600, 650, 700, 750, 800,
+    850, 900, 950, 1000, 2000, 3000, 4000, 5000,
+];
+
+/// The badge for `count` gifted subscriptions, if `kind` is about them.
+fn gift_step(kind: &str, count: u64) -> Option<u64> {
+    (kind == "sub_gifter")
+        .then(|| GIFT_STEPS.iter().rev().find(|&&step| step <= count))
+        .flatten()
+        .copied()
+}
+
+/// The site's own badges (`KickBadges::lookup`).
+fn site_badge(kind: &str) -> Option<(&'static str, MessageElementFlags)> {
+    use MessageElementFlags as Flags;
+    Some(match kind {
+        "bot" => ("Bot", Flags::BADGE_VANITY),
+        "broadcaster" => ("Broadcaster", Flags::BADGE_CHANNEL_AUTHORITY),
+        "founder" => ("Founder", Flags::BADGE_SUBSCRIPTION),
+        "moderator" => ("Moderator", Flags::BADGE_CHANNEL_AUTHORITY),
+        "og" => ("OG", Flags::BADGE_VANITY),
+        "sidekick" => ("Sidekick", Flags::BADGE_VANITY),
+        "staff" => ("Staff", Flags::BADGE_GLOBAL_AUTHORITY),
+        "sub_gifter" => ("Sub Gifter", Flags::BADGE_VANITY),
+        "subscriber" => ("Subscriber", Flags::BADGE_SUBSCRIPTION),
+        "trainwreckstv" => ("TrainwrecksTV", Flags::BADGE_VANITY),
+        "verified" => ("Verified", Flags::BADGE_VANITY),
+        "vip" => ("VIP", Flags::BADGE_CHANNEL_AUTHORITY),
+        _ => return None,
+    })
 }
 
 /// The line above a reply that says what it answers.

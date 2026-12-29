@@ -3,6 +3,7 @@
 //! `chat-images` images.
 
 use std::{
+    borrow::Cow,
     collections::HashMap,
     path::PathBuf,
     sync::{
@@ -28,12 +29,13 @@ use dgg::{
         words::{EmoteFactory, WordPart},
     },
 };
+use gpui::AssetSource as _;
 use tokio::sync::{
     Semaphore,
     mpsc::{UnboundedSender, unbounded_channel},
 };
 
-use crate::{image_cache::ImageCache, overlay_text::OverlayText};
+use crate::{icons::Icons, image_cache::ImageCache, overlay_text::OverlayText};
 
 /// Images fetched and decoded at the same time.
 const PARALLEL_LOADS: usize = 8;
@@ -70,8 +72,14 @@ async fn fetch(network: &NetworkClient, url: &str) -> Option<Vec<u8>> {
     }
 }
 
-/// The image at `url`, from the cache or else from the network.
+/// Starts the address of an image below `resources/`, as Qt writes one.
+const BUNDLED: &str = ":/";
+
+/// The image at `url`: a bundled one, or from the cache or else from the network.
 async fn load(network: &NetworkClient, cache: Option<ImageCache>, url: String) -> Option<Vec<u8>> {
+    if let Some(path) = url.strip_prefix(BUNDLED) {
+        return Icons.load(path).ok().flatten().map(Cow::into_owned);
+    }
     let Some(cache) = cache else {
         return fetch(network, &url).await;
     };
@@ -225,6 +233,19 @@ pub(crate) fn kick_badge(url: &str, title: &str) -> EmotePtr<ImageSet> {
         size: 18,
     };
     emote(title, title, &source, None)
+}
+
+/// A badge of Kick's that the application carries.
+pub(crate) fn kick_site_badge(file: &str, title: &str) -> EmotePtr<ImageSet> {
+    let of = |side: u16, scale| {
+        let url = format!("{BUNDLED}kick/badges/{file}-{side}.webp");
+        let size = (u32::from(side), u32::from(side));
+        Image::from_url(&Url::from(url.as_str()), scale, Some(size))
+    };
+    let images = ImageSet::new(of(18, 1.0), of(36, 0.5), Image::empty());
+    let mut emote = Emote::new(title, images);
+    emote.tooltip = Tooltip::from(title);
+    Arc::new(emote)
 }
 
 /// Makes the real images of the DGG builders.

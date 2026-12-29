@@ -65,6 +65,10 @@ impl KickHost<ImagePtr, ImageSet> for Host {
     fn badge(&self, url: &str, title: &str) -> EmotePtr<ImageSet> {
         emotes::kick_badge(url, title)
     }
+
+    fn site_badge(&self, file: &str, title: &str) -> EmotePtr<ImageSet> {
+        emotes::kick_site_badge(file, title)
+    }
 }
 
 fn system(text: &str) -> ChatMessage {

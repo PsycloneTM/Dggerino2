@@ -33,6 +33,10 @@ impl KickHost<(), ()> for Host {
     fn badge(&self, url: &str, _title: &str) -> EmotePtr<()> {
         Arc::new(Emote::new(url, ()))
     }
+
+    fn site_badge(&self, file: &str, title: &str) -> EmotePtr<()> {
+        Arc::new(Emote::new(format!("{file}/{title}"), ()))
+    }
 }
 
 const MESSAGE: &str = r##"{"event":"App\\Events\\ChatMessageEvent","data":"{\"id\":\"5dbee9b9-0000\",\"chatroom_id\":22,\"content\":\"hi [emote:37226:KEKW]\",\"type\":\"message\",\"created_at\":\"2026-12-29T02:05:38+00:00\",\"sender\":{\"id\":7,\"username\":\"Some_User\",\"slug\":\"some-user\",\"identity\":{\"color\":\"#FF9D00\",\"badges\":[{\"type\":\"subscriber\",\"text\":\"Subscriber\",\"count\":3,\"sort_order\":9}],\"badges_v2\":[{\"name\":\"level\",\"badge_type\":\"global\",\"image_url\":\"https://example.test/level.png\",\"selected\":true}]}},\"metadata\":{\"message_ref\":\"1\"}}","channel":"chatrooms.22.v2"}"##;
@@ -97,6 +101,26 @@ fn a_reply_quotes_what_it_answers() {
     assert_eq!(message.message_text, "yes");
     let shown = shown(&message);
     assert_eq!(shown[..2], ["Replying to", "@Some_User:"]);
+}
+
+#[test]
+fn the_sites_badges_in_their_order() {
+    let channel = parse_channel(CHANNEL).expect("channel");
+    let mut said = data(MESSAGE, "ChatMessageEvent");
+    said["sender"]["identity"]["badges"] = json!([
+        {"type": "sub_gifter", "text": "Sub Gifter", "count": 7, "sort_order": 3},
+        {"type": "unknown", "text": "New", "sort_order": 2},
+        {"type": "moderator", "text": "Moderator", "sort_order": 1},
+    ]);
+    let message = chat_message(&said, &channel, &Host).expect("line");
+    assert_eq!(
+        shown(&message)[1..4],
+        [
+            "https://example.test/level.png",
+            "moderator/Moderator",
+            "gift-5/Gifted 7 subs",
+        ]
+    );
 }
 
 #[test]
