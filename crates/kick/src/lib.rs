@@ -6,6 +6,7 @@
 //! Ported so far: the chat socket's frames ([`socket`]), the channel lookup ([`api`]), the chat
 //! and ban lines ([`builder`]) and the connection that reads chat ([`client`]).
 
+pub mod account;
 pub mod api;
 pub mod builder;
 pub mod client;

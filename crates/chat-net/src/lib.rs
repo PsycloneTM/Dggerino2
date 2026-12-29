@@ -26,7 +26,7 @@ pub use backoff::{fetch_with_backoff, fetch_with_backoff_result};
 pub use diagnostics::{NetworkDiagnostics, NetworkDiagnosticsSnapshot};
 pub use http_server::{HttpResponse, HttpServer};
 pub use pubsub::{PubSubManager, Subscription};
-pub use request::{NetworkClient, parse_header_list};
+pub use request::{NetworkClient, RequestBuilder, parse_header_list};
 pub use result::NetworkResult;
 pub use types::NetworkRequestType;
 pub use websocket::{

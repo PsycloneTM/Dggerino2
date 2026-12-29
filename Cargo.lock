@@ -3486,6 +3486,7 @@ dependencies = [
  "chat-net",
  "chat-util",
  "futures-util",
+ "jiff",
  "serde",
  "serde_json",
  "tokio",
