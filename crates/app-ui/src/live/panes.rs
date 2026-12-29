@@ -1,26 +1,77 @@
 // SPDX-License-Identifier: MIT
-//! Each destiny.gg split has its own view, input box and sent messages. `ChatWindow::view`,
+//! Each split with a chat has its own view, input box and sent messages. `ChatWindow::view`,
 //! `input` and `history` are those of the split last selected, so what acts on "the chat" acts
 //! there.
 
-use app_core::{input_history::InputHistory, notebook::TabId};
-use gpui::{Context, Entity, Subscription, Window};
+use app_core::{
+    input_history::InputHistory,
+    notebook::TabId,
+    window_layout::{LayoutNode, Node, SplitDescriptor},
+};
+use gpui::{Context, Entity, EntityId, Subscription, Window};
 
 use super::{
     BannerView, ChatMessage, ChatWindow, chat_input_style, chat_view, filters::SplitFilters,
-    menu_commands, scrollback, tabs,
+    menu_commands, scrollback, stream_tip::HeaderThumbnail, tabs, twitch::is_twitch,
 };
 use crate::input;
+use crate::twitch::{Chat, Listening};
+
+/// The channel that a pane shows, as saved.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) struct Source {
+    pub(super) kind: String,
+    pub(super) channel: String,
+}
+
+impl Source {
+    pub(super) fn of(split: &SplitDescriptor) -> Self {
+        Self {
+            kind: split.kind.clone(),
+            channel: split.channel.clone(),
+        }
+    }
+
+    fn is_dgg(&self) -> bool {
+        self.kind == "dgg"
+    }
+}
+
+/// The Twitch chat of a pane.
+pub(super) struct TwitchPane {
+    pub(super) chat: Chat,
+    /// The picture of its stream, for the header.
+    pub(super) thumbnail: HeaderThumbnail,
+    _listening: Listening,
+}
 
 pub(super) struct Pane {
     pub(super) view: Entity<BannerView>,
     pub(super) input: Entity<input::TextInput>,
+    pub(super) source: Source,
+    /// `None` for destiny.gg.
+    pub(super) twitch: Option<TwitchPane>,
     /// The ids of the split's filters, as saved.
     pub(super) filter_ids: Vec<String>,
     pub(super) filters: SplitFilters,
     /// Swapped into the window while this split is the selected one.
     history: InputHistory,
     _events: [Subscription; 2],
+}
+
+impl Pane {
+    pub(super) fn is_dgg(&self) -> bool {
+        self.source.is_dgg()
+    }
+
+    /// The messages of its Twitch channel that its filters let through.
+    pub(super) fn twitch_messages(&self) -> Vec<ChatMessage> {
+        let messages = self.twitch.as_ref();
+        let messages = messages.map(|twitch| twitch.chat.channel().message_snapshot());
+        let mut messages = messages.unwrap_or_default();
+        messages.retain(|message| self.filters.shows(message));
+        messages
+    }
 }
 
 /// The input box's hint for the account `name`.
@@ -32,12 +83,45 @@ pub(super) fn placeholder(name: &str) -> String {
     }
 }
 
+/// Whether a split below `node` shows something of Twitch.
+fn shows_twitch(node: &LayoutNode) -> bool {
+    match &node.node {
+        Node::Split(split) => is_twitch(&split.kind),
+        Node::Container { items, .. } => items.iter().any(shows_twitch),
+    }
+}
+
 impl ChatWindow {
     /// The panes of every tab of every window.
     fn all_panes(&self) -> impl Iterator<Item = &Pane> {
         std::iter::once(&self.panes)
             .chain(self.parked.iter().map(|surface| &surface.panes))
             .flat_map(|panes| panes.values().flatten().flatten())
+    }
+
+    /// The pane with the view of this ID, on any tab.
+    pub(super) fn pane_of(&self, view: EntityId) -> Option<&Pane> {
+        self.all_panes().find(|pane| pane.view.entity_id() == view)
+    }
+
+    pub(super) fn pane_of_mut(&mut self, view: EntityId) -> Option<&mut Pane> {
+        let parked = self.parked.iter_mut().map(|surface| &mut surface.panes);
+        std::iter::once(&mut self.panes)
+            .chain(parked)
+            .flat_map(|panes| panes.values_mut().flatten().flatten())
+            .find(|pane| pane.view.entity_id() == view)
+    }
+
+    /// The input boxes of the splits that `which` picks.
+    pub(super) fn inputs_of(&self, which: impl Fn(&Pane) -> bool) -> Vec<Entity<input::TextInput>> {
+        let panes = self.all_panes().filter(|pane| which(pane));
+        panes.map(|pane| pane.input.clone()).collect()
+    }
+
+    /// The views of the splits that show destiny.gg.
+    pub(super) fn dgg_views(&self) -> Vec<Entity<BannerView>> {
+        let panes = self.all_panes().filter(|pane| pane.is_dgg());
+        panes.map(|pane| pane.view.clone()).collect()
     }
 
     /// Every split's view, on any tab.
@@ -56,7 +140,7 @@ impl ChatWindow {
         panes.get(index)?.as_ref()
     }
 
-    /// Adds a message to every split, and keeps it for splits added later.
+    /// Adds a message to every destiny.gg split, and keeps it for splits added later.
     pub(super) fn push_message(&mut self, message: ChatMessage, cx: &mut Context<Self>) {
         if self.backlog.len() >= scrollback() {
             self.backlog.pop_front();
@@ -65,7 +149,7 @@ impl ChatWindow {
         self.push_card_message(&message, cx);
         let shown: Vec<_> = self
             .all_panes()
-            .filter(|pane| pane.filters.shows(&message))
+            .filter(|pane| pane.is_dgg() && pane.filters.shows(&message))
             .map(|pane| pane.view.clone())
             .collect();
         for view in shown {
@@ -85,7 +169,7 @@ impl ChatWindow {
         // a split whose filters reject the new version keeps the old one
         let views: Vec<_> = self
             .all_panes()
-            .filter(|pane| pane.filters.shows(&replacement))
+            .filter(|pane| pane.is_dgg() && pane.filters.shows(&replacement))
             .map(|pane| pane.view.clone())
             .collect();
         for view in views {
@@ -129,16 +213,26 @@ impl ChatWindow {
         }
     }
 
-    fn new_pane(&self, filter_ids: &[String], window: &mut Window, cx: &mut Context<Self>) -> Pane {
-        let filters = SplitFilters::new(&self.rules, &self.user_name, filter_ids);
+    /// Who the user is where `source` comes from.
+    fn user_of(&self, source: &Source) -> String {
+        if source.is_dgg() {
+            self.user_name.clone()
+        } else {
+            self.twitch_name()
+        }
+    }
+
+    fn new_pane(
+        &self,
+        split: &SplitDescriptor,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Pane {
         let (view, view_events) = chat_view(&self.appearance, window, cx);
         let hide = self.hide_settings();
         view.update(cx, |view, cx| {
             view.set_hide(hide, cx);
             view.set_menu_commands(menu_commands(self.rules.clone()));
-            for message in self.backlog.iter().filter(|message| filters.shows(message)) {
-                view.push(message.clone(), cx);
-            }
         });
         let input = input::new(
             "",
@@ -148,21 +242,56 @@ impl ChatWindow {
             cx,
         );
         input.update(cx, |input, _| input.set_chat_draft());
-        let hint = placeholder(&self.user_name);
-        input.update(cx, |input, cx| input.set_placeholder(hint, cx));
         let input_events = cx.observe(&input, |this: &mut Self, input, cx| {
             if input == this.input {
                 this.update_names(cx);
             }
         });
-        Pane {
+        let mut pane = Pane {
             view,
             input,
-            filter_ids: filter_ids.to_vec(),
-            filters,
+            source: Source::of(split),
+            twitch: None,
+            filter_ids: split.filters.clone(),
+            filters: SplitFilters::default(),
             history: InputHistory::default(),
             _events: [view_events, input_events],
-        }
+        };
+        self.show_source(&mut pane, cx);
+        pane
+    }
+
+    /// Has the pane show the channel of its `source` (`Split::setChannel`).
+    fn show_source(&self, pane: &mut Pane, cx: &mut Context<Self>) {
+        let user = self.user_of(&pane.source);
+        pane.filters = SplitFilters::new(&self.rules, &user, &pane.filter_ids);
+        let split = SplitDescriptor {
+            kind: pane.source.kind.clone(),
+            channel: pane.source.channel.clone(),
+            ..SplitDescriptor::default()
+        };
+        let twitch = self.twitch.as_ref().zip(self.twitch_chat(&split));
+        // listens before the messages are read, so that none is missed
+        pane.twitch = twitch.map(|(twitch, chat)| TwitchPane {
+            _listening: twitch.listen(pane.view.entity_id(), &chat),
+            chat,
+            thumbnail: HeaderThumbnail::default(),
+        });
+        let messages: Vec<_> = if pane.is_dgg() {
+            let shown = self.backlog.iter().filter(|line| pane.filters.shows(line));
+            shown.cloned().collect()
+        } else {
+            pane.twitch_messages()
+        };
+        pane.view.update(cx, |view, cx| {
+            view.clear_messages(cx);
+            for message in messages {
+                view.push(message, cx);
+            }
+        });
+        let hint = placeholder(&user);
+        pane.input
+            .update(cx, |input, cx| input.set_placeholder(hint, cx));
     }
 
     /// Makes the panes of `tab` and returns the selected split's view and input. Does not change
@@ -185,8 +314,18 @@ impl ChatWindow {
         let mut panes = self.panes.remove(&tab).unwrap_or_default();
         panes.resize_with(splits.len(), || None);
         for (pane, split) in panes.iter_mut().zip(&splits) {
-            if split.kind == "dgg" && pane.is_none() {
-                *pane = Some(self.new_pane(&split.filters, window, cx));
+            if split.kind != "dgg" && !is_twitch(&split.kind) {
+                *pane = None;
+                continue;
+            }
+            match pane {
+                Some(pane) if pane.source != Source::of(split) => {
+                    pane.source = Source::of(split);
+                    pane.filter_ids.clone_from(&split.filters);
+                    self.show_source(pane, cx);
+                }
+                Some(_) => {}
+                None => *pane = Some(self.new_pane(split, window, cx)),
             }
         }
         // a pane kept from before may be given other filters
@@ -220,6 +359,17 @@ impl ChatWindow {
     /// Makes the panes of the open tab, and turns to that of the selected split.
     pub(super) fn sync_panes(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.panes.retain(|&tab, _| self.tabs.contains(tab));
+        self.tell_visible_channels();
+        // The channels of the tabs that were not opened yet are joined too.
+        let tabs = self.tabs.tabs().iter();
+        let closed: Vec<_> = tabs
+            .filter(|tab| !self.panes.contains_key(&tab.id))
+            .filter(|tab| tab.content.root.as_ref().is_some_and(shows_twitch))
+            .map(|tab| tab.id)
+            .collect();
+        for tab in closed {
+            self.sync_tab_panes(tab, window, cx);
+        }
         let Some(tab) = self.tabs.selected() else {
             return;
         };

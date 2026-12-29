@@ -254,6 +254,9 @@ subsection so the item has a future home rather than disappearing from the plan.
 
 ### No DGG effect — do not block M3
 
+Twitch channels are shown in the application since 2026-12-29 and use the settings below that
+change how Twitch messages look.
+
 The seven similarity settings (Enable similarity checks, Only if by the same user, Hide my own
 messages, Receive notification sounds from hidden messages, Similarity threshold, Maximum delay
 between messages, Amount of previous messages to check): the C++ sets the `Similar` flag only from

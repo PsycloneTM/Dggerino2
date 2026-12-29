@@ -29,8 +29,8 @@ pub enum Builtin {
     UserCard(String),
     /// Copy the selected split into a popup window.
     PopupSplit,
-    /// Open destiny.gg in a popup window.
-    PopupChannel,
+    /// Open this channel in a popup window: `destiny.gg`, or one of Twitch.
+    PopupChannel(String),
     /// Empty the chat.
     ClearMessages,
     /// The command is swallowed.
@@ -103,7 +103,7 @@ fn notice(text: &str) -> Builtin {
     Builtin::Notice(text.to_owned())
 }
 
-/// `/popup [channel]`. destiny.gg is the only channel that can be opened.
+/// `/popup [channel]`.
 fn popup(arguments: &[&str]) -> Builtin {
     // `stripChannelName`
     let target = arguments.first().map_or("", |&target| {
@@ -112,10 +112,8 @@ fn popup(arguments: &[&str]) -> Builtin {
     });
     if target.is_empty() {
         Builtin::PopupSplit
-    } else if target.eq_ignore_ascii_case("destiny.gg") {
-        Builtin::PopupChannel
     } else {
-        notice("Only destiny.gg can be opened in a popup so far.")
+        Builtin::PopupChannel(target.to_owned())
     }
 }
 
@@ -260,7 +258,7 @@ mod tests {
         assert_eq!(run(&["/popup"], None), Some(Builtin::PopupSplit));
         assert_eq!(
             run(&["/popup", "#Destiny.gg,"], None),
-            Some(Builtin::PopupChannel)
+            Some(Builtin::PopupChannel("Destiny.gg".to_owned()))
         );
         assert_eq!(run(&["/me", "waves"], None), None);
         assert_eq!(run(&["/Copy", "a"], None), None);

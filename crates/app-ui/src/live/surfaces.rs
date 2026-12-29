@@ -191,12 +191,8 @@ impl ChatWindow {
         self.new_popup(book, cx);
     }
 
-    /// A new popup window with a destiny.gg split (`NewPopupItem::action`).
-    pub(super) fn popup_channel(&mut self, cx: &mut Context<Self>) {
-        let split = SplitDescriptor {
-            kind: "dgg".to_owned(),
-            ..SplitDescriptor::default()
-        };
+    /// A new popup window with this split (`NewPopupItem::action`).
+    pub(super) fn popup_channel(&mut self, split: SplitDescriptor, cx: &mut Context<Self>) {
         let mut book = Notebook::default();
         let id = book.add(tabs::empty_tab());
         tabs::insert_split(&mut book, id, split);

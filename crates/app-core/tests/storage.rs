@@ -179,6 +179,34 @@ fn accounts_round_trip_without_losing_what_they_do_not_know() {
 }
 
 #[test]
+fn twitch_accounts_round_trip_without_losing_what_they_do_not_know() {
+    let dir = Dir::new();
+    let entry = |name: &str, id: &str| json!({"username": name, "userID": id, "clientID": "client", "oauthToken": "synthetic"});
+    let mut first = entry("cyclone", "1");
+    first["extra"] = json!(true);
+    let file = dir.settings(
+        &json!({"accounts": {
+            "current": "cyclone",
+            "uid1": first,
+            "uid2": {"username": "half"},
+            "uid3": entry("gone", "3"),
+        }})
+        .to_string(),
+    );
+    let store = SettingsStore::load(&file).unwrap();
+    let mut manager = accounts::twitch::load(&store);
+    assert_eq!(manager.current().username, "cyclone");
+    manager.remove("gone");
+    accounts::twitch::store(&store, &manager).unwrap();
+    store.save().unwrap();
+    let saved = read(&file)["accounts"].clone();
+    assert_eq!(saved["uid1"]["extra"], true);
+    assert_eq!(saved["uid2"], json!({"username": "half"}));
+    assert!(saved.get("uid3").is_none());
+    assert_eq!(saved["current"], "cyclone");
+}
+
+#[test]
 fn the_directory_tree_is_created() {
     let dir = Dir::new();
     let paths = Paths::create(&dir.0.join("root")).unwrap();

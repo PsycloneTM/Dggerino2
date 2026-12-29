@@ -239,6 +239,7 @@ dependencies = [
  "serde_json",
  "tracing",
  "tracing-subscriber",
+ "twitch-chat",
 ]
 
 [[package]]
@@ -254,6 +255,7 @@ dependencies = [
  "chat-util",
  "cosmic-text",
  "dgg",
+ "emote-providers",
  "gpui",
  "gpui_platform",
  "image",
@@ -264,6 +266,9 @@ dependencies = [
  "serde_json",
  "tokio",
  "tracing",
+ "twitch-chat",
+ "twitch-helix",
+ "twitch-irc",
  "unicode-segmentation",
  "url",
  "windows-sys 0.61.2",

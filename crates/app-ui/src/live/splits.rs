@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
-//! The splits of the selected tab, laid out as saved. Each destiny.gg split shows the chat (see
-//! `panes`); the pin and poll banners are in the first. Others only show their names. One split is selected, by a click
-//! or with Alt and an arrow. With Ctrl+Alt held, arrows on a split add another beside it, and the
+//! The splits of the selected tab, laid out as saved. Those of destiny.gg and Twitch show a chat
+//! (see `panes`); the pin and poll banners are in the first of destiny.gg. Others only show their
+//! names. One split is selected, by a click or with Alt and an arrow. With Ctrl+Alt held, arrows on a split add another beside it, and the
 //! button between them can be dragged onto an arrow of another split to move it there
 //! (`SplitOverlay`).
 
@@ -16,7 +16,7 @@ use gpui::{
     div, img, px, rgba,
 };
 
-use super::{ChatWindow, header_color, panes::Pane, tabs};
+use super::{ChatWindow, header_color, panes::Pane, tabs, twitch::is_twitch};
 
 /// The split being dragged.
 struct SplitDrag {
@@ -44,12 +44,12 @@ impl Render for DragLabel {
 
 pub(super) fn has_chat(node: &LayoutNode) -> bool {
     match &node.node {
-        Node::Split(split) => split.kind == "dgg",
+        Node::Split(split) => split.kind == "dgg" || is_twitch(&split.kind),
         Node::Container { items, .. } => items.iter().any(has_chat),
     }
 }
 
-/// How many splits below `node` show the chat.
+/// How many splits below `node` show destiny.gg.
 pub(super) fn count_chats(node: &LayoutNode) -> usize {
     match &node.node {
         Node::Split(split) => usize::from(split.kind == "dgg"),
@@ -170,7 +170,7 @@ impl ChatWindow {
                     .mt_4()
                     .child("After adding hold <Ctrl+Alt> to move or split it.")
             }))
-            .on_click(cx.listener(|this, _: &ClickEvent, window, cx| this.add_split(window, cx)))
+            .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.ask_new_split(cx)))
             .into_any_element()
     }
 
@@ -267,8 +267,8 @@ impl ChatWindow {
             .opacity(0.7)
             .hover(|button| button.opacity(1.0))
             .child(img(icon).size(self.scaled(30.0)))
-            .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
-                this.add_split_beside(index, direction, window, cx);
+            .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                this.ask_split_beside(index, direction, cx);
             }))
             .drag_over::<SplitDrag>(|style, _, _, _| style.opacity(1.0))
             .on_drop(cx.listener(move |this, drag: &SplitDrag, window, cx| {
@@ -292,9 +292,10 @@ impl ChatWindow {
                 let index = *next;
                 *next += 1;
                 let selected = index == self.selected_split();
-                let content = match self.pane(index).filter(|_| split.kind == "dgg") {
+                let pane = self.pane(index);
+                let content = match pane.filter(|pane| pane.is_dgg() || pane.twitch.is_some()) {
                     Some(pane) => {
-                        let banners = !std::mem::replace(banners_placed, true);
+                        let banners = pane.is_dgg() && !std::mem::replace(banners_placed, true);
                         self.chat_split(pane, selected, banners, cx)
                     }
                     None => self.other_split(split, selected),
@@ -369,12 +370,7 @@ impl ChatWindow {
             .min_w_0()
             .min_h_0()
             // Without the keyboard no split looks focused, as in C++.
-            .child(self.header(
-                selected && self.window_active,
-                pane.filters.is_active(),
-                pane.view.entity_id(),
-                cx,
-            ))
+            .child(self.header(selected && self.window_active, pane, cx))
             .child({
                 // where the chatter list opens (`user_list_bounds`)
                 let bottom = self.header_bottom.clone();
@@ -389,7 +385,7 @@ impl ChatWindow {
                 .flex_none()
                 .h(px(0.0))
             })
-            .children(self.status_bar(cx))
+            .children(pane.is_dgg().then(|| self.status_bar(cx)).flatten())
             .children(banners.then(|| self.pin_banner(cx)).flatten())
             .children(banners.then(|| self.poll_banner(cx)).flatten())
             .child(
@@ -403,9 +399,13 @@ impl ChatWindow {
             .child(self.input_row(pane, cx))
     }
 
-    /// A split the chat isn't drawn in.
+    /// A split without a chat.
     fn other_split(&self, split: &SplitDescriptor, selected: bool) -> Div {
-        let reason = "Only destiny.gg chat can be shown so far.";
+        let reason = match split.kind.as_str() {
+            "kick" | "multi" => "Only destiny.gg and Twitch can be shown so far.",
+            "watching" => "Requires the Chatterino browser extension",
+            _ => "",
+        };
         div()
             .p(px(1.0))
             .flex()
@@ -423,7 +423,11 @@ impl ChatWindow {
                     .text_color(self.color(header_color(selected, "text")))
                     .truncate()
                     .text_center()
-                    .child(tabs::split_name(split).to_owned()),
+                    .child(if split.kind == "twitch" {
+                        "<empty>".to_owned()
+                    } else {
+                        tabs::split_name(split).to_owned()
+                    }),
             )
             .child(div().p(self.scaled(8.0)).text_center().child(reason))
     }

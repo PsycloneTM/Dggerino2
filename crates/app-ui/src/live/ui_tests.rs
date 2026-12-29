@@ -578,12 +578,46 @@ fn the_account_menu_opens_below_the_name(cx: &mut TestAppContext) {
         cx.notify();
     });
     chat.cx.run_until_parked();
-    assert!(chat.cx.debug_bounds("account Someone").is_some());
-    let twitch = chat.bounds("accounts-Twitch");
-    chat.cx
-        .simulate_click(twitch.center(), Modifiers::default());
     assert!(chat.cx.debug_bounds("account Someone").is_none());
     assert!(chat.cx.debug_bounds("account  - anonymous - ").is_some());
+    let dgg = chat.bounds("accounts-Dgg");
+    chat.cx.simulate_click(dgg.center(), Modifiers::default());
+    assert!(chat.cx.debug_bounds("account Someone").is_some());
+}
+
+/// `BasicLoginWidget` and `AccountSwitchWidget`.
+#[gpui::test]
+fn pasted_login_info_logs_in_to_twitch(cx: &mut TestAppContext) {
+    let mut chat = open(cx, json!({}));
+    chat.window
+        .update(chat.cx, |chat, cx| chat.open_popup(PopupKind::Login, cx));
+    chat.cx.run_until_parked();
+    let handle = chat.cx.windows().pop().unwrap();
+    let mut popup = VisualTestContext::from_window(handle, chat.cx);
+    let info = "username=tester;user_id=12;client_id=client;oauth_token=synthetic;";
+    popup.run_until_parked();
+    popup.write_to_clipboard(ClipboardItem::new_string(info.to_owned()));
+    let paste = popup.debug_bounds("twitch-paste").unwrap();
+    popup.simulate_click(paste.center(), Modifiers::default());
+    popup.run_until_parked();
+    let left = popup.read_from_clipboard().and_then(|item| item.text());
+    assert_eq!(left.as_deref().unwrap_or_default(), "");
+    let names = |chat: &mut Chat<'_>| {
+        chat.window.read_with(chat.cx, |chat, _| {
+            (chat.shown_name(), chat.twitch_accounts())
+        })
+    };
+    let accounts = vec!["tester".to_owned()];
+    assert_eq!(names(&mut chat), ("tester".to_owned(), accounts.clone()));
+
+    chat.window
+        .update(chat.cx, |chat, _| chat.menu_native_ok = false);
+    let name = chat.bounds("user");
+    chat.cx.simulate_click(name.center(), Modifiers::default());
+    let nobody = chat.bounds("account  - anonymous - ");
+    chat.cx
+        .simulate_click(nobody.center(), Modifiers::default());
+    assert_eq!(names(&mut chat), ("anonymous".to_owned(), accounts));
 }
 
 /// `InputCompletionPopup`: 300 by 150 above the middle of the input, showing four names; the
@@ -898,4 +932,82 @@ fn a_poll_option_votes_and_copies(cx: &mut TestAppContext) {
         };
         assert_eq!(kind, menus::MenuKind::PollOption);
     });
+}
+
+/// Turns the first tab into the Twitch channel `forsen`.
+fn show_forsen(chat: &mut Chat<'_>) -> crate::twitch::Chat {
+    chat.window.update(chat.cx, |chat, cx| {
+        chat.change_channel(cx);
+    });
+    chat.cx.run_until_parked();
+    let handle = chat.cx.windows()[1];
+    let mut popup = VisualTestContext::from_window(handle, chat.cx);
+    popup.run_until_parked();
+    let tab = popup.debug_bounds("service-Twitch").unwrap();
+    popup.simulate_click(tab.center(), Modifiers::default());
+    popup.simulate_input("Forsen");
+    popup.simulate_keystrokes("enter");
+    popup.run_until_parked();
+    chat.window
+        .read_with(chat.cx, |chat, _| chat.active_twitch())
+        .unwrap()
+}
+
+#[gpui::test]
+fn a_split_shows_a_twitch_channel(cx: &mut TestAppContext) {
+    let mut chat = open(cx, json!([]));
+    let twitch = show_forsen(&mut chat);
+    assert_eq!(twitch.channel().name(), "forsen");
+    twitch.channel().add_system_message("before");
+    chat.cx.run_until_parked();
+    // destiny.gg's lines stay out of it
+    chat.update(Update::Add(Arc::new(Messages.system_message("dgg"))));
+    chat.window
+        .update(chat.cx, |chat, cx| chat.notice("own", cx));
+    chat.cx.run_until_parked();
+    let texts = |chat: &mut Chat<'_>| {
+        chat.window.read_with(chat.cx, |chat, cx| {
+            let view = chat.view.read(cx);
+            let texts = view.messages().map(|line| line.message_text.clone());
+            texts.collect::<Vec<_>>()
+        })
+    };
+    assert_eq!(texts(&mut chat), ["before", "own"]);
+
+    // nobody is logged in
+    chat.insert("hello");
+    chat.press("enter");
+    chat.cx.run_until_parked();
+    assert_eq!(chat.text(), "");
+    assert_eq!(texts(&mut chat).len(), 3);
+    chat.insert("/clearmessages");
+    chat.press("enter");
+    chat.cx.run_until_parked();
+    assert!(texts(&mut chat).is_empty());
+    assert!(chat.sent().is_empty());
+}
+
+#[gpui::test]
+fn a_message_marks_the_tab_of_its_twitch_channel(cx: &mut TestAppContext) {
+    let mut chat = open(cx, json!([]));
+    let twitch = show_forsen(&mut chat);
+    let marks = |chat: &mut Chat<'_>| chat.window.read_with(chat.cx, |chat, _| chat.marks.len());
+    twitch.channel().add_system_message("on screen");
+    chat.cx.run_until_parked();
+    assert_eq!(marks(&mut chat), 0);
+    chat.window.update(chat.cx, |chat, cx| {
+        let second = chat.tabs.tabs()[1].id;
+        chat.switch_tab(cx, |tabs| tabs.select(second));
+    });
+    chat.cx.run_until_parked();
+    // system messages mark nothing
+    twitch.channel().add_system_message("not on screen");
+    chat.cx.run_until_parked();
+    assert_eq!(marks(&mut chat), 0);
+    let line = Arc::new(Messages.system_message("somebody wrote"));
+    let context = chat_model::message_sink::MessageContext::Original;
+    let flags = Some(chat_model::flags::MessageFlags::empty());
+    twitch.channel().add_message(line, context, flags);
+    chat.cx.run_until_parked();
+    assert_eq!(marks(&mut chat), 1);
 }

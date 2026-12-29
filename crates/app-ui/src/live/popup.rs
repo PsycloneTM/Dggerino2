@@ -110,7 +110,7 @@ impl PopupKind {
             Self::Hotkey => (400.0, 400.0),
             Self::FilterCreator => (400.0, 195.0),
             Self::RenameTab => (240.0, 108.0),
-            Self::ChangeChannel => (300.0, 285.0),
+            Self::ChangeChannel => (300.0, 320.0),
             Self::Moving | Self::Splitting => (470.0, 420.0),
             Self::Window(_) => (300.0, 500.0),
         }
@@ -135,6 +135,15 @@ impl Popup {
                 PopupKind::Embeds => chat.close_embed_menu(cx),
                 PopupKind::Highlight => chat.close_highlight_menu(cx),
                 _ => false,
+            })
+        {
+            cx.stop_propagation();
+            return;
+        }
+        let own = self.focus.clone();
+        if self.kind == PopupKind::ChangeChannel
+            && chat.update(cx, |chat, cx| {
+                chat.channel_dialog_key(event, &own, window, cx)
             })
         {
             cx.stop_propagation();
@@ -468,11 +477,11 @@ impl ChatWindow {
             PopupKind::Hotkey => Some(self.hotkey_editor.name_input()),
             PopupKind::FilterCreator => Some(self.filter_creator.title_input()),
             PopupKind::RenameTab => Some(self.rename.input()),
+            PopupKind::ChangeChannel => self.channel_dialog.typed_in(),
             PopupKind::ColorPicker
             | PopupKind::Filters
             | PopupKind::Moving
             | PopupKind::Splitting
-            | PopupKind::ChangeChannel
             | PopupKind::Window(_) => None,
         };
         // filled once there is a window; noted first, so that filling them changes nothing
@@ -487,12 +496,14 @@ impl ChatWindow {
             PopupKind::Hotkey => self.hotkey_texts(),
             PopupKind::FilterCreator => self.filter_texts(),
             PopupKind::RenameTab => self.rename_texts(),
+            PopupKind::ChangeChannel => self.channel_dialog.texts(),
             _ => Vec::new(),
         };
         let (width, height) = kind.size();
         let title: SharedString = match kind {
             PopupKind::Highlight => self.highlight_editor.title(),
             PopupKind::Hotkey => self.hotkey_title().into(),
+            PopupKind::ChangeChannel => self.channel_dialog.title().into(),
             PopupKind::Window(_) => super::window_title().into(),
             _ => kind.title().into(),
         };
@@ -554,13 +565,14 @@ impl ChatWindow {
             }
             for (input, text) in &texts {
                 input.update(cx, |input, cx| input.set_text(text, window, cx));
-                if kind == PopupKind::RenameTab {
+                if matches!(kind, PopupKind::RenameTab | PopupKind::ChangeChannel) {
                     input.update(cx, |input, cx| input.select_everything(window, cx));
                 }
             }
             // Without a search box the window itself takes the keys, so that Escape works. So
             // it does for the settings, whose search waits for a click, as in C++.
-            let typed_in = search.as_ref().filter(|_| kind != PopupKind::Settings);
+            let waits = matches!(kind, PopupKind::Settings | PopupKind::Login);
+            let typed_in = search.as_ref().filter(|_| !waits);
             let typing = typed_in.map_or_else(
                 || focus.clone(),
                 |search| search.read(cx).focus_handle.clone(),
@@ -613,12 +625,13 @@ impl ChatWindow {
                 }
                 if kind == PopupKind::Login {
                     // neither the key nor a late answer outlives the window
-                    let key = search.clone();
                     cx.on_release(move |popup: &mut Popup, cx| {
-                        if let Some(key) = &key {
-                            key.update(cx, |key, _| key.wipe());
-                        }
-                        let _ = popup.chat.update(cx, |chat, _| chat.login.forget());
+                        let _ = popup.chat.update(cx, |chat, cx| {
+                            for secret in chat.login.secrets() {
+                                secret.update(cx, |secret, _| secret.wipe());
+                            }
+                            chat.login.forget();
+                        });
                     })
                     .detach();
                 }

@@ -10,7 +10,7 @@ Settings, paths, accounts, app context, window descriptors, logging.
   nine backups, change listeners), DGG account storage and `window_layout` (WP-301).
 - **Splits:** `split_tree` and `closed_splits` (WP-301).
 - **Chat logs:** `chat_log` (WP-306, compiles, not connected).
-- **Not here yet:** settings migrations (WP-304/308), Twitch and Kick accounts.
+- **Not here yet:** settings migrations (WP-304/308), Kick accounts.
 - **Deferred from the C++ classes:**
   - `Paths`: `Plugins` (comes with the Lua plugins, WP-701); `applicationFilePathHash`, only used by
     native messaging (`platform`, WP-505).

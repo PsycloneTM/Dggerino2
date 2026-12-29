@@ -150,7 +150,7 @@ impl ChatWindow {
             .hover(move |style| style.bg(hover))
             .pl(self.scaled(10.0))
             .pr(self.scaled(6.0))
-            .child(self.user_name.clone())
+            .child(self.shown_name())
             .child(super::ripple::ripple(self.appearance.theme.is_light()))
             .child(
                 gpui::canvas(move |bounds, _, _| place.set(bounds), |_, (), _, _| ())
@@ -362,6 +362,7 @@ impl ChatWindow {
     pub(super) fn save(&self, path: &str, value: serde_json::Value) {
         if let Some(file) = &self.settings_file {
             save_value(file, path, value);
+            self.twitch_settings_changed();
         }
     }
 }

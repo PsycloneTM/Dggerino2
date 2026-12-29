@@ -26,6 +26,7 @@ pub mod scrollbar;
 pub mod theme;
 mod tooltip;
 mod topmost;
+mod twitch;
 mod updates;
 
 pub use appearance::Saved;

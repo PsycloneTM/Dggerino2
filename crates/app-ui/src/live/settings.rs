@@ -1632,8 +1632,13 @@ impl ChatWindow {
     }
 
     fn accounts_page(&self, cx: &mut Context<Self>) -> Div {
+        // as in `AccountModel`: the accounts of each site below its name
+        let twitch = self.twitch_accounts();
+        let twitch_count = twitch.len();
         let accounts = self.accounts.accounts();
-        let selected = self.table_row.and_then(|row| accounts.get(row));
+        let selected = self.table_row;
+        let of_twitch = selected.and_then(|row| twitch.get(row).cloned());
+        let selected = selected.and_then(|row| accounts.get(row.checked_sub(twitch_count)?));
         let name = selected.map(|account| account.username().to_owned());
         let buttons = div()
             .flex()
@@ -1649,6 +1654,11 @@ impl ChatWindow {
             .child(
                 self.settings_button("remove", "Remove", true)
                     .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                        if let Some(name) = &of_twitch {
+                            this.table_row = None;
+                            this.change_twitch_accounts(cx, |accounts| accounts.remove(name));
+                            return;
+                        }
                         let Some(name) = name.clone() else {
                             return;
                         };
@@ -1659,33 +1669,38 @@ impl ChatWindow {
                     })),
             );
         let accent = self.color("accent");
-        let rows = accounts.iter().enumerate().map(|(index, account)| {
+        let row = |index: usize, name: String| {
             div()
                 .id(("account", index))
                 .px(self.scaled(6.0))
                 .cursor_pointer()
                 .when(self.table_row == Some(index), |row| row.bg(accent))
-                .child(account.display_name().to_owned())
+                .child(name)
                 .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
                     this.table_row = Some(index);
                     cx.notify();
                 }))
+        };
+        let site = |name: &'static str| {
+            div()
+                .px(self.scaled(6.0))
+                .text_size(self.scaled(21.0))
+                .line_height(self.scaled(30.0))
+                .font_weight(FontWeight::LIGHT)
+                .child(name)
+        };
+        let twitch = twitch.into_iter().enumerate();
+        let dgg = accounts.iter().enumerate().map(|(index, account)| {
+            let name = account.display_name().to_owned();
+            row(twitch_count + index, name)
         });
         let list = div()
             .min_h(self.scaled(448.0))
             .bg(rgb(0x33_33_33))
-            // the name of the site above its accounts, as in `AccountModel`
-            .when(!accounts.is_empty(), |list| {
-                list.child(
-                    div()
-                        .px(self.scaled(6.0))
-                        .text_size(self.scaled(21.0))
-                        .line_height(self.scaled(30.0))
-                        .font_weight(FontWeight::LIGHT)
-                        .child("Dgg"),
-                )
-            })
-            .children(rows);
+            .children((twitch_count > 0).then(|| site("Twitch")))
+            .children(twitch.map(|(index, name)| row(index, name)))
+            .children((!accounts.is_empty()).then(|| site("Dgg")))
+            .children(dgg);
         div().child(buttons).child(list)
     }
 

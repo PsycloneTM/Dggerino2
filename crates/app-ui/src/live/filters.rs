@@ -72,12 +72,18 @@ impl ChatWindow {
     /// Reads every split's filters again after they, or what they depend on, changed. As in
     /// C++ (`ChannelView::setFilters`) only messages that arrive from now on are affected.
     pub(super) fn refresh_filters(&mut self, cx: &mut Context<Self>) {
+        let twitch_name = self.twitch_name();
         let parked = self
             .parked
             .iter_mut()
             .flat_map(|surface| surface.panes.values_mut());
         for pane in self.panes.values_mut().chain(parked).flatten().flatten() {
-            pane.filters = SplitFilters::new(&self.rules, &self.user_name, &pane.filter_ids);
+            let user = if pane.is_dgg() {
+                &self.user_name
+            } else {
+                &twitch_name
+            };
+            pane.filters = SplitFilters::new(&self.rules, user, &pane.filter_ids);
         }
         cx.notify();
     }

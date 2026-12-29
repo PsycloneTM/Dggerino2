@@ -20,8 +20,8 @@ use chat_model::{flags::MessageFlags, font_style::FontStyle};
 use dgg::channel::DggChannel;
 use gpui::prelude::*;
 use gpui::{
-    ClickEvent, Context, Div, Entity, Focusable, PathBuilder, ScrollDelta, ScrollEvent,
-    SharedString, TextRun, Window, canvas, div, px, rgb,
+    ClickEvent, Context, Div, Entity, PathBuilder, ScrollDelta, ScrollEvent, SharedString, TextRun,
+    Window, canvas, div, px, rgb,
 };
 
 use super::menus::MenuKind;
@@ -29,9 +29,10 @@ use super::{
     ChatMessage, ChatWindow,
     filters::SplitFilters,
     geometry::Placement,
+    panes::{Pane, Source},
     popup::PopupKind,
     settings_input_style,
-    splits::{DragLabel, has_chat},
+    splits::DragLabel,
     tab_look::TabLook,
 };
 use crate::{appearance::Saved, input};
@@ -342,6 +343,19 @@ pub(super) fn split_name(split: &SplitDescriptor) -> &str {
     }
 }
 
+/// The Twitch channels below `node`.
+pub(super) fn twitch_channels<'a>(node: &'a LayoutNode, names: &mut Vec<&'a str>) {
+    match &node.node {
+        Node::Split(split) if split.kind == "twitch" => names.push(&split.channel),
+        Node::Split(_) => {}
+        Node::Container { items, .. } => {
+            for item in items {
+                twitch_channels(item, names);
+            }
+        }
+    }
+}
+
 /// The names of the splits' channels, in order.
 fn channel_names(node: &LayoutNode, names: &mut Vec<String>) {
     match &node.node {
@@ -571,10 +585,7 @@ impl ChatWindow {
     ) {
         let selected = self.tabs.selected();
         for tab in self.tabs.tabs() {
-            if selected == Some(tab.id)
-                || !tab.content.highlights_enabled
-                || !tab.content.root.as_ref().is_some_and(has_chat)
-            {
+            if selected == Some(tab.id) || !tab.content.highlights_enabled {
                 continue;
             }
             if !mark_should_replace(self.marks.get(&tab.id).copied(), mark) {
@@ -593,6 +604,50 @@ impl ChatWindow {
                 self.marks.insert(tab.id, mark);
                 cx.notify();
             }
+        }
+    }
+
+    /// Marks the tab with this view for a message there, unless a split on screen shows the same
+    /// (`NotebookTab::updateHighlightState`).
+    pub(super) fn mark_tab_of(
+        &mut self,
+        view: gpui::EntityId,
+        mark: TabMark,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(pane) = self.pane_of(view) else {
+            return;
+        };
+        let (source, filters) = (pane.source.clone(), pane.filter_ids.clone());
+        for id in self.window_ids() {
+            let on_screen = self.in_window(id, |this| {
+                let (_, splits) = indexed(this.selected_root().cloned());
+                splits
+                    .iter()
+                    .any(|split| Source::of(split) == source && split.filters == filters)
+            });
+            if on_screen == Some(true) {
+                return;
+            }
+        }
+        for id in self.window_ids() {
+            self.in_window(id, |this| {
+                let holds = |panes: &Vec<Option<Pane>>| {
+                    let mut panes = panes.iter().flatten();
+                    panes.any(|pane| pane.view.entity_id() == view)
+                };
+                let tab = this.panes.iter().find(|(_, panes)| holds(panes));
+                let Some((&id, _)) = tab else {
+                    return;
+                };
+                let mut tabs = this.tabs.tabs().iter();
+                if tabs.any(|tab| tab.id == id && tab.content.highlights_enabled)
+                    && mark_should_replace(this.marks.get(&id).copied(), mark)
+                {
+                    this.marks.insert(id, mark);
+                    cx.notify();
+                }
+            });
         }
     }
 
@@ -669,36 +724,29 @@ impl ChatWindow {
         });
     }
 
-    /// Adds a destiny.gg split at the right of the open tab, making a tab if there is none
-    /// (`newSplit`, `SplitContainer::appendNewSplit`).
-    pub(super) fn add_split(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    /// Adds a split at the right of the open tab, making a tab if there is none
+    /// (`SplitContainer::appendNewSplit`). It gets the keyboard once it is drawn.
+    pub(super) fn add_split(&mut self, split: SplitDescriptor, cx: &mut Context<Self>) {
         let mut added = None;
         self.change_tabs(cx, |tabs| {
             let id = match tabs.selected() {
                 Some(id) => id,
                 None => tabs.add(empty_tab()),
             };
-            let split = SplitDescriptor {
-                kind: "dgg".to_owned(),
-                ..SplitDescriptor::default()
-            };
             added = insert_split(tabs, id, split);
         });
         if let Some(index) = added {
             self.select_split(index, cx);
         }
-        self.sync_panes(window, cx);
-        let focus = self.input.focus_handle(cx);
-        window.focus(&focus, cx);
     }
 
-    /// Adds a destiny.gg split on one side of the split at `index` in the open tab
+    /// Adds a split on one side of the split at `index` in the open tab
     /// (`SplitOverlay::createSplitPressed`, `SplitContainer::insertSplit`).
     pub(super) fn add_split_beside(
         &mut self,
+        split: SplitDescriptor,
         index: usize,
         direction: Direction,
-        window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         let mut added = None;
@@ -709,10 +757,7 @@ impl ChatWindow {
             if let Some(tab) = tabs.content_mut(id) {
                 let (mut tree, mut splits) = indexed(tab.root.take());
                 let new = splits.len();
-                splits.push(SplitDescriptor {
-                    kind: "dgg".to_owned(),
-                    ..SplitDescriptor::default()
-                });
+                splits.push(split);
                 if tree.insert_beside(new, &index, direction).is_ok() {
                     let place = tree.splits().iter().position(|&&split| split == new);
                     added = place.map(|place| (id, place));
@@ -725,9 +770,6 @@ impl ChatWindow {
             self.pane_inserted(tab, place);
             self.select_split(place, cx);
         }
-        self.sync_panes(window, cx);
-        let focus = self.input.focus_handle(cx);
-        window.focus(&focus, cx);
     }
 
     /// Puts the split at `from` on one side of the split at `to`, both in the open tab `tab`.
@@ -864,7 +906,21 @@ impl ChatWindow {
     }
 
     fn is_live(&self, tab: &TabDescriptor) -> bool {
-        self.stream.is_live && tab.root.as_ref().is_some_and(has_chat)
+        let Some(root) = &tab.root else {
+            return false;
+        };
+        if self.stream.is_live && super::splits::count_chats(root) > 0 {
+            return true;
+        }
+        let mut channels = Vec::new();
+        twitch_channels(root, &mut channels);
+        let twitch = self.twitch.as_ref();
+        twitch.is_some_and(|twitch| {
+            let mut open = channels
+                .iter()
+                .filter_map(|name| twitch.server.channel(name));
+            open.any(|channel| channel.is_live())
+        })
     }
 
     /// Whether the strip shows the tab. The open one always is.

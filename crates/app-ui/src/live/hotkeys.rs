@@ -170,7 +170,7 @@ impl ChatWindow {
         let first = hotkey.arguments.first().map(String::as_str);
         match hotkey.action.as_str() {
             "openSettings" => self.open_popup(PopupKind::Settings, cx),
-            "newSplit" => self.add_split(window, cx),
+            "newSplit" => self.ask_new_split(cx),
             "openQuickSwitcher" => self.open_switcher(window, cx),
             "newTab" => self.add_tab(cx),
             "popup" => match first {
