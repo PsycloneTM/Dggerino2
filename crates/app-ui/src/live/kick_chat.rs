@@ -251,7 +251,7 @@ impl ChatWindow {
                 chat.info = Some(info);
                 // the header shows the stream
                 cx.notify();
-                // nothing is said of a stream that was already on
+                // as the C++, a stream found on at the first look is announced too
                 if was_live.unwrap_or(false) != is_live {
                     let text = if is_live {
                         format!("{name} is live!")
