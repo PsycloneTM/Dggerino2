@@ -3557,6 +3557,8 @@ pub(crate) fn open_chat(saved: Option<Saved>, replaced: Option<AnyWindowHandle>,
                 // Fails only if the window was closed at once.
                 let _ = chat.update(cx, |chat, _, cx| {
                     chat.restore_popups(cx);
+                    // the Kick splits of the saved layout
+                    chat.sync_kick(cx);
                     chat.check_for_updates(None, cx);
                 });
                 if let Some(replaced) = replaced {
