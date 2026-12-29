@@ -301,3 +301,51 @@ async fn next_frame_of(frames: &mut UnboundedReceiver<()>) {
         .expect("a frame in time")
         .expect("still connected");
 }
+
+/// The first lookup of a channel that was left and joined again fails late.
+#[tokio::test]
+async fn an_earlier_joins_lookup_does_not_end_a_newer_one() {
+    let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind");
+    let address = listener.local_addr().expect("address");
+    // hands each request to the test, which says when and what to answer
+    let (asked, mut requests) = unbounded_channel();
+    tokio::spawn(async move {
+        while let Ok((mut stream, _)) = listener.accept().await {
+            let mut request = vec![0; 4096];
+            let _ = stream.read(&mut request).await.expect("request");
+            let _ = asked.send(stream);
+        }
+    });
+    let config = Config {
+        socket: Url::parse("ws://127.0.0.1:1").expect("url"),
+        channels: format!("http://{address}"),
+        emotes: "http://127.0.0.1:1/emotes".to_owned(),
+    };
+    let network = NetworkClient::new().expect("network");
+    let (commands, received) = unbounded_channel();
+    let (report, mut events) = unbounded_channel();
+    tokio::spawn(run(config, network, received, move |event| {
+        let _ = report.send(event);
+    }));
+    let send = |command| commands.send(command).expect("send");
+
+    send(Command::Join("streamer".into()));
+    let mut first = requests.recv().await.expect("first lookup");
+    send(Command::Leave("streamer".into()));
+    send(Command::Join("streamer".into()));
+    let mut second = requests.recv().await.expect("second lookup");
+
+    let answer = |status: &str, body: &str| {
+        format!(
+            "HTTP/1.1 {status}\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
+            body.len()
+        )
+    };
+    let failed = answer("404 Not Found", "{}");
+    first.write_all(failed.as_bytes()).await.expect("answer");
+    let early = tokio::time::timeout(Duration::from_millis(500), events.recv()).await;
+    assert!(early.is_err(), "the earlier join was heard: {early:?}");
+    let found = answer("200 OK", CHANNEL);
+    second.write_all(found.as_bytes()).await.expect("answer");
+    assert!(matches!(next(&mut events).await, Event::Found { .. }));
+}

@@ -131,8 +131,9 @@ impl WebSocketListener for Listener {
 }
 
 /// A channel somebody wants to see.
-#[derive(Default)]
 struct Wanted {
+    /// Which join this is, so that an earlier one's lookup isn't taken for its own.
+    join: u64,
     /// The chatroom and the channel; `None` until it has been looked up.
     ids: Option<(u64, u64)>,
 }
@@ -187,10 +188,22 @@ async fn emotes(network: NetworkClient, url: String) -> Option<Vec<(String, Stri
     api::parse_emotes(&String::from_utf8_lossy(list))
 }
 
-fn send(handle: Option<&WebSocketHandle>, frame: &str) {
-    // a socket that can't take it is closing, and the next one subscribes again
-    if let Some(handle) = handle {
-        let _ = handle.send_text(frame.as_bytes());
+/// False if the socket didn't take it: it is closing, or too much is waiting to go out.
+fn send(handle: Option<&WebSocketHandle>, frame: &str) -> bool {
+    handle.is_some_and(|handle| handle.send_text(frame.as_bytes()).is_ok())
+}
+
+/// Asks again for what is due. One the socket doesn't take stays due, a little later.
+fn ask_again(
+    refused: &mut HashMap<String, Refusal>,
+    now: Instant,
+    mut send: impl FnMut(&str) -> bool,
+) {
+    for (channel, refusal) in refused {
+        if refusal.again_at.is_some_and(|at| at <= now) {
+            let sent = send(&socket::subscribe(channel));
+            refusal.again_at = (!sent).then(|| now + Duration::from_secs(1));
+        }
     }
 }
 
@@ -205,14 +218,15 @@ fn ask(
     network: &NetworkClient,
     channels: &str,
     slug: String,
-    answered: &UnboundedSender<(String, Result<ChannelInfo, String>)>,
+    join: u64,
+    answered: &UnboundedSender<(String, u64, Result<ChannelInfo, String>)>,
 ) {
     let network = network.clone();
     let channels = channels.to_owned();
     let answered = answered.clone();
     tokio::spawn(async move {
         let answer = look_up(&network, &channels, &slug).await;
-        let _ = answered.send((slug, answer));
+        let _ = answered.send((slug, join, answer));
     });
 }
 
@@ -232,6 +246,8 @@ pub async fn run(
     let mut wanted: HashMap<String, Wanted> = HashMap::new();
     // the chatrooms the server has acknowledged on this socket
     let mut joined: HashSet<u64> = HashSet::new();
+    // counts the joins, to number them
+    let mut joins = 0;
     // by the name of the socket channel it was refused for
     let mut refused: HashMap<String, Refusal> = HashMap::new();
     // asked for with the first channel, and again until there is an answer
@@ -276,8 +292,9 @@ pub async fn run(
                 None => break,
                 Some(Command::Join(slug)) => {
                     if !wanted.contains_key(&slug) {
-                        wanted.insert(slug.clone(), Wanted::default());
-                        ask(&network, &config.channels, slug, &answered);
+                        joins += 1;
+                        wanted.insert(slug.clone(), Wanted { join: joins, ids: None });
+                        ask(&network, &config.channels, slug, joins, &answered);
                     }
                     if !emotes_known && !emotes_asked {
                         emotes_asked = true;
@@ -310,9 +327,10 @@ pub async fn run(
                     report(Event::Emotes(list));
                 }
             }
-            Some((slug, answer)) = answers.recv() => {
-                // it may have been left while it was looked up
-                let Some(channel) = wanted.get_mut(&slug) else { continue };
+            Some((slug, join, answer)) = answers.recv() => {
+                // it may have been left while it was looked up, and even joined again
+                let channel = wanted.get_mut(&slug).filter(|channel| channel.join == join);
+                let Some(channel) = channel else { continue };
                 match answer {
                     // looked up again, for its stream
                     Ok(info) if channel.ids.is_some() => {
@@ -440,18 +458,12 @@ pub async fn run(
             () = tokio::time::sleep_until(again_at.unwrap_or_else(Instant::now)),
                 if open && again_at.is_some() =>
             {
-                let now = Instant::now();
-                for (channel, refusal) in &mut refused {
-                    if refusal.again_at.is_some_and(|at| at <= now) {
-                        refusal.again_at = None;
-                        send(handle.as_ref(), &socket::subscribe(channel));
-                    }
-                }
+                ask_again(&mut refused, Instant::now(), |frame| send(handle.as_ref(), frame));
             }
             _ = refresh.tick() => {
                 for (slug, channel) in &wanted {
                     if channel.ids.is_some() {
-                        ask(&network, &config.channels, slug.clone(), &answered);
+                        ask(&network, &config.channels, slug.clone(), channel.join, &answered);
                     }
                 }
             }
@@ -459,5 +471,33 @@ pub async fn run(
     }
     if let Some(handle) = handle {
         handle.close();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_retry_the_socket_does_not_take_stays_due() {
+        let now = Instant::now();
+        let refusal = Refusal {
+            ids: (22, 11),
+            wait: Duration::from_secs(1),
+            again_at: Some(now),
+            for_good: false,
+        };
+        let mut refused = HashMap::from([("chatrooms.22.v2".to_owned(), refusal)]);
+        ask_again(&mut refused, now, |_| false);
+        let later = refused["chatrooms.22.v2"].again_at.expect("still due");
+        assert!(later > now);
+
+        let mut sent = Vec::new();
+        ask_again(&mut refused, later, |frame| {
+            sent.push(frame.to_owned());
+            true
+        });
+        assert_eq!(sent, [socket::subscribe("chatrooms.22.v2")]);
+        assert_eq!(refused["chatrooms.22.v2"].again_at, None);
     }
 }
