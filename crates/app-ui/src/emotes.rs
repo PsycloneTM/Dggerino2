@@ -209,6 +209,24 @@ fn emote(
     Arc::new(emote)
 }
 
+/// An emote of Kick's (`KickEmotes::emoteForID`).
+pub(crate) fn kick_emote(id: &str, name: &str) -> EmotePtr<ImageSet> {
+    let source = EmoteImage::Autoscaled {
+        url: format!("https://files.kick.com/emotes/{id}/fullsize"),
+        size: 28,
+    };
+    emote(name, &format!("{name}\nKick Emote"), &source, None)
+}
+
+/// A badge of Kick's, drawn at the height of the others.
+pub(crate) fn kick_badge(url: &str, title: &str) -> EmotePtr<ImageSet> {
+    let source = EmoteImage::Autoscaled {
+        url: url.to_owned(),
+        size: 18,
+    };
+    emote(title, title, &source, None)
+}
+
 /// Makes the real images of the DGG builders.
 pub(crate) struct Factory {
     /// `None` leaves emoji as text.

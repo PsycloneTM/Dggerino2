@@ -292,9 +292,12 @@ impl ChatWindow {
                 let index = *next;
                 *next += 1;
                 let selected = index == self.selected_split();
-                let content = match self.pane(index).filter(|_| split.kind == "dgg") {
+                let chat = split.kind == "dgg" || split.kind == "kick";
+                let content = match self.pane(index).filter(|_| chat) {
                     Some(pane) => {
-                        let banners = !std::mem::replace(banners_placed, true);
+                        // the pin and the poll are destiny.gg's
+                        let banners =
+                            pane.source.is_none() && !std::mem::replace(banners_placed, true);
                         self.check_input(&pane.input, split.spell_check, cx);
                         self.chat_split(pane, selected, banners, cx)
                     }
@@ -394,6 +397,7 @@ impl ChatWindow {
                 selected && self.window_active,
                 pane.filters.is_active(),
                 pane.view.entity_id(),
+                pane.source.as_deref(),
                 cx,
             ))
             .child({
@@ -410,7 +414,7 @@ impl ChatWindow {
                 .flex_none()
                 .h(px(0.0))
             })
-            .children(self.status_bar(cx))
+            .children(pane.source.is_none().then(|| self.status_bar(cx)).flatten())
             .children(banners.then(|| self.pin_banner(cx)).flatten())
             .children(banners.then(|| self.poll_banner(cx)).flatten())
             .child(
@@ -426,7 +430,7 @@ impl ChatWindow {
 
     /// A split the chat isn't drawn in.
     fn other_split(&self, split: &SplitDescriptor, selected: bool) -> Div {
-        let reason = "Only destiny.gg chat can be shown so far.";
+        let reason = "Only destiny.gg and Kick chats can be shown so far.";
         div()
             .p(px(1.0))
             .flex()

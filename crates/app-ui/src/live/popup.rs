@@ -288,7 +288,7 @@ pub(super) fn window_popup(
     window.on_window_should_close(cx, move |window, cx| {
         let size = window.window_bounds().get_bounds().size;
         // fails only once the application is going
-        let _ = closing.update(cx, |chat, _| chat.popup_closed(id, size));
+        let _ = closing.update(cx, |chat, cx| chat.popup_closed(id, size, cx));
         true
     });
     let focus = cx.focus_handle();

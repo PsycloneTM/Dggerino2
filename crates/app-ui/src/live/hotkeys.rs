@@ -15,7 +15,7 @@ use chat_rules::{
 use gpui::{Bounds, Context, Keystroke, Size, Window, point, px};
 
 use super::{
-    ChatWindow, Command, PanelKind, PopupKind,
+    ChatWindow, PanelKind, PopupKind,
     account_menu::LEFT_OF_NAME,
     tabs::{TabChoice, Visibility},
 };
@@ -287,7 +287,7 @@ impl ChatWindow {
         if !message.is_empty()
             && let Some(message) = self.execute(&message, cx)
         {
-            let _ = self.typed.send(Command::Say(message));
+            self.say(message, cx);
         }
         true
     }

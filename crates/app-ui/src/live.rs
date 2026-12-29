@@ -45,6 +45,7 @@ mod geometry;
 mod highlights;
 mod history_search;
 mod hotkeys;
+mod kick_chat;
 mod lists;
 mod login;
 mod menus;
@@ -1211,6 +1212,11 @@ struct ChatWindow {
     rename: tabs::Rename,
     /// The split "Change channel" was opened for.
     channel_target: Option<change_channel::Target>,
+    /// The chosen tab of that dialog, and the box of its Kick tab.
+    channel_tab: change_channel::Tab,
+    channel_input: Entity<input::TextInput>,
+    /// The Kick chats that splits show.
+    kick: kick_chat::KickChats,
     /// The split header under the pointer, which shows the stream's tooltip.
     header_hovered: Option<gpui::EntityId>,
     timeouts: editors::TimeoutButtons,
@@ -1359,7 +1365,8 @@ impl ChatWindow {
     }
 
     /// Has the chat connected while a split shows it, and only then. For after the splits change.
-    fn update_chat_shown(&mut self) {
+    fn update_chat_shown(&mut self, cx: &mut Context<Self>) {
+        self.sync_kick(cx);
         let chats = self.count_chats() + self.overlays.len();
         let added = chats > std::mem::replace(&mut self.chats, chats);
         let shown = chats > 0;
@@ -1378,7 +1385,7 @@ impl ChatWindow {
 
     /// Empties what came from the chat, for a new connection.
     fn forget_chat(&mut self, cx: &mut Context<Self>) {
-        for view in self.chat_views() {
+        for view in self.dgg_views() {
             view.update(cx, |view, cx| view.clear_messages(cx));
         }
         self.backlog.clear();
@@ -1558,7 +1565,7 @@ impl ChatWindow {
                 self.fill_users(cx);
             }
             Update::Account(name) => {
-                for input in self.chat_inputs() {
+                for input in self.dgg_inputs() {
                     let hint = panes::placeholder(&name);
                     input.update(cx, |input, cx| input.set_placeholder(hint, cx));
                 }
@@ -1691,6 +1698,8 @@ impl ChatWindow {
                 self.input
                     .update(cx, |input, cx| input.insert(text, window, cx));
             }
+            // the card and the button are destiny.gg's
+            ViewEvent::Reconnect | ViewEvent::UserCard(_) if self.active_kick().is_some() => {}
             ViewEvent::Reconnect => self.request_reconnect(cx),
             ViewEvent::UserCard(nick) => self.open_user_card(nick, cx),
             ViewEvent::MessageCommand(run) => self.run_message_command(run, cx),
@@ -1723,7 +1732,8 @@ impl ChatWindow {
         };
         if let Some(line) = self.execute(&value, cx)
             && !line.is_empty()
-            && self.typed.send(Command::Say(line)).is_err()
+            && !self.say(line, cx)
+            && self.active_kick().is_none()
         {
             tracing::warn!("could not send the command: the chat thread is gone");
         }
@@ -1962,14 +1972,20 @@ impl ChatWindow {
         selected: bool,
         filtered: bool,
         key: gpui::EntityId,
+        kick: Option<&str>,
         cx: &mut Context<Self>,
     ) -> impl IntoElement + use<> {
         let tint = self.icon_tint();
-        let mut title = header_title(&self.stream, self.appearance.header);
+        // the stream, the pin and the viewer list are destiny.gg's
+        let dgg = kick.is_none();
+        let mut title = match kick {
+            Some(slug) => format!("{slug} (Kick)"),
+            None => header_title(&self.stream, self.appearance.header),
+        };
         if filtered {
             title.push_str(" - filtered");
         }
-        let pin = self.pin.as_ref().map(|_| {
+        let pin = self.pin.as_ref().filter(|_| dgg).map(|_| {
             let tint = if self.pin_closed {
                 tint
             } else {
@@ -2068,13 +2084,13 @@ impl ChatWindow {
                 self.header_button("header-pin", pin, (2.0, 2.0), 2.0)
                     .on_click(cx.listener(Self::toggle_pin))
             }))
-            .child(
+            .children(dgg.then(|| {
                 self.header_button("header-viewers", viewers, (3.0, 3.0), 4.0)
                     .debug_selector(|| "header-viewers".to_owned())
                     .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
                         this.open_list(PanelKind::Viewers, cx);
-                    })),
-            )
+                    }))
+            }))
             // more to the right, which centres it on the dots
             .child(
                 self.header_button("header-menu", menu, (5.0, 7.0), 0.0)
@@ -2137,7 +2153,7 @@ impl ChatWindow {
                 this.add_split(window, cx);
             }));
         // centred under the header, as `SplitHeader::enterEvent` places it
-        let tip = (self.header_hovered == Some(key)).then(|| {
+        let tip = (dgg && self.header_hovered == Some(key)).then(|| {
             let tip = self.stream_tip();
             gpui::deferred(
                 div()
@@ -2833,7 +2849,7 @@ impl ChatWindow {
         }
         // Kept in the box if the chat thread is gone.
         let sent = match self.execute(&text, cx) {
-            Some(line) => self.typed.send(Command::Say(line)).is_ok(),
+            Some(line) => self.say(line, cx),
             None => true,
         };
         if sent {
@@ -3504,6 +3520,9 @@ pub(crate) fn open_chat(saved: Option<Saved>, replaced: Option<AnyWindowHandle>,
                     filter_creator: editors::FilterCreator::new(cx),
                     rename: tabs::Rename::new(cx),
                     channel_target: None,
+                    channel_tab: change_channel::Tab::Dgg,
+                    channel_input: change_channel::new_input("", cx),
+                    kick: kick_chat::KickChats::default(),
                     header_hovered: None,
                     timeouts: editors::TimeoutButtons::new(cx),
                     current: surfaces::MAIN,

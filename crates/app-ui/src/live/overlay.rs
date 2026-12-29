@@ -28,6 +28,8 @@ const BORDER: f32 = 8.0;
 
 /// An overlay, and what the chat window needs to keep it up to date.
 pub(super) struct Overlay {
+    /// The Kick channel it shows; `None` for destiny.gg.
+    pub(super) source: Option<String>,
     pub(super) id: u64,
     /// The view of the split it was opened for.
     of: EntityId,
@@ -57,6 +59,7 @@ impl ChatWindow {
             .map(|pane| pane.filter_ids.clone())
             .unwrap_or_default();
         let filters = SplitFilters::new(&self.rules, &self.user_name, &filter_ids);
+        let source = self.active_kick();
 
         let style = self.appearance.overlay;
         let view = cx.new(|cx| {
@@ -65,7 +68,8 @@ impl ChatWindow {
             view.set_fonts(self.appearance.fonts.clone(), self.appearance.scale);
             view.set_menu_commands(menu_commands(self.rules.clone()));
             view.set_hide(self.hide_settings(), cx);
-            for message in self.backlog.iter().filter(|message| filters.shows(message)) {
+            let kept = self.backlog_of(source.as_deref());
+            for message in kept.filter(|message| filters.shows(message)) {
                 view.push(message.clone(), cx);
             }
             view
@@ -80,6 +84,7 @@ impl ChatWindow {
         let id = self.last_overlay;
         self.overlays.push(Overlay {
             id,
+            source,
             of,
             view: view.clone(),
             filter_ids,
@@ -88,7 +93,7 @@ impl ChatWindow {
             window: None,
             _events: events,
         });
-        self.update_chat_shown();
+        self.update_chat_shown(cx);
         let welcome = self.overlay_welcome();
         let chat = cx.entity();
         // after this update, as the window draws what `ChatWindow` holds
@@ -125,7 +130,7 @@ impl ChatWindow {
                 })
             });
             let opened = opened.await;
-            let _ = this.update(cx, |this: &mut Self, _| match opened {
+            let _ = this.update(cx, |this: &mut Self, cx| match opened {
                 Ok(handle) => {
                     if let Some(overlay) = this.overlays.iter_mut().find(|o| o.id == id) {
                         overlay.window = Some(handle);
@@ -133,7 +138,7 @@ impl ChatWindow {
                 }
                 Err(error) => {
                     tracing::error!(%error, "could not open the overlay");
-                    this.overlay_closed(id);
+                    this.overlay_closed(id, cx);
                 }
             });
         })
@@ -172,9 +177,9 @@ impl ChatWindow {
     }
 
     /// The window of overlay `id` is closing.
-    pub(super) fn overlay_closed(&mut self, id: u64) {
+    pub(super) fn overlay_closed(&mut self, id: u64, cx: &mut Context<Self>) {
         self.overlays.retain(|overlay| overlay.id != id);
-        self.update_chat_shown();
+        self.update_chat_shown(cx);
     }
 
     /// `toggleOverlayInertia` with `this`, `thisOrAll` or `all`, for the selected split.
@@ -309,7 +314,7 @@ impl OverlayRoot {
         let closing = chat.downgrade();
         window.on_window_should_close(cx, move |_, cx| {
             // fails only once the application is going
-            let _ = closing.update(cx, |chat, _| chat.overlay_closed(id));
+            let _ = closing.update(cx, |chat, cx| chat.overlay_closed(id, cx));
             true
         });
         let focus = cx.focus_handle();
@@ -342,7 +347,7 @@ impl OverlayRoot {
 
     fn close(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let id = self.id;
-        let _ = self.chat.update(cx, |chat, _| chat.overlay_closed(id));
+        let _ = self.chat.update(cx, |chat, cx| chat.overlay_closed(id, cx));
         window.remove_window();
     }
 

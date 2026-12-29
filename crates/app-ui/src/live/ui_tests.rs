@@ -722,12 +722,12 @@ fn the_chat_is_connected_only_while_a_split_shows_it(cx: &mut TestAppContext) {
         chat.in_window(surfaces::MAIN, |chat| chat.close_split(cx));
     });
     assert!(shown(&mut chat).is_empty(), "the popup still shows it");
-    window.update(chat.cx, |chat, _| {
+    window.update(chat.cx, |chat, cx| {
         let popup = chat
             .window_ids()
             .into_iter()
             .find(|&id| id != surfaces::MAIN);
-        chat.popup_closed(popup.unwrap(), gpui::size(px(300.0), px(500.0)));
+        chat.popup_closed(popup.unwrap(), gpui::size(px(300.0), px(500.0)), cx);
     });
     assert_eq!(shown(&mut chat), [false]);
 }
@@ -917,7 +917,7 @@ fn the_name_is_shown_as_the_site_spells_it(cx: &mut TestAppContext) {
 fn another_split_retries_a_refused_chat(cx: &mut TestAppContext) {
     let mut chat = open(cx, json!({}));
     let window = chat.window.clone();
-    window.update(chat.cx, |chat, _| chat.update_chat_shown());
+    window.update(chat.cx, |chat, cx| chat.update_chat_shown(cx));
     chat.update(Update::Connection(Connection::Refused));
     let retried = |chat: &mut Chat| {
         let retry = |command: &Command| matches!(command, Command::Reconnect);
@@ -991,6 +991,71 @@ fn overlay_follows_the_chat(cx: &mut TestAppContext) {
     });
     chat.cx.run_until_parked();
     let id = window.read_with(chat.cx, |chat, _| chat.overlays[0].id);
-    window.update(chat.cx, |chat, _| chat.overlay_closed(id));
+    window.update(chat.cx, |chat, cx| chat.overlay_closed(id, cx));
     window.read_with(chat.cx, |chat, _| assert!(chat.overlays.is_empty()));
+}
+
+/// What the split at `index` of the open tab shows.
+fn split_lines(chat: &mut Chat<'_>, index: usize) -> Vec<String> {
+    chat.window.read_with(chat.cx, |chat, cx| {
+        let pane = chat.pane(index).expect("a chat split");
+        let view = pane.view.read(cx);
+        view.messages()
+            .map(|message| message.message_text.clone())
+            .collect()
+    })
+}
+
+#[gpui::test]
+fn a_kick_split_shows_its_own_chat(cx: &mut TestAppContext) {
+    let mut chat = open(cx, json!({}));
+    chat.update(Update::Add(Arc::new(Messages.system_message("dgg line"))));
+    let window = chat.window.clone();
+    chat.cx.update(|gpui_window, cx| {
+        window.update(cx, |chat, cx| {
+            chat.add_split(gpui_window, cx);
+            chat.channel_target = Some((chat.current, chat.tabs.selected().unwrap(), 1));
+            chat.channel_tab = change_channel::Tab::Kick;
+            chat.channel_input = change_channel::new_input(" Streamer ", cx);
+            chat.confirm_channel(cx);
+            chat.sync_panes(gpui_window, cx);
+        });
+    });
+    chat.cx.run_until_parked();
+    assert!(split_lines(&mut chat, 1).is_empty());
+
+    let info = kick::api::parse_channel(
+        r#"{"id":1,"user_id":2,"slug":"streamer","user":{"username":"Streamer"},
+            "chatroom":{"id":3}}"#,
+    )
+    .unwrap();
+    let said = json!({
+        "id": "a", "content": "kick line", "type": "message",
+        "created_at": "2026-12-29T02:05:38+00:00",
+        "sender": {"id": 7, "username": "Someone"},
+    });
+    chat.cx.update(|gpui_window, cx| {
+        window.update(cx, |chat, cx| {
+            let slug = || "streamer".to_owned();
+            let found = kick::client::Event::Found { slug: slug(), info };
+            chat.kick_event(found, gpui_window, cx);
+            let event = kick::client::Event::Chat {
+                slug: slug(),
+                name: "ChatMessageEvent".to_owned(),
+                data: said,
+            };
+            chat.kick_event(event, gpui_window, cx);
+        });
+    });
+    chat.cx.run_until_parked();
+    assert_eq!(split_lines(&mut chat, 1), ["kick line"]);
+    assert_eq!(split_lines(&mut chat, 0), ["dgg line"]);
+
+    // nothing is sent to destiny.gg from a Kick split
+    chat.insert("hello");
+    chat.press("enter");
+    while let Ok(command) = chat.asked.try_recv() {
+        assert!(!matches!(command, Command::Say(_)));
+    }
+    assert_eq!(chat.text(), "hello");
 }

@@ -35,6 +35,17 @@ impl ChatWindow {
         cx: &mut Context<Self>,
     ) {
         let channel = DggChannel::<ImagePtr, ImageSet>::channel_name();
+        self.alert_in(channel, alert, window, cx);
+    }
+
+    /// [`Self::alert`] for a message of `channel`.
+    pub(super) fn alert_in(
+        &self,
+        channel: &str,
+        alert: &HighlightAlert,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         if self.rules.mutes_for_streaming() || self.rules.muted.is_muted(channel) {
             return;
         }

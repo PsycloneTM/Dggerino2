@@ -260,6 +260,7 @@ dependencies = [
  "gpui_platform_windows",
  "image",
  "jiff",
+ "kick",
  "minidumper",
  "objc2 0.6.5",
  "platform",

@@ -622,7 +622,7 @@ impl ChatWindow {
         // the splits may no longer be where the drag started; what it did so far is saved here
         self.resizing = None;
         change(&mut self.tabs);
-        self.update_chat_shown();
+        self.update_chat_shown(cx);
         self.save_layout();
         cx.notify();
     }

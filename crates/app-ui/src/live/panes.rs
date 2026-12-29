@@ -13,6 +13,8 @@ use super::{
 use crate::input;
 
 pub(super) struct Pane {
+    /// The Kick channel the split shows; `None` for destiny.gg.
+    pub(super) source: Option<String>,
     pub(super) view: Entity<BannerView>,
     pub(super) input: Entity<input::TextInput>,
     /// The ids of the split's filters, as saved.
@@ -49,6 +51,32 @@ impl ChatWindow {
             .collect()
     }
 
+    /// The views that show destiny.gg's chat.
+    pub(super) fn dgg_views(&self) -> Vec<Entity<BannerView>> {
+        let overlays = self.overlays.iter();
+        let overlays = overlays.filter(|overlay| overlay.source.is_none());
+        self.all_panes()
+            .filter(|pane| pane.source.is_none())
+            .map(|pane| pane.view.clone())
+            .chain(overlays.map(|overlay| overlay.view.clone()))
+            .collect()
+    }
+
+    /// The input boxes of destiny.gg's splits.
+    pub(super) fn dgg_inputs(&self) -> Vec<Entity<input::TextInput>> {
+        self.all_panes()
+            .filter(|pane| pane.source.is_none())
+            .map(|pane| pane.input.clone())
+            .collect()
+    }
+
+    /// The Kick channel of the selected split's chat, if it is one.
+    pub(super) fn active_kick(&self) -> Option<String> {
+        self.all_panes()
+            .find(|pane| pane.input == self.input)
+            .and_then(|pane| pane.source.clone())
+    }
+
     /// Every split's input box, on any tab.
     pub(super) fn chat_inputs(&self) -> Vec<Entity<input::TextInput>> {
         self.all_panes().map(|pane| pane.input.clone()).collect()
@@ -67,13 +95,25 @@ impl ChatWindow {
         }
         self.backlog.push_back(message.clone());
         self.push_card_message(&message, cx);
+        self.show_message(None, &message, cx);
+    }
+
+    /// Puts a message of the chat `source` in the splits and overlays that show it.
+    pub(super) fn show_message(
+        &mut self,
+        source: Option<&str>,
+        message: &ChatMessage,
+        cx: &mut Context<Self>,
+    ) {
         let shown: Vec<_> = self
             .all_panes()
-            .filter(|pane| pane.filters.shows(&message))
+            .filter(|pane| pane.source.as_deref() == source && pane.filters.shows(message))
             .map(|pane| pane.view.clone())
             .collect();
         let overlaid = self.overlays.iter();
-        let overlaid = overlaid.filter(|overlay| overlay.filters.shows(&message));
+        let overlaid = overlaid.filter(|overlay| {
+            overlay.source.as_deref() == source && overlay.filters.shows(message)
+        });
         for view in shown
             .into_iter()
             .chain(overlaid.map(|overlay| overlay.view.clone()))
@@ -141,14 +181,33 @@ impl ChatWindow {
         }
     }
 
-    fn new_pane(&self, filter_ids: &[String], window: &mut Window, cx: &mut Context<Self>) -> Pane {
+    /// The messages kept of the chat `source`.
+    pub(super) fn backlog_of<'a>(
+        &'a self,
+        source: Option<&'a str>,
+    ) -> impl Iterator<Item = &'a ChatMessage> {
+        let messages = match source {
+            None => Some(&self.backlog),
+            Some(slug) => self.kick.backlog(slug),
+        };
+        messages.into_iter().flatten()
+    }
+
+    fn new_pane(
+        &self,
+        source: Option<String>,
+        filter_ids: &[String],
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Pane {
         let filters = SplitFilters::new(&self.rules, &self.user_name, filter_ids);
         let (view, view_events) = chat_view(&self.appearance, window, cx);
         let hide = self.hide_settings();
         view.update(cx, |view, cx| {
             view.set_hide(hide, cx);
             view.set_menu_commands(menu_commands(self.rules.clone()));
-            for message in self.backlog.iter().filter(|message| filters.shows(message)) {
+            let kept = self.backlog_of(source.as_deref());
+            for message in kept.filter(|message| filters.shows(message)) {
                 view.push(message.clone(), cx);
             }
         });
@@ -160,7 +219,10 @@ impl ChatWindow {
             cx,
         );
         input.update(cx, |input, _| input.set_chat_draft());
-        let hint = placeholder(&self.user_name);
+        let hint = match source {
+            Some(_) => "Sending to Kick isn't available yet".to_owned(),
+            None => placeholder(&self.user_name),
+        };
         input.update(cx, |input, cx| input.set_placeholder(hint, cx));
         let input_events = cx.observe(&input, |this: &mut Self, input, cx| {
             if input == this.input {
@@ -168,6 +230,7 @@ impl ChatWindow {
             }
         });
         Pane {
+            source,
             view,
             input,
             filter_ids: filter_ids.to_vec(),
@@ -197,8 +260,13 @@ impl ChatWindow {
         let mut panes = self.panes.remove(&tab).unwrap_or_default();
         panes.resize_with(splits.len(), || None);
         for (pane, split) in panes.iter_mut().zip(&splits) {
-            if split.kind == "dgg" && pane.is_none() {
-                *pane = Some(self.new_pane(&split.filters, window, cx));
+            let source = super::kick_chat::source_of(split);
+            // a split that was given another channel starts again
+            if pane.as_ref().is_some_and(|pane| pane.source != source) {
+                *pane = None;
+            }
+            if (split.kind == "dgg" || source.is_some()) && pane.is_none() {
+                *pane = Some(self.new_pane(source, &split.filters, window, cx));
             }
         }
         // a pane kept from before may be given other filters

@@ -24,6 +24,7 @@ chat-net = { path = "../chat-net" }
 chat-rules = { path = "../chat-rules" }
 chat-util = { path = "../chat-util" }
 dgg = { path = "../dgg" }
+kick = { path = "../kick" }
 jiff = "0.2"
 platform = { path = "../platform" }
 tokio = { version = "1", features = ["rt", "macros", "sync", "time"] }
