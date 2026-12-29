@@ -287,6 +287,13 @@ impl ChatWindow {
                 self.twitch_account_changed(cx);
             }
             TwitchUpdate::LinkResolved => cx.notify(),
+            TwitchUpdate::Live(change) => self.stream_changed(change, window, cx),
+            TwitchUpdate::Polled(names, streams) => {
+                self.streams_arrived(&names, &streams, window, cx);
+            }
+            TwitchUpdate::ToastClicked(channel, reaction) => {
+                self.toast_clicked(&channel, reaction, cx);
+            }
             TwitchUpdate::Pin(view) => self.pin_changed(view, cx),
             TwitchUpdate::EmotesReloaded => {
                 if self.emote_chat.is_some() {

@@ -1825,3 +1825,44 @@ fn streamlink_asks_for_the_quality_and_tells_of_errors(cx: &mut TestAppContext) 
     }
     assert_eq!(chat.cx.windows().len(), 1);
 }
+
+#[gpui::test]
+fn channels_that_go_live_are_listed_in_the_live_split(cx: &mut TestAppContext) {
+    use chat_model::flags::MessageFlags;
+    use twitch_chat::host::LiveChange;
+
+    let chat = open(cx, serde_json::json!({}));
+    let change = |stream_id: Option<&str>| LiveChange {
+        channel: twitch_helix::MinimalUser {
+            id: "22484632".to_owned(),
+            login: "forsen".to_owned(),
+            display_name: "Forsen".to_owned(),
+        },
+        stream_id: stream_id.map(str::to_owned),
+        title: "Playing games".to_owned(),
+        is_initial: false,
+    };
+    let window = chat.window.clone();
+    chat.cx.update(|gpui_window, cx| {
+        window.update(cx, |chat, cx| {
+            let lines = |chat: &ChatWindow| {
+                let server = &chat.twitch.as_ref().unwrap().server;
+                let messages = server.special_channels().live.message_snapshot();
+                let line = |message: &super::ChatMessage| {
+                    let offline = message.flags.contains(MessageFlags::DISABLED);
+                    (message.message_text.clone(), offline)
+                };
+                messages.iter().map(line).collect::<Vec<_>>()
+            };
+            let live = |offline| ("Forsen is live!".to_owned(), offline);
+            chat.stream_changed(change(Some("1")), gpui_window, cx);
+            // the same stream is told of once
+            chat.stream_changed(change(Some("1")), gpui_window, cx);
+            assert_eq!(lines(chat), [live(false)]);
+            chat.stream_changed(change(None), gpui_window, cx);
+            assert_eq!(lines(chat), [live(true)]);
+            chat.stream_changed(change(Some("2")), gpui_window, cx);
+            assert_eq!(lines(chat), [live(true), live(false)]);
+        });
+    });
+}

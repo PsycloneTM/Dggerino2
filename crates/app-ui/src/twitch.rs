@@ -6,6 +6,7 @@
 mod cards;
 mod followed;
 mod settings;
+mod streams;
 
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
@@ -31,19 +32,20 @@ use emote_providers::links::{API_URL, LinkInfo, LinkResolver};
 use emote_providers::pronouns::{self, Pronouns};
 use emote_providers::{EmoteProviders, ProviderSettings, ProviderUrls};
 use gpui::EntityId;
+use platform::toasts::ToastReaction;
 use tokio::runtime::Runtime;
 use tokio::sync::broadcast::error::RecvError;
 use tokio::sync::mpsc::UnboundedSender;
 use tokio::task::AbortHandle;
 use twitch_chat::accounts::AccountManager;
 use twitch_chat::channel::{TwitchChannel, TwitchChannelEvent};
-use twitch_chat::host::TwitchHost;
+use twitch_chat::host::{LiveChange, TwitchHost};
 use twitch_chat::images::ImageUrl;
 use twitch_chat::message_builder::{HighlightAlert, WordPart};
 use twitch_chat::server::commands::Place;
 use twitch_chat::server::{ChatterLine, ServerOptions, TwitchServer};
 use twitch_chat::system_messages::Moderation;
-use twitch_helix::Helix;
+use twitch_helix::{Helix, Stream};
 use twitch_irc::connection::IrcServerAddress;
 
 use crate::appearance::Saved;
@@ -88,6 +90,13 @@ pub(crate) enum TwitchUpdate {
     Chatters(u64, Vec<ChatterLine>),
     /// The answer with this number for the followed channels window.
     Followed(u64, Followed),
+    /// A channel that is open went live or offline.
+    Live(LiveChange),
+    /// Which of these channels, which aren't open, are live.
+    Polled(Vec<String>, Vec<Stream>),
+    /// The user clicked the desktop notification of this channel. Without a reaction, that of the
+    /// settings counts.
+    ToastClicked(String, Option<ToastReaction>),
     /// Another message is pinned in the channel of the split with this view, or the user got other
     /// rights there.
     Pin(EntityId),
@@ -326,6 +335,10 @@ impl TwitchHost<ImagePtr, ImageSet> for Host {
         self.send(TwitchUpdate::Alert { channel, alert });
     }
 
+    fn live_changed(&self, change: &LiveChange) {
+        self.send(TwitchUpdate::Live(change.clone()));
+    }
+
     fn account_emotes_changed(&self) {
         self.send(TwitchUpdate::EmotesReloaded);
     }
@@ -368,6 +381,7 @@ pub(crate) struct Twitch {
     pub(crate) server: Arc<Server>,
     pub(crate) links: Arc<LinkResolver>,
     pronouns: Arc<Pronouns>,
+    network: NetworkClient,
     host: Arc<Host>,
     pub(crate) updates: UnboundedSender<TwitchUpdate>,
     connected: AtomicBool,
@@ -456,7 +470,7 @@ impl Twitch {
                 time_of_day: local_time,
             }),
             network.clone(),
-            Helix::new(network),
+            Helix::new(network.clone()),
             providers,
             settings::twitch_settings(&values, start.scrollback_limit),
             accounts,
@@ -466,6 +480,7 @@ impl Twitch {
             server,
             links,
             pronouns,
+            network,
             host,
             updates: start.updates,
             connected: false.into(),

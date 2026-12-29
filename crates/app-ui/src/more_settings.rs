@@ -31,6 +31,7 @@ pub(crate) const SEVENTV_AVATARS: &str = "/misc/displaySevenTVAnimatedProfile";
 /// How large thumbnails of links are, or 0.
 pub(crate) const THUMBNAIL_SIZE: &str = "/appearance/thumbnailSize";
 pub(crate) const HIDE_THUMBNAILS: &str = "/streamerMode/hideLinkThumbnails";
+pub(crate) const SUPPRESS_LIVE: &str = "/streamerMode/supressLiveNotifications";
 pub(crate) const PAINTS: &str = "/misc/displaySevenTVPaints";
 pub(crate) const PAINT_SHADOWS: &str = "/misc/displaySevenTVPaintShadows";
 pub(crate) const LARGE_SHADOWS: &str = "/misc/largeSevenTVPaintShadows";
@@ -106,6 +107,7 @@ pub(crate) const FLAGS: &[Flag] = &[
     flag("Send activity to 7TV", "/emotes/seventv/sendActivity", true),
     flag("Hide messages from restricted users", HIDE_RESTRICTED, true),
     flag("Hide blocked terms", "/streamerMode/hideBlockedTermText", true),
+    flag("Suppress Live Notifications", SUPPRESS_LIVE, false),
     flag("Suppress Inline Whispers", "/streamerMode/suppressInlineWhispers", true),
     flag("Enable similarity checks", "/similarity/similarityEnabled", false),
     flag("Only if by the same user", "/similarity/hideSimilarBySameUser", true),

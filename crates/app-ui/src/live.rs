@@ -51,6 +51,7 @@ mod lists;
 mod login;
 mod menus;
 mod moderation;
+mod notifications;
 mod pages;
 mod panes;
 mod popup;
@@ -1242,6 +1243,8 @@ struct ChatWindow {
     mode_question: moderation::ModeQuestion,
     /// The channels that the user is told about when they go live.
     notifications: NotificationController,
+    /// Asks every minute which of them are live.
+    _live_checks: Task<()>,
     channel_dialog: change_channel::ChannelDialog,
     /// The split header under the pointer, which shows the stream's tooltip.
     header_hovered: Option<gpui::EntityId>,
@@ -3328,6 +3331,7 @@ pub fn run_chat(start: Start, safe_mode: bool) {
     };
     let application = gpui_platform::application().with_assets(Icons);
     application.run(move |cx: &mut App| {
+        cx.set_app_identity(platform::windows::APP_ID, "Dggerino");
         #[cfg(unix)]
         cx.spawn(async move |cx| {
             if let Some(signal) = shutdown.recv().await {
@@ -3384,10 +3388,7 @@ pub(crate) fn open_chat(saved: Option<Saved>, replaced: Option<AnyWindowHandle>,
         _ => Vec::new(),
     };
     crate::images::set_moderation_buttons(moderation::buttons(&list(moderation::ACTIONS)));
-    let notified = list(pages::CHANNELS).into_iter();
-    let notified: Vec<_> = notified
-        .filter_map(|name| serde_json::from_value(name).ok())
-        .collect();
+    let notified = notifications::controller(list(pages::CHANNELS));
     // `/sound/backend`: "Null" plays nothing.
     let silent = saved
         .as_ref()
@@ -3755,7 +3756,8 @@ pub(crate) fn open_chat(saved: Option<Saved>, replaced: Option<AnyWindowHandle>,
                     filter_creator: editors::FilterCreator::new(cx),
                     rename: tabs::Rename::new(cx),
                     mode_question: moderation::ModeQuestion::new(cx),
-                    notifications: NotificationController::new(notified),
+                    notifications: notified,
+                    _live_checks: notifications::start(cx),
                     channel_dialog: change_channel::ChannelDialog::new(cx),
                     header_hovered: None,
                     timeouts: editors::TimeoutButtons::new(cx),

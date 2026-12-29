@@ -4771,9 +4771,11 @@ dependencies = [
  "serde",
  "serde_json",
  "signal-hook",
+ "tauri-winrt-notification",
  "tempfile",
  "tokio",
  "tracing",
+ "windows 0.62.2",
  "windows-sys 0.61.2",
 ]
 

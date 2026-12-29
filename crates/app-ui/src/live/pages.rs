@@ -13,9 +13,9 @@ pub(super) const CACHE_PATH: &str = "/cache/path";
 pub(super) const SOUND_BACKEND: &str = "/sound/backend";
 pub(super) const UPLOAD_ENABLED: &str = "/external/imageUploader/enabled";
 pub(super) const UPLOAD_ASK: &str = "/misc/askOnImageUpload";
-const CUSTOM_SOUND: &str = "/notifications/highlightSoundPath";
-const DEFAULT_SOUND: &str = "qrc:/sounds/ping3.wav";
-const REACTION: &str = "/notifications/openFromToast";
+pub(super) const CUSTOM_SOUND: &str = "/notifications/highlightSoundPath";
+pub(super) const DEFAULT_SOUND: &str = "qrc:/sounds/ping3.wav";
+pub(super) const REACTION: &str = "/notifications/openFromToast";
 const QUALITY: &str = "/external/streamlink/quality";
 pub(super) const UPLOAD_URL: &str = "/external/imageUploader/url";
 pub(super) const UPLOAD_FIELD: &str = "/external/imageUploader/formField";
@@ -215,8 +215,7 @@ impl ChatWindow {
                         },
                         cx,
                     )),
-            )
-            .child(self.note("These are saved, but this version doesn't send live alerts yet."));
+            );
         let content = if self.settings_tab == 0 {
             options
         } else {

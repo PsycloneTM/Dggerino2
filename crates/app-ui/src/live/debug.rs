@@ -155,6 +155,14 @@ impl ChatWindow {
                 self.check_for_updates(None, cx);
                 self.notice("checking for updates", cx);
             }
+            "desktop-notify" => {
+                let text = if self.test_live_toast() {
+                    "debug-test sent desktop notification"
+                } else {
+                    "The /debug-test desktop-notify command only works in Twitch channels."
+                };
+                self.notice(text, cx);
+            }
             "save-settings" => {
                 self.notice("requesting settings save", cx);
                 // changes are saved at once, so only the layout is left
