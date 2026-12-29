@@ -150,7 +150,7 @@ impl ChatWindow {
         windows.sort_by_key(|window| window.0);
         // the main window is always there, and sorts first
         if let Some(((_, main, placement), popups)) = windows.split_first() {
-            tabs::save(file, main, *placement, popups);
+            tabs::save(file, main, *placement, popups, self.emote_place);
         }
     }
 

@@ -420,4 +420,50 @@ mod tests {
         assert_eq!(line.message_text, "Mods: A, B");
         assert_eq!(line.elements.len(), 5);
     }
+
+    /// `NotificationController.StatusMessagesRespectUsernameStyle`, for the lines themselves.
+    #[test]
+    fn live_lines_follow_the_username_style() {
+        use UsernameDisplayMode::{LocalizedName, Username, UsernameAndLocalizedName};
+
+        let check = |line: &Line, name: &str, text: &str| {
+            let element = &line.elements[1];
+            let shown = match &element.kind {
+                ElementKind::Mention { text, .. } => text.words.join(" "),
+                _ => String::new(),
+            };
+            assert_eq!(shown, name);
+            let link = element.link();
+            assert_eq!(link.kind, LinkType::UserInfo);
+            assert_eq!(link.value, "chinese_forsen");
+            assert_eq!(element.flags, MessageElementFlags::USERNAME);
+            assert_eq!(line.message_text, text);
+            assert_eq!(line.search_text, text);
+            assert_eq!(line.id, "22484632");
+        };
+        let same = "cHiNeSe_FoRsEn";
+        for (mode, display_name, name) in [
+            (Username, "福森", "chinese_forsen"),
+            (LocalizedName, "福森", "福森"),
+            (UsernameAndLocalizedName, "福森", "chinese_forsen (福森)"),
+            (Username, same, same),
+            (LocalizedName, same, same),
+            (UsernameAndLocalizedName, same, same),
+        ] {
+            let channel = MinimalUser {
+                id: "22484632".to_owned(),
+                login: "chinese_forsen".to_owned(),
+                display_name: display_name.to_owned(),
+            };
+            for in_channel in [false, true] {
+                let line = live_message(&channel, None, mode, in_channel, time());
+                check(&line, name, &format!("{name} is live!"));
+                let title = Some("游戏与便便！");
+                let line = live_message(&channel, title, mode, in_channel, time());
+                check(&line, name, &format!("{name} is live: 游戏与便便！"));
+            }
+            let line = offline_message(&channel, mode, time());
+            check(&line, name, &format!("{name} is now offline."));
+        }
+    }
 }

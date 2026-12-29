@@ -1115,6 +1115,8 @@ struct ChatWindow {
     closed_splits: ClosedSplits,
     /// Where the window was last seen to be; `None` until it moves or is resized.
     placement: Option<geometry::Placement>,
+    /// Where the emote menu is or was, once it was opened.
+    emote_place: Option<app_core::window_layout::Rect>,
     /// The wait before that is saved.
     placement_save: Option<Task<()>>,
     /// Whether each split shows the buttons that add one beside it.
@@ -3658,6 +3660,7 @@ pub(crate) fn open_chat(saved: Option<Saved>, replaced: Option<AnyWindowHandle>,
                     marks: HashMap::new(),
                     tab_wheel_delta: 0.0,
                     placement: None,
+                    emote_place: None,
                     placement_save: None,
                     selections: HashMap::new(),
                     resizing: None,

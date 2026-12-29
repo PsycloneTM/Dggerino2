@@ -622,7 +622,11 @@ impl ChatWindow {
         let frameless = thread_closes || kind == PopupKind::UserCard && self.card_auto_closes();
         let size = size(px(width), px(height));
         let parent = self.dialog_parent(kind, cx);
-        let bounds = if kind == PopupKind::List(PanelKind::Viewers) {
+        let emotes = kind == PopupKind::List(PanelKind::Emotes);
+        let emote_place = emotes.then(|| self.emote_popup_bounds(cx)).flatten();
+        let bounds = if let Some(bounds) = emote_place {
+            bounds
+        } else if kind == PopupKind::List(PanelKind::Viewers) {
             self.user_list_bounds(cx)
         } else if let Some((_, _, corner)) = thread {
             Bounds::new(corner, size)
@@ -743,6 +747,15 @@ impl ChatWindow {
                     cx.on_release(move |popup: &mut Popup, cx| {
                         // fails only once the application is going
                         let _ = popup.chat.update(cx, |chat, _| chat.thread_closed(id));
+                    })
+                    .detach();
+                }
+                if emotes {
+                    cx.observe_window_bounds(window, |popup: &mut Popup, window, cx| {
+                        // fails only once the application is going
+                        let _ = popup
+                            .chat
+                            .update(cx, |chat, cx| chat.emote_popup_moved(window, cx));
                     })
                     .detach();
                 }

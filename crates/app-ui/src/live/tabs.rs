@@ -254,6 +254,7 @@ pub(super) fn save(
     book: &Notebook<TabDescriptor>,
     placement: Option<Placement>,
     popups: &[(u64, &Notebook<TabDescriptor>, Option<Placement>)],
+    emote_popup: Option<Rect>,
 ) {
     let file = settings_file.with_file_name(LAYOUT_FILE);
     let mut layout = match WindowLayout::load(&file) {
@@ -265,6 +266,9 @@ pub(super) fn save(
         }
     };
     let before = layout.clone();
+    if let Some(place) = emote_popup {
+        layout.emote_popup = place;
+    }
     let tabs = descriptors(book);
     let main = layout
         .windows
@@ -1513,7 +1517,13 @@ mod tests {
                 .windows
         };
 
-        save(&settings, &main, None, &[(2, &popup, Some(placement))]);
+        save(
+            &settings,
+            &main,
+            None,
+            &[(2, &popup, Some(placement))],
+            None,
+        );
         let windows = saved();
         assert_eq!(windows.len(), 2);
         assert_eq!(windows[1].kind, WindowType::Popup);
@@ -1522,11 +1532,14 @@ mod tests {
         assert_eq!(windows[1].tabs[0].custom_title.as_deref(), Some("popped"));
 
         // not moved since the start: the place is kept
-        save(&settings, &main, None, &[(2, &popup, None)]);
+        let place = placement.geometry;
+        save(&settings, &main, None, &[(2, &popup, None)], Some(place));
         assert_eq!(saved()[1].geometry, placement.geometry);
 
         // closed: gone from the layout
-        save(&settings, &main, None, &[]);
+        save(&settings, &main, None, &[], None);
+        let layout = WindowLayout::load(&settings.with_file_name(LAYOUT_FILE)).unwrap();
+        assert_eq!(layout.emote_popup, place);
         assert_eq!(saved().len(), 1);
         std::fs::remove_dir_all(folder).unwrap();
     }
