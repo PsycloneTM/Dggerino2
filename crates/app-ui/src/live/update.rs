@@ -109,7 +109,11 @@ impl ChatWindow {
     }
 
     /// The button between the account's name and the settings, while there is something to tell.
-    pub(super) fn update_button(&self, cx: &mut Context<Self>) -> Option<Stateful<Div>> {
+    pub(super) fn update_button(
+        &self,
+        (width, height): (f32, f32),
+        cx: &mut Context<Self>,
+    ) -> Option<Stateful<Div>> {
         let state = self.update_state.as_ref()?;
         let hover = self.hover_fill();
         let icon = if matches!(state, UpdateState::Failed(..)) {
@@ -130,9 +134,13 @@ impl ChatWindow {
                 .occlude()
                 .flex_none()
                 .cursor_pointer()
-                // 30 wide and high, of which the padding of a `SvgButton` leaves 18 for it
-                .p(self.scaled(6.0))
-                .child(crate::icons::sharp_svg(icon, self.scaled(18.0)))
+                .flex()
+                .items_center()
+                .justify_center()
+                .w(self.scaled(width))
+                .h(self.scaled(height))
+                // the padding of a `SvgButton` is 6 on each side
+                .child(crate::icons::sharp_svg(icon, self.scaled(width - 12.0)))
                 .child(super::ripple::ripple(self.appearance.theme.is_light()))
                 .child(
                     gpui::canvas(move |bounds, _, _| place.set(bounds), |_, (), _, _| ())

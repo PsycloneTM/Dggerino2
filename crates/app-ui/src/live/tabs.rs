@@ -976,9 +976,12 @@ impl ChatWindow {
         window: &Window,
         cx: &mut Context<Self>,
     ) -> impl IntoElement + use<> {
-        if self.tabs_hidden {
+        let buttons = self.tab_row_buttons(cx);
+        if self.tabs_hidden && buttons.is_empty() {
             return div().id("tab-strip");
         }
+        // where the first tab starts, right of the buttons
+        let buttons_width = buttons.len() as f32 * super::chrome::ROW_BUTTON.0;
         let selected = self.tabs.selected();
         let position = self.appearance.tabs.position;
         let scale = self.appearance.scale;
@@ -1011,7 +1014,8 @@ impl ChatWindow {
             .collect();
         // tabs in a column are all as wide as the widest
         if position.is_side() {
-            let widest = measured.iter().map(|m| m.2).fold(0.0, f32::max);
+            let least = buttons_width * scale;
+            let widest = measured.iter().map(|m| m.2).fold(least, f32::max);
             for tab in &mut measured {
                 tab.2 = widest;
             }
@@ -1029,7 +1033,9 @@ impl ChatWindow {
                 .unzip();
             // the sizes of the strip's padding, gap and add button below
             let right = f32::from(window.viewport_size().width);
-            let widths = grow_wrapped(&widths, 2.0 * scale, right, scale, 28.0 * scale);
+            let left = 2.0 * scale;
+            let first = left + buttons_width * scale;
+            let widths = grow_wrapped(&widths, (first, left), right, scale, 28.0 * scale);
             for (index, width) in shown.into_iter().zip(widths) {
                 if let Some(tab) = measured.get_mut(index) {
                     tab.2 = width;
@@ -1304,14 +1310,35 @@ impl ChatWindow {
                     this.open_menu(MenuKind::Strip, event.position(), window, cx);
                 }
             }))
-            .children(tabs)
-            .child(add)
+            .when(!buttons.is_empty(), |strip| {
+                let row = div().flex().flex_none().children(buttons);
+                if position.is_side() {
+                    // the line below them is part of the column
+                    strip.child(
+                        row.pl(self.scaled(2.0))
+                            .h(self.scaled(30.0))
+                            .border_b_2()
+                            .border_color(self.color("tabs.dividerLine"))
+                            .when(position == TabPosition::Right, |row| row.justify_end()),
+                    )
+                } else {
+                    // one after the other, and no gap to the first tab
+                    strip.child(row.h(self.scaled(28.0)).mr(self.scaled(-1.0)))
+                }
+            })
+            .when(!self.tabs_hidden, |strip| strip.children(tabs).child(add))
     }
 }
 
-/// The widths of tabs `widths` wide once every row but the last is stretched from `start` to
-/// `right`, as `Notebook::performHorizontalLayout` does. `add` is the button after the last tab.
-fn grow_wrapped(widths: &[f32], start: f32, right: f32, gap: f32, add: f32) -> Vec<f32> {
+/// The widths of tabs `widths` wide once every row but the last is stretched from its start (that
+/// of the first row, and of the others) to `right`, as `Notebook::performHorizontalLayout` does. `add` is the button after the last tab.
+fn grow_wrapped(
+    widths: &[f32],
+    (mut start, left): (f32, f32),
+    right: f32,
+    gap: f32,
+    add: f32,
+) -> Vec<f32> {
     let mut grown = widths.to_vec();
     let mut row = 0;
     let mut x = start;
@@ -1333,7 +1360,8 @@ fn grow_wrapped(widths: &[f32], start: f32, right: f32, gap: f32, add: f32) -> V
                 }
             }
             row = index;
-            x = start;
+            start = left;
+            x = left;
         }
         x += width + gap;
     }
@@ -1388,8 +1416,11 @@ mod tests {
 
     #[test]
     fn wrapped_rows_fill_the_width() {
-        let widths = grow_wrapped(&[40.0, 40.0, 40.0], 0.0, 100.0, 0.0, 0.0);
+        let widths = grow_wrapped(&[40.0, 40.0, 40.0], (0.0, 0.0), 100.0, 0.0, 0.0);
         assert_eq!(widths, [50.0, 49.5, 40.0]);
+        // the first row has less room where the buttons are
+        let widths = grow_wrapped(&[40.0, 40.0, 40.0], (30.0, 0.0), 100.0, 0.0, 0.0);
+        assert_eq!(widths, [69.5, 40.0, 40.0]);
     }
 
     #[test]

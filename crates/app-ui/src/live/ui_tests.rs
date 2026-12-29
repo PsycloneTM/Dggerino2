@@ -47,6 +47,8 @@ fn open<'a>(cx: &'a mut TestAppContext, hotkeys: serde_json::Value) -> Chat<'a> 
     let (typed, asked) = unbounded_channel();
     window.update(cx, |chat, cx| {
         chat.typed = typed;
+        // the same on every system; `the_buttons_are_in_the_tab_row` has the other one
+        chat.own_bar = true;
         let tab = |title: &str, selected| app_core::window_layout::TabDescriptor {
             custom_title: Some(title.to_owned()),
             selected,
@@ -586,6 +588,71 @@ fn the_account_menu_opens_below_the_name(cx: &mut TestAppContext) {
         .simulate_click(twitch.center(), Modifiers::default());
     assert!(chat.cx.debug_bounds("account Someone").is_none());
     assert!(chat.cx.debug_bounds("account  - anonymous - ").is_some());
+}
+
+/// `SplitNotebook::addCustomButtons`: without a title bar of its own the window starts with the
+/// tab row, and the settings and the account are its first buttons.
+#[gpui::test]
+fn the_buttons_are_in_the_tab_row(cx: &mut TestAppContext) {
+    let mut chat = open(cx, json!({}));
+    chat.window.update(chat.cx, |chat, cx| {
+        chat.own_bar = false;
+        chat.menu_native_ok = false;
+        cx.notify();
+    });
+    chat.cx.run_until_parked();
+    let bounds = |left: f32| Bounds::new(point(px(left), px(0.0)), gpui::size(px(28.0), px(27.0)));
+    assert_eq!(chat.bounds("tab-strip").top(), px(0.0));
+    assert_eq!(chat.bounds("settings"), bounds(2.0));
+    assert_eq!(chat.bounds("user"), bounds(30.0));
+    assert_eq!(chat.bounds("tab-0").left(), px(58.0));
+    assert!(chat.cx.debug_bounds("streamer-mode").is_none());
+
+    // the account's menu opens below its button
+    let user = chat.bounds("user");
+    chat.cx.simulate_click(user.center(), Modifiers::default());
+    let manage = chat.bounds("manage-accounts");
+    assert_eq!(manage.bottom() + px(12.0), px(26.0 + 200.0));
+    chat.window.update(chat.cx, |chat, cx| {
+        chat.menu = None;
+        chat.streaming = true;
+        cx.notify();
+    });
+    chat.cx.run_until_parked();
+    assert_eq!(chat.bounds("streamer-mode"), bounds(58.0));
+    let streamer = chat.bounds("streamer-mode");
+    // twice: with the settings closed, and with them open
+    for _ in 0..2 {
+        chat.cx
+            .simulate_click(streamer.center(), Modifiers::default());
+        chat.cx.run_until_parked();
+        let searched = chat.window.update(chat.cx, |chat, _| {
+            chat.settings_wanted.is_none() && chat.settings_query == "Streamer Mode"
+        });
+        assert!(searched);
+    }
+
+    // the buttons stay when the tabs are hidden, and can be hidden themselves
+    chat.window.update(chat.cx, |chat, cx| {
+        chat.tabs_hidden = true;
+        chat.appearance.hide_user_button = true;
+        cx.notify();
+    });
+    chat.cx.run_until_parked();
+    assert!(chat.cx.debug_bounds("tab-0").is_none());
+    assert!(chat.cx.debug_bounds("user").is_none());
+    assert_eq!(chat.bounds("settings"), bounds(2.0));
+
+    // beside the page they are above the column of tabs
+    chat.window.update(chat.cx, |chat, cx| {
+        chat.tabs_hidden = false;
+        chat.streaming = false;
+        chat.appearance.tabs.position = crate::appearance::TabPosition::Left;
+        cx.notify();
+    });
+    chat.cx.run_until_parked();
+    assert_eq!(chat.bounds("settings"), bounds(2.0));
+    assert_eq!(chat.bounds("tab-0").top(), px(31.0));
 }
 
 /// `InputCompletionPopup`: 300 by 150 above the middle of the input, showing four names; the

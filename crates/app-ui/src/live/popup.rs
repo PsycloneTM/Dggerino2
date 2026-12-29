@@ -564,6 +564,9 @@ impl ChatWindow {
             // A new window starts with an empty search.
             if let Some(search) = &search {
                 search.update(cx, |input, cx| input.reset(window, cx));
+                if kind == PopupKind::Settings {
+                    chat.update(cx, |chat, cx| chat.fill_wanted_settings(window, cx));
+                }
             }
             for (input, text) in &texts {
                 input.update(cx, |input, cx| input.set_text(text, window, cx));

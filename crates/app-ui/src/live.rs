@@ -1078,6 +1078,11 @@ struct ChatWindow {
     switcher: Option<Switcher>,
     /// "Hide all tabs", which isn't saved.
     tabs_hidden: bool,
+    /// Whether the main window draws its own title bar. Elsewhere the desktop's is above it,
+    /// and the buttons are in the tab row (`BaseWindow::supportsCustomWindowFrame`).
+    own_bar: bool,
+    /// What the settings window searches for once it opens.
+    settings_wanted: Option<&'static str>,
     /// The system's handle of the main window, which owns the popups.
     native_window: Option<isize>,
     /// Where the main window is, for the dialogs that open over it.
@@ -3043,8 +3048,10 @@ impl Render for ChatWindow {
         self.main_bounds = Some(window.bounds());
         let before = self.current;
         self.enter(surfaces::MAIN);
-        let title_bar = self.title_bar(window, cx).into_any_element();
-        let content = self.window_content(Some(title_bar), window, cx);
+        let title_bar = self
+            .own_bar
+            .then(|| self.title_bar(window, cx).into_any_element());
+        let content = self.window_content(title_bar, window, cx);
         self.enter(before);
         content
     }
@@ -3255,8 +3262,8 @@ pub(crate) fn open_chat(saved: Option<Saved>, replaced: Option<AnyWindowHandle>,
         let options = WindowOptions {
             titlebar: Some(TitlebarOptions {
                 title: Some(window_title().into()),
-                // The window draws its own title bar (Windows and macOS).
-                appears_transparent: true,
+                // The window draws its own title bar.
+                appears_transparent: cfg!(windows),
                 ..Default::default()
             }),
             window_bounds: Some(bounds),
@@ -3475,6 +3482,8 @@ pub(crate) fn open_chat(saved: Option<Saved>, replaced: Option<AnyWindowHandle>,
                     history_search,
                     switcher: None,
                     tabs_hidden: false,
+                    own_bar: cfg!(windows),
+                    settings_wanted: None,
                     native_window: None,
                     main_bounds: None,
                     menu_windows: Vec::new(),
