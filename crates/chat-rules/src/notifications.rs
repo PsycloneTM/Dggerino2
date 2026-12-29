@@ -122,6 +122,11 @@ impl NotificationController {
         &self.channels
     }
 
+    /// Replaces the channels, as edited in the settings.
+    pub fn set_channels(&mut self, channels: Vec<String>) {
+        self.channels = channels;
+    }
+
     /// Whether `channel` is notified about, ignoring case.
     #[must_use]
     pub fn is_notified(&self, channel: &str) -> bool {

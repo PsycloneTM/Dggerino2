@@ -35,7 +35,7 @@ use tokio::sync::broadcast::error::RecvError;
 use tokio::sync::mpsc::UnboundedSender;
 use tokio::task::AbortHandle;
 use twitch_chat::accounts::AccountManager;
-use twitch_chat::channel::TwitchChannel;
+use twitch_chat::channel::{TwitchChannel, TwitchChannelEvent};
 use twitch_chat::host::TwitchHost;
 use twitch_chat::images::ImageUrl;
 use twitch_chat::message_builder::{HighlightAlert, WordPart};
@@ -84,6 +84,9 @@ pub(crate) enum TwitchUpdate {
     Card(u64, CardFact),
     /// The answer for the chatter list with this number.
     Chatters(u64, Vec<ChatterLine>),
+    /// Another message is pinned in the channel of the split with this view, or the user got other
+    /// rights there.
+    Pin(EntityId),
     /// The emotes that the user can send were loaded.
     EmotesReloaded,
 }
@@ -136,6 +139,16 @@ fn image_set(images: &[ImageUrl; 3]) -> ImageSet {
 
 fn local_time(timestamp_ms: i64) -> TimeOfDay {
     crate::live::local_time(timestamp_ms)
+}
+
+/// The icon of a moderation button that bans.
+pub(crate) fn ban_icon() -> ImagePtr {
+    resource!("buttons/ban.png", 1.0)
+}
+
+/// The icon of a moderation button that deletes a message.
+pub(crate) fn delete_icon() -> ImagePtr {
+    resource!("buttons/trashCan.png", 1.0)
 }
 
 /// What Twitch channels ask of the application.
@@ -590,8 +603,17 @@ impl Twitch {
                 let (mut events, updates) = (channel.events(), self.updates.clone());
                 let task = runtime.spawn(async move {
                     loop {
-                        if let Err(RecvError::Closed) = events.recv().await {
-                            return;
+                        match events.recv().await {
+                            Err(RecvError::Closed) => return,
+                            // some were missed, which may have been these
+                            Ok(
+                                TwitchChannelEvent::PinnedMessageChanged
+                                | TwitchChannelEvent::UserStateChanged,
+                            )
+                            | Err(RecvError::Lagged(_)) => {
+                                let _ = updates.send(TwitchUpdate::Pin(view));
+                            }
+                            Ok(_) => {}
                         }
                         let _ = updates.send(TwitchUpdate::Channel(view));
                     }

@@ -19,6 +19,8 @@ use super::{
     stream_tip::HeaderThumbnail,
     tabs,
     twitch::is_twitch,
+    twitch_menu::Reloaded,
+    twitch_pin::PinBanner,
 };
 use crate::input;
 use crate::twitch::{Chat, Listening};
@@ -64,6 +66,10 @@ pub(super) struct Pane {
     pub(super) reply: Option<Reply>,
     /// Set if it is not a split but the window of a reply thread.
     pub(super) thread: Option<ThreadPane>,
+    /// Whether the moderation buttons are shown, as saved.
+    pub(super) moderation: bool,
+    pub(super) pin: PinBanner,
+    pub(super) reloaded: Reloaded,
     /// Swapped into the window while this split is the selected one.
     history: InputHistory,
     _events: [Subscription; 2],
@@ -328,6 +334,9 @@ impl ChatWindow {
             filters: SplitFilters::default(),
             reply: None,
             thread: None,
+            moderation: false,
+            pin: PinBanner::default(),
+            reloaded: Reloaded::default(),
             history: InputHistory::default(),
             _events: [view_events, input_events],
         }
@@ -361,7 +370,9 @@ impl ChatWindow {
                 .update(cx, |input, _| input.set_dimmed(String::new()));
         }
         let replies = pane.twitch.is_some() && can_reply(&pane.source.kind);
+        let mixed = ["mentions", "live", "automod"].contains(&pane.source.kind.as_str());
         pane.view.update(cx, |view, cx| {
+            view.set_channel_names(mixed, cx);
             view.set_replies(replies);
             view.clear_reply_target(false, cx);
             view.clear_messages(cx);
@@ -372,6 +383,8 @@ impl ChatWindow {
         let hint = placeholder(&user);
         pane.input
             .update(cx, |input, cx| input.set_placeholder(hint, cx));
+        pane.pin = PinBanner::default();
+        pane.refresh_pin(self.always_shows_pin(), cx);
     }
 
     /// Makes the panes of `tab` and returns the selected split's view and input. Does not change
@@ -416,6 +429,13 @@ impl ChatWindow {
             {
                 pane.filter_ids.clone_from(&split.filters);
                 stale = true;
+            }
+            if let Some(pane) = pane
+                && pane.moderation != split.moderation_mode
+            {
+                pane.moderation = split.moderation_mode;
+                let on = pane.moderation;
+                pane.view.update(cx, |view, cx| view.set_moderation(on, cx));
             }
         }
         let selected = self

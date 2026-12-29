@@ -18,6 +18,7 @@ use super::{
     ChatWindow, PanelKind, PopupKind,
     account_menu::LEFT_OF_NAME,
     tabs::{TabChoice, Visibility},
+    twitch_menu::{Reload, wanted},
 };
 
 /// `keystroke` as the keymap reads it.
@@ -158,13 +159,35 @@ impl ChatWindow {
                 self.view.update(cx, |view, cx| view.scroll_to_end(top, cx));
             }
             "clearMessages" => self.view.update(cx, |view, cx| view.clear_messages(cx)),
-            "reconnect" => self.request_reconnect(cx),
+            "reconnect" => self.reconnect_split(cx),
             "openViewerList" => self.open_list(PanelKind::Viewers, cx),
             "showSearch" => self.open_search(false, cx),
             "showGlobalSearch" => self.open_search(true, cx),
             "pickFilters" => self.open_filters(cx),
             "changeChannel" => self.change_channel(cx),
             "runCommand" => return self.run_command(first, cx),
+            "openInBrowser" => self.open_in_browser(cx),
+            "openPlayerInBrowser" => self.open_player_in_browser(cx),
+            "openInStreamlink" => self.open_in_streamlink(cx),
+            "openInCustomPlayer" => self.open_in_custom_player(cx),
+            "openModView" => self.open_mod_view(cx),
+            "openSubscriptionPage" => self.open_subscription_page(cx),
+            "createClip" => self.create_clip(),
+            "reloadEmotes" => {
+                if first != Some("subscriber") {
+                    self.reload_emotes(Reload::Channel);
+                }
+                if first != Some("channel") {
+                    self.reload_emotes(Reload::Subscriber);
+                }
+            }
+            // destiny.gg has no such mode
+            "setModerationMode" if self.split_channel().is_some() => {
+                self.set_moderation_mode(wanted(first), cx);
+            }
+            "setChannelNotification" => self.set_notified(wanted(first), cx),
+            // on is with sounds
+            "setHighlightSounds" => self.set_muted(wanted(first).map(|on| !on)),
             _ => return false,
         }
         true

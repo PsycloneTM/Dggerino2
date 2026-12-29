@@ -649,7 +649,7 @@ impl ChatWindow {
                     .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
                         match &action {
                             Action::Open(url) => crate::links::open(url.as_str(), cx),
-                            Action::Streamlink(url) => this.open_streamlink(url, cx),
+                            Action::Streamlink(url) => this.open_streamlink(url.as_str(), cx),
                             Action::Copy(url) => cx.write_to_clipboard(ClipboardItem::new_string(
                                 url.as_str().to_owned(),
                             )),

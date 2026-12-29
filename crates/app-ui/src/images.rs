@@ -2,18 +2,35 @@
 //! Connects `chat-images` to the layout and to GPUI.
 
 use std::{
+    cell::RefCell,
     collections::HashMap,
     sync::Arc,
     time::{Duration, Instant},
 };
 
 use chat_images::{Bitmap, ImagePtr, ImageSet, image::MarginsF};
-use chat_layout::ImageSource;
+use chat_layout::{ImageSource, ModerationButton};
 use gpui::{RenderImage, Window};
 
 /// How often unused GPUI copies are looked for, and how long one may stay unused.
 const SWEEP_INTERVAL: Duration = Duration::from_secs(5);
 const UNUSED_LIFETIME: Duration = Duration::from_secs(30);
+
+thread_local! {
+    /// The buttons before the messages of splits in moderation mode. Every view lays them out,
+    /// all on the thread of the windows.
+    static MODERATION_BUTTONS: RefCell<Vec<ModerationButton<ImagePtr>>> = const { RefCell::new(Vec::new()) };
+}
+
+/// Changes the moderation buttons. Views have to lay out their messages again.
+pub(crate) fn set_moderation_buttons(buttons: Vec<ModerationButton<ImagePtr>>) {
+    MODERATION_BUTTONS.set(buttons);
+}
+
+/// Whether there is any moderation button.
+pub(crate) fn has_moderation_buttons() -> bool {
+    MODERATION_BUTTONS.with_borrow(|buttons| !buttons.is_empty())
+}
 
 /// Lays out [`ImageSet`] emotes with `chat-images`.
 #[derive(Debug, Clone, Copy, Default)]
@@ -38,6 +55,10 @@ impl ImageSource<ImagePtr, ImageSet> for ImageSetSource {
             (width - margins.left - margins.right).max(0.0),
             (height - margins.top - margins.bottom).max(0.0),
         )
+    }
+
+    fn moderation_buttons(&self) -> Vec<ModerationButton<ImagePtr>> {
+        MODERATION_BUTTONS.with_borrow(Clone::clone)
     }
 }
 

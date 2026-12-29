@@ -48,6 +48,7 @@ mod hotkeys;
 mod lists;
 mod login;
 mod menus;
+mod moderation;
 mod pages;
 mod panes;
 mod popup;
@@ -67,7 +68,9 @@ mod tabs;
 mod twitch;
 mod twitch_card;
 mod twitch_lists;
+mod twitch_menu;
 mod twitch_names;
+mod twitch_pin;
 #[cfg(test)]
 mod ui_tests;
 mod update;
@@ -115,6 +118,7 @@ use chat_rules::{
     filters::Subject,
     highlights::{Highlights, Line},
     nicknames::nickname_for,
+    notifications::NotificationController,
 };
 use dgg::{
     AccountManager, DggAccount, DggAccountData, DggChatHost, DggChatServer, DggLiveEmbed, DggPin,
@@ -1222,6 +1226,9 @@ struct ChatWindow {
     hotkey_editor: editors::HotkeyEditor,
     filter_creator: editors::FilterCreator,
     rename: tabs::Rename,
+    mode_question: moderation::ModeQuestion,
+    /// The channels that the user is told about when they go live.
+    notifications: NotificationController,
     channel_dialog: change_channel::ChannelDialog,
     /// The split header under the pointer, which shows the stream's tooltip.
     header_hovered: Option<gpui::EntityId>,
@@ -2059,16 +2066,21 @@ impl ChatWindow {
         if pane.filters.is_active() {
             title.push_str(" - filtered");
         }
-        let pin = self.pin.as_ref().filter(|_| pane.is_dgg()).map(|_| {
-            let tint = if self.pin_closed {
-                tint
-            } else {
-                self.color("accent")
-            };
+        let pin_shown = if pane.is_dgg() {
+            self.pin.as_ref().map(|_| !self.pin_closed)
+        } else {
+            pane.pinned().map(|_| pane.shows_pin())
+        };
+        let pin = pin_shown.map(|shown| {
+            let tint = if shown { self.color("accent") } else { tint };
             self.sized_icon_button(
                 "toggle-pin",
                 "buttons/pinnedMessage-chat.svg",
-                "Pinned message",
+                if pane.is_dgg() {
+                    "Pinned message"
+                } else {
+                    "Toggle pinned message"
+                },
                 tint,
                 18.0,
             )
@@ -2138,6 +2150,10 @@ impl ChatWindow {
             .child(edge().top_0().left_0().right_0().h(px(1.0)))
             .child(edge().bottom_0().left_0().right_0().h(px(1.0)))
             .child(edge().top_0().bottom_0().left_0().w(px(1.0)))
+            .on_mouse_down(
+                MouseButton::Middle,
+                cx.listener(|this, _: &MouseDownEvent, _, cx| this.open_in_browser(cx)),
+            )
             // `SplitHeader::mousePressEvent` opens the split's menu with the right button too
             .on_mouse_down(
                 MouseButton::Right,
@@ -2161,11 +2177,20 @@ impl ChatWindow {
                         }
                     })),
             )
+            .children(self.room_modes(pane, cx))
             .children(pin.map(|pin| {
+                let twitch = !pane.is_dgg();
                 self.header_button("header-pin", pin, (2.0, 2.0), 2.0)
-                    .on_click(cx.listener(Self::toggle_pin))
+                    .debug_selector(|| "header-pin".to_owned())
+                    .on_click(cx.listener(move |this, event: &ClickEvent, window, cx| {
+                        if twitch {
+                            this.toggle_twitch_pin(key, cx);
+                        } else {
+                            this.toggle_pin(event, window, cx);
+                        }
+                    }))
             }))
-            .children(self.room_modes(pane))
+            .children(self.moderation_button(pane, cx))
             .children(viewers.map(|viewers| {
                 self.header_button("header-viewers", viewers, (3.0, 3.0), 4.0)
                     .debug_selector(|| "header-viewers".to_owned())
@@ -2418,13 +2443,60 @@ impl ChatWindow {
                 &self.appearance.elements.timestamp_format,
             )
         );
+        let footer = self.appearance.timestamps.then(|| {
+            div()
+                .pt(self.scaled(1.0))
+                .text_size(self.scaled(12.0))
+                .text_color(rgb(0xad_ad_b8))
+                .child(footer)
+        });
+        // drawn, as text would get coloured fringes
+        let dismiss = self
+            .explained_button("dismiss-pin", "Hide the pinned message")
+            .child(cross(
+                self.scaled(9.0),
+                self.color("messages.textColors.regular"),
+            ))
+            .on_click(cx.listener(Self::dismiss_pin))
+            .into_any_element();
+        let text = banner_text(&self.pin_view, cx);
+        Some(self.banner_frame(title, Some(dismiss), text, footer))
+    }
+
+    /// A button at the right of a banner's title.
+    fn explained_button(&self, id: &'static str, tip: &'static str) -> Stateful<Div> {
+        let background = self.color("splits.background");
+        let foreground = self.color("messages.textColors.regular");
+        div()
+            .id(id)
+            .flex()
+            .items_center()
+            .justify_center()
+            .size(self.scaled(28.0))
+            .cursor_pointer()
+            .tooltip(move |_, cx| {
+                cx.new(|_| Tip {
+                    text: tip.into(),
+                    background,
+                    foreground,
+                })
+                .into()
+            })
+    }
+
+    /// The banner of a pinned message (`SplitBanner`).
+    fn banner_frame(
+        &self,
+        title: Div,
+        button: Option<gpui::AnyElement>,
+        text: impl IntoElement,
+        footer: Option<Div>,
+    ) -> Div {
         let under = if self.appearance.theme.is_light() {
             self.color("splits.messageSeperator")
         } else {
             rgb(0x28_28_28)
         };
-        let tip_background = self.color("splits.background");
-        let tip_foreground = self.color("messages.textColors.regular");
         let content = div()
             .flex()
             .flex_col()
@@ -2438,49 +2510,17 @@ impl ChatWindow {
                     .justify_between()
                     .text_size(self.scaled(13.0))
                     .child(title)
-                    .child(
-                        div()
-                            .id("dismiss-pin")
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .size(self.scaled(28.0))
-                            .cursor_pointer()
-                            // drawn, as text would get coloured fringes
-                            .child(cross(
-                                self.scaled(9.0),
-                                self.color("messages.textColors.regular"),
-                            ))
-                            .tooltip(move |_, cx| {
-                                cx.new(|_| Tip {
-                                    text: "Hide the pinned message".into(),
-                                    background: tip_background,
-                                    foreground: tip_foreground,
-                                })
-                                .into()
-                            })
-                            .on_click(cx.listener(Self::dismiss_pin)),
-                    ),
+                    .children(button),
             )
-            .child(banner_text(&self.pin_view, cx))
-            .when(self.appearance.timestamps, |content| {
-                content.child(
-                    div()
-                        .pt(self.scaled(1.0))
-                        .text_size(self.scaled(12.0))
-                        .text_color(rgb(0xad_ad_b8))
-                        .child(footer),
-                )
-            });
+            .child(text)
+            .children(footer);
         // the two lines have different colours, so only one can be a border
-        Some(
-            div()
-                .border_t_1()
-                .border_color(self.color("splits.header.border"))
-                .bg(self.color("splits.header.background"))
-                .child(content)
-                .child(div().h(px(1.0)).bg(under)),
-        )
+        div()
+            .border_t_1()
+            .border_color(self.color("splits.header.border"))
+            .bg(self.color("splits.header.background"))
+            .child(content)
+            .child(div().h(px(1.0)).bg(under))
     }
 
     fn toggle_poll(&mut self, _: &ClickEvent, _: &mut Window, cx: &mut Context<Self>) {
@@ -3227,6 +3267,15 @@ pub(crate) fn open_chat(saved: Option<Saved>, replaced: Option<AnyWindowHandle>,
     for path in [crate::links::OPEN_PRIVATE, crate::links::SEARCH_PRIVATE] {
         crate::links::configure(path, flag(path, false));
     }
+    let list = |path: &str| match saved.as_ref().and_then(|saved| saved.settings.value(path)) {
+        Some(serde_json::Value::Array(entries)) => entries,
+        _ => Vec::new(),
+    };
+    crate::images::set_moderation_buttons(moderation::buttons(&list(moderation::ACTIONS)));
+    let notified = list(pages::CHANNELS).into_iter();
+    let notified: Vec<_> = notified
+        .filter_map(|name| serde_json::from_value(name).ok())
+        .collect();
     // `/sound/backend`: "Null" plays nothing.
     let silent = saved
         .as_ref()
@@ -3582,6 +3631,8 @@ pub(crate) fn open_chat(saved: Option<Saved>, replaced: Option<AnyWindowHandle>,
                     hotkey_editor: editors::HotkeyEditor::new(cx),
                     filter_creator: editors::FilterCreator::new(cx),
                     rename: tabs::Rename::new(cx),
+                    mode_question: moderation::ModeQuestion::new(cx),
+                    notifications: NotificationController::new(notified),
                     channel_dialog: change_channel::ChannelDialog::new(cx),
                     header_hovered: None,
                     timeouts: editors::TimeoutButtons::new(cx),

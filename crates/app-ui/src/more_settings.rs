@@ -30,6 +30,11 @@ pub(crate) const BTTV_BADGES: &str = "/appearance/badges/bttv";
 pub(crate) const SEVENTV_AVATARS: &str = "/misc/displaySevenTVAnimatedProfile";
 pub(crate) const PRONOUNS: &str = "/misc/showPronouns";
 pub(crate) const INLINE_WHISPERS: &str = "/whispers/enableInlineWhispers";
+pub(crate) const HIGHLIGHT_MENTIONS: &str = "/highlighting/mentions";
+pub(crate) const ALWAYS_SHOW_PIN: &str = "/behaviour/alwaysShowPinnedMessage";
+pub(crate) const STREAMS_PRIVATE: &str = "/misc/openStreamsIncognito";
+/// What goes before a channel's address to open it in a player. Of the External tools page.
+pub(crate) const CUSTOM_PLAYER: &str = "/external/urischeme";
 
 /// A checkbox: its label, where it is saved, and what is saved at first.
 #[derive(Debug, Clone, Copy)]
@@ -113,7 +118,7 @@ pub(crate) const FLAGS: &[Flag] = &[
     flag("Automatically subscribe to participated reply threads", "/behaviour/autoSubToParticipatedThreads", true),
     flag("Load message history on connect", "/misc/twitch/loadMessageHistoryOnConnect", true),
     flag("Combine multiple bit tips into one", "/emotes/stackBits", false),
-    flag("Messages in /mentions highlights tab", "/highlighting/mentions", true),
+    flag("Messages in /mentions highlights tab", HIGHLIGHT_MENTIONS, true),
     inverted("Show message reply context", REPLY_CONTEXT),
     flag("Show message reply button", REPLY_BUTTON, false),
     flag("Automatically close reply thread popup when it loses focus", AUTO_CLOSE_THREADS, false),
@@ -121,6 +126,8 @@ pub(crate) const FLAGS: &[Flag] = &[
     flag("Show shared chat badge for all messages", "/behaviour/sharedChatAlwaysShowBadge", true),
     flag("Show 7TV Animated Profile Picture", SEVENTV_AVATARS, true),
     flag("Show user's pronouns in user card", PRONOUNS, false),
+    flag("Always show pinned channel message", ALWAYS_SHOW_PIN, false),
+    flag("Open streams and players in incognito/private mode", STREAMS_PRIVATE, true),
 ];
 
 /// What a dropdown offers.
@@ -239,7 +246,12 @@ pub(crate) struct MoreSettings(HashMap<&'static str, Value>);
 fn paths() -> impl Iterator<Item = &'static str> {
     let flags = FLAGS.iter().map(|flag| flag.path);
     let picks = PICKS.iter().map(|pick| pick.path);
-    let others = [PERSONAL_EMOTES.path, REPLY_BUTTON, HIDE_SIMILAR];
+    let others = [
+        PERSONAL_EMOTES.path,
+        REPLY_BUTTON,
+        HIDE_SIMILAR,
+        CUSTOM_PLAYER,
+    ];
     flags.chain(picks).chain(others)
 }
 

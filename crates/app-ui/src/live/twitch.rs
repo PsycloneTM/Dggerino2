@@ -14,8 +14,7 @@ use chat_rules::builtins;
 use chat_rules::commands::Variables;
 use chat_util::format_time::format_duration_exact;
 use chat_util::helpers::{format_user_mention, localize_number};
-use gpui::prelude::*;
-use gpui::{Context, Div, Entity, EntityId, Task, Window, div};
+use gpui::{Context, Entity, EntityId, Task, Window};
 use tokio::sync::mpsc::unbounded_channel;
 use twitch_chat::accounts::{AccountManager, TwitchAccount};
 use twitch_chat::channel::{RoomModes, StreamStatus};
@@ -26,13 +25,12 @@ use super::{
     stream_tip::StreamFacts, tabs::TabMark,
 };
 use crate::appearance::Saved;
+use crate::more_settings::HIGHLIGHT_MENTIONS;
 use crate::saved::Rules;
 use crate::twitch::{Chat, MessagesChange, Start, Twitch, TwitchUpdate};
 
 /// How many of the newest messages of a view are looked at for one that was in the snapshot too.
 const OVERLAP: usize = 200;
-
-const HIGHLIGHT_MENTIONS: &str = "/highlighting/mentions";
 
 /// Whether splits of this kind show something of Twitch.
 pub(super) fn is_twitch(kind: &str) -> bool {
@@ -273,6 +271,7 @@ impl ChatWindow {
                 self.twitch_account_changed(cx);
             }
             TwitchUpdate::LinkResolved => cx.notify(),
+            TwitchUpdate::Pin(view) => self.pin_changed(view, cx),
             TwitchUpdate::EmotesReloaded => {
                 if self.emote_chat.is_some() {
                     self.fill_emotes(cx);
@@ -316,8 +315,7 @@ impl ChatWindow {
                 }
                 let is_mentions = pane.source.kind == "mentions";
                 view.update(cx, |view, cx| view.push(message, cx));
-                let may_highlight = !is_mentions
-                    || self.saved_value(HIGHLIGHT_MENTIONS) != Some(serde_json::json!(false));
+                let may_highlight = !is_mentions || self.appearance.more.is_on(HIGHLIGHT_MENTIONS);
                 if let Some(mark) = mark_for(flags, may_highlight) {
                     self.mark_tab_of(id, mark, cx);
                 }
@@ -478,23 +476,6 @@ impl ChatWindow {
         super::header_title(&name, &self.twitch_stream(pane), parts)
     }
 
-    /// The modes of a pane's chat, for its header.
-    pub(super) fn room_modes(&self, pane: &panes::Pane) -> Option<Div> {
-        let Chat::Twitch(channel) = &pane.twitch.as_ref()?.chat else {
-            return None;
-        };
-        let text = room_mode_text(&channel.room_modes(), channel.has_mod_rights());
-        let lines = text.lines().map(str::to_owned);
-        (!text.is_empty()).then(|| {
-            div()
-                .flex_none()
-                .flex()
-                .flex_col()
-                .items_center()
-                .children(lines)
-        })
-    }
-
     /// `/r ` becomes a whisper to who whispered last (`SplitInput::editTextChanged`).
     pub(super) fn complete_whisper(
         &mut self,
@@ -593,11 +574,7 @@ impl ChatWindow {
             };
             self.commands().expand(&[], action, &variables)
         });
-        if let Some(line) = self.execute(&line, cx)
-            && !line.is_empty()
-        {
-            self.say(line, None);
-        }
+        self.run_line(&line, cx);
     }
 
     /// Runs `words` as a built-in command in a Twitch chat. Returns whether it is one.

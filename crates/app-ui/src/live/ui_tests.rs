@@ -1505,3 +1505,153 @@ fn the_lists_show_a_twitch_channel(cx: &mut TestAppContext) {
         );
     });
 }
+
+#[gpui::test]
+fn moderators_have_their_menus_and_buttons(cx: &mut TestAppContext) {
+    use super::menus::{MenuKind, Submenu};
+
+    // the changed rights are reported by another thread
+    cx.executor().allow_parking();
+    let mut chat = open(cx, json!([]));
+    let labels = |chat: &mut Chat<'_>, kind, submenu| {
+        chat.window
+            .read_with(chat.cx, |chat, _| chat.labels(kind, submenu))
+    };
+    let dgg = labels(&mut chat, MenuKind::Split, None);
+    assert!(dgg.contains(&"DGG embeds".to_owned()) && dgg.contains(&"Reconnect".to_owned()));
+
+    let twitch = show_forsen(&mut chat);
+    let crate::twitch::Chat::Twitch(channel) = &twitch else {
+        panic!("not a channel");
+    };
+    let menu = labels(&mut chat, MenuKind::Split, None);
+    assert_eq!(
+        menu[7..],
+        [
+            "-",
+            "Open stream in browser",
+            "Open player in browser",
+            "Open in streamlink",
+            "-",
+            "Reconnect",
+            "Reload channel emotes",
+            "Reload subscriber emotes",
+            "-",
+            "How to...",
+            "-",
+            "More"
+        ]
+    );
+    let more = Some(Submenu::More);
+    let expected = [
+        "Toggle moderation mode",
+        "Subscribe",
+        "Notify when live",
+        "Mute highlight sounds",
+        "-",
+        "Clear messages",
+    ];
+    assert_eq!(labels(&mut chat, MenuKind::Split, more), expected);
+    chat.window.update(chat.cx, |chat, cx| {
+        chat.set_notified(None, cx);
+        chat.set_muted(None);
+        assert!(chat.rules.is_muted("Forsen"));
+    });
+    let ticked = labels(&mut chat, MenuKind::Split, more);
+    assert_eq!(
+        ticked[2..4],
+        ["*Notify when live", "*Mute highlight sounds"]
+    );
+
+    assert!(chat.cx.debug_bounds("header-moderation").is_none());
+    channel.update_user_state(|user| user.is_mod = true);
+    write_line(&twitch, "fan", "hello", |line| {
+        let element = chat_model::element::MessageElement::twitch_moderation();
+        line.elements.insert(0, element);
+    });
+    chat.window.update(chat.cx, |_, cx| cx.notify());
+    chat.cx.run_until_parked();
+    let menu = labels(&mut chat, MenuKind::Split, None);
+    assert!(menu.contains(&"Open mod view in browser".to_owned()));
+
+    // without any button set up, the settings for them open
+    let button = chat.bounds("header-moderation").center();
+    let mode = |chat: &mut Chat<'_>| {
+        chat.window
+            .read_with(chat.cx, |chat, _| chat.split_pane().unwrap().moderation)
+    };
+    assert!(!mode(&mut chat));
+    chat.cx.simulate_click(button, Modifiers::default());
+    chat.cx.run_until_parked();
+    assert!(mode(&mut chat));
+    chat.window.update(chat.cx, |chat, cx| {
+        assert!(chat.settings_page == super::Page::Moderation);
+        let mut open = chat.popups.iter();
+        assert!(open.any(|(kind, _)| *kind == PopupKind::Settings));
+        let actions = json!([{"pattern": "/timeout {user.name} 600", "icon": ""}]);
+        chat.put(super::moderation::ACTIONS, actions, cx);
+    });
+    chat.cx.run_until_parked();
+    let button = chat.bounds("header-moderation").center();
+    chat.cx.simulate_click(button, Modifiers::default());
+    chat.cx.run_until_parked();
+    assert!(!mode(&mut chat));
+
+    let button = chat.bounds("header-modes").center();
+    chat.cx.simulate_click(button, Modifiers::default());
+    chat.cx.run_until_parked();
+    let modes = labels(&mut chat, MenuKind::RoomModes, None);
+    assert_eq!(modes[..2], ["Emote only", "Subscriber only"]);
+}
+
+#[gpui::test]
+fn a_pinned_message_shows_for_a_while(cx: &mut TestAppContext) {
+    cx.executor().allow_parking();
+    let mut chat = open(cx, json!([]));
+    let crate::twitch::Chat::Twitch(channel) = show_forsen(&mut chat) else {
+        panic!("not a channel");
+    };
+    let shown = |chat: &mut Chat<'_>| {
+        chat.window
+            .read_with(chat.cx, |chat, _| chat.split_pane().unwrap().shows_pin())
+    };
+    // told directly, as the events come from another thread
+    let pin = |chat: &mut Chat<'_>, text: &str| {
+        let pin = twitch_helix::PinnedChatMessage {
+            message_id: "1".to_owned(),
+            text: text.to_owned(),
+            starts_at: "2026-01-01T00:00:00Z".to_owned(),
+            ends_at: Some("2999-01-01T00:00:00Z".to_owned()),
+            ..Default::default()
+        };
+        channel.set_pinned_message(channel.start_loading_pin(), Some(pin));
+        chat.window.update(chat.cx, |chat, cx| {
+            let view = chat.split_pane().unwrap().view.entity_id();
+            chat.pin_changed(view, cx);
+        });
+        chat.cx.run_until_parked();
+    };
+    pin(&mut chat, "first");
+    assert!(shown(&mut chat));
+    chat.cx.executor().advance_clock(Duration::from_secs(31));
+    chat.cx.run_until_parked();
+    assert!(!shown(&mut chat));
+    // opened by the user, it stays
+    let button = chat.bounds("header-pin").center();
+    chat.cx.simulate_click(button, Modifiers::default());
+    chat.cx.executor().advance_clock(Duration::from_secs(31));
+    chat.cx.run_until_parked();
+    assert!(shown(&mut chat));
+    // closed by the user, the next one stays closed too
+    let button = chat.bounds("header-pin").center();
+    chat.cx.simulate_click(button, Modifiers::default());
+    pin(&mut chat, "second");
+    assert!(!shown(&mut chat));
+    channel.clear_pinned_message();
+    chat.window.update(chat.cx, |chat, cx| {
+        let view = chat.split_pane().unwrap().view.entity_id();
+        chat.pin_changed(view, cx);
+    });
+    pin(&mut chat, "third");
+    assert!(shown(&mut chat));
+}

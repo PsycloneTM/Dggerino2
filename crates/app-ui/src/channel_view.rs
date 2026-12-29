@@ -289,6 +289,50 @@ pub fn message_key<Img, Set>(message: &Arc<Message<Img, Set>>) -> usize {
     Arc::as_ptr(message) as usize
 }
 
+/// Paints a moderation button without an image (`TextIconLayoutElement::paint`): one line at the
+/// top, in the middle, or two lines from the left.
+fn paint_text_icon(
+    [line1, line2]: [&str; 2],
+    area: Bounds<Pixels>,
+    font: gpui::Font,
+    font_size: Pixels,
+    ink: gpui::Rgba,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    let mut paint = |text: &str, baseline: Option<Pixels>| {
+        let run = TextRun {
+            len: text.len(),
+            font: font.clone(),
+            color: ink.into(),
+            background_color: None,
+            underline: None,
+            strikethrough: None,
+        };
+        let text = SharedString::from(text.replace('\n', " "));
+        let line = window
+            .text_system()
+            .shape_line(text, font_size, &[run], None);
+        let at = match baseline {
+            Some(baseline) => point(area.left(), baseline - line.ascent),
+            None => point(
+                area.left() + (area.size.width - line.width) / 2.0,
+                area.top(),
+            ),
+        };
+        let height = line.ascent + line.descent;
+        if let Err(error) = line.paint(at, height, TextAlign::Left, None, window, cx) {
+            tracing::warn!(%error, "could not paint a moderation button");
+        }
+    };
+    if line2.is_empty() {
+        paint(line1, None);
+    } else {
+        paint(line1, Some(area.center().y));
+        paint(line2, Some(area.bottom()));
+    }
+}
+
 /// How long a message that was gone to stays lit (`highlightAnimation_`).
 const FLASH: Duration = Duration::from_millis(1500);
 
@@ -557,6 +601,10 @@ pub struct ChannelView<Img, Set> {
     replies: bool,
     /// Shows one reply thread, so what a message replies to is left out.
     thread: bool,
+    /// Shows the moderation buttons.
+    moderation: bool,
+    /// Shows which channel each message is from.
+    channel_names: bool,
     /// The message chosen with the hotkeys to reply to.
     reply_target: Option<ReplyTarget<Img, Set>>,
     /// The painted messages: index and top edge, relative to the view.
@@ -798,6 +846,8 @@ impl<Img: Clone + PaintImage + 'static, Set: ImageLinks + 'static> ChannelView<I
                 | Flags::ALWAYS_SHOW,
             replies: false,
             thread: false,
+            moderation: false,
+            channel_names: false,
             reply_target: None,
             rows: Vec::new(),
             selection: Selection::default(),
@@ -915,6 +965,18 @@ impl<Img: Clone + PaintImage + 'static, Set: ImageLinks + 'static> ChannelView<I
     /// Whether the messages can be replied to.
     pub fn set_replies(&mut self, replies: bool) {
         self.replies = replies;
+    }
+
+    /// Whether the moderation buttons are shown.
+    pub fn set_moderation(&mut self, on: bool, cx: &mut Context<Self>) {
+        self.moderation = on;
+        self.relayout(cx);
+    }
+
+    /// Whether each message names its channel, as in a list of messages from several.
+    pub fn set_channel_names(&mut self, on: bool, cx: &mut Context<Self>) {
+        self.channel_names = on;
+        self.relayout(cx);
     }
 
     /// Makes this the view of a reply thread.
@@ -1312,6 +1374,11 @@ impl<Img: Clone + PaintImage + 'static, Set: ImageLinks + 'static> ChannelView<I
             Flags::REPLIED_MESSAGE,
             !self.thread && flags.contains(Flags::REPLIED_MESSAGE),
         );
+        flags.set(Flags::MODERATOR_TOOLS, self.moderation);
+        if self.channel_names {
+            flags |= Flags::CHANNEL_NAME;
+            flags -= Flags::CHANNEL_POINT_REWARD;
+        }
         let context = LayoutContext {
             flags,
             width: (f32::from(self.bounds.size.width) - self.bar_room()).max(0.0) as i32,
@@ -2520,6 +2587,17 @@ impl<Img: Clone + PaintImage + 'static, Set: ImageLinks + 'static> ChannelView<I
                         window,
                     );
                 }
+                continue;
+            }
+            if let Paint::TextIcon { line1, line2 } = &element.paint {
+                let area = size(
+                    px(element.rect.width as f32),
+                    px(element.rect.height as f32),
+                );
+                let (font, font_size) = self.fonts.resolve(FontStyle::Tiny, container.scale());
+                let icon = Bounds::new(at, area);
+                let ink = color(colors.system_text);
+                paint_text_icon([line1, line2], icon, font, px(font_size), ink, window, cx);
                 continue;
             }
             let (text, style, text_color) = match (&element.paint, element.shape) {

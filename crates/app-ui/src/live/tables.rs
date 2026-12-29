@@ -21,6 +21,7 @@ use serde_json::{Map, Value, json};
 
 use super::ChatWindow;
 use super::lists::{FAVOURITE_EMOJIS, FAVOURITE_EMOTES};
+use super::moderation::ACTIONS;
 use super::pages::{self, CACHE_PATH, CHANNELS};
 use super::settings::Page;
 use crate::appearance::{FONT_FAMILY, LINE_COLOR, SEARCH_NAME, SEARCH_URL};
@@ -40,7 +41,6 @@ pub(super) const FILTERS_PATH: &str = FILTERS;
 const BLACKLIST: &str = "/highlighting/blacklist";
 const IGNORES: &str = "/ignore/phrases";
 pub(super) const HOTKEYS: &str = "/hotkeys";
-const ACTIONS: &str = "/moderation/actions";
 const LOG_CHANNELS: &str = "/logging/channels";
 const LOG_ENABLED: &str = "/logging/enabled";
 const LOG_PATH: &str = "/logging/path";
@@ -395,16 +395,26 @@ impl ChatWindow {
         for path in [SEARCH_URL, SEARCH_NAME] {
             tables.insert(path, value(path).unwrap_or_else(|| "".into()));
         }
-        // a list of names, edited as rows
-        let channels = list(CHANNELS)
-            .into_iter()
-            .map(|name| json!({ "name": name }))
-            .collect();
-        tables.insert(CHANNELS, Value::Array(channels));
+        tables.insert(CHANNELS, self.notified_rows());
         let family = value(FONT_FAMILY).unwrap_or_else(|| crate::fonts::DEFAULT_FAMILY.into());
         tables.insert(FONT_FAMILY, family);
         self.tables = tables;
         self.table_row = None;
+    }
+
+    /// The channels that the user is told about, a list of names, as rows to edit.
+    fn notified_rows(&self) -> Value {
+        let names = self.notifications.channels().iter();
+        names.map(|name| json!({ "name": name })).collect()
+    }
+
+    /// Saves the channels that the user is told about, and shows them if the settings are open.
+    pub(super) fn save_notified(&mut self, cx: &mut Context<Self>) {
+        self.save(CHANNELS, self.notifications.channels().into());
+        if self.tables.contains_key(CHANNELS) {
+            self.tables.insert(CHANNELS, self.notified_rows());
+        }
+        cx.notify();
     }
 
     pub(super) fn rows(&self, path: &str) -> &[Value] {
@@ -431,9 +441,20 @@ impl ChatWindow {
                 self.save(path, object);
             }
             CHANNELS => {
-                let names: Vec<Value> =
-                    rows.iter().map(|row| text_of(row, "name").into()).collect();
-                self.save(path, names.into());
+                let names = rows.iter().map(|row| text_of(row, "name").into());
+                self.notifications.set_channels(names.collect());
+                self.save(path, self.notifications.channels().into());
+            }
+            ACTIONS => {
+                crate::images::set_moderation_buttons(super::moderation::buttons(rows));
+                self.save(path, value);
+                for view in self.chat_views() {
+                    view.update(cx, |view, cx| view.relayout(cx));
+                }
+            }
+            crate::more_settings::CUSTOM_PLAYER => {
+                self.appearance.set_option(path, &value);
+                self.save(path, value);
             }
             LINE_COLOR | SEARCH_URL | SEARCH_NAME => {
                 self.appearance.set_option(path, &value);
@@ -1446,10 +1467,7 @@ impl ChatWindow {
                              !report {user.name} was bad in channel {channel.name}\" or any other \
                              custom text commands.",
                         ))
-                        .child(note(
-                            "For deleting messages use /delete {msg.id}. This version doesn't \
-                             show the buttons in chat yet.",
-                        ))
+                        .child(note("For deleting messages use /delete {msg.id}."))
                         .child(self.table(ACTIONS, cx)),
                     _ => self.timeouts_tab(cx),
                 };

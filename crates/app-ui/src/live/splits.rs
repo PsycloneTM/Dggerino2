@@ -62,20 +62,21 @@ fn weight(node: &LayoutNode, vertical: bool) -> f64 {
     usable(if vertical { node.flex_v } else { node.flex_h })
 }
 
-fn toggle_moderation(root: &mut Option<LayoutNode>, index: usize) -> bool {
+/// Turns the moderation mode of a split on or off; `None` toggles it.
+fn moderate(root: &mut Option<LayoutNode>, index: usize, on: Option<bool>) -> bool {
     let (tree, mut splits) = tabs::indexed(root.take());
     let Some(split) = splits.get_mut(index) else {
         *root = tree.to_layout(|&at| splits[at].clone());
         return false;
     };
-    split.moderation_mode = !split.moderation_mode;
+    split.moderation_mode = on.unwrap_or(!split.moderation_mode);
     *root = tree.to_layout(|&at| splits[at].clone());
     true
 }
 
 impl ChatWindow {
-    /// Toggles moderation mode on the selected split and saves the layout.
-    pub(super) fn toggle_moderation_mode(&mut self, cx: &mut Context<Self>) {
+    /// Changes the moderation mode of the selected split and saves the layout. `None` toggles it.
+    pub(super) fn set_moderation_mode(&mut self, on: Option<bool>, cx: &mut Context<Self>) {
         let Some(tab) = self.tabs.selected() else {
             return;
         };
@@ -84,7 +85,7 @@ impl ChatWindow {
             let Some(content) = tabs.content_mut(tab) else {
                 return;
             };
-            toggle_moderation(&mut content.root, index);
+            moderate(&mut content.root, index, on);
         });
     }
 
@@ -387,6 +388,7 @@ impl ChatWindow {
             })
             .children(pane.is_dgg().then(|| self.status_bar(cx)).flatten())
             .children(banners.then(|| self.pin_banner(cx)).flatten())
+            .children(self.twitch_pin_banner(pane, cx))
             .children(banners.then(|| self.poll_banner(cx)).flatten())
             .child(
                 div()
@@ -467,16 +469,18 @@ mod tests {
                 items: vec![split(false), split(false)],
             },
         });
-        assert!(toggle_moderation(&mut root, 1));
+        assert!(moderate(&mut root, 1, None));
         assert_eq!(modes(&root), [false, true]);
-        assert!(toggle_moderation(&mut root, 1));
+        assert!(moderate(&mut root, 1, Some(true)));
+        assert_eq!(modes(&root), [false, true]);
+        assert!(moderate(&mut root, 1, None));
         assert_eq!(modes(&root), [false, false]);
     }
 
     #[test]
     fn moderation_toggle_ignores_a_missing_split() {
         let mut root = Some(split(false));
-        assert!(!toggle_moderation(&mut root, 1));
+        assert!(!moderate(&mut root, 1, None));
         assert_eq!(modes(&root), [false]);
     }
 }

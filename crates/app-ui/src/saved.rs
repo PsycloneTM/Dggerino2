@@ -28,7 +28,7 @@ pub(crate) const NICKNAMES: &str = "/nicknames";
 const HIGHLIGHTS: &str = "/highlighting/highlights2";
 pub(crate) const BLACKLIST: &str = "/highlighting/blacklist";
 const IGNORES: &str = "/ignore/phrases";
-const MUTED: &str = "/pings/muted";
+pub(crate) const MUTED: &str = "/pings/muted";
 pub(crate) const FILTERS: &str = "/filtering/filters";
 pub(crate) const EXCLUDE_OWN: &str = "/filtering/excludeUserMessages";
 pub(crate) const ALWAYS_PLAY_SOUND: &str = "/highlighting/alwaysPlaySound";
@@ -79,7 +79,7 @@ pub(crate) struct Rules {
     /// Counts the changes to the highlights and the blacklist.
     revision: AtomicU64,
     /// The channels that make no sound and don't flash.
-    pub muted: MutedChannels,
+    muted: RwLock<MutedChannels>,
     /// Play highlight sounds while the application has the focus too.
     always_play_sound: AtomicBool,
     /// The window asks for attention until it gets the focus.
@@ -113,6 +113,22 @@ fn replace<T>(lock: &RwLock<T>, value: T) {
 }
 
 impl Rules {
+    pub(crate) fn is_muted(&self, channel: &str) -> bool {
+        let muted = self.muted.read().unwrap_or_else(PoisonError::into_inner);
+        muted.is_muted(channel)
+    }
+
+    /// Mutes a channel or not; `None` toggles it. Returns the names to save.
+    pub(crate) fn set_muted(&self, channel: &str, on: Option<bool>) -> Vec<String> {
+        let mut muted = self.muted.write().unwrap_or_else(PoisonError::into_inner);
+        if on.unwrap_or(!muted.is_muted(channel)) {
+            muted.mute(channel);
+        } else {
+            muted.unmute(channel);
+        }
+        muted.names().to_vec()
+    }
+
     pub(crate) fn hotkeys(&self) -> RwLockReadGuard<'_, Keymap> {
         self.hotkeys.read().unwrap_or_else(PoisonError::into_inner)
     }
@@ -247,12 +263,7 @@ pub(crate) fn rules(saved: &Saved) -> Rules {
         filters: RwLock::new(filter_records(&list(FILTERS))),
         exclude_own: AtomicBool::new(flag(EXCLUDE_OWN)),
         revision: AtomicU64::new(0),
-        muted: MutedChannels::new(
-            list(MUTED)
-                .into_iter()
-                .filter_map(|entry| serde_json::from_value(entry).ok())
-                .collect(),
-        ),
+        muted: RwLock::new(MutedChannels::new(entries!(list(MUTED)))),
         always_play_sound: AtomicBool::new(flag(ALWAYS_PLAY_SOUND)),
         long_alerts: AtomicBool::new(flag(LONG_ALERTS)),
         keep_sound_open: flag(KEEP_SOUND_OPEN),

@@ -33,7 +33,7 @@ impl ChatWindow {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.rules.mutes_for_streaming() || self.rules.muted.is_muted(channel) {
+        if self.rules.mutes_for_streaming() || self.rules.is_muted(channel) {
             return;
         }
         let focused = crate::owned::is_active(window)

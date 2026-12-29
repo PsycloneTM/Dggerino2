@@ -84,9 +84,14 @@ impl ChatWindow {
         }
     }
 
-    /// Starts Streamlink as `/external/streamlink` says, read now so that edits to the file
+    /// Starts Streamlink on a Twitch channel or an address, as `/external/streamlink` says, read now so that edits to the file
     /// count. A failure is told in the chat.
-    pub(super) fn open_streamlink(&mut self, url: &Url, cx: &mut Context<Self>) {
+    pub(super) fn open_streamlink(&mut self, channel_or_url: &str, cx: &mut Context<Self>) {
+        let url = if Url::parse(channel_or_url).is_ok() {
+            channel_or_url.to_owned()
+        } else {
+            format!("twitch.tv/{channel_or_url}")
+        };
         let store = self
             .settings_file
             .as_ref()
@@ -105,9 +110,9 @@ impl ChatWindow {
             quality: text("/external/streamlink/quality").unwrap_or_default(),
             options: text("/external/streamlink/options").unwrap_or_default(),
         };
-        self.notice(&format!("Opening {url} in Streamlink ..."), cx);
+        self.notice(&format!("Opening {channel_or_url} in Streamlink ..."), cx);
         let (failed, failure) = oneshot::channel();
-        streamlink::open(&settings, url.as_str(), move |message| {
+        streamlink::open(&settings, &url, move |message| {
             // fails only once the window is gone
             let _ = failed.send(message);
         });
