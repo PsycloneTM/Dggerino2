@@ -23,15 +23,9 @@ const ZERO_WIDTH: i64 = 1;
 /// `SeventvEmoteFlag::ContentTwitchDisallowed`
 const TWITCH_DISALLOWED: i64 = 1 << 24;
 /// `SeventvEmoteSetFlag::Personal`
-const PERSONAL_SET: i64 = 1 << 2;
+pub(crate) const PERSONAL_SET: i64 = 1 << 2;
 /// `SeventvEmoteSetFlag::Commercial`
-const COMMERCIAL_SET: i64 = 1 << 3;
-
-/// Whether an emote set belongs to users, who have it in all channels: their own, or one that
-/// comes with a subscription or an event.
-pub(crate) fn is_personal(set: &Value) -> bool {
-    int(&set["flags"]) & (PERSONAL_SET | COMMERCIAL_SET) != 0
-}
+pub(crate) const COMMERCIAL_SET: i64 = 1 << 3;
 
 /// Whose emotes they are.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

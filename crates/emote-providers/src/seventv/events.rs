@@ -6,8 +6,8 @@ use std::time::Duration;
 use chat_net::Subscription;
 use serde_json::{Value, json};
 
-use super::{Platform, SeventvUser, is_personal};
-use crate::images::{list, text};
+use super::{COMMERCIAL_SET, PERSONAL_SET, Platform, SeventvUser};
+use crate::images::{int, list, text};
 
 /// An emote was added to a set.
 #[derive(Debug, Clone, PartialEq)]
@@ -135,7 +135,8 @@ fn parse_dispatch(dispatch: &Value) -> Option<ServerMessage> {
         "emote_set.update" => Some(parse_set_update(body)),
         "emote_set.create" => {
             let id = text(&object["id"]);
-            (is_personal(object) && !id.is_empty())
+            let is_personal = int(&object["flags"]) & (PERSONAL_SET | COMMERCIAL_SET) != 0;
+            (is_personal && !id.is_empty())
                 .then(|| ServerMessage::PersonalSetCreated(id.to_owned()))
         }
         "user.update" => Some(ServerMessage::UserUpdated(parse_user_update(body))),

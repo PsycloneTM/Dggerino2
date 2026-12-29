@@ -33,7 +33,7 @@ use crate::seventv::events::{
 use crate::seventv::paints::{Paint, Paints};
 use crate::seventv::personal::PersonalEmotes;
 use crate::seventv::{
-    self, EmoteRules, EmoteSetKind, Platform, SeventvBadgeFactory, SeventvUser, is_personal,
+    self, EmoteRules, EmoteSetKind, PERSONAL_SET, Platform, SeventvBadgeFactory, SeventvUser,
 };
 
 const BTTV: &str = "betterttv";
@@ -778,7 +778,7 @@ impl<Set: Clone + PartialEq + Send + Sync> EmoteProviders<Set> {
             return Err(result.format_error());
         }
         let set = result.parse_json().unwrap_or_default();
-        let kind = if is_personal(&set) {
+        let kind = if int(&set["flags"]) & PERSONAL_SET != 0 {
             EmoteSetKind::Personal
         } else {
             EmoteSetKind::Channel
@@ -795,37 +795,33 @@ impl<Set: Clone + PartialEq + Send + Sync> EmoteProviders<Set> {
         let result = self.get(&url).await;
         if !result.is_success() {
             let error = result.format_error();
-            tracing::warn!(target: "emotes", "can't load your 7TV user: {error}");
+            tracing::debug!(target: "emotes", "can't load your 7TV user: {error}");
             return None;
         }
         let answer = result.parse_json()?;
         let user = &answer["user"];
         let id = Some(text(&user["id"])).filter(|id| !id.is_empty())?;
-        let sets = list(&user["emote_sets"]);
-        let flags: Vec<_> = sets.iter().map(|set| int(&set["flags"])).collect();
-        tracing::info!(target: "emotes", "your 7TV user has emote sets with the flags {flags:?}");
-        let owner = match platform {
-            Platform::Twitch => SeventvUser::Twitch {
-                id: user_id.to_owned(),
-                name: String::new(),
-            },
-            Platform::Kick => SeventvUser::Kick {
-                id: user_id.parse().unwrap_or_default(),
-                name: String::new(),
-            },
-        };
-        for set in sets.iter().filter(|set| is_personal(set)) {
+        let mut sets = list(&user["emote_sets"]).iter();
+        if let Some(set) = sets.find(|set| int(&set["flags"]) & PERSONAL_SET != 0) {
             let set_id = text(&set["id"]);
             match self.emote_set(set_id).await {
                 Ok((emotes, _)) => {
-                    let count = emotes.0.len();
-                    tracing::info!(target: "emotes", "loaded {count} of your personal emotes");
+                    let user = match platform {
+                        Platform::Twitch => SeventvUser::Twitch {
+                            id: user_id.to_owned(),
+                            name: String::new(),
+                        },
+                        Platform::Kick => SeventvUser::Kick {
+                            id: user_id.parse().unwrap_or_default(),
+                            name: String::new(),
+                        },
+                    };
                     let mut personal = lock(&self.personal);
                     personal.add(set_id, Arc::unwrap_or_clone(emotes));
-                    personal.assign(set_id, std::slice::from_ref(&owner));
+                    personal.assign(set_id, &[user]);
                 }
                 Err(error) => {
-                    tracing::warn!(target: "emotes", "can't load your personal emotes: {error}");
+                    tracing::debug!(target: "emotes", "can't load your personal emotes: {error}");
                 }
             }
         }

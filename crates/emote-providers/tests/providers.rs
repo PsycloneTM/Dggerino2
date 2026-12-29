@@ -488,15 +488,11 @@ fn api(target: &str) -> HttpResponse {
             "emote_set": {"id": SET_A, "emotes": [seventv_entry(EMOTE, "Chatterino", &[])]},
         }),
         "/7tv/users/twitch/77" => json!({"user": {
-            "id": "u77", "emote_sets": [{"id": "a", "flags": 0}, {"id": "mine", "flags": 4},
-                {"id": "event", "flags": 8}],
+            "id": "u77", "emote_sets": [{"id": "a", "flags": 0}, {"id": "mine", "flags": 4}],
         }}),
         "/7tv/emote-sets/mine" => json!({"name": "Mine", "flags": 4, "emotes": [
             seventv_entry("s2", "approved", &["PERSONAL"]),
             seventv_entry("s3", "waiting", &[]),
-        ]}),
-        "/7tv/emote-sets/event" => json!({"name": "Event", "flags": 8, "emotes": [
-            seventv_entry("s4", "festive", &["PERSONAL"]),
         ]}),
         "/chatterino/badges" => json!({"badges": [
             {"tooltip": "Chatterino Contributor", "image1": "https://c/1", "image2": "https://c/2",
@@ -590,7 +586,6 @@ async fn loads_emotes_and_remembers_them() {
     assert_eq!(id.as_deref(), Some("u77"));
     assert!(loaded.twitch_personal_emote("77", "approved").is_some());
     assert!(loaded.twitch_personal_emote("77", "waiting").is_none());
-    assert!(loaded.twitch_personal_emote("77", "festive").is_some());
     assert!(
         loaded
             .send_seventv_activity(Platform::Twitch, "1", "u77")
