@@ -62,6 +62,14 @@ impl ChatWindow {
             .collect()
     }
 
+    /// The input boxes of Kick splits.
+    pub(super) fn kick_inputs(&self) -> Vec<Entity<input::TextInput>> {
+        self.all_panes()
+            .filter(|pane| pane.source.is_some())
+            .map(|pane| pane.input.clone())
+            .collect()
+    }
+
     /// The input boxes of destiny.gg's splits.
     pub(super) fn dgg_inputs(&self) -> Vec<Entity<input::TextInput>> {
         self.all_panes()
@@ -220,7 +228,7 @@ impl ChatWindow {
         );
         input.update(cx, |input, _| input.set_chat_draft());
         let hint = match source {
-            Some(_) => "Sending to Kick isn't available yet".to_owned(),
+            Some(_) => self.kick_input_hint(),
             None => placeholder(&self.user_name),
         };
         input.update(cx, |input, cx| input.set_placeholder(hint, cx));

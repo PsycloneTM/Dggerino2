@@ -12,3 +12,4 @@ pub mod builder;
 pub mod client;
 pub mod socket;
 mod time;
+pub mod worker;

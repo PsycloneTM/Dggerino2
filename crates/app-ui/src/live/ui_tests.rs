@@ -1058,4 +1058,38 @@ fn a_kick_split_shows_its_own_chat(cx: &mut TestAppContext) {
         assert!(!matches!(command, Command::Say(_)));
     }
     assert_eq!(chat.text(), "hello");
+
+    // signed in, it goes to the channel
+    let (commands, mut sent) = unbounded_channel();
+    let account = kick::account::Account {
+        username: "somebody".to_owned(),
+        user_id: 5,
+        client_id: "made-up-id".to_owned(),
+        client_secret: String::new(),
+        public_proxy: "https://proxy.test".to_owned(),
+        auth_token: "made-up".to_owned(),
+        refresh_token: "made-up-too".to_owned(),
+        expires_at: 0,
+    };
+    window.update(chat.cx, |chat, cx| {
+        let signed = kick::worker::Event::SignedIn(Ok(Box::new(account)));
+        chat.kick_account_event(signed, cx);
+        chat.kick_accounts.set_worker(commands);
+    });
+    chat.press("enter");
+    let kick::worker::Command::Send {
+        broadcaster,
+        content,
+        slug,
+        ..
+    } = sent.try_recv().expect("a message")
+    else {
+        panic!("not a message");
+    };
+    assert_eq!((broadcaster, &*content, &*slug), (2, "hello", "streamer"));
+    assert_eq!(chat.text(), "");
+    // a command is not said for all to read
+    chat.insert("/ban someone");
+    chat.press("enter");
+    assert!(sent.try_recv().is_err());
 }

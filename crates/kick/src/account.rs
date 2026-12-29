@@ -227,7 +227,8 @@ async fn answer(request: chat_net::RequestBuilder) -> Result<Value, String> {
         .ok_or_else(|| "Kick's answer could not be read.".to_owned())
 }
 
-fn form(network: &NetworkClient, url: &str, body: String) -> chat_net::RequestBuilder {
+fn form(network: &NetworkClient, url: &str, fields: &[(&str, &str)]) -> chat_net::RequestBuilder {
+    let body = Serializer::new(String::new()).extend_pairs(fields).finish();
     network
         .request(NetworkRequestType::Post, url)
         .header("Content-Type", "application/x-www-form-urlencoded")
@@ -322,20 +323,20 @@ pub async fn sign_in(
         .await
         .ok_or_else(|| "The sign-in was interrupted.".to_owned())?;
 
-    let mut body = Serializer::new(String::new());
-    body.append_pair("grant_type", "authorization_code")
-        .append_pair("client_id", &client_id)
-        .append_pair("redirect_uri", &redirect)
-        .append_pair("code_verifier", &verifier)
-        .append_pair("code", &code);
+    let mut fields = vec![
+        ("grant_type", "authorization_code"),
+        ("client_id", &client_id),
+        ("redirect_uri", &redirect),
+        ("code_verifier", &verifier),
+        ("code", &code),
+    ];
     let token_url = if proxy.is_empty() {
-        body.append_pair("client_secret", &client_secret);
+        fields.push(("client_secret", &client_secret));
         endpoints.token.clone()
     } else {
         format!("{proxy}/oauth/token")
     };
-    let body = body.finish();
-    let given = answer(form(network, &token_url, body)).await?;
+    let given = answer(form(network, &token_url, &fields)).await?;
     let (auth_token, refresh_token, expires_at) = tokens(&given, Timestamp::now().as_second())?;
 
     let users = network
@@ -371,19 +372,19 @@ pub async fn refresh(
     endpoints: &Endpoints,
     account: &Account,
 ) -> Result<Account, String> {
-    let mut body = Serializer::new(String::new());
-    body.append_pair("grant_type", "refresh_token")
-        .append_pair("client_id", &account.client_id)
-        .append_pair("refresh_token", &account.refresh_token);
+    let mut fields = vec![
+        ("grant_type", "refresh_token"),
+        ("client_id", &*account.client_id),
+        ("refresh_token", &*account.refresh_token),
+    ];
     if !account.client_secret.is_empty() {
-        body.append_pair("client_secret", &account.client_secret);
+        fields.push(("client_secret", &account.client_secret));
     }
     let url = match account.public_proxy.as_str() {
         "" => endpoints.token.clone(),
         proxy => format!("{proxy}/oauth/token"),
     };
-    let body = body.finish();
-    let given = answer(form(network, &url, body)).await?;
+    let given = answer(form(network, &url, &fields)).await?;
     let (auth_token, refresh_token, expires_at) = tokens(&given, Timestamp::now().as_second())?;
     Ok(Account {
         auth_token,

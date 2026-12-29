@@ -161,7 +161,7 @@ impl Popup {
             }
         }
         if self.kind == PopupKind::Login && plain && event.keystroke.key == "enter" {
-            chat.update(cx, ChatWindow::verify_login);
+            chat.update(cx, ChatWindow::confirm_login);
             cx.stop_propagation();
             return;
         }

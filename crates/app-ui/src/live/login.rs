@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
-//! "Add new account": `LoginDialog.cpp`, whose Dgg tab is `DggLoginPage.cpp`. The other tabs
-//! look as they do there, but can't add accounts before their sites are ported (WP-403,
-//! WP-501), so their controls are greyed.
+//! "Add new account": `LoginDialog.cpp`, whose Dgg tab is `DggLoginPage.cpp` and whose Kick
+//! tab is in `kick_account`. The Twitch tabs look as they do there, but can't add accounts
+//! before Twitch is ported (WP-403), so their controls are greyed.
 
 use dgg::{DggAccountData, is_plausible_login_key};
 use gpui::prelude::*;
@@ -23,7 +23,7 @@ const LINK: u32 = 0x2a_82_da;
 
 /// `QPalette::Disabled` text.
 const GREYED: u32 = 0x7f_7f_7f;
-const NOT_YET: &str = "Only destiny.gg accounts can be added yet.";
+const NOT_YET: &str = "Twitch accounts can't be added yet.";
 /// The public proxy that `KickLoginPage.cpp` offers.
 const KICK_PROXY: &str = "c7-auth.nerixyz.de";
 
@@ -135,6 +135,15 @@ impl ChatWindow {
         cx.notify();
     }
 
+    /// Enter in the dialog presses the open tab's button.
+    pub(super) fn confirm_login(&mut self, cx: &mut Context<Self>) {
+        match self.login.tab {
+            Tab::Kick => self.sign_in_to_kick(cx),
+            Tab::Dgg => self.verify_login(cx),
+            Tab::Basic | Tab::Advanced => {}
+        }
+    }
+
     /// What the site said about the key of `attempt` (`DggLoginPage::finish`).
     pub(super) fn login_answered(
         &mut self,
@@ -162,7 +171,7 @@ impl ChatWindow {
         let page = match open {
             Tab::Basic => self.basic_page(),
             Tab::Advanced => self.advanced_page(),
-            Tab::Kick => self.kick_page(),
+            Tab::Kick => self.kick_page(cx),
             Tab::Dgg => self.dgg_page(cx),
         };
         let tabs = TABS.into_iter().enumerate().map(|(index, (name, tab))| {
@@ -191,9 +200,9 @@ impl ChatWindow {
                     .justify_between()
                     .pt(self.scaled(8.0))
                     .child(
-                        div()
-                            .text_color(rgb(GREYED))
-                            .children((open != Tab::Dgg).then_some(NOT_YET)),
+                        div().text_color(rgb(GREYED)).children(
+                            matches!(open, Tab::Basic | Tab::Advanced).then_some(NOT_YET),
+                        ),
                     )
                     .child(
                         self.settings_button("login-close", "Close", true)
@@ -273,12 +282,23 @@ impl ChatWindow {
             )
     }
 
-    /// `KickLoginPage`, with the public proxy chosen.
-    fn kick_page(&self) -> Div {
-        let before = "Authentication will be done through ";
+    /// `KickLoginPage`.
+    fn kick_page(&self, cx: &mut Context<Self>) -> Div {
+        self.login_page()
+            // the C++ page is dark too, for the link
+            .bg(rgb(0x11_11_11))
+            .flex()
+            .flex_col()
+            .children(self.kick_login_fields(cx))
+    }
+
+    /// What using the public proxy means, with a link to it.
+    pub(super) fn kick_proxy_note(&self) -> InteractiveText {
+        let before = "The sign-in goes through ";
         let text = format!(
-            "{before}{KICK_PROXY}. This proxy will not save your data.\nIt is required, because \
-             Kick does not provide a suitable OAuth flow for local chat clients like Dggerino."
+            "{before}{KICK_PROXY}, a server run by someone else, which adds the secret that \
+             Kick asks for and sees your tokens. It says it does not save them. The tokens are \
+             saved in Dggerino's settings file."
         );
         let link = before.len()..before.len() + KICK_PROXY.len();
         let look = HighlightStyle {
@@ -290,23 +310,9 @@ impl ChatWindow {
             ..Default::default()
         };
         let styled = StyledText::new(text).with_highlights([(link.clone(), look)]);
-        self.login_page()
-            // the C++ page is dark too, for the link
-            .bg(rgb(0x11_11_11))
-            .child(
-                self.combo_box(format!("Public proxy ({KICK_PROXY})"), true)
-                    .flex_none()
-                    .m(self.scaled(1.0)),
-            )
-            .child(
-                InteractiveText::new("kick-proxy", styled).on_click(vec![link], |_, _, cx| {
-                    cx.open_url(&format!("https://{KICK_PROXY}"));
-                }),
-            )
-            .child(
-                self.wide_button("kick-start", "Start", false)
-                    .mt(self.scaled(11.0)),
-            )
+        InteractiveText::new("kick-proxy", styled).on_click(vec![link], |_, _, cx| {
+            cx.open_url(&format!("https://{KICK_PROXY}"));
+        })
     }
 
     /// `DggLoginPage`.

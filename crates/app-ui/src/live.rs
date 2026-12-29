@@ -45,6 +45,7 @@ mod geometry;
 mod highlights;
 mod history_search;
 mod hotkeys;
+mod kick_account;
 mod kick_chat;
 mod lists;
 mod login;
@@ -1217,6 +1218,7 @@ struct ChatWindow {
     channel_input: Entity<input::TextInput>,
     /// The Kick chats that splits show.
     kick: kick_chat::KickChats,
+    kick_accounts: kick_account::KickAccounts,
     /// The split header under the pointer, which shows the stream's tooltip.
     header_hovered: Option<gpui::EntityId>,
     timeouts: editors::TimeoutButtons,
@@ -3159,6 +3161,7 @@ pub(crate) fn open_chat(saved: Option<Saved>, replaced: Option<AnyWindowHandle>,
         Some(serde_json::Value::String(name)) => name,
         _ => "Dark".to_owned(),
     };
+    let kick_saved = kick_account::load(saved.as_ref().map(|saved| &saved.settings));
     // `DGG_LOGIN_KEY` goes before the saved account.
     let start_account = (std::env::var_os("DGG_LOGIN_KEY").is_none() && accounts.is_logged_in())
         .then(|| accounts.current().to_data());
@@ -3523,6 +3526,7 @@ pub(crate) fn open_chat(saved: Option<Saved>, replaced: Option<AnyWindowHandle>,
                     channel_tab: change_channel::Tab::Dgg,
                     channel_input: change_channel::new_input("", cx),
                     kick: kick_chat::KickChats::default(),
+                    kick_accounts: kick_account::KickAccounts::new(kick_saved, cx),
                     header_hovered: None,
                     timeouts: editors::TimeoutButtons::new(cx),
                     current: surfaces::MAIN,

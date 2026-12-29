@@ -1671,6 +1671,13 @@ impl ChatWindow {
         let accounts = self.accounts.accounts();
         let selected = self.table_row.and_then(|row| accounts.get(row));
         let name = selected.map(|account| account.username().to_owned());
+        // Kick's rows come after destiny.gg's
+        let kick = &self.kick_accounts.list;
+        let kick_name = self
+            .table_row
+            .and_then(|row| row.checked_sub(accounts.len()))
+            .and_then(|row| kick.get(row))
+            .map(|account| account.username.clone());
         let buttons = div()
             .flex()
             .gap(self.scaled(8.0))
@@ -1685,6 +1692,12 @@ impl ChatWindow {
             .child(
                 self.settings_button("remove", "Remove", true)
                     .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                        if let Some(kick) = kick_name.clone() {
+                            this.table_row = None;
+                            this.in_main(cx, move |this, _, cx| {
+                                this.remove_kick_account(&kick, cx);
+                            });
+                        }
                         let Some(name) = name.clone() else {
                             return;
                         };
@@ -1707,20 +1720,35 @@ impl ChatWindow {
                     cx.notify();
                 }))
         });
+        let site = |name: &'static str| {
+            div()
+                .px(self.scaled(6.0))
+                .text_size(self.scaled(21.0))
+                .line_height(self.scaled(30.0))
+                .font_weight(FontWeight::LIGHT)
+                .child(name)
+        };
+        let first = accounts.len();
+        let kick_rows = kick.iter().enumerate().map(|(index, account)| {
+            let index = first + index;
+            div()
+                .id(("account", index))
+                .px(self.scaled(6.0))
+                .cursor_pointer()
+                .when(self.table_row == Some(index), |row| row.bg(accent))
+                .child(account.username.clone())
+                .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                    this.table_row = Some(index);
+                    cx.notify();
+                }))
+        });
         let list = div()
             .min_h(self.scaled(448.0))
             .bg(rgb(0x33_33_33))
             // the name of the site above its accounts, as in `AccountModel`
-            .when(!accounts.is_empty(), |list| {
-                list.child(
-                    div()
-                        .px(self.scaled(6.0))
-                        .text_size(self.scaled(21.0))
-                        .line_height(self.scaled(30.0))
-                        .font_weight(FontWeight::LIGHT)
-                        .child("Dgg"),
-                )
-            })
+            .when(!kick.is_empty(), |list| list.child(site("Kick")))
+            .when(!kick.is_empty(), |list| list.children(kick_rows))
+            .when(!accounts.is_empty(), |list| list.child(site("Dgg")))
             .children(rows);
         div().child(buttons).child(list)
     }

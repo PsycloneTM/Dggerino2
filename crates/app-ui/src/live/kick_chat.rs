@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 //! The Kick chats that splits show. One thread holds the connection (`kick::client`); what it
-//! reports is made into lines here. Reading only: nothing is sent to Kick yet.
+//! reports is made into lines here. Sending is in `kick_account`.
 
 use std::collections::{BTreeSet, HashMap, VecDeque};
 use std::sync::Arc;
@@ -121,13 +121,45 @@ impl ChatWindow {
     /// Sends `line` to the chat in use. False if it could not be sent.
     pub(super) fn say(&mut self, line: String, cx: &mut Context<Self>) -> bool {
         match self.active_kick() {
-            Some(slug) => {
-                let text = "Sending to Kick isn't available yet.";
-                self.kick_line(&slug, system(text), cx);
-                false
-            }
+            Some(slug) => self.say_on_kick(slug, &line, cx),
             None => self.typed.send(Command::Say(line)).is_ok(),
         }
+    }
+
+    /// Sends `line` to the channel `slug`. False if it could not be.
+    fn say_on_kick(&mut self, slug: String, line: &str, cx: &mut Context<Self>) -> bool {
+        let content = line.split_whitespace().collect::<Vec<_>>().join(" ");
+        if content.is_empty() {
+            return false;
+        }
+        let Some(account) = self.kick_accounts.current().cloned() else {
+            let text = "You need to log in to send messages. You can link your Kick account \
+                        in the settings.";
+            self.kick_notice(&slug, text, cx);
+            return false;
+        };
+        // so that a command is not said for all to read
+        if content.starts_with('/') {
+            self.kick_notice(&slug, "Kick commands aren't available yet.", cx);
+            return false;
+        }
+        let info = self.kick.chats.get(&slug).and_then(|c| c.info.as_ref());
+        let Some(broadcaster) = info.map(|info| info.user_id) else {
+            self.kick_notice(&slug, "The channel isn't connected yet.", cx);
+            return false;
+        };
+        let command = kick::worker::Command::Send {
+            account: Box::new(account),
+            broadcaster,
+            content,
+            slug,
+        };
+        self.ask_kick_account(command, cx)
+    }
+
+    /// A line of the window's own in the chat of `slug`.
+    pub(super) fn kick_notice(&mut self, slug: &str, text: &str, cx: &mut Context<Self>) {
+        self.kick_line(slug, system(text), cx);
     }
 
     /// Joins the channels that splits show and leaves the rest.

@@ -120,3 +120,48 @@ async fn a_refusal_is_told_in_kicks_words() {
     let told = refused.expect_err("refused");
     assert!(told.starts_with("Unauthorized"), "{told}");
 }
+
+#[tokio::test]
+async fn a_renewed_token_is_used_from_then_on() {
+    use kick::worker::{Command, Event, run};
+    use tokio::sync::mpsc::unbounded_channel;
+
+    let (_server, endpoints, asked) = kick().await;
+    let network = NetworkClient::new_without_proxy().expect("network");
+    let old = Account {
+        username: "somebody".to_owned(),
+        user_id: 5,
+        client_id: "made-up-id".to_owned(),
+        client_secret: "made-up-secret".to_owned(),
+        public_proxy: String::new(),
+        auth_token: "old".to_owned(),
+        refresh_token: "works-once".to_owned(),
+        expires_at: 0,
+    };
+    let (commands, received) = unbounded_channel();
+    // the same old account twice, as the window may not have heard of the new tokens yet
+    for content in ["one", "two"] {
+        let send = Command::Send {
+            account: Box::new(old.clone()),
+            broadcaster: 7,
+            content: content.to_owned(),
+            slug: "streamer".to_owned(),
+        };
+        commands.send(send).expect("send");
+    }
+    drop(commands);
+    let (report, mut events) = unbounded_channel();
+    run(network, endpoints, received, move |event| {
+        let _ = report.send(event);
+    })
+    .await;
+    assert_eq!(
+        *asked.lock().expect("lock"),
+        ["/token", "/api/chat", "/api/chat"]
+    );
+    let Some(Event::Renewed(renewed)) = events.recv().await else {
+        panic!("not renewed");
+    };
+    assert_eq!(renewed.auth_token, "made-up");
+    assert!(events.recv().await.is_none());
+}

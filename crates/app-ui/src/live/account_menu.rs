@@ -23,8 +23,8 @@ pub(super) const LEFT_OF_NAME: f32 = 30.0;
 /// The margins of a window's layout in Fusion.
 const MARGIN: f32 = 11.0;
 
-/// The pages of the `MicroNotebook`. Only destiny.gg accounts are ported, so the others list
-/// nobody (WP-403, WP-501).
+/// The pages of the `MicroNotebook`. Twitch accounts are not ported, so its page lists
+/// nobody (WP-403).
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub(super) enum AccountTab {
     Twitch,
@@ -90,6 +90,30 @@ impl ChatWindow {
 
     fn account_lines(&self, tab: AccountTab, cx: &mut Context<Self>) -> Vec<Stateful<Div>> {
         let anonymous = " - anonymous - ".to_owned();
+        if tab == AccountTab::Kick {
+            let current = self
+                .kick_accounts
+                .current()
+                .map_or_else(String::new, |account| account.username.clone());
+            let names = self.kick_accounts.list.iter().map(|a| a.username.clone());
+            return std::iter::once(String::new())
+                .chain(names)
+                .map(|name| {
+                    let shown = if name.is_empty() {
+                        anonymous.clone()
+                    } else {
+                        name.clone()
+                    };
+                    self.account_line(shown, name == current)
+                        .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                            let name = name.clone();
+                            this.act_from_account_menu(cx, move |this, _, cx| {
+                                this.switch_kick_account(&name, cx);
+                            });
+                        }))
+                })
+                .collect();
+        }
         if tab != AccountTab::Dgg {
             return vec![self.account_line(anonymous, true)];
         }
@@ -178,7 +202,7 @@ impl ChatWindow {
         cx: &mut Context<Self>,
     ) -> Div {
         // Without accounts there is only the one page.
-        let several = !self.accounts.accounts().is_empty();
+        let several = !self.accounts.accounts().is_empty() || !self.kick_accounts.list.is_empty();
         let open = if several {
             self.account_tab
         } else {
