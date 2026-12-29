@@ -25,8 +25,13 @@ pub enum Builtin {
     },
     /// Put this text on the clipboard.
     Copy(String),
-    /// Show the user card of this name.
-    UserCard(String),
+    /// Show a user card.
+    UserCard {
+        /// The user's name, or `id:` and their ID on Twitch.
+        user: String,
+        /// The name of the Twitch channel that it is about, instead of the current chat.
+        channel: Option<String>,
+    },
     /// Copy the selected split into a popup window.
     PopupSplit,
     /// Open this channel in a popup window: `destiny.gg`, or one of Twitch.
@@ -46,7 +51,7 @@ pub fn run(words: &[&str], twitch_channel: Option<&str>) -> Option<Builtin> {
     Some(match name {
         "/clearmessages" => Builtin::ClearMessages,
         "/user" => user(arguments, twitch_channel),
-        "/usercard" => user_card(arguments),
+        "/usercard" => user_card(arguments, twitch_channel.is_some()),
         "/popup" => popup(arguments),
         "/copy" if arguments.is_empty() => {
             notice("Usage: /copy <text> - copies provided text to clipboard.")
@@ -117,17 +122,29 @@ fn popup(arguments: &[&str]) -> Builtin {
     }
 }
 
-/// `/usercard`. There is one chat here, so a channel argument changes nothing. Ids are Twitch's.
-fn user_card(arguments: &[&str]) -> Builtin {
+/// `/usercard`. IDs are Twitch's, so they need one of its channels.
+fn user_card(arguments: &[&str], in_twitch: bool) -> Builtin {
     let name = arguments.first().map(|&name| {
         let name = name.strip_prefix('@').unwrap_or(name);
         name.strip_suffix(',').unwrap_or(name)
     });
     match name {
-        Some(name) if !name.is_empty() && !name.starts_with("id:") => {
-            Builtin::UserCard(name.to_owned())
+        Some(name)
+            if !name.is_empty()
+                && (in_twitch || arguments.len() > 1 || !name.starts_with("id:")) =>
+        {
+            let channel = arguments.get(1).map(|&channel| {
+                // `stripChannelName`
+                let channel = channel.strip_prefix(['@', '#']).unwrap_or(channel);
+                let channel = channel.strip_suffix(',').unwrap_or(channel);
+                channel.to_owned()
+            });
+            Builtin::UserCard {
+                user: name.to_owned(),
+                channel,
+            }
         }
-        _ => notice("Usage: /usercard <username> [channel]"),
+        _ => notice("Usage: /usercard <username> [channel] or /usercard id:<id> [channel]"),
     }
 }
 
@@ -255,6 +272,21 @@ mod tests {
                 "https://www.twitch.tv/popout/forsen/viewercard/a".to_owned()
             ))
         );
+        assert_eq!(
+            run(&["/usercard", "@forsen,", "#pajlada"], None),
+            Some(Builtin::UserCard {
+                user: "forsen".to_owned(),
+                channel: Some("pajlada".to_owned()),
+            })
+        );
+        assert!(matches!(
+            run(&["/usercard", "id:22484632"], Some("forsen")),
+            Some(Builtin::UserCard { channel: None, .. })
+        ));
+        assert!(matches!(
+            run(&["/usercard", "id:22484632"], None),
+            Some(Builtin::Notice(_))
+        ));
         assert_eq!(run(&["/popup"], None), Some(Builtin::PopupSplit));
         assert_eq!(
             run(&["/popup", "#Destiny.gg,"], None),

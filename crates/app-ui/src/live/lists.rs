@@ -137,7 +137,7 @@ pub(super) fn list_view(
     let events = cx.subscribe_in(
         &view,
         window,
-        |this: &mut ChatWindow, _, event, window, cx| this.view_event(event, window, cx),
+        |this: &mut ChatWindow, view, event, window, cx| this.view_event(view, event, window, cx),
     );
     (view, events)
 }

@@ -853,6 +853,21 @@ impl<Set: Clone + PartialEq + Send + Sync> EmoteProviders<Set> {
         Ok(text(&answer["user"]["id"]).to_owned())
     }
 
+    /// The 7TV ID of a Twitch user and the address of their picture there, which is empty if they
+    /// have none. `None` if they aren't at 7TV.
+    pub async fn seventv_avatar(&self, user_id: &str) -> Option<(String, String)> {
+        let url = format!("{}/users/twitch/{user_id}", self.urls.seventv);
+        let answer = self.get(&url).await;
+        let answer = answer.is_success().then(|| answer.parse_json())??;
+        let user = &answer["user"];
+        let id = Some(text(&user["id"])).filter(|id| !id.is_empty())?;
+        let mut avatar = text(&user["avatar_url"]).to_owned();
+        if !avatar.is_empty() && !avatar.starts_with("https:") {
+            avatar.insert_str(0, "https:");
+        }
+        Some((id.to_owned(), avatar))
+    }
+
     /// Tells 7TV that the user with this 7TV ID wrote in a channel. Returns what went wrong.
     pub async fn send_seventv_activity(
         &self,

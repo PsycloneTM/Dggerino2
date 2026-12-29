@@ -65,6 +65,7 @@ mod tab_look;
 mod tables;
 mod tabs;
 mod twitch;
+mod twitch_card;
 mod twitch_names;
 #[cfg(test)]
 mod ui_tests;
@@ -1157,6 +1158,11 @@ struct ChatWindow {
     users: Vec<DggUser>,
     /// Who the user card shows.
     user_card: Option<user_card::UserCard>,
+    /// How many cards of Twitch users were opened.
+    cards: u64,
+    /// The chat that a command runs in if it isn't that of the split in use; `None` within it
+    /// for destiny.gg.
+    acting_in: Option<Option<Chat>>,
     /// The box the user card's notes are written in.
     note_input: Entity<input::TextInput>,
     /// The user card stays open when another window gets the keyboard.
@@ -1694,7 +1700,13 @@ impl ChatWindow {
         cx.notify();
     }
 
-    fn view_event(&mut self, event: &ViewEvent, window: &mut Window, cx: &mut Context<Self>) {
+    fn view_event(
+        &mut self,
+        view: &Entity<BannerView>,
+        event: &ViewEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         match event {
             // only a split's own chat takes it, where it subscribes
             ViewEvent::Pressed => {}
@@ -1715,7 +1727,14 @@ impl ChatWindow {
             ViewEvent::ViewThread(message) => self.view_thread(*message, window, cx),
             ViewEvent::Follow(link, message) => self.follow_link(link, *message, cx),
             ViewEvent::Reconnect => self.request_reconnect(cx),
-            ViewEvent::UserCard(nick) => self.open_user_card(nick, cx),
+            ViewEvent::UserCard {
+                name,
+                channel: None,
+            } => self.open_user_card(name, cx),
+            ViewEvent::UserCard {
+                name,
+                channel: Some(channel),
+            } => self.open_twitch_card(name, channel, view.entity_id(), cx),
             ViewEvent::MessageCommand(run) => self.run_message_command(run, cx),
             ViewEvent::Favourite(link, add) => self.set_favourite(link, *add, cx),
             ViewEvent::GoToMessage(key) => self.go_to_message(*key, window, cx),
@@ -2851,7 +2870,9 @@ impl ChatWindow {
                 Some(chat) => chat.channel().clear_messages(),
                 None => self.view.update(cx, |view, cx| view.clear_messages(cx)),
             },
-            Builtin::UserCard(nick) => self.open_user_card(&nick, cx),
+            Builtin::UserCard { user, channel } => {
+                self.run_user_card(&user, channel.as_deref(), cx)
+            }
             Builtin::Nothing => {}
         }
     }
@@ -2974,7 +2995,7 @@ fn chat_view(
                 let typing = this.input.read(cx).focus_handle.clone();
                 window.focus(&typing, cx);
             }
-            this.view_event(event, window, cx);
+            this.view_event(view, event, window, cx);
         },
     );
     (view, events)
@@ -3485,6 +3506,8 @@ pub(crate) fn open_chat(saved: Option<Saved>, replaced: Option<AnyWindowHandle>,
                     emojis: None,
                     users: Vec::new(),
                     user_card: None,
+                    cards: 0,
+                    acting_in: None,
                     card_images: Default::default(),
                     note_input,
                     card_pinned: false,

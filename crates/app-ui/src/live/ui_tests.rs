@@ -1352,3 +1352,75 @@ fn a_thread_opens_in_a_window_and_follows_its_replies(cx: &mut TestAppContext) {
         assert!(chat.pane(0).is_some_and(|pane| pane.input == chat.input));
     });
 }
+
+#[gpui::test]
+fn a_card_shows_a_user_of_twitch(cx: &mut TestAppContext) {
+    use crate::twitch::CardFact;
+
+    // the changed rights are reported by another thread
+    cx.executor().allow_parking();
+    let mut chat = open(cx, json!([]));
+    let twitch = show_forsen(&mut chat);
+    write_line(&twitch, "somebody", "else", |_| ());
+    write_line(&twitch, "fan", "hello", |_| ());
+    chat.window.update(chat.cx, |chat, cx| {
+        let view = chat.view.entity_id();
+        chat.open_twitch_card("id:7", "forsen", view, cx);
+    });
+    chat.cx.run_until_parked();
+    let handle = *chat.cx.windows().last().unwrap();
+    let window = chat.window.clone();
+    let mut popup = VisualTestContext::from_window(handle, chat.cx);
+    popup.run_until_parked();
+    let card = |chat: &ChatWindow, cx: &gpui::App| {
+        let card = chat.user_card.as_ref().unwrap();
+        let view = chat.card_view.read(cx);
+        let texts = view.messages().map(|line| line.message_text.clone());
+        (card.title(), texts.collect::<Vec<_>>())
+    };
+    let (title, messages) = window.read_with(&popup, card);
+    assert_eq!(title, "id:7's Usercard - #forsen");
+    assert!(messages.is_empty());
+
+    let user = twitch_helix::User {
+        id: "7".to_owned(),
+        login: "fan".to_owned(),
+        display_name: "Fan".to_owned(),
+        created_at: "2020-02-03T12:00:00Z".to_owned(),
+        ..Default::default()
+    };
+    window.update(&mut popup, |chat, cx| {
+        // an answer for a card before this one
+        let other = twitch_helix::User {
+            login: "other".to_owned(),
+            ..Default::default()
+        };
+        chat.card_fact(99, CardFact::User(Some(Box::new(other))), cx);
+        chat.card_fact(0, CardFact::User(Some(Box::new(user))), cx);
+        chat.card_fact(0, CardFact::Live(Some(12)), cx);
+        chat.card_fact(0, CardFact::Followers(1234), cx);
+    });
+    write_line(&twitch, "fan", "again", |_| ());
+    popup.run_until_parked();
+    let (title, messages) = window.read_with(&popup, card);
+    assert_eq!(title, "Fan's Usercard - #forsen");
+    assert_eq!(messages, ["hello", "again"]);
+    let width =
+        |popup: &mut VisualTestContext| popup.update(|window, _| window.bounds().size.width);
+    assert_eq!(width(&mut popup), px(418.0));
+
+    // moderators have more buttons, which need more room
+    let crate::twitch::Chat::Twitch(channel) = &twitch else {
+        panic!("not a channel");
+    };
+    channel.update_user_state(|user| user.is_mod = true);
+    window.update(&mut popup, |_, cx| cx.notify());
+    popup.run_until_parked();
+    assert_eq!(width(&mut popup), px(434.0));
+
+    let whisper = popup.debug_bounds("usercard-whisper").unwrap().center();
+    popup.simulate_click(whisper, Modifiers::default());
+    popup.run_until_parked();
+    chat.cx.run_until_parked();
+    assert_eq!(chat.text(), "/w fan ");
+}

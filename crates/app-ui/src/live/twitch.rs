@@ -212,6 +212,9 @@ impl ChatWindow {
 
     /// The Twitch chat of the split in use. `None` for destiny.gg.
     pub(super) fn active_twitch(&self) -> Option<Chat> {
+        if let Some(chat) = &self.acting_in {
+            return chat.clone();
+        }
         let pane = self.pane_of(self.view.entity_id())?;
         if let Some(reply) = &pane.reply {
             return Some(Chat::Twitch(reply.channel.clone()));
@@ -270,10 +273,14 @@ impl ChatWindow {
                 self.twitch_account_changed(cx);
             }
             TwitchUpdate::LinkResolved => cx.notify(),
+            TwitchUpdate::Card(card, fact) => self.card_fact(card, fact, cx),
         }
     }
 
     fn twitch_messages(&mut self, id: EntityId, change: MessagesChange, cx: &mut Context<Self>) {
+        if id == self.card_view.entity_id() {
+            return self.card_messages_changed(change, cx);
+        }
         // it may have been closed since
         let Some(pane) = self.pane_of(id) else {
             return;
@@ -641,7 +648,11 @@ impl ChatWindow {
 }
 
 /// Whether `view` has this very message among its newest.
-fn holds(view: &Entity<BannerView>, message: &ChatMessage, cx: &Context<ChatWindow>) -> bool {
+pub(super) fn holds(
+    view: &Entity<BannerView>,
+    message: &ChatMessage,
+    cx: &Context<ChatWindow>,
+) -> bool {
     let view = view.read(cx);
     let count = view.messages().count();
     let newest = view.messages().skip(count.saturating_sub(OVERLAP));

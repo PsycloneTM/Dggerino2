@@ -26,7 +26,7 @@ use chat_model::{
     flags::MessageFlags,
     font_style::FontStyle,
     link::{Link, LinkType},
-    message::{Message, ReplyStatus},
+    message::{Message, MessagePlatform, ReplyStatus},
     selection::{Selection, SelectionItem},
 };
 use chat_rules::commands::Command;
@@ -269,7 +269,12 @@ pub enum ViewEvent {
     /// Connect again.
     Reconnect,
     /// Show the user card of this name.
-    UserCard(String),
+    UserCard {
+        /// Their name, or `id:` and their ID on Twitch.
+        name: String,
+        /// Where the message was sent. `None` for destiny.gg.
+        channel: Option<String>,
+    },
     /// Run a command of the user's, chosen in the menu of a message.
     MessageCommand(Box<MessageCommand>),
     /// Make the emote with this link a favourite, or not one any more; `None` for a click with
@@ -422,11 +427,10 @@ impl Menu {
     }
 }
 
-/// Whether a left click on `link` does anything. `id:` user links are Twitch's.
+/// Whether a left click on `link` does anything.
 fn is_clickable(link: &Link) -> bool {
     match link.kind {
         LinkType::Url => is_web_url(&link.value),
-        LinkType::UserInfo => !link.value.starts_with("id:"),
         LinkType::None => false,
         _ => true,
     }
@@ -2084,7 +2088,12 @@ impl<Img: Clone + PaintImage + 'static, Set: ImageLinks + 'static> ChannelView<I
                 cx.emit(ViewEvent::Insert(link.value));
             }
             LinkType::UserInfo | LinkType::UserWhisper => {
-                cx.emit(ViewEvent::UserCard(link.value));
+                let message = self.layouts.get(pressed.0).map(MessageLayout::message);
+                let message = message.filter(|message| message.platform != MessagePlatform::Dgg);
+                cx.emit(ViewEvent::UserCard {
+                    name: link.value,
+                    channel: message.map(|message| message.channel_name.clone()),
+                });
             }
             LinkType::JumpToMessage => match self.message_with_id(&link.value) {
                 // the search has the chat go there

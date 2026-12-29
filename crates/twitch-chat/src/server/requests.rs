@@ -180,6 +180,39 @@ impl<Img: Send + Sync + Clone, Set: Send + Sync + Clone + PartialEq> TwitchServe
         });
     }
 
+    /// Blocks or unblocks a user for the user card. `place` is told how that went, and `done` is
+    /// called when it ended.
+    pub fn set_blocked(
+        &self,
+        place: &Place<Img, Set>,
+        user_id: &str,
+        login: &str,
+        block: bool,
+        done: impl FnOnce() + Send + 'static,
+    ) where
+        Img: 'static,
+        Set: 'static,
+    {
+        let (place, id, login) = (place.clone(), user_id.to_owned(), login.to_owned());
+        self.spawn(move |server| async move {
+            let (blocks, helix) = (&server.blocks, &server.helix);
+            let changed = if block {
+                blocks.block(helix, &id, &login).await
+            } else {
+                blocks.unblock(helix, &id, &login).await
+            };
+            let verb = if block { "blocked" } else { "unblocked" };
+            let line = match changed {
+                Ok(()) => format!("You successfully {verb} user {login}"),
+                Err(_) => {
+                    format!("User {login} couldn't be {verb}, an unknown error occurred!")
+                }
+            };
+            place.channel().add_system_message(&line);
+            done();
+        });
+    }
+
     /// Loads the user's Twitch emotes again, because the user asked for it in `channel`.
     pub fn reload_twitch_emotes(&self, channel: &Arc<TwitchChannel<Img, Set>>) {
         if self.is_logged_in() {

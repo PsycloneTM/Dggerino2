@@ -77,7 +77,8 @@ impl PopupKind {
             Self::List(PanelKind::Viewers) => "Chatter List - destiny.gg",
             Self::Settings => "Dggerino Settings",
             Self::Search => "Search destiny.gg",
-            Self::UserCard => "destiny.gg Usercard",
+            // followed by its user
+            Self::UserCard => "Usercard",
             Self::Embeds => "DGG Embeds",
             Self::Filters => "Select filters",
             Self::FontPicker => "Pick Font",
@@ -126,6 +127,8 @@ pub(super) struct Popup {
     chat: WeakEntity<ChatWindow>,
     kind: PopupKind,
     focus: FocusHandle,
+    /// The window's title, if that changes.
+    title: Option<String>,
 }
 
 impl Popup {
@@ -243,6 +246,21 @@ impl Popup {
                 cx.stop_propagation();
                 return;
             }
+            if self.kind == PopupKind::UserCard {
+                let action = hotkey.action.as_str();
+                let argument = first.unwrap_or_default();
+                let known = matches!(action, "pin" | "execModeratorAction");
+                // fails only once the application is going
+                let _ = self.chat.update(cx, |chat, cx| match action {
+                    "pin" => chat.pin_card(cx),
+                    "execModeratorAction" => chat.card_moderation_hotkey(argument, cx),
+                    _ => {}
+                });
+                if known {
+                    cx.stop_propagation();
+                    return;
+                }
+            }
             match (hotkey.action.as_str(), &view) {
                 ("delete", _) => window.remove_window(),
                 ("scrollPage", Some(view)) if matches!(first, Some("up" | "down")) => {
@@ -285,6 +303,11 @@ impl Render for Popup {
                     chat.card_images.borrow_mut().sweep(window);
                     if chat.card_avatar_animated() {
                         window.request_animation_frame();
+                    }
+                    let title = chat.user_card.as_ref().map(|card| card.title());
+                    if title != self.title {
+                        window.set_window_title(title.as_deref().unwrap_or_default());
+                        self.title = title;
                     }
                 }
                 chat.popup_body(kind, window, cx)
@@ -339,6 +362,7 @@ pub(super) fn window_popup(
             chat: chat.downgrade(),
             kind: PopupKind::Window(id),
             focus,
+            title: None,
         }
     })
 }
@@ -691,6 +715,7 @@ impl ChatWindow {
                     chat: chat.downgrade(),
                     kind,
                     focus,
+                    title: None,
                 }
             })
         });

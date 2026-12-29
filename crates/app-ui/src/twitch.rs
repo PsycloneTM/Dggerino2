@@ -3,6 +3,7 @@
 //! its accounts. The connections run on their own threads, and what they tell goes to the window
 //! as [`TwitchUpdate`]s.
 
+mod cards;
 mod settings;
 
 use std::collections::{HashMap, HashSet};
@@ -26,6 +27,7 @@ use chat_rules::nicknames::nickname_for;
 use chat_util::aliases::Url;
 use emote_providers::images::MakeImages;
 use emote_providers::links::{API_URL, LinkInfo, LinkResolver};
+use emote_providers::pronouns::{self, Pronouns};
 use emote_providers::{EmoteProviders, ProviderSettings, ProviderUrls};
 use gpui::EntityId;
 use tokio::runtime::Runtime;
@@ -45,6 +47,7 @@ use twitch_irc::connection::IrcServerAddress;
 
 use crate::appearance::Saved;
 use crate::saved::{self, Rules};
+pub(crate) use cards::{CardFact, CardRequest};
 use settings::Values;
 
 pub(crate) type ChatLine = chat_model::message::Message<ImagePtr, ImageSet>;
@@ -77,6 +80,8 @@ pub(crate) enum TwitchUpdate {
     SaveAccounts(AccountManager),
     /// Something is known about a link.
     LinkResolved,
+    /// Something is known about the user of the card with this number.
+    Card(u64, CardFact),
 }
 
 /// What changed in the messages of a channel.
@@ -332,6 +337,7 @@ pub(crate) struct Start<'a> {
 pub(crate) struct Twitch {
     pub(crate) server: Arc<Server>,
     pub(crate) links: Arc<LinkResolver>,
+    pronouns: Arc<Pronouns>,
     host: Arc<Host>,
     updates: UnboundedSender<TwitchUpdate>,
     connected: AtomicBool,
@@ -412,6 +418,7 @@ impl Twitch {
             &make_images,
             runtime.handle(),
         );
+        let pronouns = Arc::new(Pronouns::new(network.clone(), pronouns::API_URL));
         let server = TwitchServer::new(
             host.clone(),
             Arc::new(Moderation {
@@ -428,6 +435,7 @@ impl Twitch {
         Ok(Self {
             server,
             links,
+            pronouns,
             host,
             updates: start.updates,
             connected: false.into(),

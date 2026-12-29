@@ -27,6 +27,8 @@ pub(crate) const CHATTERINO_BADGES: &str = "/appearance/badges/chatterino";
 pub(crate) const FFZ_BADGES: &str = "/appearance/badges/ffz";
 pub(crate) const SEVENTV_BADGES: &str = "/appearance/badges/seventv";
 pub(crate) const BTTV_BADGES: &str = "/appearance/badges/bttv";
+pub(crate) const SEVENTV_AVATARS: &str = "/misc/displaySevenTVAnimatedProfile";
+pub(crate) const PRONOUNS: &str = "/misc/showPronouns";
 pub(crate) const INLINE_WHISPERS: &str = "/whispers/enableInlineWhispers";
 
 /// A checkbox: its label, where it is saved, and what is saved at first.
@@ -117,6 +119,8 @@ pub(crate) const FLAGS: &[Flag] = &[
     flag("Automatically close reply thread popup when it loses focus", AUTO_CLOSE_THREADS, false),
     flag("Strip leading mention in replies", "/appearance/stripReplyMention", true),
     flag("Show shared chat badge for all messages", "/behaviour/sharedChatAlwaysShowBadge", true),
+    flag("Show 7TV Animated Profile Picture", SEVENTV_AVATARS, true),
+    flag("Show user's pronouns in user card", PRONOUNS, false),
 ];
 
 /// What a dropdown offers.
