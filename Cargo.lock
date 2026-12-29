@@ -3482,9 +3482,14 @@ name = "kick"
 version = "0.0.0"
 dependencies = [
  "chat-model",
+ "chat-net",
  "chat-util",
+ "futures-util",
  "serde",
  "serde_json",
+ "tokio",
+ "tokio-tungstenite",
+ "url",
 ]
 
 [[package]]

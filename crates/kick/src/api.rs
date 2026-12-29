@@ -3,11 +3,8 @@
 
 use serde::Deserialize;
 
-/// The address that describes `slug`'s channel.
-#[must_use]
-pub fn channel_url(slug: &str) -> String {
-    format!("https://kick.com/api/v2/channels/{}", clean_slug(slug))
-}
+/// Where channels are described: add `/` and a [`clean_slug`].
+pub const CHANNELS: &str = "https://kick.com/api/v2/channels";
 
 /// A channel name as typed, made safe for a path: lower case, without anything but letters,
 /// digits, `_` and `-`.
@@ -89,7 +86,7 @@ struct RawImage {
     src: String,
 }
 
-/// Reads the answer of [`channel_url`].
+/// Reads the description of a channel.
 ///
 /// # Errors
 /// If it is not a channel.
