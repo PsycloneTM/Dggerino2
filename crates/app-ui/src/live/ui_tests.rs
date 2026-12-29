@@ -968,4 +968,40 @@ fn a_combo_has_its_splatter(cx: &mut TestAppContext) {
     });
     assert_eq!(painted.len(), 1);
     assert!(painted[0].width > painted[0].height);
+
+    // a selection stays in sight over it
+    let selected = |chat: &mut Chat| {
+        chat.cx.update(|window, _| {
+            let scene = window.rendered_scene();
+            let splat = &scene.polychrome_sprites[0];
+            let over = |quad: &&gpui::Quad| {
+                quad.order > splat.order
+                    && quad.bounds.left() == splat.bounds.left()
+                    && quad.bounds.right() == splat.bounds.right()
+            };
+            let at = splat
+                .bounds
+                .center()
+                .map(|at| px(at.as_f32() / window.scale_factor()));
+            (scene.quads.iter().filter(over).count(), at)
+        })
+    };
+    let (before, at) = selected(&mut chat);
+    assert_eq!(before, 0);
+    for click_count in [1, 2] {
+        chat.cx.simulate_event(gpui::MouseDownEvent {
+            position: at,
+            button: gpui::MouseButton::Left,
+            click_count,
+            ..Default::default()
+        });
+        chat.cx.simulate_event(gpui::MouseUpEvent {
+            position: at,
+            button: gpui::MouseButton::Left,
+            click_count,
+            ..Default::default()
+        });
+    }
+    chat.cx.run_until_parked();
+    assert_eq!(selected(&mut chat).0, 1);
 }

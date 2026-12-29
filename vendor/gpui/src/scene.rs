@@ -49,6 +49,15 @@ struct Layer {
     has_native_view: bool,
 }
 
+/// The upper left corner of a sprite, in a form that can be looked up.
+pub(crate) type Place = [u32; 2];
+
+/// The [`Place`] of a sprite with these bounds.
+pub(crate) fn place(bounds: &Bounds<ScaledPixels>) -> Place {
+    // Adding zero makes the two zeros one.
+    [bounds.origin.x, bounds.origin.y].map(|at| (at.0 + 0.0).to_bits())
+}
+
 #[derive(Default)]
 #[expect(missing_docs)]
 pub struct Scene {
@@ -131,16 +140,18 @@ impl Scene {
 
     /// Shows other tiles and colors without the scene being rebuilt.
     ///
-    /// `tiles` maps the tiles of images to what takes their place. `recolor`
+    /// `tiles` maps the tiles of images to what takes their place, each at one
+    /// [`place`] or wherever else it is shown. `recolor`
     /// gives tagged glyphs their new color. What the scene was painted from
     /// changes as well, because later frames replay parts of it.
     pub(crate) fn touch_up(
         &mut self,
-        tiles: &FxHashMap<AtlasTile, AtlasTile>,
+        tiles: &FxHashMap<(AtlasTile, Option<Place>), AtlasTile>,
         recolor: Option<&dyn Fn(u32) -> Hsla>,
     ) {
         let swap = |sprite: &mut PolychromeSprite| {
-            let Some(tile) = tiles.get(&sprite.tile) else {
+            let at = (sprite.tile, Some(place(&sprite.bounds)));
+            let Some(tile) = tiles.get(&at).or_else(|| tiles.get(&(at.0, None))) else {
                 return false;
             };
             let moved = tile.texture_id != sprite.tile.texture_id;

@@ -6065,15 +6065,16 @@ impl Window {
     }
 
     /// Changes the frame on screen without drawing any view: each image in
-    /// `swaps` is shown in place of the one before it, and `recolor` gives the
-    /// glyphs painted by [`Self::with_glyph_tag`] their new color.
+    /// `swaps` is shown in place of the one before it, only where that was
+    /// painted into the given bounds, if any. `recolor` gives the glyphs
+    /// painted by [`Self::with_glyph_tag`] their new color.
     ///
     /// Images have a single frame, are not clipped by their own bounds, and are
     /// as large as the ones they replace. Returns false, having changed
     /// nothing, when an image isn't in the frame. Then draw instead.
     pub fn touch_up(
         &mut self,
-        swaps: &[(Arc<RenderImage>, Arc<RenderImage>)],
+        swaps: &[(Option<Bounds<Pixels>>, Arc<RenderImage>, Arc<RenderImage>)],
         recolor: Option<&dyn Fn(u32) -> Hsla>,
     ) -> Result<bool> {
         let params = |image: &RenderImage| RenderImageParams {
@@ -6081,9 +6082,16 @@ impl Window {
             frame_index: 0,
         };
         let mut tiles = FxHashMap::default();
-        let mut painted = FxHashMap::default();
-        for (shown, next) in swaps {
+        let mut known = FxHashMap::default();
+        let mut painted: FxHashMap<_, Vec<_>> = FxHashMap::default();
+        for (area, shown, next) in swaps {
             let (old, new) = (params(shown), params(next));
+            let place = area.map(|area| crate::scene::place(&self.snap_bounds(area)));
+            if let Some((old_tile, new_tile)) = known.get(&(old, new)) {
+                tiles.insert((*old_tile, place), *new_tile);
+                painted.entry(old).or_default().push(new);
+                continue;
+            }
             if shown.size(0) != next.size(0) || !self.rendered_frame.painted_images.contains(&old) {
                 return Ok(false);
             }
@@ -6105,12 +6113,14 @@ impl Window {
             let bytes = (size.width.0.max(0) as usize) * (size.height.0.max(0) as usize) * 4;
             self.image_atlas_cache
                 .record_painted(next, 0, new_tile.texture_id, bytes);
-            tiles.insert(old_tile, new_tile);
-            painted.insert(old, new);
+            known.insert((old, new), (old_tile, new_tile));
+            tiles.insert((old_tile, place), new_tile);
+            painted.entry(old).or_default().push(new);
         }
+        // Copies that keep the old picture still need it.
         for params in &mut self.rendered_frame.painted_images {
-            if let Some(new) = painted.get(params) {
-                *params = *new;
+            if let Some(new) = painted.get_mut(params).and_then(Vec::pop) {
+                *params = new;
             }
         }
         self.rendered_frame.scene.touch_up(&tiles, recolor);

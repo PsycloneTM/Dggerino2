@@ -461,17 +461,9 @@ fn tip_layers(layers: usize) -> (usize, bool) {
     }
 }
 
-/// Paints `frame` of `image` into `rect`, the room it takes in the layout. Its margins reach beyond that.
-fn paint_picture<Img: PaintImage>(
-    image: &Img,
-    frame: Arc<Bitmap>,
-    rect: Bounds<Pixels>,
-    rendered: &mut RenderCache,
-    window: &mut Window,
-) {
-    let Some(data) = rendered.get(frame) else {
-        return;
-    };
+/// Where the picture of `image` goes if `rect` is the room it takes in the layout. Its margins reach
+/// beyond that.
+fn picture_area<Img: PaintImage>(image: &Img, rect: Bounds<Pixels>) -> Bounds<Pixels> {
     // The margins are scaled as the image is.
     let margins = image.margins();
     let (width, height) = image.layout_size();
@@ -487,13 +479,25 @@ fn paint_picture<Img: PaintImage>(
         px((margins.left * kx) as f32),
         px((margins.top * ky) as f32),
     );
-    let area = Bounds::new(
+    Bounds::new(
         rect.origin - corner,
         size(
             px((rect_width + (margins.left + margins.right) * kx) as f32),
             px((rect_height + (margins.top + margins.bottom) * ky) as f32),
         ),
-    );
+    )
+}
+
+/// Paints `frame` into `area`, margins included.
+fn paint_picture(
+    frame: Arc<Bitmap>,
+    area: Bounds<Pixels>,
+    rendered: &mut RenderCache,
+    window: &mut Window,
+) {
+    let Some(data) = rendered.get(frame) else {
+        return;
+    };
     if let Err(error) = window.paint_image(area, area, Default::default(), data, 0, false) {
         tracing::warn!(%error, "could not paint an image");
     }
@@ -972,13 +976,13 @@ impl<Img: Clone + PaintImage + 'static, Set: ImageLinks + 'static> ChannelView<I
             return false;
         }
         let mut swaps = Vec::new();
-        for (shown, next) in self.moving.take_changed() {
+        for (area, shown, next) in self.moving.take_changed() {
             let (Some(shown), Some(next)) =
                 (self.rendered.painted(&shown), self.rendered.get(next))
             else {
                 return false;
             };
-            swaps.push((shown, next));
+            swaps.push((area, shown, next));
         }
         let recolor = self.moving.rainbow().then(rainbow::recolor);
         let recolor = recolor
@@ -1414,7 +1418,8 @@ impl<Img: Clone + PaintImage + 'static, Set: ImageLinks + 'static> ChannelView<I
             }],
         };
         for (image, frame) in &moving {
-            self.moving.painted(image, frame);
+            // it is placed later
+            self.moving.painted(image, frame, None);
         }
         let (font, font_size) = self.fonts.resolve(FontStyle::ChatMediumSmall, self.scale);
         Some(Tip {
@@ -2130,6 +2135,24 @@ impl<Img: Clone + PaintImage + 'static, Set: ImageLinks + 'static> ChannelView<I
             let area = size(self.bounds.size.width, px(layout.height() as f32));
             window.paint_quad(fill(Bounds::new(origin, area), color(background)));
         }
+        // The splatter behind a finished combo. Every layer is asked for its picture, also one under
+        // the next, so that it is loaded once that is gone.
+        let splat = container.background_rect();
+        let area = Bounds::new(
+            origin + point(px(splat.x as f32), px(splat.y as f32)),
+            size(px(splat.width as f32), px(splat.height as f32)),
+        );
+        let mut layers = container.background_layers().iter().peekable();
+        while let Some((layer, _)) = layers.next() {
+            if let Paint::Image(image) = layer
+                && let Some(frame) = image.current_bitmap()
+                && layers.peek().is_none_or(|(_, opacity)| *opacity < 1.0)
+            {
+                let area = picture_area(image, area);
+                paint_picture(frame, area, &mut self.rendered, window);
+            }
+        }
+
         if let Some((key, since)) = self.flash
             && message_key(layout.message()) == key
         {
@@ -2164,23 +2187,6 @@ impl<Img: Clone + PaintImage + 'static, Set: ImageLinks + 'static> ChannelView<I
             }
         }
 
-        // The splatter behind a finished combo. Every layer is asked for its picture, also one under
-        // the next, so that it is loaded once that is gone.
-        let splat = container.background_rect();
-        let area = Bounds::new(
-            origin + point(px(splat.x as f32), px(splat.y as f32)),
-            size(px(splat.width as f32), px(splat.height as f32)),
-        );
-        let mut layers = container.background_layers().iter().peekable();
-        while let Some((layer, _)) = layers.next() {
-            if let Paint::Image(image) = layer
-                && let Some(frame) = image.current_bitmap()
-                && layers.peek().is_none_or(|(_, opacity)| *opacity < 1.0)
-            {
-                paint_picture(image, frame, area, &mut self.rendered, window);
-            }
-        }
-
         let colors = self.theme.message_colors();
         for element in container.elements() {
             let at = origin + point(px(element.rect.x as f32), px(element.rect.y as f32));
@@ -2196,14 +2202,9 @@ impl<Img: Clone + PaintImage + 'static, Set: ImageLinks + 'static> ChannelView<I
                     px(element.rect.height as f32),
                 );
                 if let Some(frame) = image.current_bitmap() {
-                    self.moving.painted(image, &frame);
-                    paint_picture(
-                        image,
-                        frame,
-                        Bounds::new(at, area),
-                        &mut self.rendered,
-                        window,
-                    );
+                    let area = picture_area(image, Bounds::new(at, area));
+                    self.moving.painted(image, &frame, Some(area));
+                    paint_picture(frame, area, &mut self.rendered, window);
                 }
                 continue;
             }
