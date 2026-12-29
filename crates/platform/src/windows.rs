@@ -41,10 +41,13 @@ pub fn create_shortcut() -> Result<(), String> {
     use windows::core::{HSTRING, Interface};
 
     let programs = std::env::var_os("APPDATA").ok_or("no APPDATA folder")?;
-    let file = std::path::Path::new(&programs)
-        .join(r"Microsoft\Windows\Start Menu\Programs")
-        .join(format!("{NAME}.lnk"));
+    let programs = std::path::Path::new(&programs).join(r"Microsoft\Windows\Start Menu\Programs");
+    let file = programs.join(format!("{NAME}.lnk"));
     let executable = std::env::current_exe().map_err(|error| error.to_string())?;
+    // The installer (tools/beta/windows.iss) already made an entry with the ID.
+    if executable.ends_with("dggerino-beta.exe") && programs.join("Dggerino Beta.lnk").exists() {
+        return Ok(());
+    }
     let folder = executable.parent().unwrap_or(&executable);
     let made = || -> windows::core::Result<()> {
         // SAFETY: the arguments live through the calls. COM may have been started otherwise on
