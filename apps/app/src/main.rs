@@ -53,6 +53,10 @@ fn start(args: &Args) -> Option<Start> {
 }
 
 fn main() {
+    // the second copy of the program that writes minidumps for the first
+    if app_ui::run_crash_monitor() {
+        return;
+    }
     let args = Args::parse(
         std::env::args_os()
             .skip(1)

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 //! What happens when the program crashes (`singletons/CrashHandler.cpp`): a report is written
-//! to `Crashes`, and the program starts again if "Restart on crash" is ticked. Only Rust
-//! panics are caught; the C++ also uploads nothing, but its Crashpad catches memory faults.
+//! to `Crashes`, and the program starts again if "Restart on crash" is ticked. This catches
+//! Rust panics; [`crate::minidump`] catches memory faults. Nothing is uploaded.
 
 use std::backtrace::Backtrace;
 use std::path::{Path, PathBuf};
@@ -31,6 +31,9 @@ pub fn install(directory: PathBuf, recovered: bool) {
     if DIRECTORY.set(directory).is_err() {
         return;
     }
+    if let Some(directory) = DIRECTORY.get() {
+        crate::minidump::watch(directory);
+    }
     let started = Instant::now();
     let before = std::panic::take_hook();
     std::panic::set_hook(Box::new(move |panic| {
@@ -55,7 +58,7 @@ pub fn install(directory: PathBuf, recovered: bool) {
     }));
 }
 
-fn should_restart(main_thread: bool, chosen: bool, ran_for: Duration) -> bool {
+pub(crate) fn should_restart(main_thread: bool, chosen: bool, ran_for: Duration) -> bool {
     main_thread && chosen && ran_for > SETTLED
 }
 
@@ -95,7 +98,7 @@ pub(crate) fn take_recovered() -> bool {
     RECOVERED.swap(false, Ordering::Relaxed)
 }
 
-fn saved_choice(directory: &Path) -> bool {
+pub(crate) fn saved_choice(directory: &Path) -> bool {
     std::fs::read(directory.join(RECOVERY_FILE))
         .ok()
         .and_then(|text| serde_json::from_slice::<serde_json::Value>(&text).ok())
