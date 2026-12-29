@@ -27,7 +27,7 @@ use tokio::net::TcpListener;
 use tokio::runtime::Handle;
 use tokio_tungstenite::tungstenite::Message;
 use twitch_chat::accounts::{AccountManager, TwitchAccount};
-use twitch_chat::channel::TwitchChannel;
+use twitch_chat::channel::{TwitchChannel, UserState};
 use twitch_chat::host::{LiveChange, TwitchHost, TwitchSettings};
 use twitch_chat::images::ImageUrl;
 use twitch_chat::message_builder::{HighlightAlert, WordPart};
@@ -211,8 +211,12 @@ async fn setup() -> Setup {
     setup_with_helix(None).await
 }
 
-/// `helix_url` is where requests to Twitch go, if not to the usual test server.
 async fn setup_with_helix(helix_url: Option<&str>) -> Setup {
+    setup_with(helix_url, ReadConnectionMode::Authenticated).await
+}
+
+/// `helix_url` is where requests to Twitch go, if not to the usual test server.
+async fn setup_with(helix_url: Option<&str>, read_mode: ReadConnectionMode) -> Setup {
     let irc = Server::new().await;
     let http = HttpServer::bind(0).await.unwrap();
     http.set_handler(|target| {
@@ -266,7 +270,7 @@ async fn setup_with_helix(helix_url: Option<&str>) -> Setup {
         accounts,
     );
     let connector = StreamConnector::direct();
-    let mut options = ServerOptions::new(connector, ReadConnectionMode::Authenticated, "1.0");
+    let mut options = ServerOptions::new(connector, read_mode, "1.0");
     options.address = irc.address();
     options.timing = timing();
     options.event_sub = None;
@@ -485,6 +489,82 @@ async fn says_so_when_a_message_cannot_be_sent() {
     channel.send_message("hi");
     // Not changed as a repeat would be: the first one never went out.
     assert_eq!(write.line().await, "PRIVMSG #chan :hi");
+}
+
+#[tokio::test]
+async fn says_so_when_a_message_is_lost_with_the_connection() {
+    let setup = setup().await;
+    let channel = setup.chat.open_channel("chan");
+    let (_read, mut write) = log_in(&setup.irc).await;
+    write.send("@mod=1 :tmi.twitch.tv USERSTATE #chan").await;
+    until("role", || channel.user_state().is_mod).await;
+
+    // The message is accepted while the connection is already being replaced.
+    setup.chat.connect();
+    channel.send_message("hi");
+    until_shown(&channel, "Your message may not have been sent").await;
+    assert_eq!(write.line().await, "");
+}
+
+/// The channels that the user moderates, by their ID.
+fn moderated(target: &str) -> HttpResponse {
+    let name = match target.split_once("user_id=") {
+        Some((_, "1")) => "chan",
+        Some((_, "2")) => "second",
+        _ => "",
+    };
+    let answer = match target.split('?').next() {
+        Some("/moderation/channels") => json!({ "data": [{ "broadcaster_login": name }] }),
+        _ => answer(target),
+    };
+    HttpResponse::new(200, "application/json", answer.to_string())
+}
+
+/// Also when reading without an account, where only the writing connection is replaced.
+#[tokio::test]
+async fn forgets_the_roles_of_the_account_before() {
+    let setup = setup_with(None, ReadConnectionMode::Anonymous).await;
+    setup.http.set_handler(moderated);
+    let chat = &setup.chat;
+    let first = chat.open_channel("chan");
+    let second = chat.open_channel("second");
+    let (_read, mut write) = log_in(&setup.irc).await;
+    chat.connect();
+    until("first role", || first.user_state().is_mod).await;
+    assert!(!second.user_state().is_mod);
+    let mut write = {
+        while !write.line().await.is_empty() {}
+        log_in(&setup.irc).await.1
+    };
+    write
+        .send("@badges=vip/1,staff/1 :tmi.twitch.tv USERSTATE #second")
+        .await;
+    until("badges", || second.user_state().is_vip).await;
+    assert!(second.user_state().is_staff);
+
+    chat.with_accounts(|accounts| {
+        accounts.add(TwitchAccount {
+            username: "other".to_owned(),
+            user_id: "2".to_owned(),
+            client_id: "c".to_owned(),
+            oauth_token: "t2".to_owned(),
+        });
+        accounts.set_current("other");
+    });
+    assert_eq!(first.user_state(), UserState::default());
+    assert_eq!(second.user_state(), UserState::default());
+    // Opened before the new list is there
+    drop(first);
+    assert!(!chat.open_channel("chan").user_state().is_mod);
+    until("second role", || second.user_state().is_mod).await;
+    assert!(!chat.open_channel("chan").user_state().is_mod);
+
+    // The last role is gone.
+    setup.http.set_handler(|target| {
+        HttpResponse::new(200, "application/json", answer(target).to_string())
+    });
+    chat.connect();
+    until("loss of the role", || !second.user_state().is_mod).await;
 }
 
 #[tokio::test]

@@ -8,10 +8,12 @@ use std::time::{Duration, Instant};
 use chat_model::message_sink::MessageContext;
 use chat_util::helpers::now_ms;
 use twitch_helix::{ErrorKind, HelixError, SendMessage};
+use twitch_irc::IrcMessage;
 
 use super::{TwitchServer, lock};
 use crate::channel::{TwitchChannel, is_unknown_command};
 use crate::channel_messages::login_message;
+use crate::handler::channel_name;
 
 /// Twitch counts the messages in this time, and a little is added.
 const WINDOW: Duration = Duration::from_secs(32);
@@ -124,6 +126,21 @@ impl<Img: Send + Sync + Clone, Set: Send + Sync + Clone + PartialEq> TwitchServe
             }
         }
         channel.set_last_sent_message(message);
+    }
+
+    /// Says so in the chat if a message was lost with the connection. It isn't sent again, as
+    /// Twitch may have received it.
+    pub(super) fn report_unsent(&self, line: &str) {
+        let Ok(line) = IrcMessage::parse(line) else {
+            return;
+        };
+        if line.command == "PRIVMSG"
+            && let Some(channel) = channel_name(&line).and_then(|name| self.channel(name))
+        {
+            channel.add_system_message(
+                "Your message may not have been sent: the connection to Twitch was lost.",
+            );
+        }
     }
 
     /// Sends a line to the IRC server. Returns `false` if it was dropped for want of a connection.

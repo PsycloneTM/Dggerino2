@@ -44,7 +44,7 @@ use url::Url;
 use crate::accounts::{AccountManager, TwitchAccount};
 use crate::badges::TwitchBadges;
 use crate::blocks::Blocks;
-use crate::channel::{TwitchChannel, TwitchChannelBackend};
+use crate::channel::{TwitchChannel, TwitchChannelBackend, UserState};
 use crate::emotes::{AccountEmotes, TwitchEmotes};
 use crate::host::{TwitchHost, TwitchSettings};
 use crate::names::clean_channel_name;
@@ -374,8 +374,10 @@ impl<Img: Send + Sync + Clone, Set: Send + Sync + Clone + PartialEq> TwitchServe
                 }
                 Some(event) = write.recv() => {
                     let Some(server) = this.upgrade() else { return };
-                    if let ConnectionEvent::Message(line) = event {
-                        server.handle_write_line(&line);
+                    match event {
+                        ConnectionEvent::Message(line) => server.handle_write_line(&line),
+                        ConnectionEvent::Unsent(line) => server.report_unsent(&line),
+                        _ => {}
                     }
                 }
                 else => return,
@@ -578,8 +580,10 @@ impl<Img: Send + Sync + Clone, Set: Send + Sync + Clone + PartialEq> TwitchServe
     }
 
     fn account_changed(&self) {
+        // C++ keeps the VIP and staff state and the list of the account before.
+        lock(&self.moderated).clear();
         for channel in self.channels() {
-            channel.update_user_state(|user| user.is_mod = false);
+            channel.update_user_state(|user| *user = UserState::default());
             self.refresh_follower_emotes(&channel);
             self.refresh_subscriptions(&channel);
         }
@@ -598,6 +602,7 @@ impl<Img: Send + Sync + Clone, Set: Send + Sync + Clone + PartialEq> TwitchServe
                 self.connect();
             } else {
                 self.connect_to_write();
+                self.spawn(|server| async move { server.load_moderated_channels().await });
             }
         }
         self.load_account();

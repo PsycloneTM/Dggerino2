@@ -134,6 +134,9 @@ pub enum ConnectionEvent {
     Heartbeat,
     /// The server sent a message.
     Message(IrcMessage),
+    /// The connection broke before this line from [`IrcConnection::send_raw`] was known to be
+    /// written. It isn't sent again, as part of it may have arrived.
+    Unsent(String),
 }
 
 /// Delays of a connection.
@@ -217,7 +220,8 @@ impl IrcConnection {
         self.connected.load(Ordering::Acquire)
     }
 
-    /// Sends one line. Returns `false` and drops it if not connected. Line breaks become spaces,
+    /// Sends one line. Returns `false` and drops it if not connected. If the connection breaks
+    /// before the line is written, [`ConnectionEvent::Unsent`] follows. Line breaks become spaces,
     /// so text can't smuggle in a second command.
     pub fn send_raw(&self, line: &str) -> bool {
         self.is_connected() && self.commands.send(Command::Send(one_line(line))).is_ok()
@@ -258,13 +262,13 @@ impl Task {
         let mut delay = None;
         loop {
             let end = match (&target, delay.take()) {
-                (None, _) => wait_for_control(&mut self.commands).await,
+                (None, _) => wait_for_control(&mut self.commands, &self.events).await,
                 (Some(settings), None) => {
                     let settings = settings.clone();
                     self.session(&settings).await
                 }
                 (Some(_), Some(delay)) => tokio::select! {
-                    end = wait_for_control(&mut self.commands) => end,
+                    end = wait_for_control(&mut self.commands, &self.events) => end,
                     () = tokio::time::sleep(delay) => continue,
                 },
             };
@@ -299,7 +303,7 @@ impl Task {
             .connector
             .connect(&server.host, server.port, server.secure);
         let stream = tokio::select! {
-            end = wait_for_control(&mut self.commands) => return end,
+            end = wait_for_control(&mut self.commands, &self.events) => return end,
             result = tokio::time::timeout_at(deadline, connecting) => match result {
                 Ok(Ok(stream)) => stream,
                 Ok(Err(error)) => {
@@ -347,7 +351,10 @@ impl Task {
                     Some(Command::Close) => return End::Closed,
                     Some(Command::Open(settings)) => return End::Reopen(settings),
                     Some(Command::Send(text)) => {
-                        if registered && !write_text(write, &format!("{text}\r\n")).await {
+                        if !registered {
+                            self.emit(ConnectionEvent::Unsent(text));
+                        } else if !write_text(write, &format!("{text}\r\n")).await {
+                            self.emit(ConnectionEvent::Unsent(text));
                             return LOST;
                         }
                     }
@@ -418,14 +425,20 @@ impl Task {
     }
 }
 
-/// Waits for anything but a line to send, which is dropped while there is no connection.
-async fn wait_for_control(commands: &mut mpsc::UnboundedReceiver<Command>) -> End {
+/// Waits for anything but a line to send, which is given back while there is no connection.
+async fn wait_for_control(
+    commands: &mut mpsc::UnboundedReceiver<Command>,
+    events: &mpsc::UnboundedSender<ConnectionEvent>,
+) -> End {
     loop {
         match commands.recv().await {
             None => return End::Dropped,
             Some(Command::Close) => return End::Closed,
             Some(Command::Open(settings)) => return End::Reopen(settings),
-            Some(Command::Send(_)) => {}
+            Some(Command::Send(text)) => {
+                // Fails only if nobody listens any more.
+                let _ = events.send(ConnectionEvent::Unsent(text));
+            }
         }
     }
 }

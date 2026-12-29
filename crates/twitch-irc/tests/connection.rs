@@ -105,6 +105,25 @@ async fn reconnects_after_losing_the_connection() {
 }
 
 #[tokio::test]
+async fn gives_back_a_line_that_was_not_written() {
+    let server = Server::new().await;
+    let (connection, mut events) = IrcConnection::spawn(StreamConnector::direct(), timing(), "1.0");
+    connection.open(server.anonymous());
+    let _client = server.accept_login().await;
+    assert_eq!(state(&mut events).await, ConnectionEvent::Connected);
+
+    // Still connected when the line is accepted, but the old connection ends before it.
+    connection.open(server.anonymous());
+    assert!(connection.send_raw("PRIVMSG #c :hi"));
+    assert_eq!(state(&mut events).await, ConnectionEvent::Disconnected);
+    let unsent = ConnectionEvent::Unsent("PRIVMSG #c :hi".to_owned());
+    assert_eq!(state(&mut events).await, unsent);
+
+    let _client = server.accept_login().await;
+    assert_eq!(state(&mut events).await, ConnectionEvent::Connected);
+}
+
+#[tokio::test]
 async fn close_cancels_a_scheduled_reconnect() {
     let server = Server::new().await;
     let slow = ConnectionTiming {

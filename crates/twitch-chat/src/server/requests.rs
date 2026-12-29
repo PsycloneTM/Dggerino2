@@ -239,13 +239,15 @@ impl<Img: Send + Sync + Clone, Set: Send + Sync + Clone + PartialEq> TwitchServe
                 return;
             }
         };
-        if *self.user() != *user {
-            return;
+        {
+            // Checked with the lock held, as another account clears the list.
+            let mut known = lock(&self.moderated);
+            if *self.user() != *user {
+                return;
+            }
+            known.clone_from(&moderated);
         }
-        lock(&self.moderated).clone_from(&moderated);
-        if moderated.is_empty() {
-            return;
-        }
+        // C++ keeps the old roles if the list is empty.
         for channel in self.channels() {
             if channel.name() == user.username {
                 continue;

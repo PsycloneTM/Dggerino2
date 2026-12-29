@@ -376,7 +376,8 @@ impl Pool {
             ConnectionEvent::Lost { timed_out: true } => {
                 self.emit_channels(names, ChannelsChange::TimedOut);
             }
-            ConnectionEvent::Lost { timed_out: false } => {}
+            // Channels are joined again after a reconnect.
+            ConnectionEvent::Lost { timed_out: false } | ConnectionEvent::Unsent(_) => {}
             ConnectionEvent::Heartbeat => self.emit_channels(names, ChannelsChange::Healthy),
             ConnectionEvent::Message(message) if message.command == "RECONNECT" => {
                 if let Some(settings) = &self.settings {
