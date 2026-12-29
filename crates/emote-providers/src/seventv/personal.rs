@@ -33,10 +33,12 @@ impl<Set> PersonalEmotes<Set> {
         self.sets.entry(set_id.to_owned()).or_default();
     }
 
-    /// Adds an emote set with its emotes, unless it is known.
+    /// Adds an emote set with its emotes, unless they are known.
     pub(crate) fn add(&mut self, set_id: &str, emotes: EmoteMap<Set>) {
-        let set = self.sets.entry(set_id.to_owned());
-        set.or_insert_with(|| Arc::new(emotes));
+        let set = self.sets.entry(set_id.to_owned()).or_default();
+        if set.0.is_empty() {
+            *set = Arc::new(emotes);
+        }
     }
 
     pub(crate) fn set(&self, set_id: &str) -> Option<&Arc<EmoteMap<Set>>> {
@@ -87,5 +89,30 @@ impl<Set> PersonalEmotes<Set> {
 
     pub(crate) fn sets_of_kick_user(&self, user_id: u64) -> Vec<Arc<EmoteMap<Set>>> {
         self.sets(self.kick.get(&user_id))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::Arc;
+
+    use chat_model::emote::{Emote, EmoteMap};
+
+    use super::PersonalEmotes;
+
+    #[test]
+    fn a_set_known_without_its_emotes_gets_them() {
+        let emotes = |name: &str| {
+            let mut emotes = EmoteMap::default();
+            let emote = Arc::new(Emote::new(name, ()));
+            emotes.0.insert(emote.name.clone(), emote);
+            emotes
+        };
+        let mut personal = PersonalEmotes::default();
+        personal.create("set");
+        personal.add("set", emotes("first"));
+        personal.add("set", emotes("second"));
+        let set = personal.set("set").unwrap();
+        assert!(set.0.contains_key("first") && !set.0.contains_key("second"));
     }
 }
