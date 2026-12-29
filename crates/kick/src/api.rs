@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: MIT
 //! The site's channel lookup (`KickApi::privateChannelInfo`). It needs no login.
 
+use chat_util::format_time::format_duration_exact;
+use chat_util::helpers::grouped;
 use serde::Deserialize;
 use serde_json::{Map, Value};
 
@@ -34,6 +36,12 @@ pub fn parse_emotes(json: &str) -> Option<Vec<(String, String)>> {
 /// Where channels are described: add `/` and a [`clean_slug`].
 pub const CHANNELS: &str = "https://kick.com/api/v2/channels";
 
+/// The page of the channel `slug`.
+#[must_use]
+pub fn page_url(slug: &str) -> String {
+    format!("https://kick.com/{slug}")
+}
+
 /// A channel name as typed, made safe for a path: lower case, without anything but letters,
 /// digits, `_` and `-`.
 #[must_use]
@@ -63,6 +71,8 @@ pub struct Stream {
     pub category: String,
     /// How many are watching.
     pub viewers: u64,
+    /// The address of a picture of it.
+    pub thumbnail: String,
     /// Unix time in milliseconds.
     pub started_at_ms: Option<i64>,
 }
@@ -81,6 +91,37 @@ pub struct RoomModes {
 }
 
 impl RoomModes {
+    /// What the header says of them (`formatRoomModeUnclean`, `cleanRoomModeText`). Empty if
+    /// anybody may write.
+    #[must_use]
+    pub fn text(&self) -> String {
+        let mut parts = Vec::new();
+        if let Some(secs) = self.slow_secs.and_then(|secs| u64::try_from(secs).ok())
+            && secs > 0
+        {
+            parts.push(format!("slow({})", grouped(secs)));
+        }
+        if self.emotes {
+            parts.push("emote".to_owned());
+        }
+        if self.subscribers {
+            parts.push("sub".to_owned());
+        }
+        match self.followers_secs {
+            None => {}
+            Some(0) => parts.push("follow".to_owned()),
+            Some(secs) => parts.push(format!("follow({})", format_duration_exact(secs))),
+        }
+        // the third one starts a new line
+        let second = parts.split_off(parts.len().min(2)).join(", ");
+        let first = parts.join(", ");
+        if second.is_empty() {
+            first
+        } else {
+            format!("{first},\n{second}")
+        }
+    }
+
     /// Reads the data of a `ChatroomUpdatedEvent`.
     #[must_use]
     pub fn from_event(data: &Value) -> Self {
@@ -166,6 +207,8 @@ struct RawStream {
     #[serde(default)]
     viewer_count: u64,
     #[serde(default)]
+    thumbnail: Value,
+    #[serde(default)]
     start_time: Option<String>,
     #[serde(default)]
     created_at: Option<String>,
@@ -179,10 +222,20 @@ struct RawCategory {
 }
 
 impl RawStream {
-    fn into_stream(self) -> Stream {
+    fn into_stream(self, channel_id: u64) -> Stream {
         // written `2026-12-29 12:12:53`, in UTC
         let started = self.start_time.or(self.created_at);
+        // left out here, so it is where the site's own list of streams has it
+        let thumbnail = ["src", "url"]
+            .iter()
+            .find_map(|field| self.thumbnail[field].as_str())
+            .or(self.thumbnail.as_str())
+            .map_or_else(
+                || format!("https://web.kick.com/api/v1/channels/{channel_id}/thumbnail.jpeg?height=720"),
+                str::to_owned,
+            );
         Stream {
+            thumbnail,
             title: self.session_title.unwrap_or_default(),
             category: self
                 .categories
@@ -244,6 +297,41 @@ pub fn parse_channel(json: &str) -> Result<ChannelInfo, serde_json::Error> {
         stream: raw
             .livestream
             .filter(|stream| stream.is_live)
-            .map(RawStream::into_stream),
+            .map(|stream| stream.into_stream(raw.id)),
     })
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn modes_are_written_as_in_the_header() {
+        let mut modes = RoomModes::default();
+        assert_eq!(modes.text(), "");
+        modes.followers_secs = Some(0);
+        assert_eq!(modes.text(), "follow");
+        modes.followers_secs = Some(600);
+        modes.slow_secs = Some(5);
+        assert_eq!(modes.text(), "slow(5), follow(10m)");
+        modes.emotes = true;
+        modes.subscribers = true;
+        assert_eq!(modes.text(), "slow(5), emote,\nsub, follow(10m)");
+    }
+
+    #[test]
+    fn a_stream_has_a_picture_whatever_the_site_says() {
+        let picture = |thumbnail: &str| {
+            let json = format!(
+                r#"{{"id":1,"user_id":2,"slug":"s","user":{{"username":"S"}},"chatroom":{{"id":3}},
+                    "livestream":{{"is_live":true,"thumbnail":{thumbnail}}}}}"#
+            );
+            parse_channel(&json).unwrap().stream.unwrap().thumbnail
+        };
+        let own = "https://web.kick.com/api/v1/channels/1/thumbnail.jpeg?height=720";
+        assert_eq!(picture("null"), own);
+        assert_eq!(picture(r#"{"src":"https://a.test/b"}"#), "https://a.test/b");
+        assert_eq!(picture(r#""https://a.test/c""#), "https://a.test/c");
+    }
 }

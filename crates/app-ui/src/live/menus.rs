@@ -19,6 +19,7 @@ use gpui::{
     KeyDownEvent, MouseButton, MouseDownEvent, Pixels, Point, Size, StyledText, WeakEntity, Window,
     WindowBounds, WindowKind, WindowOptions, canvas, div, fill, point, px, rgb, rgba, size,
 };
+use kick::api::page_url;
 use tokio::sync::oneshot;
 use url::Url;
 
@@ -812,11 +813,28 @@ impl ChatWindow {
                 .into(),
             Entry::Line,
         ];
-        entries.extend(
-            StreamLink::ALL
-                .into_iter()
-                .map(|link| stream_item(link, streams).into()),
-        );
+        let kick = self.active_kick();
+        if let Some(slug) = kick.clone() {
+            let page = page_url(&slug);
+            entries.extend([
+                item(StreamLink::Browser.title(), move |_, _, cx| {
+                    cx.open_url(&page);
+                })
+                .keys(self.split_keys("openInBrowser"))
+                .into(),
+                item("Open in streamlink", move |this, _, cx| {
+                    this.open_kick_in_streamlink(&slug, cx);
+                })
+                .keys(self.split_keys("openInStreamlink"))
+                .into(),
+            ]);
+        } else {
+            entries.extend(
+                StreamLink::ALL
+                    .into_iter()
+                    .map(|link| stream_item(link, streams).into()),
+            );
+        }
         if self.custom_player_available() {
             entries.extend([
                 item("Open in custom player", |this, _, cx| {
@@ -832,10 +850,17 @@ impl ChatWindow {
             })
             .into(),
             Entry::Line,
-            item("Reconnect", |this, _, cx| this.request_reconnect(cx))
-                .keys(self.split_keys("reconnect"))
-                .into(),
-            Entry::Line,
+        ]);
+        // the chats of Kick share a connection of their own (`Channel::canReconnect`)
+        if kick.is_none() {
+            entries.extend([
+                item("Reconnect", |this, _, cx| this.request_reconnect(cx))
+                    .keys(self.split_keys("reconnect"))
+                    .into(),
+                Entry::Line,
+            ]);
+        }
+        entries.extend([
             opens("How to...", Submenu::HowTo).into(),
             Entry::Line,
             opens("More", Submenu::More).into(),
@@ -885,31 +910,54 @@ impl ChatWindow {
                 })
                 .into(),
             ],
-            Submenu::More => vec![
-                item("Toggle moderation mode", |this, _, cx| {
-                    this.toggle_moderation_mode(cx);
-                })
-                .enabled(self.selected_root().is_some())
-                .keys(self.split_keys("setModerationMode"))
-                .into(),
-                item("Show viewer list", |this, _, cx| {
-                    this.open_list(PanelKind::Viewers, cx);
-                })
-                .keys(self.split_keys("openViewerList"))
-                .into(),
-                Entry::Line,
-                item("Clear messages", |this, _, cx| {
-                    this.view.update(cx, |view, cx| view.clear_messages(cx));
-                })
-                .keys(self.split_keys("clearMessages"))
-                .into(),
-            ],
+            Submenu::More => {
+                let mut entries = vec![
+                    item("Toggle moderation mode", |this, _, cx| {
+                        this.toggle_moderation_mode(cx);
+                    })
+                    .enabled(self.selected_root().is_some())
+                    .keys(self.split_keys("setModerationMode"))
+                    .into(),
+                ];
+                // Kick has no list of who is there
+                if self.active_kick().is_none() {
+                    entries.push(
+                        item("Show viewer list", |this, _, cx| {
+                            this.open_list(PanelKind::Viewers, cx);
+                        })
+                        .keys(self.split_keys("openViewerList"))
+                        .into(),
+                    );
+                }
+                entries.extend([
+                    Entry::Line,
+                    item("Clear messages", |this, _, cx| {
+                        this.view.update(cx, |view, cx| view.clear_messages(cx));
+                    })
+                    .keys(self.split_keys("clearMessages"))
+                    .into(),
+                ]);
+                entries
+            }
             Submenu::Stream(link) => link
                 .targets(self.live_streams())
                 .into_iter()
                 .map(|(platform, url)| stream_target(platform, link, url).into())
                 .collect(),
         }
+    }
+
+    /// What the split's menu and its "More" offer.
+    #[cfg(test)]
+    pub(super) fn split_menu_labels(&self) -> Vec<String> {
+        let more = self.submenu_entries(MenuKind::Split, Submenu::More);
+        let entries = self.split_entries().into_iter().chain(more);
+        entries
+            .filter_map(|entry| match entry {
+                Entry::Item(item) => Some(item.label),
+                Entry::Line => None,
+            })
+            .collect()
     }
 
     /// The open menu and its submenu. A click anywhere else in the window closes them.

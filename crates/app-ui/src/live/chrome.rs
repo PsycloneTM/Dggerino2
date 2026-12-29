@@ -12,6 +12,7 @@ use gpui::{
     ClickEvent, Context, Div, Pixels, SharedString, Stateful, Window, WindowControlArea, div, px,
 };
 
+use kick::api::page_url;
 use platform::streamlink;
 use url::Url;
 
@@ -103,6 +104,15 @@ impl ChatWindow {
         };
         cx.open_url(&uri);
     }
+
+    /// Opens the stream of the Kick channel `slug` in Streamlink.
+    pub(super) fn open_kick_in_streamlink(&mut self, slug: &str, cx: &mut Context<Self>) {
+        // a slug has nothing that an address can't hold
+        if let Ok(url) = Url::parse(&page_url(slug)) {
+            self.open_streamlink(&url, cx);
+        }
+    }
+
     /// The platforms the stream is live on, or none while offline.
     pub(super) fn live_streams(&self) -> &[DggLiveStream] {
         if self.stream.is_live {

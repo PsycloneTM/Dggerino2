@@ -19,7 +19,7 @@ use dgg::stream::format_uptime;
 use gpui::{AnyWindowHandle, Context, Task, Window};
 use kick::account::Account;
 use kick::api::{ChannelInfo, RoomModes, clean_slug};
-use kick::builder::{KickHost, Said, ban_message, chat_message};
+use kick::builder::{KickHost, Piece, Said, ban_message, chat_message};
 use kick::client::{self, Event};
 use kick::events::event_lines;
 use kick::prediction::Prediction;
@@ -32,8 +32,9 @@ use super::complete::Names;
 use super::kick_moderation::{SendWait, clear_message};
 use super::lists::EmoteEntry;
 use super::{ChannelMessages, ChatMessage, ChatWindow, Command, HighlightAlert, Messages};
-use super::{NetworkClient, kick_prediction, local_time, scrollback, tabs};
+use super::{NetworkClient, kick_prediction, local_time, scrollback, stream_tip, tabs};
 use crate::emotes;
+use chat_images::emoji::{EmojiPart, Emojis};
 use chat_images::{ImagePtr, ImageSet};
 
 /// The channel a split shows, if it is a Kick split with one.
@@ -48,6 +49,7 @@ struct KickChat {
     /// `None` until the site has described the channel.
     info: Option<ChannelInfo>,
     prediction: kick_prediction::Shown,
+    thumbnail: stream_tip::HeaderThumbnail,
     /// Set while the signed-in user is timed out here.
     wait: SendWait,
     limit: SendLimit,
@@ -62,8 +64,8 @@ pub(super) struct KickChats {
     /// The emotes that everybody may use, as id and name.
     emotes: Vec<(String, String)>,
     connection: Option<(UnboundedSender<client::Command>, Task<()>)>,
-    /// Built from the rules, and again when the settings change them.
-    highlights: Option<(u64, Highlights)>,
+    /// Built from the rules for the user of this name, and again when either changes.
+    highlights: Option<(u64, Option<String>, Highlights)>,
 }
 
 impl KickChats {
@@ -77,6 +79,20 @@ impl KickChats {
 
     pub(super) fn prediction_mut(&mut self, slug: &str) -> Option<&mut kick_prediction::Shown> {
         self.chats.get_mut(slug).map(|chat| &mut chat.prediction)
+    }
+
+    /// Takes a fetched picture of a stream.
+    pub(super) fn thumbnail_arrived(&mut self, url: &str, data: Option<&[u8]>) {
+        for chat in self.chats.values_mut() {
+            chat.thumbnail.arrived(url, data);
+        }
+    }
+
+    /// The thread that fetches the pictures was replaced.
+    pub(super) fn thumbnails_reconnected(&mut self) {
+        for chat in self.chats.values_mut() {
+            chat.thumbnail.reconnected();
+        }
     }
 
     /// Whether what a banner or a countdown shows has changed with the time.
@@ -147,7 +163,7 @@ impl KickChats {
 }
 
 /// What lines are made with, and the chat they are for.
-struct Host<'a>(&'a KickChat);
+struct Host<'a>(&'a KickChat, &'a Emojis);
 
 impl KickHost<ImagePtr, ImageSet> for Host<'_> {
     fn user_color(&self, name: &str) -> Option<Rgba> {
@@ -174,6 +190,16 @@ impl KickHost<ImagePtr, ImageSet> for Host<'_> {
 
     fn emote(&self, id: &str, name: &str) -> EmotePtr<ImageSet> {
         emotes::kick_emote(id, name)
+    }
+
+    fn split_emoji<'a>(&self, text: &'a str) -> Vec<Piece<'a, ImageSet>> {
+        let parts = self.1.parse(text).into_iter();
+        parts
+            .map(|part| match part {
+                EmojiPart::Emote(emoji) => Piece::Emoji(emoji),
+                EmojiPart::Text(text) => Piece::Text(text),
+            })
+            .collect()
     }
 
     fn badge(&self, url: &str, title: &str) -> EmotePtr<ImageSet> {
@@ -432,6 +458,35 @@ impl ChatWindow {
         title
     }
 
+    /// Who may write in `slug`, for its header. Empty if anybody.
+    pub(super) fn kick_modes(&self, slug: &str) -> String {
+        let info = self.kick.chats.get(slug).and_then(|c| c.info.as_ref());
+        info.map(|info| info.modes.text()).unwrap_or_default()
+    }
+
+    /// Makes the tooltip of the title of a split that shows `slug`.
+    pub(super) fn kick_tip(&self, slug: &str) -> stream_tip::StreamTip {
+        let chat = self.kick.chats.get(slug);
+        let stream = chat
+            .and_then(|chat| chat.info.as_ref())
+            .and_then(|info| info.stream.clone());
+        let now = jiff::Timestamp::now().as_millisecond();
+        let live = stream.is_some();
+        let stream = stream.unwrap_or_default();
+        stream_tip::StreamTip {
+            live,
+            uptime: stream
+                .started_at_ms
+                .map_or_else(String::new, |at| format_uptime((now - at) / 1000)),
+            title: stream.title,
+            game: stream.category,
+            viewers: stream.viewers,
+            size: self.appearance.stream_thumbnails,
+            picture: chat.and_then(|chat| chat.thumbnail.image()),
+            hide_counts: self.streaming && self.appearance.streamer.hide_viewers,
+        }
+    }
+
     pub(super) fn kick_line(&mut self, slug: &str, message: ChatMessage, cx: &mut Context<Self>) {
         let Some(chat) = self.kick.chats.get_mut(slug) else {
             return;
@@ -472,6 +527,14 @@ impl ChatWindow {
                 let is_live = info.stream.is_some();
                 let name = info.username.clone();
                 let title = info.stream.as_ref().map(|stream| stream.title.clone());
+                if let Some(stream) = &info.stream
+                    && chat.thumbnail.wants(&stream.thumbnail)
+                {
+                    // Fails only if the chat thread is gone.
+                    let _ = self
+                        .typed
+                        .send(Command::Thumbnail(stream.thumbnail.clone()));
+                }
                 chat.info = Some(info);
                 // the header shows the stream
                 cx.notify();
@@ -521,6 +584,7 @@ impl ChatWindow {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> bool {
+        let emojis = self.emoji_table();
         let Some(chat) = self.kick.chats.get_mut(slug) else {
             return true;
         };
@@ -530,7 +594,7 @@ impl ChatWindow {
         let now = jiff::Timestamp::now().as_millisecond();
         match name {
             "ChatMessageEvent" => {
-                let Some(message) = chat_message(data, info, &Host(chat)) else {
+                let Some(message) = chat_message(data, info, &Host(chat, &emojis)) else {
                     return true;
                 };
                 let account = self.kick_accounts.current();
@@ -565,7 +629,7 @@ impl ChatWindow {
                 self.kick_line(slug, Arc::new(message), cx);
             }
             "UserBannedEvent" => {
-                if let Some(message) = ban_message(data, now, &Host(chat)) {
+                if let Some(message) = ban_message(data, now, &Host(chat, &emojis)) {
                     self.kick_merge(slug, Arc::new(message), now, cx);
                 }
                 // `duration` is in minutes
@@ -592,13 +656,15 @@ impl ChatWindow {
                 self.kick_merge(slug, clear_message(now), now, cx);
             }
             _ => {
-                let Some(lines) = event_lines(name, data, info, now, &Host(chat)) else {
+                let Some(lines) = event_lines(name, data, info, now, &Host(chat, &emojis)) else {
                     return false;
                 };
                 if name == "ChatroomUpdatedEvent"
                     && let Some(info) = &mut chat.info
                 {
                     info.modes = RoomModes::from_event(data);
+                    // the header shows them
+                    cx.notify();
                 }
                 if let Some(id) = data["message"]["id"].as_str()
                     && name == "MessageDeletedEvent"
@@ -663,26 +729,32 @@ impl ChatWindow {
         mut message: Message<ImagePtr, ImageSet>,
     ) -> (Message<ImagePtr, ImageSet>, Option<HighlightAlert>) {
         let revision = self.rules.revision();
+        let account = self.kick_accounts.current();
+        let user = account.map(|account| account.username.as_str());
         if self
             .kick
             .highlights
             .as_ref()
-            .is_none_or(|(built, _)| *built != revision)
+            .is_none_or(|(built, of, _)| *built != revision || of.as_deref() != user)
         {
-            self.kick.highlights = Some((revision, self.rules.highlighter(None)));
+            let highlights = self.rules.highlighter(user);
+            self.kick.highlights = Some((revision, user.map(str::to_owned), highlights));
         }
-        let account = self.kick_accounts.current();
         let is_self = account.is_some_and(|account| account.username == message.login_name);
-        let found = self.kick.highlights.as_ref().and_then(|(_, highlights)| {
-            highlights.check(&Line {
-                sender: &message.login_name,
-                text: &message.message_text,
-                flags: message.flags.get(),
-                is_self,
-                received_whisper: false,
-                subject: Subject::of(&message),
-            })
-        });
+        let found = self
+            .kick
+            .highlights
+            .as_ref()
+            .and_then(|(_, _, highlights)| {
+                highlights.check(&Line {
+                    sender: &message.login_name,
+                    text: &message.message_text,
+                    flags: message.flags.get(),
+                    is_self,
+                    received_whisper: false,
+                    subject: Subject::of(&message),
+                })
+            });
         let Some(found) = found else {
             return (message, None);
         };

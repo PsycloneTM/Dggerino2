@@ -1460,7 +1460,7 @@ fn a_kick_live_message_has_the_title_if_asked_for(cx: &mut TestAppContext) {
         title: "Chess & chat".to_owned(),
         category: String::new(),
         viewers: 1,
-        started_at_ms: None,
+        ..Default::default()
     };
     for (with_title, stream) in [
         (false, Some(stream.clone())),
@@ -1492,4 +1492,165 @@ fn a_kick_live_message_has_the_title_if_asked_for(cx: &mut TestAppContext) {
             "Streamer is live: Chess & chat",
         ]
     );
+}
+
+/// What the chat of the Kick split was asked to send.
+fn kick_sent(sent: &mut UnboundedReceiver<kick::worker::Command>) -> Option<String> {
+    match sent.try_recv().ok()? {
+        kick::worker::Command::Send { content, slug, .. } => Some(format!("{slug}: {content}")),
+        _ => None,
+    }
+}
+
+#[gpui::test]
+fn commands_in_a_kick_split_are_about_its_channel(cx: &mut TestAppContext) {
+    let mut chat = open_kick(cx);
+    let (commands, mut sent) = unbounded_channel();
+    let wait = |chat: &mut Chat| chat.cx.executor().advance_clock(Duration::from_secs(6));
+    chat.window.update(chat.cx, |chat, cx| {
+        chat.kick_accounts.set_worker(commands);
+        let func = "{channel.name} {my.name} {user.name} {msg.id}";
+        let run = MessageCommand {
+            command: chat_rules::commands::Command {
+                name: "/about".to_owned(),
+                func: func.to_owned(),
+                show_in_msg_context_menu: true,
+            },
+            text: "hello".to_owned(),
+            user_name: "someone".to_owned(),
+            message_id: "a".to_owned(),
+            message_text: "hello".to_owned(),
+            element_copy_text: String::new(),
+        };
+        chat.run_message_command(&run, cx);
+    });
+    assert_eq!(
+        kick_sent(&mut sent).as_deref(),
+        Some("streamer: streamer somebody someone a")
+    );
+    wait(&mut chat);
+    chat.window.update(chat.cx, |chat, cx| {
+        assert!(chat.run_command(Some("{channel.name} {my.name}"), cx));
+    });
+    assert_eq!(
+        kick_sent(&mut sent).as_deref(),
+        Some("streamer: streamer somebody")
+    );
+}
+
+fn split_hotkey(action: &str) -> chat_rules::hotkeys::Hotkey {
+    chat_rules::hotkeys::Hotkey {
+        category: chat_rules::hotkeys::HotkeyCategory::Split,
+        key_sequence: String::new(),
+        action: action.to_owned(),
+        arguments: Vec::new(),
+        name: String::new(),
+    }
+}
+
+#[gpui::test]
+fn a_kick_split_leaves_destiny_gg_alone(cx: &mut TestAppContext) {
+    let mut chat = open_kick(cx);
+    let labels = chat
+        .window
+        .read_with(chat.cx, |chat, _| chat.split_menu_labels());
+    let has = |label: &str| labels.iter().any(|shown| shown == label);
+    assert!(has("Open stream in browser") && has("Open in streamlink"));
+    assert!(!has("Reconnect") && !has("Show viewer list") && !has("Open bigscreen in browser"));
+
+    while chat.asked.try_recv().is_ok() {}
+    chat.window.update(chat.cx, |chat, cx| {
+        for action in ["reconnect", "openViewerList"] {
+            let hotkey = split_hotkey(action);
+            assert!(chat.split_action(&hotkey, cx));
+        }
+    });
+    assert!(chat.asked.try_recv().is_err());
+    let page = |chat: &mut Chat, action: &str| {
+        let hotkey = split_hotkey(action);
+        chat.window
+            .update(chat.cx, |chat, cx| assert!(chat.split_action(&hotkey, cx)));
+        chat.cx.opened_url()
+    };
+    assert_eq!(
+        page(&mut chat, "openInBrowser").as_deref(),
+        Some("https://kick.com/streamer")
+    );
+}
+
+#[gpui::test]
+fn the_users_name_on_kick_is_highlighted_there(cx: &mut TestAppContext) {
+    let mut chat = open_kick(cx);
+    let start = split_lines(&mut chat, 0).len();
+    kick_says(&mut chat, "a", "Someone", "hello Somebody!");
+    kick_says(&mut chat, "b", "Someone", "hello others");
+    assert!(kick_flags(&mut chat, start).contains(MessageFlags::HIGHLIGHTED));
+    assert!(!kick_flags(&mut chat, start + 1).contains(MessageFlags::HIGHLIGHTED));
+    // signed out, it is a word as any other
+    chat.window
+        .update(chat.cx, |chat, _| chat.kick_accounts.list.clear());
+    kick_says(&mut chat, "c", "Someone", "hello somebody");
+    assert!(!kick_flags(&mut chat, start + 2).contains(MessageFlags::HIGHLIGHTED));
+}
+
+#[gpui::test]
+fn emoji_on_kick_are_images(cx: &mut TestAppContext) {
+    let mut chat = open_kick(cx);
+    let start = split_lines(&mut chat, 0).len();
+    kick_says(&mut chat, "a", "Someone", "good😀 day");
+    chat.window.read_with(chat.cx, |chat, _| {
+        let line = &chat.kick.backlog("streamer").unwrap()[start];
+        assert_eq!(line.message_text, "good😀 day");
+        let emoji = line
+            .elements
+            .iter()
+            .filter(|element| element.flags.intersects(Flags::EMOJI_ALL));
+        assert_eq!(emoji.count(), 1);
+    });
+}
+
+#[gpui::test]
+fn a_kick_header_shows_the_modes_and_the_picture(cx: &mut TestAppContext) {
+    let mut chat = open_kick(cx);
+    let modes = |chat: &mut Chat| {
+        chat.window
+            .read_with(chat.cx, |chat, _| chat.kick_modes("streamer"))
+    };
+    assert_eq!(modes(&mut chat), "");
+    let slow = json!({"slow_mode": {"enabled": true, "message_interval": 5}});
+    kick_event(&mut chat, "ChatroomUpdatedEvent", slow);
+    assert_eq!(modes(&mut chat), "slow(5)");
+    assert!(chat.bounds("header-modes").size.width > px(0.0));
+
+    while chat.asked.try_recv().is_ok() {}
+    let window = chat.window.clone();
+    chat.cx.update(|gpui_window, cx| {
+        window.update(cx, |chat, cx| {
+            let info = kick::api::parse_channel(
+                r#"{"id":1,"user_id":2,"slug":"streamer","user":{"username":"Streamer"},
+                    "chatroom":{"id":3},"livestream":{"is_live":true,"session_title":"Chess",
+                    "viewer_count":4,"thumbnail":null}}"#,
+            )
+            .unwrap();
+            let slug = "streamer".to_owned();
+            chat.kick_event(kick::client::Event::Found { slug, info }, gpui_window, cx);
+        });
+    });
+    let asked =
+        std::iter::from_fn(|| chat.asked.try_recv().ok()).find_map(|command| match command {
+            Command::Thumbnail(url) => Some(url),
+            _ => None,
+        });
+    let url = asked.expect("the picture is asked for");
+    assert_eq!(
+        url,
+        "https://web.kick.com/api/v1/channels/1/thumbnail.jpeg?height=720"
+    );
+    chat.window.update(chat.cx, |chat, _| {
+        assert!(chat.kick_tip("streamer").picture.is_none());
+        chat.kick.thumbnail_arrived(&url, Some(b"\x89PNG made up"));
+        let tip = chat.kick_tip("streamer");
+        assert!(tip.live && tip.picture.is_some());
+        assert_eq!((tip.title.as_str(), tip.viewers), ("Chess", 4));
+    });
 }

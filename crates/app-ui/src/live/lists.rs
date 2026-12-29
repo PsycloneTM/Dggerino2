@@ -256,7 +256,7 @@ fn section_of(user: &DggUser) -> usize {
 
 impl ChatWindow {
     /// The emoji, loaded when first needed.
-    fn emoji_table(&mut self) -> std::rc::Rc<Emojis> {
+    pub(super) fn emoji_table(&mut self) -> std::rc::Rc<Emojis> {
         let set = &self.appearance.emoji_set;
         self.emojis
             .get_or_insert_with(|| std::rc::Rc::new(load_emojis(set)))

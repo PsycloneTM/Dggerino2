@@ -1411,6 +1411,7 @@ impl ChatWindow {
         self.connection = Connection::Connecting;
         self.embeds_view.reconnected();
         self.header_thumbnail.reconnected();
+        self.kick.thumbnails_reconnected();
         self.pin = None;
         self.poll = PollState::default();
         self.poll_views.clear();
@@ -1535,6 +1536,7 @@ impl ChatWindow {
             }
             Update::Thumbnail { url, data } => {
                 self.header_thumbnail.arrived(&url, data.as_deref());
+                self.kick.thumbnail_arrived(&url, data.as_deref());
                 self.embeds_view.thumbnail_arrived(&url, data);
                 cx.notify();
             }
@@ -1730,14 +1732,14 @@ impl ChatWindow {
     /// words are its name and then the text, and what it gives is sent.
     fn run_message_command(&mut self, run: &MessageCommand, cx: &mut Context<Self>) {
         let value = {
-            let account = self.accounts.current();
+            let (channel, my_name) = self.command_place();
             let input = self.input.read(cx).content.clone();
             let line = format!("{} {}", run.command.name, run.text);
             // Empty words are kept, as in the C++.
             let words: Vec<&str> = line.split(' ').collect();
             let variables = Variables {
-                channel: "destiny.gg",
-                my_name: (!account.is_anonymous()).then(|| account.username()),
+                channel: &channel,
+                my_name: my_name.as_deref(),
                 user_name: Some(&run.user_name),
                 message_id: Some(&run.message_id),
                 message_text: Some(&run.message_text),
@@ -1988,7 +1990,11 @@ impl ChatWindow {
     /// Makes the tooltip of a split's title.
     fn stream_tip(&self) -> stream_tip::StreamTip {
         stream_tip::StreamTip {
-            stream: self.stream.clone(),
+            live: self.stream.is_live,
+            title: self.stream.title.clone(),
+            game: self.stream.game.clone(),
+            uptime: self.stream.uptime(),
+            viewers: self.stream.viewers,
             size: self.appearance.stream_thumbnails,
             picture: self.header_thumbnail.image(),
             hide_counts: self.streaming && self.appearance.streamer.hide_viewers,
@@ -2007,6 +2013,7 @@ impl ChatWindow {
         let tint = self.icon_tint();
         // the stream, the pin and the viewer list are destiny.gg's
         let dgg = kick.is_none();
+        let modes = kick.map(|slug| self.kick_modes(slug));
         let mut title = match kick {
             Some(slug) => self.kick_title(slug),
             None => header_title(&self.stream, self.appearance.header),
@@ -2109,6 +2116,15 @@ impl ChatWindow {
                         }
                     })),
             )
+            .children(modes.filter(|modes| !modes.is_empty()).map(|modes| {
+                div()
+                    .debug_selector(|| "header-modes".to_owned())
+                    .flex_none()
+                    .flex()
+                    .flex_col()
+                    .items_center()
+                    .children(modes.lines().map(str::to_owned))
+            }))
             .children(pin.map(|pin| {
                 self.header_button("header-pin", pin, (2.0, 2.0), 2.0)
                     .on_click(cx.listener(Self::toggle_pin))
@@ -2183,8 +2199,8 @@ impl ChatWindow {
                 this.add_split(window, cx);
             }));
         // centred under the header, as `SplitHeader::enterEvent` places it
-        let tip = (dgg && self.header_hovered == Some(key)).then(|| {
-            let tip = self.stream_tip();
+        let tip = (self.header_hovered == Some(key)).then(|| {
+            let tip = kick.map_or_else(|| self.stream_tip(), |slug| self.kick_tip(slug));
             gpui::deferred(
                 div()
                     .absolute()
@@ -2876,19 +2892,23 @@ impl ChatWindow {
         }
     }
 
+    /// The channel in use and the user's name there, for the variables of a command.
+    fn command_place(&self) -> (String, Option<String>) {
+        if let Some(slug) = self.active_kick() {
+            let account = self.kick_accounts.current();
+            return (slug, account.map(|account| account.username.clone()));
+        }
+        let account = self.accounts.current();
+        let name = (!account.is_anonymous()).then(|| account.username().to_owned());
+        ("destiny.gg".to_owned(), name)
+    }
+
     /// `text` with the user's own command filled in, if it starts with one.
     fn expanded(&self, text: &str) -> String {
-        let account = self.accounts.current();
-        let kick = self.active_kick();
-        let my_name = if kick.is_some() {
-            let account = self.kick_accounts.current();
-            account.map(|account| account.username.as_str())
-        } else {
-            (!account.is_anonymous()).then(|| account.username())
-        };
+        let (channel, my_name) = self.command_place();
         let variables = Variables {
-            channel: kick.as_deref().unwrap_or("destiny.gg"),
-            my_name,
+            channel: &channel,
+            my_name: my_name.as_deref(),
             ..Default::default()
         };
         self.commands()

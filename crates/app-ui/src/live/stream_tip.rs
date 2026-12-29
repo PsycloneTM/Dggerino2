@@ -4,7 +4,6 @@
 
 use std::{sync::Arc, time::Instant};
 
-use dgg::stream::DggStreamInfo;
 use gpui::prelude::*;
 use gpui::{Context, Image, ObjectFit, SharedString, Window, div, img, px, rgb};
 
@@ -64,7 +63,11 @@ impl HeaderThumbnail {
 
 /// What the tooltip shows, taken when the pointer comes to rest.
 pub(super) struct StreamTip {
-    pub stream: DggStreamInfo,
+    pub live: bool,
+    pub title: String,
+    pub game: String,
+    pub uptime: String,
+    pub viewers: u64,
     /// The number of the size setting, 0 for no picture.
     pub size: u64,
     pub picture: Option<Arc<Image>>,
@@ -74,7 +77,6 @@ pub(super) struct StreamTip {
 
 impl Render for StreamTip {
     fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
-        let stream = &self.stream;
         let tip = div()
             .flex()
             .flex_col()
@@ -87,8 +89,8 @@ impl Render for StreamTip {
             .text_color(rgb(0xff_ff_ff))
             .text_size(px(12.0))
             .line_height(px(16.0));
-        let title = SharedString::from(stream.title.clone());
-        if !stream.is_live {
+        let title = SharedString::from(self.title.clone());
+        if !self.live {
             return tip
                 .child("Offline")
                 .child(div().min_h(px(16.0)).child(title));
@@ -108,17 +110,15 @@ impl Render for StreamTip {
         } else {
             div().child(format!(
                 "Live for {} with {} viewers",
-                stream.uptime(),
-                chat_util::helpers::grouped(stream.viewers)
+                self.uptime,
+                chat_util::helpers::grouped(self.viewers)
             ))
         };
         tip.when(!title.is_empty(), |tip| {
             tip.child(div().pb_2().child(title))
         })
         .children(picture)
-        .when(!stream.game.is_empty(), |tip| {
-            tip.child(stream.game.clone())
-        })
+        .when(!self.game.is_empty(), |tip| tip.child(self.game.clone()))
         .child(counts)
     }
 }

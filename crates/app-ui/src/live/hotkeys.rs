@@ -13,6 +13,7 @@ use chat_rules::{
     keymap::Press,
 };
 use gpui::{Bounds, Context, Keystroke, Size, Window, point, px};
+use kick::api::page_url;
 
 use super::{
     ChatWindow, PanelKind, PopupKind,
@@ -122,7 +123,7 @@ impl ChatWindow {
         true
     }
 
-    fn split_action(&mut self, hotkey: &Hotkey, cx: &mut Context<Self>) -> bool {
+    pub(super) fn split_action(&mut self, hotkey: &Hotkey, cx: &mut Context<Self>) -> bool {
         let first = hotkey.arguments.first().map(String::as_str);
         match hotkey.action.as_str() {
             "delete" => self.close_split(cx),
@@ -153,6 +154,18 @@ impl ChatWindow {
                 self.view.update(cx, |view, cx| view.scroll_to_end(top, cx));
             }
             "clearMessages" => self.view.update(cx, |view, cx| view.clear_messages(cx)),
+            // a Kick chat has neither, and must not reach destiny.gg's
+            "reconnect" | "openViewerList" if self.active_kick().is_some() => {}
+            "openInBrowser" | "openInStreamlink" | "openInCustomPlayer" => {
+                let Some(slug) = self.active_kick() else {
+                    return false;
+                };
+                match hotkey.action.as_str() {
+                    "openInBrowser" => cx.open_url(&page_url(&slug)),
+                    "openInStreamlink" => self.open_kick_in_streamlink(&slug, cx),
+                    _ => self.open_custom_player(cx),
+                }
+            }
             "reconnect" => self.request_reconnect(cx),
             "openViewerList" => self.open_list(PanelKind::Viewers, cx),
             "showSearch" => self.open_search(false, cx),
@@ -268,16 +281,16 @@ impl ChatWindow {
 
     /// `runCommand`: the argument with its variables filled in, sent as if typed. The box
     /// keeps its text.
-    fn run_command(&mut self, command: Option<&str>, cx: &mut Context<Self>) -> bool {
+    pub(super) fn run_command(&mut self, command: Option<&str>, cx: &mut Context<Self>) -> bool {
         let Some(command) = command else {
             return false;
         };
         let command = command.replace('\n', " ");
         let input = self.input.read(cx).content.clone();
-        let account = self.accounts.current();
+        let (channel, my_name) = self.command_place();
         let variables = Variables {
-            channel: "destiny.gg",
-            my_name: (!account.is_anonymous()).then(|| account.username()),
+            channel: &channel,
+            my_name: my_name.as_deref(),
             input_text: Some(&input),
             ..Default::default()
         };

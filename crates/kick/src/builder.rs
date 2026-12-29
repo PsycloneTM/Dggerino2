@@ -26,6 +26,15 @@ pub struct Said {
     pub text: String,
 }
 
+/// A piece of a word without Kick's own emotes.
+#[derive(Debug, Clone)]
+pub enum Piece<'a, Set> {
+    /// Plain text.
+    Text(&'a str),
+    /// An emoji with an image.
+    Emoji(EmotePtr<Set>),
+}
+
 /// What the builder needs from the application.
 pub trait KickHost<Img, Set> {
     /// The local time of day at `timestamp_ms`.
@@ -33,6 +42,11 @@ pub trait KickHost<Img, Set> {
 
     /// The emote with this id (`KickEmotes::emoteForID`).
     fn emote(&self, id: &str, name: &str) -> EmotePtr<Set>;
+
+    /// Takes the emoji out of `text` (`Emojis::parse`).
+    fn split_emoji<'a>(&self, text: &'a str) -> Vec<Piece<'a, Set>> {
+        vec![Piece::Text(text)]
+    }
 
     /// The badge with this image and name.
     fn badge(&self, url: &str, title: &str) -> EmotePtr<Set>;
@@ -154,7 +168,19 @@ pub(crate) fn append_content<Img, Set>(
         for part in parts(word) {
             match part {
                 Part::Text(piece) => {
-                    builder.add_word_from_user_message(piece);
+                    for piece in host.split_emoji(piece) {
+                        match piece {
+                            Piece::Text(word) => builder.add_word_from_user_message(word),
+                            Piece::Emoji(emoji) => {
+                                let color = builder.text_color();
+                                builder.append(MessageElement::emote(
+                                    emoji,
+                                    MessageElementFlags::EMOJI_ALL,
+                                    color,
+                                ));
+                            }
+                        }
+                    }
                     text.push(piece);
                 }
                 Part::Emote { id, name } => {
