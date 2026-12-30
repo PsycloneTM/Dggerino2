@@ -3445,6 +3445,7 @@ fn windows_open_where_the_cpp_ones_do(cx: &mut TestAppContext) {
         PopupKind::Embeds,
         PopupKind::Filters,
         PopupKind::Moving,
+        PopupKind::List(PanelKind::Emotes),
     ] {
         let bounds = opened(kind);
         let at = Bounds::centered_at(main.center(), bounds.size).origin;
@@ -3457,7 +3458,4 @@ fn windows_open_where_the_cpp_ones_do(cx: &mut TestAppContext) {
         at.y = at.y.max(top);
         assert_eq!(bounds.origin, at, "{kind:?}");
     }
-    // One that was never moved is in the corner of the display.
-    let emotes = opened(PopupKind::List(PanelKind::Emotes));
-    assert_eq!(emotes.origin, gpui::point(px(0.0), top));
 }

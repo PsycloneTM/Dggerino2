@@ -87,7 +87,11 @@ impl PopupKind {
     fn over_main(self) -> bool {
         matches!(
             self,
-            Self::Settings | Self::StreamQuality | Self::StreamlinkError
+            Self::Settings
+                | Self::StreamQuality
+                | Self::StreamlinkError
+                // opens as the settings do
+                | Self::List(PanelKind::Emotes)
         )
     }
 
@@ -703,7 +707,6 @@ impl ChatWindow {
         );
         let pointer = super::geometry::pointer(cx);
         let bounds = match kind {
-            PopupKind::List(PanelKind::Emotes) => self.emote_popup_bounds(size, cx),
             PopupKind::List(PanelKind::Viewers) => {
                 let corner = around.unwrap_or_default().origin;
                 let bounds = self.user_list_bounds(corner, cx);
@@ -743,9 +746,7 @@ impl ChatWindow {
         // the windows that are centred, rather than put at a place or the pointer
         let centred = !matches!(
             kind,
-            PopupKind::List(PanelKind::Emotes | PanelKind::Viewers)
-                | PopupKind::Thread(_)
-                | PopupKind::UserCard
+            PopupKind::List(PanelKind::Viewers) | PopupKind::Thread(_) | PopupKind::UserCard
         );
         if centred && !frameless {
             bounds.origin.y -= px(FRAME_SHIFT);

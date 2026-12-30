@@ -281,9 +281,9 @@ layouts throughout.
   fonts as the reference. The new sizes are limited to Linux and FreeBSD, except for the
   About page and the dialog's tab look, which are the same everywhere in C++. Windows,
   macOS, FreeBSD and Wayland are still unverified.
-- Window positions follow the C++ source on every OS. The main window, popup chat windows and
-  the emote menu open where they last were; an emote menu that was never moved starts in the
-  corner of the screen. A user card opens at the pointer, a third of its width and a fifth of
+- Window positions follow the C++ source on every OS. The main window and popup chat windows open
+  where they last were. The emote menu always opens in the middle of the main window, as the
+  settings do, unlike C++ (see DEVIATIONS.md). A user card opens at the pointer, a third of its width and a fifth of
   its height up and left (`/usercard` puts it right at the pointer), and a new card opens
   there again. Reply threads open near the pointer and the chatter list over its split. Other
   dialogs open in the middle of the window they were asked for in, which can be a popup chat

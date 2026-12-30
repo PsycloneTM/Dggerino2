@@ -245,22 +245,6 @@ impl ChatWindow {
         }
     }
 
-    /// Where the emote menu was last, moved onto a display if it is on none. One that was never
-    /// moved starts in the corner of the screen (`EmotePopup::EmotePopup`).
-    pub(super) fn emote_popup_bounds(&self, new: Size<Pixels>, cx: &App) -> Bounds<Pixels> {
-        let place = self.emote_place.or_else(|| {
-            let file = self.settings_file.as_ref()?;
-            let layout = WindowLayout::load(&file.with_file_name(tabs::LAYOUT_FILE)).ok()?;
-            Some(layout.emote_popup)
-        });
-        let place = place.and_then(|place| placement_of(WindowState::Normal, place));
-        let bounds = place.map_or_else(
-            || Bounds::new(Point::default(), new),
-            |place| kept_bounds(place).get_bounds(),
-        );
-        moved_into_display(bounds, Some(bounds.origin), None, cx)
-    }
-
     /// The bounds and the system's handle of the window `id`, which can be a popup.
     pub(super) fn window_of(
         &self,
