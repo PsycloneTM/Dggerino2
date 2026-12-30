@@ -3432,6 +3432,8 @@ fn windows_open_where_the_cpp_ones_do(cx: &mut TestAppContext) {
         chat.cx.run_until_parked();
         bounds
     };
+    // On Windows the title bar is above what GPUI places, and stays on the display.
+    let top = px(if cfg!(windows) { 31.0 } else { 0.0 });
     for kind in [
         PopupKind::Settings,
         PopupKind::Search,
@@ -3442,10 +3444,10 @@ fn windows_open_where_the_cpp_ones_do(cx: &mut TestAppContext) {
         let bounds = opened(kind);
         let at = Bounds::centered_at(main.center(), bounds.size).origin;
         // moved back if that is past an edge of the display
-        let at = gpui::point(at.x.max(px(0.0)), at.y.max(px(0.0)));
+        let at = gpui::point(at.x.max(px(0.0)), at.y.max(top));
         assert_eq!(bounds.origin, at, "{kind:?}");
     }
     // One that was never moved is in the corner of the display.
     let emotes = opened(PopupKind::List(PanelKind::Emotes));
-    assert_eq!(emotes.origin, gpui::point(px(0.0), px(0.0)));
+    assert_eq!(emotes.origin, gpui::point(px(0.0), top));
 }
