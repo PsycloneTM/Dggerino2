@@ -653,7 +653,8 @@ impl ChatWindow {
                 self.login.open();
                 Some(self.login.key_input())
             }
-            PopupKind::Highlight => Some(self.highlight_editor.name_input()),
+            // Qt opens this dialog without placing its focus ring on Name.
+            PopupKind::Highlight => None,
             PopupKind::Hotkey => Some(self.hotkey_editor.name_input()),
             PopupKind::FilterCreator => Some(self.filter_creator.title_input()),
             PopupKind::RenameTab => Some(self.rename.input()),

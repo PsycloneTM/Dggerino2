@@ -146,10 +146,6 @@ impl HighlightEditor {
         }
     }
 
-    pub(super) fn name_input(&self) -> Entity<TextInput> {
-        self.name.clone()
-    }
-
     /// The title of the window (`ConfigureDialog::ConfigureDialog`).
     pub(super) fn title(&self) -> SharedString {
         let kind = self
