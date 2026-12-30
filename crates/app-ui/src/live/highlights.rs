@@ -736,6 +736,8 @@ impl ChatWindow {
             .children(saved.description())
             .children(filter_help)
             .child(form)
+            // Qt keeps the box of outcomes at the bottom
+            .child(div().flex_1())
             .child(self.outcome_box(&saved, cx))
             .child(
                 div()
@@ -744,6 +746,7 @@ impl ChatWindow {
                     .gap(self.scaled(6.0))
                     .child(
                         self.dialog_button("highlight-ok", "OK", "buttons/dialog-ok.svg")
+                            .border_color(rgb(super::dialogs::DEFAULT_EDGE))
                             .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
                                 this.confirm_highlight(cx);
                                 window.remove_window();
@@ -781,7 +784,7 @@ impl ChatWindow {
             .flex()
             .items_center()
             .gap(self.scaled(6.0))
-            .child(div().flex_none().min_w(self.scaled(98.0)).child("Badge"))
+            .child(self.draft_label("Badge"))
             .child(list)
     }
 
@@ -830,15 +833,14 @@ impl ChatWindow {
         div()
             .flex()
             .flex_col()
-            .flex_1()
             .pt(self.scaled(6.0))
+            .when(cfg!(windows), |box_| box_.pb(self.scaled(4.0)))
             .child("When highlight matches:")
             .child(
                 div()
                     .flex()
                     .flex_col()
-                    .flex_1()
-                    .gap(self.scaled(6.0))
+                    .gap(self.scaled(if cfg!(windows) { 8.0 } else { 6.0 }))
                     .p(self.scaled(9.0))
                     .border_1()
                     .border_color(rgb(0x33_33_33))
@@ -872,6 +874,52 @@ impl ChatWindow {
         )
     }
 
+    /// `label`, as wide as the widest label of its form, as a `QFormLayout` has it.
+    fn draft_label(&self, label: &'static str) -> Div {
+        let outcomes = [
+            Setting::Mentions,
+            Setting::Alert,
+            Setting::Color,
+            Setting::Sound,
+        ]
+        .map(Setting::label);
+        let column = if outcomes.contains(&label) {
+            outcomes.to_vec()
+        } else {
+            self.top_labels()
+        };
+        // the others take no height, but count for the width
+        let others = column
+            .into_iter()
+            .map(|other| div().h_0().invisible().child(other));
+        div()
+            .flex_none()
+            .flex()
+            .flex_col()
+            .child(label)
+            .children(others)
+    }
+
+    /// The labels of the rows above the outcomes.
+    fn top_labels(&self) -> Vec<&'static str> {
+        let mut labels = vec![Setting::Enabled.label(), "Name"];
+        let Some(draft) = &self.highlight_editor.draft else {
+            return labels;
+        };
+        let saved = draft.saved();
+        labels.extend(subject_of(&saved).map(|(_, label)| label));
+        if saved.is_user_defined() && saved.kind == "badge" {
+            labels.push("Badge");
+        }
+        if saved.id == "announcements" {
+            labels.push(Setting::Override.label());
+        }
+        if saved.is_user_defined() && saved.kind == "message" {
+            labels.extend([Setting::Regex, Setting::CaseSensitive].map(Setting::label));
+        }
+        labels
+    }
+
     /// A label and its control.
     fn draft_row(
         &self,
@@ -884,12 +932,7 @@ impl ChatWindow {
             .items_center()
             .min_h(self.scaled(19.0))
             .gap(self.scaled(6.0))
-            .child(
-                div()
-                    .flex_none()
-                    .min_w(self.scaled(98.0))
-                    .child(setting.label()),
-            )
+            .child(self.draft_label(setting.label()))
             .child(control);
         self.with_menu(setting, row, cx)
     }
@@ -910,7 +953,7 @@ impl ChatWindow {
             .flex()
             .items_center()
             .gap(self.scaled(6.0))
-            .child(div().flex_none().min_w(self.scaled(98.0)).child(label))
+            .child(self.draft_label(label))
             .child(self.input_box(input, cx).flex_1())
     }
 
