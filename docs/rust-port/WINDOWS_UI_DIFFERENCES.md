@@ -45,17 +45,18 @@ Existing code is not treated as fixed until tested and rendered.
 
 | ID | Status | Difference and evidence | Required update / check |
 | --- | --- | --- | --- |
-| WIN-01 | Shared controls fixed and tested; specialised controls remain open | Settings now has Tab/Shift+Tab navigation and focus indications on shared buttons, checkboxes and dropdowns. Dropdowns support arrows, Home/End, Enter/Space and Escape. | Native pictures confirm Theme focus, opening with Space and skipping the disabled system-theme controls to Zoom. Automated tests additionally verify selection, Escape, activation and restoring a checkbox. Check specialised pickers/editor controls separately. |
-| WIN-02 | Main spacing fixed; native before/after captured | Overall size was already correct. Windows content now uses separate inner and footer margins, and the Selected preview aligns with the bottom of the C++ content. | The new capture matches the gradient's horizontal start and the preview's vertical start; footer allocation is within roughly one pixel. Small preset-row baseline differences remain. Recent-colour order comes from a C++ QSet and is not a stable ordering target. |
-| WIN-03 | Ordering fixed; legacy font coverage remains open | Names now sort without putting capital prefixes first. ROG Fonts appears in the expected neighbourhood; SF Sports Night was an ordering difference, not evidence of an extra family. Roman and Script are still absent in the Rust capture. | Investigate legacy Windows font support separately. A native GDI query finds these families but exposes only 400/700 for Segoe UI, so replacing the current weights with that query would regress the six correct Segoe UI weights. No such replacement was made. |
-| WIN-04 | Needs more cases | The old list says weights differ, but **Segoe UI already shows the same 300, 350, 400, 600, 700 and 900 weights in both Windows captures**. | Check additional families, including variable fonts, before changing the weight list. Preserve correct per-family weights; do not replace them with a fixed list. |
-| WIN-05 | Earlier finding | Split menu was measured as 12 pixels narrower in Rust. | Recapture the same service/split/rights state and compare text, font, padding, shortcut columns and submenu placement. Size to the same content without clipping longer labels. |
+| WIN-01 | Fixed and tested for the listed controls | Highlight editor checkboxes and colour button, colour swatches, the three Pick Font lists, spin boxes (arrow keys) and hotkey shortcut boxes (Tab leaves them) now work from the keyboard. Commit `7b6c7c0`; tests `pickers_can_be_used_by_keyboard`, `tab_leaves_the_shortcut_box`. | The colour square and sliders remain mouse only. The highlight form's right-click setting menus have no keyboard route. No native focus pictures for the new controls. |
+| WIN-02 | Fixed and captured | Preset rows, Selected swatch and footer buttons are within about 2 px of the C++ picture. Windows dialog buttons are now 80 by 26. Commit `811a00d`; `rust-colour-spacing.png`. | Recent-colour order comes from a C++ QSet and is not a target. |
+| WIN-03 | Open: toolkit limit, needs an owner decision | Roman and Script are vector `.fon` fonts (`roman.fon`, `script.fon`). DirectWrite, which GPUI draws with, cannot use them, so listing them would offer a choice that renders as another font. Nothing was changed. | Either accept the two missing names as a deviation, or ask for a GDI drawing path. |
+| WIN-04 | Open: needs more cases | Segoe UI shows the same six weights in both. Variable families (Bahnschrift, Cascadia, Segoe UI Variable) were not captured from C++. | Capture a variable family in both Pick Font windows before changing the weight list. |
+| WIN-05 | Fixed and captured | On Windows both menus are already 253 px wide, so the old 12 px finding (a Linux capture) does not apply. The difference was the shortcuts: C++ starts them in one column. Commit `6443d1c`; `cpp-split-menu-win.png`, `rust-split-menu-win.png`. | Submenu placement and hover states not compared. |
 | WIN-06 | Existing patch verified in Windows captures | Highlight editor and colour picker now show Minimize/Maximize/Close like C++. Current dialog captures verify the pending window-options changes. | Retain the patch, test parent/topmost behaviour and ensure other dialogs keep their intended controls. |
 | WIN-07 | Fixed and captured on Windows | The Windows navigation width no longer reserves ten extra pixels. At equal client size, the right-side controls and scrollbar line up with the reference. | Preserve the existing Unix allocation and readable labels. Other DPI values remain unverified. |
-| WIN-08 | Confirmed, small | Pick Font's list starts several pixels higher in Rust; preview and lower buttons are close. Overall window size already matches. | Compare the top row and list/preview spacing after family enumeration is corrected; avoid changing a matching overall size. |
-| WIN-09 | Earlier finding | A grey square behind the user-card avatar remained in the broader comparison notes. | Confirm on Windows with the same avatar/loading state and theme. Do not treat unrelated live-account data as a rendering difference. |
-| WIN-10 | Builtin and User forms captured after the shared fix | Both forms had the outcome group too low. Fresh paired captures now put their heading and border within about two pixels of C++. The Name focus outline still differs. C++ `ConfigureDialog.cpp` makes Name editable, so keep it editable. | Check other user-defined kinds before marking the entire editor complete. Evidence: `cpp-highlight-editor-before.jpg`, `rust-builtin-highlight-after.jpg`, `cpp-user-highlight-before.jpg`, `rust-user-highlight-after.jpg`. |
-| WIN-11 | Fixed for the default form; argument forms remain open | The Windows hotkey-editor size matches C++ (415 × 400 client area). The field column now starts at the C++ position in a fresh portable capture. | Check action-specific argument labels and preserve readable long labels. Evidence: `cpp-hotkey-editor-before.jpg` and `rust-hotkey-editor-aligned.jpg`. |
+| WIN-08 | Fixed and captured | List, preview and buttons are within about 2 px of C++. Pick Font also no longer focuses its search box, matching C++. Commit `811a00d`; `rust-font-spacing.png`. | None found at this scale. |
+| WIN-09 | Not reproduced on Windows | Anonymous destiny.gg cards show the default avatar with no grey square in either app. The capture found a different bug: the Rust card was 38 px too tall, because Windows dropped the fitted size before the window was shown. Fixed in `80aaa13`; content is now 418 by 492 as in C++. | Cards with a custom or animated avatar were not captured. Reply-thread windows fit their size the same way and have not been checked. |
+| WIN-10 | Fixed and captured for all four user kinds | Message, User, Badge and Filter forms match within a few pixels, with no focus ring on Name. The Badge list now fills its row (`07fd47e`) and the Add menu has the native size (`50df1dd`). | The C++ badge list shows the badge picture beside its name; Rust has no badge images to show. Other built-in rows were not captured again. |
+| WIN-11 | Fixed and captured | Selection hotkeys now offer No and Yes with No first, as `ActionNames.hpp` has them (Rust had With and Without selection, the wrong default). Long argument labels stay on one line and widen the window. Commit `b64e738`; `cpp-hotkey-long-label.png`, `rust-hotkey-long-label.png`. | Only the Split input box actions were stepped through. |
+| WIN-12 | Fixed, position checked | The chatter list opened 18 px higher than the C++ one, over the split header. Its frame now starts under the header (`cd01074`). | Popup chat windows, screen edges and other DPI not checked. |
 
 ### Font evidence before changes
 
@@ -67,22 +68,17 @@ Existing code is not treated as fixed until tested and rendered.
 
 These are coverage gaps, not claims of missing functionality.
 
-- Emote menu opens in the Settings position on the main monitor, including after
-  moving the main window or opening from a popup chat window.
-- Settings remains over its main window when the pointer is on a different monitor.
-  Test without touching or closing any unrelated other-monitor window.
-- Colour picker, Pick Font and hotkey editor: opening, focus, default state,
-  selection, Apply/OK/Cancel, sizing and titlebar controls.
-- Highlight editor: all builtin/user-defined forms and outcome-row layout, including
-  the existing uncommitted label-column changes.
-- User card and chatter list placement. Their pointer/split-relative rules are
-  distinct from the intentional centred-Settings rule.
-- Chat line height with identical installed fonts, scale, messages and loaded
-  emotes. Do not tune heights against different live messages or a substitute-font
-  mismatch. Nimbus Sans metric differences are already recorded in the broader plan.
-- Split/menu hover, disabled, checked, submenu and keyboard states.
-- Primary-monitor screen edges, saved geometry, normal/maximized windows and Windows
-  DPI. Current captures at one scale do not prove every DPI or Windows version.
+- Chat line height: checked. With the same live destiny.gg messages, Segoe UI and
+  emotes, every line sits at the same height in both (`cpp-chat-lines.png`,
+  `rust-chat-lines.png`).
+- Emote menu: checked from the main window, where it opens over the middle of it
+  as intended. Not checked after moving the main window or from a popup chat window.
+- Chatter list: its scrollbar looks wider than the C++ one, and the title bar's
+  disabled button may differ. Neither was compared with both windows focused.
+- User card placement with the pointer near a screen edge; reply-thread window size.
+- Settings stays over its main window with the pointer on another monitor.
+- Split/menu hover, checked and submenu states.
+- Saved geometry, maximized windows and Windows DPI other than 100%.
 
 macOS, FreeBSD and Wayland remain in the broader plan; they are not validated by
 this Windows work.
@@ -147,3 +143,11 @@ focus fix is included in that baseline result.
   includes these beside their C++ references. No real account was used.
 - Keep WIN-03/04/05/08/09/10/11 and specialised-control coverage open. This batch
   does not claim the entire Windows UI is finished.
+
+### Second batch
+
+- fmt and clippy passed with warnings denied; app-ui library tests **235 passed,
+  one ignored**; chat-rules tests passed. Not pushed or merged.
+- Both portable copies were driven only with messages posted to their own windows
+  and captured with `PrintWindow`. The mouse and keyboard were not used. The test
+  processes were closed afterwards.
