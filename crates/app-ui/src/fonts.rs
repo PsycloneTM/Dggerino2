@@ -114,39 +114,16 @@ fn fontconfig_family(family: &str) -> Option<String> {
     (!matched.is_empty()).then_some(matched)
 }
 
-/// The native controls' font, independent of the message font (`QWidget::font`).
+/// The settings stylesheet's Segoe UI, independent of the message font.
 pub(crate) fn control_family() -> SharedString {
-    #[cfg(any(target_os = "linux", target_os = "freebsd"))]
+    #[cfg(not(target_os = "macos"))]
     {
-        static FAMILY: std::sync::OnceLock<String> = std::sync::OnceLock::new();
-        FAMILY
-            .get_or_init(|| {
-                let mut database = fontdb::Database::new();
-                database.load_system_fonts();
-                // A fontconfig preference can name an absent font (FreeSans on WSL).
-                // Pick an installed sans-serif face instead of GPUI's unrelated fallback.
-                let families = [
-                    fontdb::Family::SansSerif,
-                    fontdb::Family::Name("DejaVu Sans"),
-                    fontdb::Family::Name("Liberation Sans"),
-                    fontdb::Family::Name("Noto Sans"),
-                    fontdb::Family::Name("Ubuntu"),
-                ];
-                let query = fontdb::Query {
-                    families: &families,
-                    ..fontdb::Query::default()
-                };
-                database
-                    .query(&query)
-                    .and_then(|id| database.face(id))
-                    .and_then(|face| face.families.first())
-                    .map_or_else(|| DEFAULT_FAMILY.to_owned(), |(name, _)| name.clone())
-            })
-            .clone()
-            .into()
+        drawing_family("Segoe UI")
     }
-    #[cfg(not(any(target_os = "linux", target_os = "freebsd")))]
+    #[cfg(target_os = "macos")]
     {
+        // Keep the native fallback until Qt's missing-Segoe substitution is
+        // confirmed in a macOS reference capture.
         ".SystemUIFont".into()
     }
 }

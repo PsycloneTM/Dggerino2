@@ -46,6 +46,9 @@ is not by itself a UI defect.
 The application explicitly selects **Qt Fusion** in `src/RunGui.cpp`; it does not
 simply use the OS's default widget theme. Fonts, DPI, window-manager behaviour,
 platform integration and build options still affect the result.
+`resources/qss/settings.qss` explicitly sets Segoe UI at 14 pixels for settings,
+with Segoe UI Light for section titles, subtitles and navigation. These are
+distinct from the per-OS chat defaults. Missing faces are substituted by Qt.
 
 | Rule | Windows | macOS | Linux | FreeBSD / other Unix |
 | --- | --- | --- | --- | --- |
@@ -80,7 +83,7 @@ records subsequent fixes; keep the baseline evidence for before/after comparison
 | UI-04 | Medium | General, `general-interface` and other `general-*` pairs | Right navigation starts farther right and its links have a larger vertical pitch in Rust. Form controls start at a different horizontal position. | Match the same-OS sidebar and form proportions, but keep Rust's readable controls instead of C++'s horizontal overflow/clipping. | `live/settings.rs`, `live/general_rows.rs` |
 | UI-05 | Medium | General Chat/Messages/Emotes/Advanced | Small extra row/heading gaps accumulate down the page; later rows drift relative to C++. | Measure shared checkbox, section and subtitle spacing once, then recheck every General section. Do not change saved default values. | `live/settings.rs`, `live/general_rows.rs` |
 | UI-06 | Medium | Nicknames/Filters, `nicknames`, `filters` | Table toolbar and header start lower in Rust; Filters' lower checkbox starts higher. | Match outer margins, explanatory-text height and table allocation, independently of header readability fixes. | `live/tables.rs`, `live/pages.rs` |
-| UI-07 | Medium | Hotkeys, `hotkeys` | Name column is narrower in Rust; category heading stays inside that column rather than spanning as in C++. Heading baseline/weight differs. | Match group-row layout and useful column widths; test long translated/custom names and key combinations. | `live/tables.rs` |
+| UI-07 | Medium | Hotkeys, `hotkeys` | Name column is narrower in Rust; category heading and row baseline/weight differ. | C++ source confirms ResizeToContents for the first column, not a spanning category cell. Match content-based widths and HotkeyModel's explicit fonts; test long custom names and key combinations. | `live/tables.rs` |
 | UI-08 | Medium | Highlights, `highlights` | Inner tabs, description, toolbar and table start at different heights. Visible colour chips and some audio/action symbols differ. | Align geometry. Separately compare serialized default highlight outcomes before changing colours/symbol semantics; screenshot differences alone do not prove a wrong default. | `live/highlights.rs`, `live/pages.rs`; rules defaults |
 | UI-09 | Medium | Ignores, `ignores` | Inner panel and toolbar padding are larger in Rust. | Fix shared tabbed-panel geometry; verify Users as well as Messages. | `live/pages.rs`, `live/tables.rs` |
 | UI-10 | Medium | Moderation Logs, `moderation` | Rows drift progressively lower in Rust. Table begins roughly 20 pixels lower. The description wraps differently. | Match tabbed-page margins and inter-row spacing. Compare with equal-length sample paths; old/new profile paths and log sizes naturally differ. | `live/pages.rs`, `live/tables.rs` |
@@ -123,8 +126,9 @@ These changes are not all on the main branch. Retest them after any rebase/merge
 | FIX-09 | Streamlink label column no longer overlaps its input | External Tools capture; native controls on other OSes unverified |
 | FIX-10 | Pinned/banner messages reserve no space for a hidden scrollbar and do not intercept that edge as scrollbar input | C++ MessageView full-width layout; rebuilt banner wraps at the same words; regression test |
 
-Latest local validation: formatting, Clippy for all app-ui targets, 226 app-ui tests
-plus 5 minidump checks pass; one test ignored. Release build succeeds in WSL2.
+Latest local validation: formatting, Clippy for all app-ui targets, 229 app-ui tests,
+five completion checks and the memory-fault minidump check pass; one test ignored.
+Release build succeeds in WSL2.
 These checks do not establish visual parity on an unrendered OS.
 
 ## Accepted deviations: not tasks in this backlog
@@ -229,3 +233,15 @@ layouts throughout.
   checks that label bounds stay inside their cells. Formatting and app-ui Clippy
   pass; 228 app-ui tests and five additional checks pass, with one ignored test.
   Native Windows/macOS/FreeBSD confirmation remains pending.
+- UI-04 and UI-07: General navigation now measures the stylesheet's explicit
+  Segoe UI Light substitute, fits its longest label and retains Qt's extra gap
+  before Beta. Hotkeys' first column sizes to its row/category contents, and its
+  row/category fonts follow HotkeyModel. The earlier suggestion of a spanning
+  category cell was corrected after reading the C++ source. The WSL2 captures
+  `rust-general-updated.png` and `rust-hotkeys-updated.png` track this work.
+  Remaining form alignment and toolbar/header baselines are still open.
+- Settings fonts follow `settings.qss` instead of assuming every widget inherits
+  the OS's native family. Windows explicitly requests Segoe UI; Unix resolves that
+  request through fontconfig. The existing macOS system-font fallback remains
+  until a native missing-Segoe reference is available. This is not a claim that
+  UI-12 or all platform font matching is complete.

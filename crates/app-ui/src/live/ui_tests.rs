@@ -98,6 +98,33 @@ fn table_headings_fit_without_clipping_their_labels(cx: &mut TestAppContext) {
     }
 }
 
+#[gpui::test]
+fn general_navigation_keeps_readable_line_spacing(cx: &mut TestAppContext) {
+    let chat = open(cx, json!({}));
+    chat.window.update(chat.cx, |chat, cx| {
+        chat.settings_page = Page::General;
+        chat.open_popup(PopupKind::Settings, cx);
+    });
+    chat.cx.run_until_parked();
+    let handle = chat.window.read_with(chat.cx, |chat, _| {
+        chat.popups
+            .iter()
+            .find(|(kind, _)| *kind == PopupKind::Settings)
+            .unwrap()
+            .1
+            .unwrap()
+    });
+    let popup = VisualTestContext::from_window(handle.into(), chat.cx).into_mut();
+    popup.run_until_parked();
+    let first = popup.debug_bounds("settings-section-0").unwrap();
+    let second = popup.debug_bounds("settings-section-1").unwrap();
+    assert!(first.size.height >= px(18.0));
+    assert!(second.top() >= first.bottom() + px(6.0));
+    let previews = popup.debug_bounds("settings-section-5").unwrap();
+    let beta = popup.debug_bounds("settings-section-6").unwrap();
+    assert!(beta.top() >= previews.bottom() + px(30.0));
+}
+
 /// Opens the window with two destiny.gg tabs, the first one open. Nothing is read or saved.
 fn open<'a>(cx: &'a mut TestAppContext, hotkeys: serde_json::Value) -> Chat<'a> {
     let root = std::env::temp_dir().join("dggerino-ui-tests-never-written");

@@ -781,6 +781,19 @@ impl ChatWindow {
         let font = gpui::font(crate::fonts::control_family());
         let text_system = gpui::WindowTextSystem::new(cx.text_system().clone());
         let unit = f32::from(self.scaled(1.0));
+        let width = |line: &str, family, size| {
+            let run = gpui::TextRun {
+                len: line.len(),
+                font: gpui::font(family),
+                color: Default::default(),
+                background_color: None,
+                underline: None,
+                strikethrough: None,
+            };
+            let line =
+                text_system.shape_line(line.to_owned().into(), self.scaled(size), &[run], None);
+            (f32::from(line.width()) / unit).ceil() + 8.0
+        };
         for column in &mut columns {
             if column.width <= 0.0 {
                 continue;
@@ -799,6 +812,25 @@ impl ChatWindow {
                 column.width = column
                     .width
                     .max((f32::from(text.width()) / unit).ceil() + 8.0);
+            }
+        }
+        if path == HOTKEYS {
+            // KeyboardSettingsPage uses ResizeToContents for the first column.
+            // HotkeyModel explicitly selects these fonts even outside Windows.
+            let row_font = crate::fonts::drawing_family("Segoe UI");
+            let group_font = crate::fonts::drawing_family("Segoe UI Light");
+            columns[0].width = width(columns[0].title, crate::fonts::control_family(), 14.0);
+            for row in self.rows(path) {
+                columns[0].width =
+                    columns[0]
+                        .width
+                        .max(width(text_of(row, "name"), row_font.clone(), 13.0));
+            }
+            for category in HotkeyCategory::all() {
+                columns[0].width =
+                    columns[0]
+                        .width
+                        .max(width(category.display_name(), group_font.clone(), 21.0));
             }
         }
         columns
@@ -942,7 +974,10 @@ impl ChatWindow {
             .border_b_1()
             .border_color(rgb(0x12_12_12))
             // "Segoe UI", 10 points (`HotkeyModel`)
-            .when(path == HOTKEYS, |line| line.text_size(self.scaled(13.0)))
+            .when(path == HOTKEYS, |line| {
+                line.text_size(self.scaled(13.0))
+                    .font_family(crate::fonts::drawing_family("Segoe UI"))
+            })
             .when(self.table_row == Some(index), |line| {
                 line.bg(rgb(0x2a_82_da))
             })
@@ -1029,7 +1064,7 @@ impl ChatWindow {
                             .flex_none()
                             .flex()
                             .items_center()
-                            .w(self.scaled(197.0))
+                            .w(self.scaled(columns[0].width))
                             .h_full()
                             .px(self.scaled(3.0))
                             .border_r_1()
@@ -1037,7 +1072,7 @@ impl ChatWindow {
                             .whitespace_nowrap()
                             .text_size(self.scaled(21.0))
                             .line_height(self.scaled(28.0))
-                            .font_weight(gpui::FontWeight::LIGHT)
+                            .font_family(crate::fonts::drawing_family("Segoe UI Light"))
                             .child(category.display_name()),
                     );
                 body = body.child(title);

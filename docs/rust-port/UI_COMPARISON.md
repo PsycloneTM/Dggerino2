@@ -22,6 +22,7 @@ It includes all 13 initial settings pages, 11 General section anchors, channel
 picker pages and the main DGG banner/chat view. The plan distinguishes observed
 findings, local corrections, accepted differences and unverified surfaces.
 
-Formatting, app-ui Clippy, 226 app-ui tests and 5 minidump checks pass; one test is
-ignored. The release build succeeds in WSL2. This does not prove complete UI
+Formatting, app-ui Clippy, 229 app-ui tests, five completion checks and the
+memory-fault minidump check pass; one test is ignored. The release build succeeds
+in WSL2. This does not prove complete UI
 parity or native Windows, macOS, Wayland or FreeBSD rendering.

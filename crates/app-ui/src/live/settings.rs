@@ -472,7 +472,7 @@ impl ChatWindow {
             .pb(self.scaled(if UNIX_CONTROLS { 1.0 } else { 3.0 }))
             .text_size(self.scaled(24.0))
             .line_height(self.scaled(HEADING_HEIGHT))
-            .font_weight(FontWeight::LIGHT)
+            .font_family(crate::fonts::drawing_family("Segoe UI Light"))
             .text_color(rgb(TITLE_BLUE))
             .child(text.into())
     }
@@ -1282,7 +1282,7 @@ impl ChatWindow {
             Row::Sub(text) => div()
                 .py(self.scaled(4.0))
                 .text_size(self.scaled(16.0))
-                .font_weight(FontWeight::LIGHT)
+                .font_family(crate::fonts::drawing_family("Segoe UI Light"))
                 .text_color(rgb(TITLE_BLUE))
                 .child(format!("{text}:")),
             Row::Note(text) => self.description().child(text),
@@ -1900,19 +1900,54 @@ impl ChatWindow {
         // The list of sections at the right, the one at the top lit.
         let sections = general.then(|| {
             let top = self.section_at_top();
-            let titles = GENERAL.iter().filter_map(|row| match row {
-                Row::Title(title) => Some(*title),
-                _ => None,
-            });
+            let titles: Vec<_> = GENERAL
+                .iter()
+                .filter_map(|row| match row {
+                    Row::Title(title) => Some(*title),
+                    _ => None,
+                })
+                .collect();
+            let family = crate::fonts::drawing_family("Segoe UI Light");
+            let font = gpui::font(family.clone());
+            let system = gpui::WindowTextSystem::new(cx.text_system().clone());
+            let font_id = system.resolve_font(&font);
+            let line_height = (f32::from(system.ascent(font_id, self.scaled(15.0)))
+                + f32::from(system.descent(font_id, self.scaled(15.0))))
+            .ceil()
+            .max(f32::from(self.scaled(if UNIX_CONTROLS {
+                18.0
+            } else {
+                20.0
+            })));
+            let width = titles
+                .iter()
+                .map(|title| {
+                    let run = gpui::TextRun {
+                        len: title.len(),
+                        font: font.clone(),
+                        color: Default::default(),
+                        background_color: None,
+                        underline: None,
+                        strikethrough: None,
+                    };
+                    f32::from(
+                        system
+                            .shape_line((*title).into(), self.scaled(15.0), &[run], None)
+                            .width(),
+                    )
+                })
+                .fold(0.0_f32, f32::max);
             div()
+                .flex()
+                .flex_col()
                 .flex_none()
-                .w(self.scaled(161.0))
+                .w(px(width.ceil()) + self.scaled(40.0))
                 .pl(self.scaled(22.0))
                 .pt(self.scaled(25.0))
                 .whitespace_nowrap()
                 .text_size(self.scaled(15.0))
-                .font_weight(FontWeight::LIGHT)
-                .children(titles.enumerate().map(|(index, title)| {
+                .font_family(family)
+                .children(titles.into_iter().enumerate().map(|(index, title)| {
                     let color: Hsla = if index == top {
                         rgb(0x00_ab_f4).into()
                     } else {
@@ -1920,7 +1955,8 @@ impl ChatWindow {
                     };
                     div()
                         .id(("section", index))
-                        .h(self.scaled(20.0))
+                        .debug_selector(move || format!("settings-section-{index}"))
+                        .h(px(line_height))
                         .mb(self.scaled(6.0))
                         // C++ leaves a gap before Beta
                         .when(title == "Beta", |item| item.mt(self.scaled(24.0)))
