@@ -19,6 +19,9 @@ use crate::{
     topmost,
 };
 
+/// The height that a window keeps free above it for its title bar.
+const TITLE_HEIGHT: f32 = 31.0;
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum PopupKind {
     List(PanelKind),
@@ -120,23 +123,30 @@ impl PopupKind {
 
     fn size(self) -> (f32, f32) {
         match self {
-            Self::List(PanelKind::Emotes) => (300.0, 500.0 - super::lists::TITLE_BAR),
+            // Only Windows draws the title bar inside the 500 pixels.
+            Self::List(PanelKind::Emotes) if cfg!(windows) => {
+                (300.0, 500.0 - super::lists::TITLE_BAR)
+            }
+            Self::List(PanelKind::Emotes) => (300.0, 500.0),
             // half of the split (see `user_list_bounds`)
             Self::List(PanelKind::Viewers) => (400.0, 480.0),
             Self::Settings => (915.0, 600.0),
-            Self::Search => (500.0, 600.0),
+            Self::Search => (400.0, 600.0),
             Self::UserCard => (418.0, 530.0),
             Self::Embeds => (700.0, 400.0),
             Self::Followed => (750.0, 450.0),
             Self::StreamQuality => (300.0, 90.0),
             Self::StreamlinkError => (500.0, 270.0),
-            Self::Filters => (360.0, 340.0),
+            // grows with its rows
+            Self::Filters => (200.0, 120.0),
             Self::FontPicker => (450.0, 450.0),
             Self::ColorPicker => (533.0, 550.0),
             Self::Login => (390.0, 370.0),
             Self::Highlight => (515.0, 500.0),
             Self::Hotkey => (400.0, 400.0),
+            Self::FilterCreator if super::settings::UNIX_CONTROLS => (481.0, 200.0),
             Self::FilterCreator => (400.0, 195.0),
+            Self::RenameTab if super::settings::UNIX_CONTROLS => (238.0, 104.0),
             Self::RenameTab | Self::ModeQuestion => (240.0, 108.0),
             Self::ChangeChannel => (
                 300.0,
@@ -459,7 +469,7 @@ impl ChatWindow {
                     ))
                     .child(settings)
             }
-            PopupKind::Search => body.child(self.search_body()),
+            PopupKind::Search => body.child(self.search_body(cx)),
             PopupKind::UserCard => body.child(self.user_card_body(cx)),
             PopupKind::Thread(id) => body.child(self.thread_body(id, window, cx)),
             PopupKind::Embeds => body.child(self.embeds_body(window, cx)),
@@ -667,7 +677,19 @@ impl ChatWindow {
             (width, height) = (width + 28.0, height + 28.0);
         }
         let frameless = thread_closes || kind == PopupKind::UserCard && self.card_auto_closes();
-        let size = size(px(width), px(height));
+        // these grow with the zoom
+        let zoom = match kind {
+            PopupKind::List(PanelKind::Emotes) | PopupKind::Embeds | PopupKind::Followed => {
+                self.appearance.scale
+            }
+            _ => 1.0,
+        };
+        if kind == PopupKind::Filters {
+            // as high as its rows need, as a `QDialog` sizes itself
+            let more = self.rules.filters().len().saturating_sub(1);
+            height += 25.0 * f32::from(u8::try_from(more.min(10)).unwrap_or(10));
+        }
+        let size = size(px((width * zoom).trunc()), px((height * zoom).trunc()));
         let parent = self.dialog_parent(kind, cx);
         let emotes = kind == PopupKind::List(PanelKind::Emotes);
         // a dialog belongs to the window it was asked for in
@@ -710,12 +732,26 @@ impl ChatWindow {
                 None => super::geometry::centered_at_pointer(size, cx),
             },
         };
-        let corner_of = match kind {
+        let mut corner_of = match kind {
             PopupKind::List(PanelKind::Viewers) | PopupKind::Thread(_) | PopupKind::UserCard => {
                 Corner::Frame
             }
             _ => Corner::Content,
         };
+        // Qt keeps the title bar of a new window on the display.
+        let mut bounds = bounds;
+        if !frameless && !cfg!(target_os = "macos") {
+            let top = super::geometry::top_of_display(bounds, cx);
+            if bounds.origin.y - top < px(TITLE_HEIGHT) {
+                if cfg!(windows) {
+                    // GPUI places what is inside the frame
+                    bounds.origin.y = top + px(TITLE_HEIGHT);
+                } else {
+                    bounds.origin.y = bounds.origin.y.max(top);
+                    corner_of = Corner::Frame;
+                }
+            }
+        }
         let options = WindowOptions {
             titlebar: Some(TitlebarOptions {
                 title: Some(title),

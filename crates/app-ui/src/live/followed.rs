@@ -477,7 +477,7 @@ impl ChatWindow {
                 cx.notify();
             }));
         self.table_window()
-            .child(self.input_box(&view.search).flex_none())
+            .child(self.input_box(&view.search, cx).flex_none())
             .child(show_offline)
             .children(status)
             .child(self.stream_table(

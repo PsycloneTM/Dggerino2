@@ -666,9 +666,9 @@ impl ChatWindow {
             .flex_col()
             .gap(self.scaled(6.0))
             .child(self.draft_check(Setting::Enabled, saved.is_enabled(), cx))
-            .child(self.draft_box("Name", &self.highlight_editor.name));
+            .child(self.draft_box("Name", &self.highlight_editor.name, cx));
         if let Some((_, label)) = subject_of(&saved) {
-            form = form.child(self.draft_box(label, &self.highlight_editor.subject));
+            form = form.child(self.draft_box(label, &self.highlight_editor.subject, cx));
         }
         if saved.is_user_defined() && saved.kind == "badge" {
             form = form.child(self.badge_row(&saved, cx));
@@ -743,15 +743,19 @@ impl ChatWindow {
                     .justify_end()
                     .gap(self.scaled(6.0))
                     .child(
-                        self.settings_button("highlight-ok", "OK", true)
+                        self.dialog_button("highlight-ok", "OK", "buttons/dialog-ok.svg")
                             .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
                                 this.confirm_highlight(cx);
                                 window.remove_window();
                             })),
                     )
                     .child(
-                        self.settings_button("highlight-cancel", "Cancel", true)
-                            .on_click(|_, window, _| window.remove_window()),
+                        self.dialog_button(
+                            "highlight-cancel",
+                            "Cancel",
+                            "buttons/dialog-cancel.svg",
+                        )
+                        .on_click(|_, window, _| window.remove_window()),
                     ),
             )
             .children(menu)
@@ -902,13 +906,13 @@ impl ChatWindow {
         self.draft_row(setting, check, cx)
     }
 
-    fn draft_box(&self, label: &'static str, input: &Entity<TextInput>) -> Div {
+    fn draft_box(&self, label: &'static str, input: &Entity<TextInput>, cx: &Context<Self>) -> Div {
         div()
             .flex()
             .items_center()
             .gap(self.scaled(6.0))
             .child(div().flex_none().min_w(self.scaled(98.0)).child(label))
-            .child(self.input_box(input).flex_1())
+            .child(self.input_box(input, cx).flex_1())
     }
 
     /// The menu of a setting (`addSettingMenu`).

@@ -10,7 +10,7 @@ use gpui::prelude::*;
 use gpui::{
     Background, BorderStyle, Bounds, ClickEvent, Context, Corners, DispatchPhase, Div, Entity,
     FontWeight, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, Point,
-    ScrollHandle, SharedString, Stateful, Window, canvas, div, fill, linear_color_stop,
+    ScrollHandle, SharedString, Stateful, Window, canvas, div, fill, img, linear_color_stop,
     linear_gradient, point, px, quad, rgb, rgba, size,
 };
 use serde_json::Value;
@@ -550,8 +550,38 @@ impl ChatWindow {
         }
     }
 
-    pub(super) fn input_box(&self, input: &Entity<TextInput>) -> Div {
+    pub(super) fn input_box(&self, input: &Entity<TextInput>, cx: &Context<Self>) -> Div {
+        let handle = input.read(cx).focus_handle.clone();
+        let ring = super::settings::ring(self.scaled(1.0), 0x53_a0_ed);
         self.input_frame(input.clone())
+            .track_focus(&handle)
+            .focus(move |style| style.shadow(ring.clone()))
+    }
+
+    /// An input box with a button that empties it once it holds text (`setClearButtonEnabled`).
+    pub(super) fn clearable_box(
+        &self,
+        id: &'static str,
+        input: &Entity<TextInput>,
+        cx: &mut Context<Self>,
+    ) -> Div {
+        let filled = !input.read(cx).content.is_empty();
+        let clear = filled.then(|| {
+            let input = input.clone();
+            div()
+                .id(id)
+                .flex()
+                .flex_none()
+                .items_center()
+                .justify_center()
+                .size(self.scaled(22.0))
+                .cursor_default()
+                .child(img("buttons/clearSearch.png").size(self.scaled(16.0)))
+                .on_click(cx.listener(move |_, _: &ClickEvent, window, cx| {
+                    input.update(cx, |input, cx| input.set_text("", window, cx));
+                }))
+        });
+        self.input_box(input, cx).children(clear)
     }
 
     pub(super) fn input_frame(&self, contents: impl IntoElement) -> Div {
@@ -623,7 +653,7 @@ impl ChatWindow {
             .border_color(bevel())
             .rounded_r(self.scaled(2.0))
             .children(arrows);
-        self.input_box(input)
+        self.input_box(input, cx)
             .child(div().flex_none().w(self.scaled(1.0)).h_full().bg(rgb(RING)))
             .child(button)
     }
@@ -706,7 +736,7 @@ impl ChatWindow {
                     .items_center()
                     .gap(self.scaled(6.0))
                     .child("Font")
-                    .child(self.input_box(&dialogs.search.input).flex_1().min_w_0()),
+                    .child(self.input_box(&dialogs.search.input, cx).flex_1().min_w_0()),
             )
             .child(
                 div()
@@ -783,14 +813,14 @@ impl ChatWindow {
             .border_color(rgb(DEFAULT_EDGE))
             .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.apply_font(cx)));
         let accept = self
-            .settings_button("font-ok", "Ok", true)
+            .dialog_button("font-ok", "Ok", "buttons/dialog-ok.svg")
             .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
                 this.apply_font(cx);
                 this.dialogs.revert = None;
                 window.remove_window();
             }));
         let cancel = self
-            .settings_button("font-cancel", "Cancel", true)
+            .dialog_button("font-cancel", "Cancel", "buttons/dialog-cancel.svg")
             .on_click(|_, window, _| window.remove_window());
 
         div()
@@ -799,7 +829,7 @@ impl ChatWindow {
             .flex_col()
             .gap(self.scaled(8.0))
             .p(self.scaled(10.0))
-            .bg(rgb(0x11_11_11))
+            .bg(rgb(0x0016_1616))
             .text_color(rgb(0xff_ff_ff))
             .child(
                 div()
@@ -1062,7 +1092,11 @@ impl ChatWindow {
                     .flex()
                     .items_center()
                     .child(div().w(self.scaled(48.0)).child("Hex:"))
-                    .child(self.input_box(&self.dialogs.hex.input).flex_1().min_w_0()),
+                    .child(
+                        self.input_box(&self.dialogs.hex.input, cx)
+                            .flex_1()
+                            .min_w_0(),
+                    ),
             );
         let controls = div()
             .flex()
@@ -1075,14 +1109,14 @@ impl ChatWindow {
             .child(self.color_area(Part::Alpha, cx))
             .child(fields);
         let accept = self
-            .settings_button("color-ok", "OK", true)
+            .dialog_button("color-ok", "OK", "buttons/dialog-ok.svg")
             .border_color(rgb(DEFAULT_EDGE))
             .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
                 this.confirm_color(cx);
                 window.remove_window();
             }));
         let cancel = self
-            .settings_button("color-cancel", "Cancel", true)
+            .dialog_button("color-cancel", "Cancel", "buttons/dialog-cancel.svg")
             .on_click(|_, window, _| window.remove_window());
 
         div()

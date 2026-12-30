@@ -31,7 +31,12 @@ use super::{
 };
 use crate::{input, topmost};
 
-const ROW_HEIGHT: f32 = 24.0;
+/// A row of a Fusion menu.
+const ROW_HEIGHT: f32 = if super::settings::UNIX_CONTROLS {
+    22.0
+} else {
+    24.0
+};
 const LINE_HEIGHT: f32 = 2.0;
 const INPUT_WIDTH: f32 = 177.0;
 const POLL_WIDTH: f32 = 120.0;

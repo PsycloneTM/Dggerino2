@@ -581,7 +581,7 @@ impl ChatWindow {
             .map(|text| div().text_color(rgb(0xff_00_00)).child(text));
         self.dialog_frame()
             .children(warning)
-            .child(self.form_row("Name:", self.input_box(&editor.name)))
+            .child(self.form_row("Name:", self.input_box(&editor.name, cx)))
             .child(self.form_row("Category:", category))
             .child(self.form_row("Action:", action))
             .child(self.form_row("Keybinding:", keys))
@@ -593,13 +593,13 @@ impl ChatWindow {
                     .justify_end()
                     .gap(self.scaled(8.0))
                     .child(
-                        self.settings_button("hotkey-ok", "OK", true)
+                        self.dialog_button("hotkey-ok", "OK", "buttons/dialog-ok.svg")
                             .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
                                 this.confirm_hotkey(cx);
                             })),
                     )
                     .child(
-                        self.settings_button("hotkey-cancel", "Cancel", true)
+                        self.dialog_button("hotkey-cancel", "Cancel", "buttons/dialog-cancel.svg")
                             .on_click(|_, window, _| window.remove_window()),
                     ),
             )
@@ -668,7 +668,7 @@ impl ChatWindow {
             .flex_col()
             .gap(self.scaled(8.0))
             .p(self.scaled(11.0))
-            .bg(rgb(0x11_11_11))
+            .bg(rgb(0x0016_1616))
             .text_color(rgb(0xff_ff_ff))
     }
 
@@ -738,7 +738,7 @@ impl ChatWindow {
                 cx,
             )
         } else {
-            self.input_box(&side.value)
+            self.input_box(&side.value, cx)
         };
         div()
             .flex()
@@ -766,7 +766,7 @@ impl ChatWindow {
         );
         let alone = OPERATIONS[creator.operation].1.is_empty();
         self.dialog_frame()
-            .child(self.input_box(&creator.title))
+            .child(self.input_box(&creator.title, cx))
             .child(self.side_row(0, ("filter-kind-1", "filter-variable-1"), cx))
             .child(operation)
             .child(
@@ -782,7 +782,7 @@ impl ChatWindow {
                     .child(self.info_link("variable help", VARIABLE_HELP))
                     .child(div().flex_1())
                     .child(
-                        self.settings_button("filter-ok", "Ok", true)
+                        self.dialog_button("filter-ok", "Ok", "buttons/dialog-ok.svg")
                             .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
                                 let name = this.filter_creator.title.read(cx).content.to_string();
                                 let filter = this.filter_creator.expression(cx);
@@ -791,7 +791,7 @@ impl ChatWindow {
                             })),
                     )
                     .child(
-                        self.settings_button("filter-cancel", "Cancel", true)
+                        self.dialog_button("filter-cancel", "Cancel", "buttons/dialog-cancel.svg")
                             .on_click(|_, window, _| window.remove_window()),
                     ),
             )
@@ -868,7 +868,7 @@ impl ChatWindow {
                     .pb(self.scaled(6.0))
                     .child(name)
                     .child(
-                        self.input_box(&self.timeouts.boxes[index])
+                        self.input_box(&self.timeouts.boxes[index], cx)
                             .w(self.scaled(34.0)),
                     )
                     .child(unit)

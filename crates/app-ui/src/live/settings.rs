@@ -10,7 +10,7 @@ use gpui::{
     Background, Bounds, BoxShadow, ClickEvent, Context, DispatchPhase, Div, FontWeight,
     HighlightStyle, Hsla, InteractiveText, KeyDownEvent, MouseButton, MouseDownEvent,
     MouseMoveEvent, MouseUpEvent, PathBuilder, PathPromptOptions, Pixels, Point, ScrollHandle,
-    SharedString, Stateful, StyledText, UnderlineStyle, Window, canvas, deferred, div, fill,
+    SharedString, Stateful, StyledText, UnderlineStyle, Window, canvas, deferred, div, fill, img,
     linear_color_stop, linear_gradient, point, px, rgb, rgba, size,
 };
 
@@ -1802,6 +1802,21 @@ impl ChatWindow {
     }
 
     pub(super) fn settings_body(&self, cx: &mut Context<Self>) -> Div {
+        let typed = !self.settings_search.read(cx).content.is_empty();
+        let clear = typed.then(|| {
+            div()
+                .id("clear-settings-search")
+                .flex()
+                .flex_none()
+                .items_center()
+                .justify_center()
+                .size(self.scaled(22.0))
+                .child(img("buttons/clearSearch.png").size(self.scaled(16.0)))
+                .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
+                    let search = this.settings_search.clone();
+                    search.update(cx, |input, cx| input.set_text("", window, cx));
+                }))
+        });
         // A search filters the tables, and elsewhere looks through the general settings.
         let table = matches!(
             self.settings_page,
@@ -2011,7 +2026,8 @@ impl ChatWindow {
                     .flex_none()
                     .mb(self.scaled(12.0))
                     .px(self.scaled(4.0))
-                    .child(div().flex_1().child(self.settings_search.clone())),
+                    .child(div().flex_1().child(self.settings_search.clone()))
+                    .children(clear),
             )
             .child(
                 div()

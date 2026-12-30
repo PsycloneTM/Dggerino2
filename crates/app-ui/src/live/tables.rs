@@ -656,7 +656,8 @@ impl ChatWindow {
             .when(enabled, |button| {
                 button
                     .cursor_pointer()
-                    .hover(|style| style.bg(rgb(0x66_66_66)))
+                    .hover(|style| style.bg(rgb(0x5f_5f_5f)))
+                    .active(|style| style.bg(rgb(0x4b_4b_4b)))
             })
             // Fusion greys only the words of a button that can't be pressed
             .when(!enabled, |button| button.text_color(rgb(0x7f_7f_7f)))

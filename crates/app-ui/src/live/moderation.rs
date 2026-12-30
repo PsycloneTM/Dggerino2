@@ -259,7 +259,7 @@ impl ChatWindow {
             .bg(rgb(0x11_11_11))
             .text_color(rgb(0xff_ff_ff))
             .child(asked.map_or("", |(mode, _)| mode.question()))
-            .child(self.input_box(&self.mode_question.input))
+            .child(self.input_box(&self.mode_question.input, cx))
             .child(div().flex_1())
             .child(
                 div()

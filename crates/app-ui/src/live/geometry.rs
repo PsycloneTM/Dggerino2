@@ -134,6 +134,11 @@ fn area_at(point: Option<Point<Pixels>>, cx: &App) -> Option<Bounds<Pixels>> {
     Some(display.visible_bounds())
 }
 
+/// The top of what windows can use of the display that `bounds` are on.
+pub(super) fn top_of_display(bounds: Bounds<Pixels>, cx: &App) -> Pixels {
+    area_at(Some(bounds.center()), cx).map_or(px(0.0), |area| area.top())
+}
+
 /// `bounds` moved into the display that `point` is on, by the rules of `applyBounds` in
 /// `util/WidgetHelpers.cpp`. `pointer` is where the pointer is.
 pub(super) fn moved_into_display(

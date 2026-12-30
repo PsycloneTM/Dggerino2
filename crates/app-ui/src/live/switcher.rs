@@ -5,21 +5,22 @@
 //! popup. Text that is part of "destiny.gg" offers that channel too.
 
 use app_core::{notebook::TabId, window_layout::TabDescriptor};
+use chat_model::font_style::FontStyle;
 use gpui::prelude::*;
 use gpui::{
     ClickEvent, Context, Div, Entity, Focusable, KeyDownEvent, MouseButton, ScrollEvent,
-    Subscription, Window, div,
+    Subscription, Window, div, img, px, rgb,
 };
 
 use super::{ChatWindow, change_channel::named_split, input_style, tabs};
 use crate::input;
 
-/// The box's width at scale 1.
-const WIDTH: f32 = 360.0;
-/// The rows drawn at once.
-const ROWS: usize = 10;
-/// The wheel's travel that scrolls one row, at scale 1.
-const ROW_HEIGHT: f32 = 20.0;
+/// `QuickSwitcherPopup::MINIMUM_SIZE`, which doesn't zoom.
+const SIZE: (f32, f32) = (500.0, 300.0);
+/// The rows that fit below the box.
+const ROWS: usize = 7;
+/// `GenericListItem::ICON_SIZE`, which is also the height of a row.
+const ROW_HEIGHT: f32 = 32.0;
 const CHANNEL: &str = "destiny.gg";
 
 pub(super) struct Switcher {
@@ -226,7 +227,7 @@ impl ChatWindow {
             .1
             .len()
             .saturating_sub(ROWS);
-        let row = self.scaled(ROW_HEIGHT);
+        let row = px(ROW_HEIGHT);
         let travel = f32::from(event.delta.pixel_delta(row).y);
         if let Some(switcher) = &mut self.switcher {
             switcher.wheel += travel;
@@ -245,11 +246,17 @@ impl ChatWindow {
         let switcher = self.switcher.as_ref()?;
         let (tabs, found) = self.switcher_entries(&switcher.query);
         let first = switcher.first.min(found.len().saturating_sub(ROWS));
+        let (bold, size) = self.appearance.fonts.resolve(FontStyle::UiMediumBold, 1.0);
+        let (regular, _) = self.appearance.fonts.resolve(FontStyle::UiMedium, 1.0);
+        // `GenericListView::refreshTheme` fills the chosen row with the accent, mostly clear
+        let mut chosen = self.color("accent");
+        chosen.a = 100.0 / 255.0;
         let rows: Vec<_> = found
             .into_iter()
             .enumerate()
             .skip(first)
-            .take(ROWS)
+            // the next one shows in part
+            .take(ROWS + 1)
             .filter_map(|(index, entry)| {
                 let (name, beside) = match &entry {
                     Entry::NewTab => ("New tab".to_owned(), None),
@@ -265,35 +272,62 @@ impl ChatWindow {
                         }
                     }
                 };
-                let row = self
-                    .account_row(
-                        format!("switcher-{index}").into(),
-                        name,
-                        index == switcher.at,
-                    )
+                let icon = match &entry {
+                    Entry::Tab { .. } => "switcher/switch.svg",
+                    Entry::NewChannel { popup: true, .. } => "switcher/popup.svg",
+                    Entry::NewTab | Entry::NewChannel { .. } => "switcher/plus.svg",
+                };
+                let row = div()
+                    .id(("switcher", index))
                     .flex()
-                    .justify_between()
-                    .children(beside)
+                    .flex_none()
+                    .items_center()
+                    .h(px(ROW_HEIGHT))
+                    .when(index == switcher.at, |row| row.bg(chosen))
+                    .child(img(icon).size(px(ROW_HEIGHT)).flex_none())
+                    .child(div().flex_1().min_w_0().truncate().child(name))
+                    .children(beside.map(|title| div().font(regular.clone()).child(title)))
                     .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
                         this.take_entry(&entry, window, cx);
                     }));
                 Some(row)
             })
             .collect();
+        // a frameless `BasePopup`, which has a grey line around it
         let panel = div()
-            .w(self.scaled(WIDTH))
-            .p(self.scaled(4.0))
+            .w(px(SIZE.0))
+            .h(px(SIZE.1))
+            .p(px(9.0))
+            .gap(px(6.0))
             .flex()
             .flex_col()
-            .bg(self.color("splits.header.background"))
+            .bg(self.color("window.background"))
+            .text_color(self.color("splits.header.text"))
+            .font(bold)
+            .text_size(px(size))
             .border_1()
-            .border_color(self.color("splits.messageSeperator"))
+            .border_color(rgb(0x99_99_99))
             .occlude()
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
             .on_key_down(cx.listener(Self::switcher_key))
             .on_scroll(cx.listener(Self::switcher_wheel))
-            .child(switcher.input.clone())
-            .children(rows);
+            .child(
+                div()
+                    .flex_none()
+                    .px(px(4.0))
+                    .py(px(2.0))
+                    .bg(self.color("splits.input.background"))
+                    .child(switcher.input.clone()),
+            )
+            .child(
+                div()
+                    .flex_1()
+                    .min_h_0()
+                    .overflow_hidden()
+                    .flex()
+                    .flex_col()
+                    .children(rows),
+            );
         let outside = div()
             .absolute()
             .top_0()
@@ -301,8 +335,7 @@ impl ChatWindow {
             .size_full()
             .flex()
             .justify_center()
-            .items_start()
-            .pt(self.scaled(80.0))
+            .items_center()
             .occlude()
             .on_mouse_down(
                 MouseButton::Left,

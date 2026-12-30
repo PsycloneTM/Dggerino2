@@ -377,7 +377,7 @@ impl ChatWindow {
             ))
         });
         self.table_window()
-            .child(self.input_box(&self.embeds_search).flex_none())
+            .child(self.input_box(&self.embeds_search, cx).flex_none())
             .children(status)
             .child(self.stream_table(
                 "dgg-embeds-list",

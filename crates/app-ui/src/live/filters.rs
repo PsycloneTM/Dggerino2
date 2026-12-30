@@ -192,14 +192,16 @@ impl ChatWindow {
                     .flex()
                     .justify_end()
                     .gap(self.scaled(8.0))
-                    .child(self.button("filters-ok", "Ok").on_click(cx.listener(
-                        |this, _: &ClickEvent, window, cx| {
-                            this.apply_filter_pick(cx);
-                            window.remove_window();
-                        },
-                    )))
                     .child(
-                        self.button("filters-cancel", "Cancel")
+                        self.dialog_button("filters-ok", "Ok", "buttons/dialog-ok.svg")
+                            .border_color(gpui::rgb(0x2a_82_da))
+                            .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
+                                this.apply_filter_pick(cx);
+                                window.remove_window();
+                            })),
+                    )
+                    .child(
+                        self.dialog_button("filters-cancel", "Cancel", "buttons/dialog-cancel.svg")
                             .on_click(cx.listener(|this, _: &ClickEvent, window, _| {
                                 this.filter_pick = None;
                                 window.remove_window();

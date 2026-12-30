@@ -1108,7 +1108,12 @@ fn the_input_menu_selects_all_of_the_text(cx: &mut TestAppContext) {
             panic!("the menu is open");
         };
         // the middle of "Select All", six entries and two lines down
-        point(left + px(60.0), top + chat.bar_height() + px(160.0))
+        let down = if super::settings::UNIX_CONTROLS {
+            147.0
+        } else {
+            160.0
+        };
+        point(left + px(60.0), top + chat.bar_height() + px(down))
     });
     chat.cx.simulate_click(at, Modifiers::default());
     chat.cx.run_until_parked();

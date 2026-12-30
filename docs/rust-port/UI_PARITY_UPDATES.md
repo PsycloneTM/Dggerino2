@@ -291,3 +291,16 @@ layouts throughout.
 - On X11 the window manager is now told where a window goes, which GPUI doesn't do, and which
   window a dialog belongs to. Checked with openbox under Xvfb, including a restart. Wayland
   leaves both to the desktop. Windows and macOS have the unit tests only.
+- From the C++ source: the search window is 400 wide, its box says "Type to search" and it and
+  the emote and settings search boxes have a clear button once they hold text. The emote menu,
+  DGG Embeds and Followed Channels open larger at a larger zoom. The quick switcher is 500 by
+  300 in the middle of the window, with the C++ icons, 32-pixel rows and bold text; it is still
+  drawn inside the chat window, where C++ has a window of its own.
+- After captures of the other C++ dialogs: title bars stay on the screen, the emote menu is 500
+  high outside Windows, dialogs use the palette grey, OK and Cancel have icons on Unix, menu
+  rows are 22 pixels there, buttons have the Fusion hover and pressed shades, a focused line
+  edit has a blue line, and Select filters, Rename Tab and Channel Filter Creator have the C++
+  sizes. Still open: pressed checkbox and radio shades, keyboard focus on buttons, checkboxes,
+  radios and dropdowns, menu width and font, the highlight window's colour button and sound
+  list, colour picker spacing, filter creator indents, Pick Font's families and weights, and
+  the grey square behind the user card picture.

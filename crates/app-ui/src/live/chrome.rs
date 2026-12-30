@@ -7,9 +7,7 @@
 
 use dgg::{DggAccountData, DggLiveStream};
 use gpui::prelude::*;
-use gpui::{
-    ClickEvent, Context, Div, Pixels, SharedString, Stateful, Window, WindowControlArea, div, px,
-};
+use gpui::{ClickEvent, Context, Div, Pixels, Stateful, Window, WindowControlArea, div, px};
 
 use super::{
     ChatWindow,
@@ -333,24 +331,6 @@ impl ChatWindow {
                 color,
                 background,
             ))
-    }
-
-    /// A line of the tab switcher. The caller adds what a click does.
-    pub(super) fn account_row(
-        &self,
-        id: SharedString,
-        label: String,
-        selected: bool,
-    ) -> Stateful<Div> {
-        let accent = self.color("accent");
-        let hover = self.color("splits.messageSeperator");
-        div()
-            .id(id)
-            .px(self.scaled(8.0))
-            .cursor_pointer()
-            .when(selected, |row| row.bg(accent))
-            .when(!selected, |row| row.hover(move |style| style.bg(hover)))
-            .child(label)
     }
 
     /// The open menu. A click anywhere else in the window closes it.

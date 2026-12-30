@@ -536,10 +536,10 @@ impl ChatWindow {
             .gap(px(5.0))
             .p(px(11.0))
             .pt(px(9.0))
-            .bg(rgb(0x11_11_11))
+            .bg(rgb(0x0016_1616))
             .text_color(rgb(0xff_ff_ff))
             .child("Name:")
-            .child(self.input_box(&self.rename.input))
+            .child(self.input_box(&self.rename.input, cx))
             .child(div().flex_1())
             .child(
                 div()
@@ -548,7 +548,7 @@ impl ChatWindow {
                     .gap(px(8.0))
                     .child(
                         // ringed, as the button Enter presses
-                        self.settings_button("rename-ok", "OK", true)
+                        self.dialog_button("rename-ok", "OK", "buttons/dialog-ok.svg")
                             .border_1()
                             .border_color(rgb(0x2a_82_da))
                             .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
@@ -557,7 +557,7 @@ impl ChatWindow {
                             })),
                     )
                     .child(
-                        self.settings_button("rename-cancel", "Cancel", true)
+                        self.dialog_button("rename-cancel", "Cancel", "buttons/dialog-cancel.svg")
                             .on_click(|_, window, _| window.remove_window()),
                     ),
             )

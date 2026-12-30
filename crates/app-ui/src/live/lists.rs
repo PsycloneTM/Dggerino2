@@ -577,11 +577,6 @@ impl ChatWindow {
         )
     }
 
-    /// The search box above a list or the settings.
-    pub(super) fn search_box(&self, input: &gpui::Entity<crate::input::TextInput>) -> Div {
-        div().flex_none().p(self.scaled(8.0)).child(input.clone())
-    }
-
     pub(super) fn emote_body(&self, cx: &mut Context<Self>) -> Div {
         let tabs = EmoteTab::ALL.map(|(tab, label)| {
             let on = self.emote_tab == tab;
@@ -613,7 +608,7 @@ impl ChatWindow {
         let search = if self.appearance.theme.is_light() {
             div().child(self.emote_search.clone())
         } else {
-            self.input_box(&self.emote_search)
+            self.clearable_box("clear-emote-search", &self.emote_search, cx)
         };
         // what is found takes the place of the pages
         let strip = self.emote_query.is_empty().then(|| {
@@ -632,7 +627,11 @@ impl ChatWindow {
             .size_full()
             .flex()
             .flex_col()
-            .bg(self.color("window.background"))
+            .bg(if self.appearance.theme.is_light() {
+                self.color("window.background")
+            } else {
+                gpui::rgb(0x0016_1616)
+            })
             .child(div().flex_none().p(self.scaled(8.0)).child(search))
             .children(strip)
             .child(

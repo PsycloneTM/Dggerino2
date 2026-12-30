@@ -78,12 +78,20 @@ impl ChatWindow {
         cx.notify();
     }
 
-    pub(super) fn search_body(&self) -> Div {
+    pub(super) fn search_body(&self, cx: &mut Context<Self>) -> Div {
+        let input = if self.appearance.theme.is_light() {
+            div().child(self.search_input.clone())
+        } else {
+            self.clearable_box("clear-search", &self.search_input, cx)
+        };
+        // the palette's window colour, unlike the theme's, unless that is light
+        let dark = !self.appearance.theme.is_light();
         div()
+            .when(dark, |body| body.bg(gpui::rgb(0x0016_1616)))
             .size_full()
             .flex()
             .flex_col()
-            .child(self.search_box(&self.search_input))
+            .child(div().flex_none().p(self.scaled(8.0)).child(input))
             .child(
                 div()
                     .flex_1()

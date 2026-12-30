@@ -407,7 +407,7 @@ impl ChatWindow {
     }
 
     /// A button of a `QDialogButtonBox`, which has icons only on the Unix desktops.
-    fn dialog_button(
+    pub(super) fn dialog_button(
         &self,
         id: &'static str,
         label: &'static str,

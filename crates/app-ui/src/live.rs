@@ -1006,7 +1006,7 @@ fn input_style(appearance: &Appearance) -> input::InputStyle {
 }
 
 /// The search boxes of the emote menu and of the chatter list, in the font of the interface. The
-/// first is a plain `QLineEdit`, dark like those of the settings unless the theme is light.
+/// first, which the search window has too, is a plain `QLineEdit`, dark like those of the settings unless the theme is light.
 fn list_input_styles(appearance: &Appearance) -> [input::InputStyle; 2] {
     let size = 12.0 * appearance.scale;
     let themed = input_style(appearance);
@@ -1373,9 +1373,8 @@ impl ChatWindow {
 
     fn style_inputs(&self, cx: &mut Context<Self>) {
         let style = input_style(&self.appearance);
-        for input in [&self.search_input, &self.note_input] {
-            input.update(cx, |input, cx| input.set_style(style, cx));
-        }
+        self.note_input
+            .update(cx, |input, cx| input.set_style(style, cx));
         self.embeds_search.update(cx, |input, cx| {
             input.set_style(embeds_input_style(&self.appearance), cx);
         });
@@ -1388,8 +1387,9 @@ impl ChatWindow {
             input.update(cx, |input, cx| input.set_style(style, cx));
         }
         let [emotes, users] = list_input_styles(&self.appearance);
-        self.emote_search
-            .update(cx, |input, cx| input.set_style(emotes, cx));
+        for input in [&self.emote_search, &self.search_input] {
+            input.update(cx, |input, cx| input.set_style(emotes, cx));
+        }
         self.user_search
             .update(cx, |input, cx| input.set_style(users, cx));
         let dark = settings_input_style();
@@ -3739,8 +3739,7 @@ pub(crate) fn open_chat(saved: Option<Saved>, replaced: Option<AnyWindowHandle>,
                 });
                 let note_input = input::new("", "Notes", "Notes", style, cx);
                 note_input.update(cx, |input, _| input.set_multiline());
-                let search_input =
-                    input::new("", "Search messages...", "Search messages...", style, cx);
+                let search_input = input::new("", "Type to search", "Search messages", style, cx);
                 cx.observe(&search_input, |this: &mut ChatWindow, input, cx| {
                     let text = input.read(cx).content.to_string();
                     if text != this.search_query {
@@ -3769,6 +3768,7 @@ pub(crate) fn open_chat(saved: Option<Saved>, replaced: Option<AnyWindowHandle>,
                 for (input, style) in [&emote_search, &user_search].into_iter().zip(own) {
                     input.update(cx, |input, cx| input.set_style(style, cx));
                 }
+                search_input.update(cx, |input, cx| input.set_style(own[0], cx));
                 // The inputs also notify to blink, so compare the text.
                 cx.observe(&emote_search, |this: &mut ChatWindow, input, cx| {
                     let text = input.read(cx).content.to_string();
