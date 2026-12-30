@@ -110,9 +110,9 @@ impl HotkeyEditor {
             warned: false,
             name: text_box("A description of what the hotkey does.", "Name", cx),
             arguments,
-            keys_focus: cx.focus_handle(),
+            keys_focus: cx.focus_handle().tab_stop(true),
             search: String::new(),
-            search_focus: cx.focus_handle(),
+            search_focus: cx.focus_handle().tab_stop(true),
         }
     }
 
@@ -326,6 +326,7 @@ impl ChatWindow {
         });
         self.sunken(super::settings::RING)
             .id(id)
+            .debug_selector(move || id.to_owned())
             .track_focus(focus)
             .cursor_text()
             .child(
@@ -344,6 +345,13 @@ impl ChatWindow {
             .children(clear)
             .on_click(move |_, window, cx| window.focus(&clicked, cx))
             .on_key_down(cx.listener(move |this, event: &KeyDownEvent, _, cx| {
+                let pressed = &event.keystroke;
+                // Qt moves the focus on with Tab before the box sees it
+                if pressed.key == "tab"
+                    && pressed.modifiers.number_of_modifiers() == u8::from(pressed.modifiers.shift)
+                {
+                    return;
+                }
                 cx.stop_propagation();
                 let press = hotkeys::press(&event.keystroke);
                 if let Some(keys) = sequence(press, cfg!(target_os = "macos")) {

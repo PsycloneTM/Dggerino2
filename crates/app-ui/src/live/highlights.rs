@@ -795,8 +795,9 @@ impl ChatWindow {
             )
         });
         // a `ColorButton`, as wide as the form lets it be
-        let color_button = div()
-            .id("highlight-color")
+        let color_button = self
+            .tab_stop(div().id("highlight-color"))
+            .debug_selector(|| "highlight-color".to_owned())
             .flex_1()
             .h(self.scaled(30.0))
             .cursor_pointer()
@@ -935,8 +936,7 @@ impl ChatWindow {
 
     fn draft_check(&self, setting: Setting, on: bool, cx: &mut Context<Self>) -> Div {
         let check = self
-            .settings_check(on)
-            .id(setting.key())
+            .tab_stop(self.settings_check(on).id(setting.key()))
             .cursor_pointer()
             .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
                 this.set_draft(setting, Some(Value::from(!on)), cx);

@@ -211,6 +211,94 @@ fn settings_controls_can_be_reached_and_activated_by_keyboard(cx: &mut TestAppCo
     );
 }
 
+/// The window of a dialog that was just asked for.
+fn dialog<'a>(chat: &mut Chat<'a>, kind: PopupKind) -> &'a mut VisualTestContext {
+    chat.cx.run_until_parked();
+    let handle = chat.window.read_with(chat.cx, |chat, _| {
+        chat.popups
+            .iter()
+            .find(|(open, _)| *open == kind)
+            .unwrap()
+            .1
+            .unwrap()
+    });
+    let popup = VisualTestContext::from_window(handle.into(), chat.cx).into_mut();
+    popup.run_until_parked();
+    popup.refresh().unwrap();
+    popup
+}
+
+/// A key press and its release, which is what clicks a focused control.
+fn press(cx: &mut VisualTestContext, key: &str) {
+    cx.simulate_keystrokes(key);
+    let keystroke = gpui::Keystroke::parse_with_os(key, cx.read(|cx| cx.platform_info().os));
+    cx.simulate_event(gpui::KeyUpEvent {
+        keystroke: keystroke.unwrap(),
+    });
+    cx.run_until_parked();
+    cx.refresh().unwrap();
+}
+
+/// The colour swatches and the lists of "Pick Font" work without the mouse.
+#[gpui::test]
+fn pickers_can_be_used_by_keyboard(cx: &mut TestAppContext) {
+    let mut chat = open(cx, json!({}));
+    chat.window.update(chat.cx, |chat, cx| {
+        chat.open_color_dialog(super::dialogs::ColorTarget::Highlight, "#ff000000", cx);
+    });
+    let popup = dialog(&mut chat, PopupKind::ColorPicker);
+    let first = popup.debug_bounds("default-color-0").unwrap();
+    popup.simulate_click(first.center(), Modifiers::default());
+    popup.run_until_parked();
+    let clicked = chat.window.read_with(popup, |chat, _| chat.picked().0);
+    press(popup, "tab");
+    press(popup, "space");
+    assert_ne!(
+        chat.window.read_with(popup, |chat, _| chat.picked().0),
+        clicked
+    );
+    popup.update(|window, _| window.remove_window());
+    chat.window
+        .update(chat.cx, |chat, cx| chat.open_font_dialog(cx));
+    let popup = dialog(&mut chat, PopupKind::FontPicker);
+    let sizes = popup.debug_bounds("font-sizes").unwrap();
+    popup.simulate_click(sizes.center(), Modifiers::default());
+    popup.run_until_parked();
+    press(popup, "home");
+    let smallest = chat.window.read_with(popup, |chat, _| chat.picked().1);
+    press(popup, "down");
+    assert!(chat.window.read_with(popup, |chat, _| chat.picked().1) > smallest);
+    press(popup, "up");
+    assert_eq!(
+        chat.window.read_with(popup, |chat, _| chat.picked().1),
+        smallest
+    );
+    // the box before the list is a spin box, which the arrows step too
+    press(popup, "shift-tab");
+    press(popup, "up");
+    assert_eq!(
+        chat.window.read_with(popup, |chat, _| chat.picked().1),
+        smallest + 1
+    );
+}
+
+/// As in Qt, Tab leaves a shortcut box instead of becoming the shortcut.
+#[gpui::test]
+fn tab_leaves_the_shortcut_box(cx: &mut TestAppContext) {
+    let mut chat = open(cx, json!({}));
+    chat.window
+        .update(chat.cx, |chat, cx| chat.edit_hotkey(None, cx));
+    let popup = dialog(&mut chat, PopupKind::Hotkey);
+    let keys = popup.debug_bounds("hotkey-keys").unwrap();
+    popup.simulate_click(keys.center(), Modifiers::default());
+    popup.run_until_parked();
+    let in_box = popup.update(|window, cx| window.focused(cx));
+    press(popup, "tab");
+    assert_ne!(popup.update(|window, cx| window.focused(cx)), in_box);
+    press(popup, "shift-tab");
+    assert_eq!(popup.update(|window, cx| window.focused(cx)), in_box);
+}
+
 /// Opens the window with two destiny.gg tabs, the first one open. Nothing is read or saved.
 fn open<'a>(cx: &'a mut TestAppContext, hotkeys: serde_json::Value) -> Chat<'a> {
     let root = std::env::temp_dir().join("dggerino-ui-tests-never-written");

@@ -9,9 +9,9 @@ use cosmic_text::fontdb;
 use gpui::prelude::*;
 use gpui::{
     Background, BorderStyle, Bounds, ClickEvent, Context, Corners, DispatchPhase, Div, Entity,
-    FontWeight, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, Point,
-    ScrollHandle, SharedString, Stateful, Window, canvas, div, fill, img, linear_color_stop,
-    linear_gradient, point, px, quad, rgb, rgba, size,
+    FontWeight, KeyDownEvent, Keystroke, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent,
+    Pixels, Point, ScrollHandle, SharedString, Stateful, Window, canvas, div, fill, img,
+    linear_color_stop, linear_gradient, point, px, quad, rgb, rgba, size,
 };
 use serde_json::Value;
 
@@ -382,6 +382,30 @@ fn fraction(at: Pixels, start: Pixels, length: Pixels) -> f32 {
     ((at - start) / length).clamp(0.0, 1.0)
 }
 
+/// The window a spin box is in: the channels of a colour come before the size of a font.
+fn spin_owner(id: usize) -> PopupKind {
+    if id < CHANNELS.len() {
+        PopupKind::ColorPicker
+    } else {
+        PopupKind::FontPicker
+    }
+}
+
+/// The row a key moves a list to, from the chosen one.
+fn stepped(key: &Keystroke, chosen: Option<usize>, rows: usize) -> Option<usize> {
+    let last = rows.checked_sub(1)?;
+    if key.modifiers.modified() {
+        return None;
+    }
+    Some(match key.key.as_str() {
+        "up" => chosen.map_or(0, |row| row.saturating_sub(1)),
+        "down" => chosen.map_or(0, |row| (row + 1).min(last)),
+        "home" => 0,
+        "end" => last,
+        _ => return None,
+    })
+}
+
 impl ChatWindow {
     /// Opens "Pick Font" at the chat font.
     pub(super) fn open_font_dialog(&mut self, cx: &mut Context<Self>) {
@@ -637,12 +661,7 @@ impl ChatWindow {
                 })
                 .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
                     step(this, id, by, cx);
-                    let kind = if id < CHANNELS.len() {
-                        PopupKind::ColorPicker
-                    } else {
-                        PopupKind::FontPicker
-                    };
-                    this.show_dialog_values(kind, true, window, cx);
+                    this.show_dialog_values(spin_owner(id), true, window, cx);
                     cx.notify();
                 }))
         });
@@ -658,6 +677,21 @@ impl ChatWindow {
             .rounded_r(self.scaled(2.0))
             .children(arrows);
         self.input_box(input, cx)
+            // the arrow keys step a `QSpinBox` too
+            .on_key_down(cx.listener(move |this, event: &KeyDownEvent, window, cx| {
+                let by = match event.keystroke.key.as_str() {
+                    "up" if value < max => 1,
+                    "down" if value > min => -1,
+                    _ => return,
+                };
+                if event.keystroke.modifiers.modified() {
+                    return;
+                }
+                step(this, id, by, cx);
+                this.show_dialog_values(spin_owner(id), true, window, cx);
+                cx.stop_propagation();
+                cx.notify();
+            }))
             .child(div().flex_none().w(self.scaled(1.0)).h_full().bg(rgb(RING)))
             .child(button)
     }
@@ -680,6 +714,11 @@ impl ChatWindow {
     pub(super) fn font_dialog_body(&self, cx: &mut Context<Self>) -> Div {
         let dialogs = &self.dialogs;
         let query = dialogs.search.seen.to_lowercase();
+        let names: Vec<&'static str> = families()
+            .iter()
+            .map(|(name, _)| name.as_str())
+            .filter(|name| name.to_lowercase().contains(&query))
+            .collect();
         let family_rows = families()
             .iter()
             .enumerate()
@@ -748,7 +787,18 @@ impl ChatWindow {
                     .flex_1()
                     .min_h_0()
                     .child(
-                        list("font-families")
+                        self.tab_stop(list("font-families"))
+                            .on_key_down(cx.listener(move |this, event: &KeyDownEvent, _, cx| {
+                                let chosen =
+                                    names.iter().position(|name| *name == this.dialogs.family);
+                                let Some(row) = stepped(&event.keystroke, chosen, names.len())
+                                else {
+                                    return;
+                                };
+                                this.choose_family(names[row], cx);
+                                this.dialogs.family_scroll.scroll_to_item(row);
+                                cx.stop_propagation();
+                            }))
                             .flex_1()
                             .min_w_0()
                             .track_scroll(&dialogs.family_scroll)
@@ -785,7 +835,20 @@ impl ChatWindow {
                     .flex_1()
                     .min_h_0()
                     .child(
-                        list("font-sizes")
+                        self.tab_stop(list("font-sizes"))
+                            .debug_selector(|| "font-sizes".to_owned())
+                            .on_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
+                                let chosen = SIZES.iter().position(|&s| s == this.dialogs.points);
+                                let Some(row) = stepped(&event.keystroke, chosen, SIZES.len())
+                                else {
+                                    return;
+                                };
+                                this.dialogs.points = SIZES[row];
+                                this.dialogs.size_scroll.scroll_to_item(row);
+                                this.show_dialog_values(PopupKind::FontPicker, true, window, cx);
+                                cx.stop_propagation();
+                                cx.notify();
+                            }))
                             .flex_1()
                             .min_w_0()
                             .track_scroll(&dialogs.size_scroll)
@@ -794,7 +857,22 @@ impl ChatWindow {
                     .child(self.scrollbar(&dialogs.size_scroll, &dialogs.size_drag, 19.0)),
             )
             .child("Weight")
-            .child(list("font-weights").flex_1().min_h_0().children(weights));
+            .child(
+                self.tab_stop(list("font-weights"))
+                    .on_key_down(cx.listener(|this, event: &KeyDownEvent, _, cx| {
+                        let weights = weights_of(&this.dialogs.family);
+                        let chosen = weights.iter().position(|&w| w == this.dialogs.weight);
+                        let Some(row) = stepped(&event.keystroke, chosen, weights.len()) else {
+                            return;
+                        };
+                        this.dialogs.weight = weights[row];
+                        cx.stop_propagation();
+                        cx.notify();
+                    }))
+                    .flex_1()
+                    .min_h_0()
+                    .children(weights),
+            );
         let preview = div()
             .flex()
             .flex_none()
@@ -858,6 +936,12 @@ impl ChatWindow {
             )
     }
 
+    /// What the two pickers have chosen: the colour, the size and the weight.
+    #[cfg(test)]
+    pub(super) fn picked(&self) -> ([u8; 4], i32, i32) {
+        (self.dialogs.color, self.dialogs.points, self.dialogs.weight)
+    }
+
     /// The colours of the enabled highlights, without repeats.
     fn recent_colors(&self) -> Vec<[u8; 4]> {
         let mut colors = Vec::new();
@@ -882,8 +966,8 @@ impl ChatWindow {
             .flex_wrap()
             .gap(self.scaled(6.0))
             .children(colors.iter().enumerate().map(|(index, &color)| {
-                div()
-                    .id((id, index))
+                self.tab_stop(div().id((id, index)))
+                    .debug_selector(move || format!("{id}-color-{index}"))
                     .w(self.scaled(40.0))
                     .h(self.scaled(30.0))
                     .cursor_pointer()

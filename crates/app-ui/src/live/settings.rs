@@ -1137,6 +1137,14 @@ impl ChatWindow {
             .child(self.dropdown_box(name, value, choices, choose, cx))
     }
 
+    /// Makes a control a tab stop, with the blue ring while the keyboard is on it.
+    pub(super) fn tab_stop(&self, control: Stateful<Div>) -> Stateful<Div> {
+        let pixel = self.scaled(1.0);
+        control
+            .tab_index(0)
+            .focus_visible(move |style| style.shadow(ring(pixel, super::dialogs::DEFAULT_EDGE)))
+    }
+
     /// A box with a list of choices, without a label. `name` tells it from the others.
     pub(super) fn dropdown_box<T: Copy + 'static>(
         &self,
