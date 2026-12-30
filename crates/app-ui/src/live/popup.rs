@@ -982,7 +982,18 @@ impl ChatWindow {
                 }
                 if cfg!(windows) {
                     // shows it; fails if it is gone already
-                    let _ = handle.update(cx, |_, window, _| window.activate_window());
+                    let _ = handle.update(cx, |_, window, cx| {
+                        window.activate_window();
+                        // Windows drops the size a card was fitted to before it was shown
+                        if kind == PopupKind::UserCard {
+                            let width = px(PopupKind::UserCard.size().0);
+                            let this = this.upgrade();
+                            let height = this.and_then(|this| this.read(cx).card_height());
+                            if let Some(height) = height {
+                                window.resize(gpui::size(width, height));
+                            }
+                        }
+                    });
                 }
             }
             // Fails only while shutting down.

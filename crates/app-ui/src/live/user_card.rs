@@ -273,6 +273,12 @@ impl ChatWindow {
             .is_some_and(|card| card.avatar.is_some())
     }
 
+    /// The height the card asked its window to have, once it has been drawn.
+    pub(super) fn card_height(&self) -> Option<Pixels> {
+        let height = self.user_card.as_ref()?.fitted.get();
+        (height > Pixels::default()).then_some(height)
+    }
+
     /// Whether the card closes by itself; such a card has no title bar (`DraggablePopup`).
     pub(super) fn card_auto_closes(&self) -> bool {
         self.settings_value("/behaviour/autoCloseUserPopup")
