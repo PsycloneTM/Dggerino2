@@ -3432,8 +3432,13 @@ fn windows_open_where_the_cpp_ones_do(cx: &mut TestAppContext) {
         chat.cx.run_until_parked();
         bounds
     };
-    // On Windows the title bar is above what GPUI places, and stays on the display.
-    let top = px(if cfg!(windows) { 31.0 } else { 0.0 });
+    // On Windows GPUI places a window 12 lower than asked, and its title bar stays on the
+    // display.
+    let (top, shift) = if cfg!(windows) {
+        (px(19.0), px(12.0))
+    } else {
+        (px(0.0), px(0.0))
+    };
     for kind in [
         PopupKind::Settings,
         PopupKind::Search,
@@ -3444,7 +3449,12 @@ fn windows_open_where_the_cpp_ones_do(cx: &mut TestAppContext) {
         let bounds = opened(kind);
         let at = Bounds::centered_at(main.center(), bounds.size).origin;
         // moved back if that is past an edge of the display
-        let at = gpui::point(at.x.max(px(0.0)), at.y.max(top));
+        let mut at = gpui::point(at.x.max(px(0.0)), at.y.max(px(0.0)));
+        at.y -= shift;
+        if cfg!(windows) && kind == PopupKind::Filters {
+            at -= gpui::point(px(10.0), px(10.0));
+        }
+        at.y = at.y.max(top);
         assert_eq!(bounds.origin, at, "{kind:?}");
     }
     // One that was never moved is in the corner of the display.

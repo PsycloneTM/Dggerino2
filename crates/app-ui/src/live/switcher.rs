@@ -26,6 +26,8 @@ const CHANNEL: &str = "destiny.gg";
 pub(super) struct Switcher {
     input: Entity<input::TextInput>,
     query: String,
+    /// Whether anything was typed yet. As in C++, nothing is listed before.
+    typed: bool,
     /// The entry Enter takes.
     at: usize,
     /// The first entry drawn.
@@ -116,9 +118,11 @@ impl ChatWindow {
             let text = input.read(cx).content.to_string();
             if let Some(switcher) = &mut this.switcher
                 && switcher.input == input
+                && (switcher.typed || !text.is_empty())
                 && switcher.query != text
             {
                 switcher.query = text;
+                switcher.typed = true;
                 switcher.at = 0;
                 switcher.first = 0;
                 cx.notify();
@@ -128,6 +132,7 @@ impl ChatWindow {
         self.switcher = Some(Switcher {
             input,
             query: String::new(),
+            typed: false,
             at: 0,
             first: 0,
             wheel: 0.0,
@@ -152,7 +157,12 @@ impl ChatWindow {
             .map(|tab| searched(tab.id, &tab.content))
             .collect();
         let visited = self.tabs.visited();
-        let found = entries(&tabs, &visited, query);
+        let typed = self.switcher.as_ref().is_some_and(|open| open.typed);
+        let found = if typed {
+            entries(&tabs, &visited, query)
+        } else {
+            Vec::new()
+        };
         (tabs, found)
     }
 

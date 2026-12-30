@@ -21,6 +21,9 @@ use crate::{
 
 /// The height that a window keeps free above it for its title bar.
 const TITLE_HEIGHT: f32 = 31.0;
+/// GPUI takes the frame to be as high above a window as below it, so Windows puts what it is
+/// given this much lower.
+const FRAME_SHIFT: f32 = if cfg!(windows) { 12.0 } else { 0.0 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum PopupKind {
@@ -145,7 +148,7 @@ impl PopupKind {
             Self::Highlight => (515.0, 500.0),
             Self::Hotkey => (400.0, 400.0),
             Self::FilterCreator if super::settings::UNIX_CONTROLS => (481.0, 200.0),
-            Self::FilterCreator => (400.0, 195.0),
+            Self::FilterCreator => (431.0, 211.0),
             Self::RenameTab if super::settings::UNIX_CONTROLS => (238.0, 104.0),
             Self::RenameTab | Self::ModeQuestion => (240.0, 108.0),
             Self::ChangeChannel => (
@@ -738,14 +741,33 @@ impl ChatWindow {
             }
             _ => Corner::Content,
         };
-        // Qt keeps the title bar of a new window on the display.
         let mut bounds = bounds;
+        // the windows that are centred, rather than put at a place or the pointer
+        let centred = !matches!(
+            kind,
+            PopupKind::List(PanelKind::Emotes | PanelKind::Viewers)
+                | PopupKind::Thread(_)
+                | PopupKind::UserCard
+        );
+        if centred && !frameless {
+            bounds.origin.y -= px(FRAME_SHIFT);
+            // `QDialog::adjustPosition` leaves room for a frame it has not seen yet
+            if cfg!(windows)
+                && matches!(
+                    kind,
+                    PopupKind::Filters | PopupKind::RenameTab | PopupKind::FilterCreator
+                )
+            {
+                bounds.origin -= point(px(10.0), px(10.0));
+            }
+        }
+        // Qt keeps the title bar of a new window on the display.
         if !frameless && !cfg!(target_os = "macos") {
             let top = super::geometry::top_of_display(bounds, cx);
-            if bounds.origin.y - top < px(TITLE_HEIGHT) {
+            if bounds.origin.y - top < px(TITLE_HEIGHT - FRAME_SHIFT) {
                 if cfg!(windows) {
                     // GPUI places what is inside the frame
-                    bounds.origin.y = top + px(TITLE_HEIGHT);
+                    bounds.origin.y = top + px(TITLE_HEIGHT - FRAME_SHIFT);
                 } else {
                     bounds.origin.y = bounds.origin.y.max(top);
                     corner_of = Corner::Frame;
@@ -913,14 +935,15 @@ impl ChatWindow {
             if let Some(handle) = &handle {
                 if let (Ok(Some(window)), Some(owner)) = (native.await, owner) {
                     owned::give_to(window, owner);
-                    // the C++ settings dialog has a close button only
+                    // the C++ dialogs and its search window have a close button only
                     if matches!(
                         kind,
                         PopupKind::Settings
                             | PopupKind::FontPicker
                             | PopupKind::ColorPicker
                             | PopupKind::Login
-                            | PopupKind::Highlight
+                            | PopupKind::Search
+                            | PopupKind::Filters
                             | PopupKind::Hotkey
                             | PopupKind::FilterCreator
                             | PopupKind::RenameTab
