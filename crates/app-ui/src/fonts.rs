@@ -45,6 +45,57 @@ pub(crate) const PX_PER_POINT: f32 = if cfg!(target_os = "macos") {
     96.0 / 72.0
 };
 
+/// Qt resolves Arial through fontconfig on Linux even when Arial itself is absent.
+/// Keep the saved family unchanged while drawing with an installed metric-compatible face.
+pub(crate) fn drawing_family(family: &str) -> SharedString {
+    #[cfg(any(target_os = "linux", target_os = "freebsd"))]
+    if family == "Arial" {
+        static ARIAL: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+        return ARIAL
+            .get_or_init(|| {
+                // Respect distribution and user font aliases, as Qt's fontconfig
+                // backend does. The database fallback also works without fc-match.
+                if let Some(matched) = fontconfig_family("Arial") {
+                    return matched;
+                }
+                let mut database = fontdb::Database::new();
+                database.load_system_fonts();
+                let families = [
+                    fontdb::Family::Name("Arial"),
+                    fontdb::Family::Name("Arimo"),
+                    fontdb::Family::Name("Liberation Sans"),
+                    fontdb::Family::Name("Nimbus Sans"),
+                    fontdb::Family::SansSerif,
+                    fontdb::Family::Name("DejaVu Sans"),
+                ];
+                database
+                    .query(&fontdb::Query {
+                        families: &families,
+                        ..fontdb::Query::default()
+                    })
+                    .and_then(|id| database.face(id))
+                    .and_then(|face| face.families.first())
+                    .map_or_else(|| family.to_owned(), |(name, _)| name.clone())
+            })
+            .clone()
+            .into();
+    }
+    family.to_owned().into()
+}
+
+#[cfg(any(target_os = "linux", target_os = "freebsd"))]
+fn fontconfig_family(family: &str) -> Option<String> {
+    let output = std::process::Command::new("fc-match")
+        .args(["--format=%{family[0]}", family])
+        .output()
+        .ok()?;
+    if !output.status.success() {
+        return None;
+    }
+    let matched = String::from_utf8(output.stdout).ok()?.trim().to_owned();
+    (!matched.is_empty()).then_some(matched)
+}
+
 /// The native controls' font, independent of the message font (`QWidget::font`).
 pub(crate) fn control_family() -> SharedString {
     #[cfg(any(target_os = "linux", target_os = "freebsd"))]
@@ -79,6 +130,34 @@ pub(crate) fn control_family() -> SharedString {
     #[cfg(not(any(target_os = "linux", target_os = "freebsd")))]
     {
         ".SystemUIFont".into()
+    }
+}
+
+/// Qt's Linux font engine follows fontconfig's LCD order. GPUI's Linux backend
+/// otherwise recommends subpixel rendering even when the system uses grayscale.
+pub(crate) fn configure_rendering(cx: &mut gpui::App) {
+    #[cfg(any(target_os = "linux", target_os = "freebsd"))]
+    {
+        let rgba = std::process::Command::new("fc-match")
+            .args(["--format=%{rgba}", "sans-serif"])
+            .output()
+            .ok()
+            .filter(|output| output.status.success())
+            .map(|output| String::from_utf8_lossy(&output.stdout).trim().to_owned());
+        cx.set_text_rendering_mode(rendering_mode(rgba.as_deref()));
+    }
+    #[cfg(not(any(target_os = "linux", target_os = "freebsd")))]
+    let _ = cx;
+}
+
+#[cfg(any(target_os = "linux", target_os = "freebsd"))]
+fn rendering_mode(rgba: Option<&str>) -> gpui::TextRenderingMode {
+    // FC_RGBA_RGB/BGR/VRGB/VBGR are 1..=4; NONE is 5 and UNKNOWN is 0.
+    match rgba {
+        Some("1" | "2" | "3" | "4" | "rgb" | "bgr" | "vrgb" | "vbgr") => {
+            gpui::TextRenderingMode::Subpixel
+        }
+        _ => gpui::TextRenderingMode::Grayscale,
     }
 }
 
@@ -153,7 +232,7 @@ impl FontSettings {
             _ => self.weight,
         };
 
-        let mut resolved = font(family);
+        let mut resolved = font(drawing_family(&family));
         resolved.weight = FontWeight(weight as f32);
         if style == S::ChatMediumItalic {
             resolved.style = gpui::FontStyle::Italic;
@@ -212,6 +291,20 @@ impl TextMeasurer for GpuiMeasurer {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(any(target_os = "linux", target_os = "freebsd"))]
+    #[test]
+    fn text_rendering_follows_fontconfig_lcd_settings() {
+        for value in [None, Some(""), Some("0"), Some("5"), Some("none")] {
+            assert_eq!(rendering_mode(value), gpui::TextRenderingMode::Grayscale);
+        }
+        for value in ["1", "2", "3", "4", "rgb", "bgr", "vrgb", "vbgr"] {
+            assert_eq!(
+                rendering_mode(Some(value)),
+                gpui::TextRenderingMode::Subpixel
+            );
+        }
+    }
 
     #[test]
     fn username_boldness_takes_the_closest_legacy_weight() {

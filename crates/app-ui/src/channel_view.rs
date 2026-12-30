@@ -1783,7 +1783,8 @@ impl<Img: Clone + PaintImage + 'static, Set: ImageLinks + 'static> ChannelView<I
 
     fn over_scrollbar(&self, position: gpui::Point<Pixels>) -> bool {
         self.bounds.contains(&position)
-            && (self.scrolls || self.banner)
+            && self.scrolls
+            && !self.banner
             && position.x >= self.bounds.right() - px(self.scrollbar_width())
     }
 
@@ -1821,7 +1822,8 @@ impl<Img: Clone + PaintImage + 'static, Set: ImageLinks + 'static> ChannelView<I
 
     /// The width that messages leave free (`ChannelView::getLayoutWidth`).
     fn bar_room(&self) -> f32 {
-        if self.scrolls || self.banner {
+        // MessageView wraps a banner to its full width and has no scrollbar.
+        if self.scrolls && !self.banner {
             self.scrollbar_width()
         } else {
             0.0
@@ -3222,6 +3224,27 @@ mod tests {
         Action, Rights, is_web_url, moderate_items, revealed_position, scrolled, tip_layers,
         tooltip_lines,
     };
+
+    #[test]
+    fn a_banner_neither_reserves_nor_intercepts_a_scrollbar_strip() {
+        let mut view = super::ChannelView::<chat_images::ImagePtr, chat_images::ImageSet>::new(
+            1,
+            crate::theme::Theme::default(),
+            Box::new(crate::images::ImageSetSource),
+        );
+        view.bounds = gpui::Bounds::new(
+            gpui::point(gpui::px(0.0), gpui::px(0.0)),
+            gpui::size(gpui::px(200.0), gpui::px(100.0)),
+        );
+        // This can happen on the first frame, before the owner sizes the banner.
+        view.scrolls = true;
+        let edge = gpui::point(gpui::px(199.0), gpui::px(10.0));
+        assert!(view.bar_room() > 0.0);
+        assert!(view.over_scrollbar(edge));
+        view.set_banner();
+        assert_eq!(view.bar_room(), 0.0);
+        assert!(!view.over_scrollbar(edge));
+    }
 
     #[test]
     fn only_twitch_has_pins_in_the_menu_of_a_message() {

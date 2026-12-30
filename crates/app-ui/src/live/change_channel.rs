@@ -335,8 +335,21 @@ impl ChatWindow {
         true
     }
 
+    /// A channel input with the focused frame used by the C++ dialog.
+    fn channel_name_frame(
+        &self,
+        input: &Entity<TextInput>,
+        window: &Window,
+        cx: &Context<Self>,
+    ) -> Div {
+        let focused = input.read(cx).focus_handle.is_focused(window);
+        self.input_frame(input.clone()).when(focused, |frame| {
+            frame.shadow(super::settings::ring(px(1.0), 0x2a_82_da))
+        })
+    }
+
     /// The Twitch tab: a round button for each choice, and what the picked one is.
-    fn twitch_choices(&self, cx: &mut Context<Self>) -> Div {
+    fn twitch_choices(&self, window: &Window, cx: &mut Context<Self>) -> Div {
         let picked = self.channel_dialog.choice;
         let choices = CHOICES.iter().enumerate();
         let rows = choices.map(|(index, &(kind, name, about))| {
@@ -366,7 +379,14 @@ impl ChatWindow {
                 }));
             let name_box = (on && index == 0).then(|| {
                 let name = self.channel_dialog.name.clone();
-                self.input_frame(name).flex_none().m(px(1.0))
+                let margin = if cfg!(any(target_os = "linux", target_os = "freebsd")) {
+                    0.0
+                } else {
+                    1.0
+                };
+                self.channel_name_frame(&name, window, cx)
+                    .flex_none()
+                    .m(px(margin))
             });
             div()
                 .flex()
@@ -376,10 +396,15 @@ impl ChatWindow {
                 .children(on.then_some(about))
                 .children(name_box)
         });
-        div().flex().flex_col().gap(px(6.0)).children(rows)
+        let gap = if cfg!(any(target_os = "linux", target_os = "freebsd")) {
+            9.0
+        } else {
+            6.0
+        };
+        div().flex().flex_col().gap(px(gap)).children(rows)
     }
 
-    pub(super) fn change_channel_body(&self, cx: &mut Context<Self>) -> Div {
+    pub(super) fn change_channel_body(&self, window: &Window, cx: &mut Context<Self>) -> Div {
         let line = rgb(0x3a_3a_3a);
         let open = self.channel_dialog.page;
         let tabs = [
@@ -429,13 +454,13 @@ impl ChatWindow {
                 })
         });
         let page = match open {
-            Page::Twitch => self.twitch_choices(cx),
+            Page::Twitch => self.twitch_choices(window, cx),
             Page::Kick => div()
                 .flex()
                 .flex_col()
                 .gap(px(8.0))
                 .child("Join a Kick channel's chat.")
-                .child(self.input_frame(self.channel_dialog.kick.clone())),
+                .child(self.channel_name_frame(&self.channel_dialog.kick, window, cx)),
             Page::Dgg => div().child(about()),
         };
         div()

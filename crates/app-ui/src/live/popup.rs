@@ -132,7 +132,14 @@ impl PopupKind {
             Self::Hotkey => (400.0, 400.0),
             Self::FilterCreator => (400.0, 195.0),
             Self::RenameTab | Self::ModeQuestion => (240.0, 108.0),
-            Self::ChangeChannel => (300.0, 320.0),
+            Self::ChangeChannel => (
+                300.0,
+                if cfg!(any(target_os = "linux", target_os = "freebsd")) {
+                    290.0
+                } else {
+                    320.0
+                },
+            ),
             Self::Moving | Self::Splitting => (470.0, 420.0),
             Self::Thread(_) => (402.0, 165.0),
             Self::Window(_) => (300.0, 500.0),
@@ -424,7 +431,7 @@ impl ChatWindow {
             .overflow_hidden()
             .bg(self.color("splits.background"))
             .text_color(self.color("messages.textColors.regular"))
-            .font_family(self.appearance.fonts.family.clone())
+            .font_family(crate::fonts::drawing_family(&self.appearance.fonts.family))
             .text_size(px(14.0 * self.appearance.scale))
             .line_height(px(18.0 * self.appearance.scale));
         match kind {
@@ -468,7 +475,7 @@ impl ChatWindow {
                     PopupKind::FilterCreator => self.filter_creator_body(cx),
                     PopupKind::RenameTab => self.rename_body(cx),
                     PopupKind::ModeQuestion => self.mode_question_body(cx),
-                    PopupKind::ChangeChannel => self.change_channel_body(cx),
+                    PopupKind::ChangeChannel => self.change_channel_body(window, cx),
                     _ => self.color_dialog_body(cx),
                 };
                 self.unscaled.set(false);

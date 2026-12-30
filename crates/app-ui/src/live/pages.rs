@@ -7,7 +7,7 @@ use serde_json::Value;
 
 use super::ChatWindow;
 use super::notifications::{SHORTCUT, creates_shortcut};
-use super::settings::explained;
+use super::settings::{DESCRIPTION_LINE_HEIGHT, explained};
 
 pub(super) const CHANNELS: &str = "/notifications/twitch";
 pub(super) const CACHE_PATH: &str = "/cache/path";
@@ -88,7 +88,7 @@ impl ChatWindow {
     fn note(&self, text: impl Into<gpui::SharedString>) -> Div {
         div()
             .py(self.scaled(3.0))
-            .line_height(self.scaled(19.0))
+            .line_height(self.scaled(DESCRIPTION_LINE_HEIGHT))
             .text_color(rgb(0x99_99_99))
             .child(text.into())
     }
@@ -123,7 +123,7 @@ impl ChatWindow {
                 div()
                     .flex_none()
                     .whitespace_nowrap()
-                    .when_some(column, |label, column| label.w(self.scaled(column)))
+                    .when_some(column, |label, column| label.min_w(self.scaled(column)))
                     .child(format!("{label}:")),
             )
             .child(self.text_field(path, hint, enabled, cx))
@@ -258,15 +258,22 @@ impl ChatWindow {
         let qualities = ["Choose", "Source", "High", "Medium", "Low", "Audio only"]
             .map(|name| (name.to_owned(), name))
             .to_vec();
+        // The native Linux font needs a wider QFormLayout label column.
+        let streamlink_column = if cfg!(any(target_os = "linux", target_os = "freebsd")) {
+            172.0
+        } else {
+            149.0
+        };
+        let unix = cfg!(any(target_os = "linux", target_os = "freebsd"));
         let links = |first: Stateful<Div>| {
             div()
                 .flex()
                 .gap(self.scaled(6.0))
-                .py(self.scaled(3.0))
+                .py(self.scaled(if unix { 2.0 } else { 3.0 }))
                 .child(first)
         };
         // the blank room a group leaves below it
-        let room = || div().h(self.scaled(27.0));
+        let room = || div().h(self.scaled(if unix { 23.0 } else { 27.0 }));
         div()
             .child(self.heading("Streamlink:"))
             .child(self.note(
@@ -294,7 +301,7 @@ impl ChatWindow {
                 "Chatterino expects the executable to be called \"{binary}\"."
             )))
             .child(self.field_row(
-                Some(149.0),
+                Some(streamlink_column),
                 "Custom streamlink path",
                 "/external/streamlink/customPath",
                 "Path to folder where Streamlink executable can be found",
@@ -310,7 +317,7 @@ impl ChatWindow {
                     .child(
                         div()
                             .flex_none()
-                            .w(self.scaled(149.0))
+                            .min_w(self.scaled(streamlink_column))
                             .child("Preferred quality:"),
                     )
                     // as wide as the boxes above and below
@@ -325,7 +332,7 @@ impl ChatWindow {
                     ))),
             )
             .child(self.field_row(
-                Some(149.0),
+                Some(streamlink_column),
                 "Additional options",
                 "/external/streamlink/options",
                 "",

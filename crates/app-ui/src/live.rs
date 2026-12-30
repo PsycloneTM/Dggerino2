@@ -2723,6 +2723,7 @@ impl ChatWindow {
         let content = div()
             .flex()
             .flex_col()
+            .font_family(crate::fonts::control_family())
             .gap(self.scaled(3.0))
             .px(self.scaled(8.0))
             .py(self.scaled(5.0))
@@ -3437,7 +3438,7 @@ impl ChatWindow {
             .flex_col()
             .bg(self.color("splits.background"))
             .text_color(self.color("messages.textColors.regular"))
-            .font_family(crate::fonts::DEFAULT_FAMILY)
+            .font_family(crate::fonts::drawing_family(crate::fonts::DEFAULT_FAMILY))
             .text_size(px(self
                 .appearance
                 .fonts
@@ -3501,6 +3502,7 @@ pub fn run_chat(start: Start, safe_mode: bool, is_installed: bool) {
     };
     let application = gpui_platform::application().with_assets(Icons);
     application.run(move |cx: &mut App| {
+        crate::fonts::configure_rendering(cx);
         cx.set_app_identity(platform::windows::APP_ID, "Dggerino");
         #[cfg(unix)]
         cx.spawn(async move |cx| {
@@ -3605,7 +3607,7 @@ pub(crate) fn open_chat(saved: Option<Saved>, replaced: Option<AnyWindowHandle>,
     // Before the chat connects, so that no image is asked for without a loader.
     let dirty = Arc::new(AtomicBool::new(false));
     let clock = emotes::start(dirty.clone(), cache_directory.clone());
-    let (bounds, display_id, out_of_bounds) = geometry::opening(placement, cx);
+    let (bounds, display_id, out_of_bounds) = geometry::opening(placement, appearance.scale, cx);
     // Opens the chat window with the given bounds, and then closes `replaced`. Split off
     // because gpui cannot move a window after it has opened: when the saved place is on no
     // display, the question that `WindowManager.cpp` asks before `window.show()` has to be

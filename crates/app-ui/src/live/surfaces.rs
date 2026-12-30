@@ -242,7 +242,7 @@ impl ChatWindow {
             .find(|popup| popup.id == id)
             .and_then(|popup| popup.placement);
         let (bounds, display_id) = if saved.is_some() {
-            let (bounds, display, _) = geometry::opening(saved, cx);
+            let (bounds, display, _) = geometry::opening(saved, self.appearance.scale, cx);
             (bounds, display)
         } else {
             let (width, height) = self.last_popup_size();

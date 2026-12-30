@@ -49,6 +49,7 @@ const INPUT_HEIGHT: f32 = if UNIX_CONTROLS { 22.0 } else { 25.0 };
 const COMBO_HEIGHT: f32 = if UNIX_CONTROLS { 23.0 } else { 25.0 };
 const CHECK_HEIGHT: f32 = if UNIX_CONTROLS { 25.0 } else { 27.0 };
 const BUTTON_HEIGHT: f32 = if UNIX_CONTROLS { 23.0 } else { 26.0 };
+pub(super) const DESCRIPTION_LINE_HEIGHT: f32 = if UNIX_CONTROLS { 17.0 } else { 19.0 };
 
 /// The shading of a button or a dropdown in Qt's Fusion style.
 pub(super) fn face() -> Background {
@@ -645,7 +646,7 @@ impl ChatWindow {
     fn description(&self) -> Div {
         div()
             .py(self.scaled(3.0))
-            .line_height(self.scaled(19.0))
+            .line_height(self.scaled(DESCRIPTION_LINE_HEIGHT))
             .text_color(rgb(0x99_99_99))
     }
 

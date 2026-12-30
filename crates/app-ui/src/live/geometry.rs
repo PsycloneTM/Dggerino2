@@ -51,10 +51,16 @@ pub(super) fn placement_of(state: WindowState, geometry: Rect) -> Option<Placeme
 /// position (`WindowManager.cpp` shows the same question).
 pub(super) fn opening(
     saved: Option<Placement>,
+    scale: f32,
     cx: &App,
 ) -> (WindowBounds, Option<DisplayId>, Option<Placement>) {
     let Some(Placement { state, geometry }) = saved else {
-        let bounds = Bounds::centered(None, size(px(500.0), px(700.0)), cx);
+        // Window.cpp sizes a new main window to 600 by 500, scaled before rounding.
+        let bounds = Bounds::centered(
+            None,
+            size(px((600.0 * scale).trunc()), px((500.0 * scale).trunc())),
+            cx,
+        );
         return (WindowBounds::Windowed(bounds), None, None);
     };
     #[allow(clippy::cast_precision_loss)]
@@ -189,5 +195,34 @@ impl ChatWindow {
             // fails only once the window is gone
             let _ = this.update(cx, |this: &mut Self, _| this.save_layout());
         }));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[gpui::test]
+    fn a_new_window_matches_cpp_and_a_saved_window_keeps_its_size(cx: &mut gpui::TestAppContext) {
+        cx.update(|cx| {
+            for scale in [1.0, 1.25] {
+                let (bounds, _, _) = opening(None, scale, cx);
+                assert_eq!(
+                    bounds.get_bounds().size,
+                    size(px(600.0 * scale), px(500.0 * scale))
+                );
+                let saved = Placement {
+                    state: WindowState::Normal,
+                    geometry: Rect {
+                        x: 10,
+                        y: 10,
+                        width: 420,
+                        height: 680,
+                    },
+                };
+                let (bounds, _, _) = opening(Some(saved), scale, cx);
+                assert_eq!(bounds.get_bounds().size, size(px(420.0), px(680.0)));
+            }
+        });
     }
 }
