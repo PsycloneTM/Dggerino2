@@ -207,3 +207,17 @@ Recommended order: UI-01/02/03 readability, shared tabbed-panel/control geometry
 General navigation and column proportions, main chat/banner fixtures, remaining
 dialogs/menus/overlays, then native platform confirmation. Preserve Rust's readable
 layouts throughout.
+
+## Implementation log on the local branch
+
+- `f04fc2e` saves the previously uncommitted fixes and the three comparison documents.
+- Unix font lookup now resolves and caches every requested family, including fonts
+  carried over from another OS, without rewriting the saved font name. If the
+  fontconfig query is unavailable, installed-font lookup remains available and the
+  text-rendering mode keeps the platform recommendation rather than forcing gray.
+  The Debian package requires the `fontconfig` command tools; the AppImage includes
+  `fc-match`. Package scripts have syntax validation; the resulting packages still
+  require runtime verification. The Flatpak runtime also needs a native check.
+- The font changes pass WSL2 app-ui Clippy and four font tests, including missing
+  family substitution and unavailable smoothing-query behaviour. Windows/macOS
+  font selection remains unchanged.

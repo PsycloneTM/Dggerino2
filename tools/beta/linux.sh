@@ -26,7 +26,7 @@ Package: dggerino-beta
 Version: $version
 Architecture: $arch
 Maintainer: Dggerino contributors <noreply@github.com>
-Depends: libc6 (>= $glibc), libgcc-s1, libasound2t64 | libasound2, libfontconfig1, libfreetype6, libwayland-client0, libxcb1, libxkbcommon-x11-0, libvulkan1, ca-certificates
+Depends: libc6 (>= $glibc), libgcc-s1, libasound2t64 | libasound2, fontconfig, libfontconfig1, libfreetype6, libwayland-client0, libxcb1, libxkbcommon-x11-0, libvulkan1, ca-certificates
 Description: Dggerino beta desktop client for destiny.gg chat
 EOF
 dpkg-deb --root-owner-group --build "$root" "beta/Dggerino-ubuntu-$(. /etc/os-release && echo "$VERSION_ID")-x86_64.deb"

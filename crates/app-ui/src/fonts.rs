@@ -45,48 +45,66 @@ pub(crate) const PX_PER_POINT: f32 = if cfg!(target_os = "macos") {
     96.0 / 72.0
 };
 
-/// Qt resolves Arial through fontconfig on Linux even when Arial itself is absent.
-/// Keep the saved family unchanged while drawing with an installed metric-compatible face.
+/// Resolve the requested family through the host's aliases without changing settings.
 pub(crate) fn drawing_family(family: &str) -> SharedString {
     #[cfg(any(target_os = "linux", target_os = "freebsd"))]
-    if family == "Arial" {
-        static ARIAL: std::sync::OnceLock<String> = std::sync::OnceLock::new();
-        return ARIAL
-            .get_or_init(|| {
-                // Respect distribution and user font aliases, as Qt's fontconfig
-                // backend does. The database fallback also works without fc-match.
-                if let Some(matched) = fontconfig_family("Arial") {
-                    return matched;
-                }
-                let mut database = fontdb::Database::new();
-                database.load_system_fonts();
-                let families = [
-                    fontdb::Family::Name("Arial"),
-                    fontdb::Family::Name("Arimo"),
-                    fontdb::Family::Name("Liberation Sans"),
-                    fontdb::Family::Name("Nimbus Sans"),
-                    fontdb::Family::SansSerif,
-                    fontdb::Family::Name("DejaVu Sans"),
-                ];
-                database
-                    .query(&fontdb::Query {
-                        families: &families,
-                        ..fontdb::Query::default()
-                    })
-                    .and_then(|id| database.face(id))
-                    .and_then(|face| face.families.first())
-                    .map_or_else(|| family.to_owned(), |(name, _)| name.clone())
+    {
+        use std::{
+            collections::HashMap,
+            sync::{Mutex, OnceLock},
+        };
+        static FAMILIES: OnceLock<Mutex<HashMap<String, String>>> = OnceLock::new();
+        let mut families = FAMILIES
+            .get_or_init(Mutex::default)
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        families
+            .entry(family.to_owned())
+            .or_insert_with(|| {
+                fontconfig_family(family).unwrap_or_else(|| installed_family(family))
             })
             .clone()
-            .into();
+            .into()
     }
+    #[cfg(not(any(target_os = "linux", target_os = "freebsd")))]
     family.to_owned().into()
+}
+
+#[cfg(any(target_os = "linux", target_os = "freebsd"))]
+fn installed_family(family: &str) -> String {
+    static DATABASE: std::sync::OnceLock<fontdb::Database> = std::sync::OnceLock::new();
+    let database = DATABASE.get_or_init(|| {
+        let mut database = fontdb::Database::new();
+        database.load_system_fonts();
+        database
+    });
+    let mut families = vec![fontdb::Family::Name(family)];
+    if family == "Arial" {
+        families.extend([
+            fontdb::Family::Name("Arimo"),
+            fontdb::Family::Name("Liberation Sans"),
+            fontdb::Family::Name("Nimbus Sans"),
+        ]);
+    }
+    families.extend([
+        fontdb::Family::SansSerif,
+        fontdb::Family::Name("DejaVu Sans"),
+        fontdb::Family::Name("Liberation Sans"),
+    ]);
+    database
+        .query(&fontdb::Query {
+            families: &families,
+            ..fontdb::Query::default()
+        })
+        .and_then(|id| database.face(id))
+        .and_then(|face| face.families.first())
+        .map_or_else(|| family.to_owned(), |(name, _)| name.clone())
 }
 
 #[cfg(any(target_os = "linux", target_os = "freebsd"))]
 fn fontconfig_family(family: &str) -> Option<String> {
     let output = std::process::Command::new("fc-match")
-        .args(["--format=%{family[0]}", family])
+        .args(["--format=%{family[0]}", "--", family])
         .output()
         .ok()?;
     if !output.status.success() {
@@ -144,21 +162,24 @@ pub(crate) fn configure_rendering(cx: &mut gpui::App) {
             .ok()
             .filter(|output| output.status.success())
             .map(|output| String::from_utf8_lossy(&output.stdout).trim().to_owned());
-        cx.set_text_rendering_mode(rendering_mode(rgba.as_deref()));
+        if let Some(mode) = rendering_mode(rgba.as_deref()) {
+            cx.set_text_rendering_mode(mode);
+        }
     }
     #[cfg(not(any(target_os = "linux", target_os = "freebsd")))]
     let _ = cx;
 }
 
 #[cfg(any(target_os = "linux", target_os = "freebsd"))]
-fn rendering_mode(rgba: Option<&str>) -> gpui::TextRenderingMode {
+fn rendering_mode(rgba: Option<&str>) -> Option<gpui::TextRenderingMode> {
     // FC_RGBA_RGB/BGR/VRGB/VBGR are 1..=4; NONE is 5 and UNKNOWN is 0.
-    match rgba {
-        Some("1" | "2" | "3" | "4" | "rgb" | "bgr" | "vrgb" | "vbgr") => {
+    // When fontconfig cannot be queried, retain the platform's recommended mode.
+    Some(match rgba? {
+        "1" | "2" | "3" | "4" | "rgb" | "bgr" | "vrgb" | "vbgr" => {
             gpui::TextRenderingMode::Subpixel
         }
         _ => gpui::TextRenderingMode::Grayscale,
-    }
+    })
 }
 
 /// The font settings (`/appearance/currentFont*` and `/appearance/boldScale`).
@@ -295,15 +316,34 @@ mod tests {
     #[cfg(any(target_os = "linux", target_os = "freebsd"))]
     #[test]
     fn text_rendering_follows_fontconfig_lcd_settings() {
-        for value in [None, Some(""), Some("0"), Some("5"), Some("none")] {
-            assert_eq!(rendering_mode(value), gpui::TextRenderingMode::Grayscale);
+        assert_eq!(rendering_mode(None), None);
+        for value in [Some(""), Some("0"), Some("5"), Some("none")] {
+            assert_eq!(
+                rendering_mode(value),
+                Some(gpui::TextRenderingMode::Grayscale)
+            );
         }
         for value in ["1", "2", "3", "4", "rgb", "bgr", "vrgb", "vbgr"] {
             assert_eq!(
                 rendering_mode(Some(value)),
-                gpui::TextRenderingMode::Subpixel
+                Some(gpui::TextRenderingMode::Subpixel)
             );
         }
+    }
+
+    #[cfg(any(target_os = "linux", target_os = "freebsd"))]
+    #[test]
+    fn a_missing_chat_font_is_substituted_without_changing_the_setting() {
+        let family = "Dggerino test font that is not installed";
+        let settings = FontSettings {
+            family: family.into(),
+            ..FontSettings::default()
+        };
+        let expected = fontconfig_family(family).unwrap_or_else(|| installed_family(family));
+        let (resolved, _) = settings.resolve(FontStyle::ChatMedium, 1.0);
+        assert_eq!(resolved.family, SharedString::from(expected));
+        assert_eq!(settings.family.as_ref(), family);
+        assert_ne!(resolved.family, settings.family);
     }
 
     #[test]
