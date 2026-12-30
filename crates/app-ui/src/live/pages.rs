@@ -2,12 +2,15 @@
 //! The Live Notifications, External tools, Plugins and About pages, laid out as C++ has them.
 
 use gpui::prelude::*;
-use gpui::{ClickEvent, Context, Div, PathPromptOptions, Stateful, div, img, rgb};
+use gpui::{
+    ClickEvent, Context, Div, FontWeight, HighlightStyle, InteractiveText, PathPromptOptions,
+    SharedString, Stateful, StyledText, UnderlineStyle, div, img, px, rgb,
+};
 use serde_json::Value;
 
 use super::ChatWindow;
 use super::notifications::{SHORTCUT, creates_shortcut};
-use super::settings::{DESCRIPTION_LINE_HEIGHT, explained};
+use super::settings::{DESCRIPTION_LINE_HEIGHT, UNIX_CONTROLS, explained};
 
 pub(super) const CHANNELS: &str = "/notifications/twitch";
 pub(super) const CACHE_PATH: &str = "/cache/path";
@@ -26,6 +29,80 @@ pub(super) const UPLOAD_DELETE: &str = "/external/imageUploader/deletionLink";
 pub(super) const DICTIONARY: &str = "/behaviour/spellChecking/defaultDictionary";
 pub(super) const SPELLING: &str = "/behaviour/spellChecking/enabled";
 pub(super) const SUGGESTIONS: &str = "/behaviour/spellChecking/suggestions/count";
+
+/// The colour of links in the palette of the C++ application.
+const PALETTE_LINK: u32 = 0x2a_82_da;
+/// The people on the About page.
+const CONTRIBUTORS: &str = include_str!("../../../../resources/contributors.txt");
+/// The lines of "Attributions...": the text, and the words in it that are links.
+type Attribution = (&'static str, &'static [(&'static str, &'static str)]);
+const ATTRIBUTIONS: [Attribution; 8] = [
+    (
+        "Twemoji emojis provided by Twitter's Twemoji",
+        &[("Twitter's Twemoji", "https://github.com/twitter/twemoji")],
+    ),
+    (
+        "Facebook emojis provided by Facebook",
+        &[("Facebook", "https://facebook.com")],
+    ),
+    (
+        "Apple emojis provided by Apple",
+        &[("Apple", "https://apple.com")],
+    ),
+    (
+        "Google emojis provided by Google",
+        &[("Google", "https://google.com")],
+    ),
+    (
+        "Emoji datasource provided by Cal Henderson (show license)",
+        &[
+            ("Cal Henderson", "https://www.iamcal.com/"),
+            (
+                "show license",
+                "https://github.com/iamcal/emoji-data/blob/master/LICENSE",
+            ),
+        ],
+    ),
+    (
+        "Sadiquecat C4 Harmonic by freesound.org/people/Sadiquecat",
+        &[
+            (
+                "Sadiquecat C4 Harmonic",
+                "https://freesound.org/people/Sadiquecat/sounds/865918/",
+            ),
+            (
+                "freesound.org/people/Sadiquecat",
+                "https://freesound.org/people/Sadiquecat/",
+            ),
+        ],
+    ),
+    (
+        "CAT-FOX_Alex FX-Jump 3 by freesound.org/people/CAT-FOX_ALEX",
+        &[
+            (
+                "CAT-FOX_Alex FX-Jump 3",
+                "https://freesound.org/people/CAT-FOX_ALEX/sounds/859006/",
+            ),
+            (
+                "freesound.org/people/CAT-FOX_ALEX",
+                "https://freesound.org/people/CAT-FOX_ALEX/",
+            ),
+        ],
+    ),
+    (
+        "Notification Sound by freesound.org/people/yfjesse",
+        &[
+            (
+                "Notification Sound",
+                "https://freesound.org/people/yfjesse/sounds/235911/",
+            ),
+            (
+                "freesound.org/people/yfjesse",
+                "https://freesound.org/people/yfjesse/",
+            ),
+        ],
+    ),
+];
 
 /// The values these pages edit, and what C++ starts them at.
 pub(super) fn defaults() -> Vec<(&'static str, Value)> {
@@ -97,7 +174,7 @@ impl ChatWindow {
         div()
             .id(label)
             .cursor_pointer()
-            .text_color(self.color("accent"))
+            .text_color(rgb(PALETTE_LINK))
             .underline()
             .child(label)
             .on_click(move |_, _, cx| cx.open_url(url))
@@ -171,12 +248,17 @@ impl ChatWindow {
             .unwrap_or("Don't open");
         let options = div()
             .child(
-                "You can be informed when certain channels go live. You must be logged in to \
-                 receive live notifications.",
+                // Qt fits this on one line; the text is a pixel wider here
+                div()
+                    .when(UNIX_CONTROLS, |line| line.mr(-self.scaled(6.0)))
+                    .child(
+                        "You can be informed when certain channels go live. You must be logged in \
+                         to receive live notifications.",
+                    ),
             )
             .child("You can be informed in multiple ways:")
             // the gap of the C++ layout before its first box
-            .child(div().h(self.scaled(5.0)))
+            .child(div().h(self.scaled(if UNIX_CONTROLS { 3.0 } else { 5.0 })))
             .child(self.flag("/notifications/enableFlashTaskbar", "Flash taskbar", cx))
             .child(self.flag(
                 "/notifications/enablePlaySound",
@@ -237,7 +319,7 @@ impl ChatWindow {
                     .child(self.flag("/notifications/customPlaySound", "Custom sound", cx))
                     .child(
                         self.settings_button("select-sound", "Select custom sound file", true)
-                            .w(self.scaled(356.0))
+                            .w(self.scaled(if UNIX_CONTROLS { 365.0 } else { 356.0 }))
                             .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
                                 this.choose_sound(cx);
                             })),
@@ -259,17 +341,13 @@ impl ChatWindow {
             .map(|name| (name.to_owned(), name))
             .to_vec();
         // The native Linux font needs a wider QFormLayout label column.
-        let streamlink_column = if cfg!(any(target_os = "linux", target_os = "freebsd")) {
-            172.0
-        } else {
-            149.0
-        };
-        let unix = cfg!(any(target_os = "linux", target_os = "freebsd"));
+        let streamlink_column = if UNIX_CONTROLS { 172.0 } else { 149.0 };
+        let unix = UNIX_CONTROLS;
         let links = |first: Stateful<Div>| {
             div()
                 .flex()
-                .gap(self.scaled(6.0))
-                .py(self.scaled(if unix { 2.0 } else { 3.0 }))
+                .gap(self.scaled(if unix { 4.5 } else { 6.0 }))
+                .py(self.scaled(3.0))
                 .child(first)
         };
         // the blank room a group leaves below it
@@ -502,12 +580,20 @@ impl ChatWindow {
             )
     }
 
-    fn group(&self, title: &'static str, body: Div) -> Div {
-        div().pt(self.scaled(8.0)).child(title).child(
-            body.p(self.scaled(16.0))
-                .border_1()
-                .border_color(rgb(0x22_22_22)),
-        )
+    fn group(&self, title: &'static str, padding: f32, body: Div) -> Div {
+        div()
+            .pt(self.scaled(if UNIX_CONTROLS { 7.0 } else { 8.0 }))
+            .child(title)
+            .child(
+                body.p(self.scaled(padding))
+                    .py(self.scaled(if UNIX_CONTROLS {
+                        padding + 1.0
+                    } else {
+                        padding
+                    }))
+                    .border_1()
+                    .border_color(rgb(0x22_22_22)),
+            )
     }
 
     pub(super) fn plugins_page(&self) -> Div {
@@ -516,6 +602,7 @@ impl ChatWindow {
             .px(self.scaled(8.0))
             .child(self.group(
                 "General plugin settings",
+                if UNIX_CONTROLS { 10.0 } else { 16.0 },
                 div().child(
                     "Plugins aren't part of this version, so Lua plugins made for Chatterino won't \
                  load. Your plugin files and settings are left as they are.",
@@ -523,82 +610,241 @@ impl ChatWindow {
             ))
     }
 
-    pub(super) fn about_page(&self) -> Div {
-        let directory = self
-            .settings_file
-            .as_ref()
-            .and_then(|file| file.parent())
-            .map(std::path::Path::to_path_buf);
-        let line = |before: &'static str, label: &'static str, url: &'static str| {
-            div()
-                .flex()
-                .gap(self.scaled(4.0))
-                .child(before)
-                .child(self.link(label, url))
-        };
-        let mut version = div()
-            .child(app_core::version::full_version())
-            .child(format!(
-                "Running on {} ({})",
-                std::env::consts::OS,
-                std::env::consts::ARCH
-            ));
+    /// A line of text in which some words are links, each found by its words.
+    fn linked_line(
+        &self,
+        id: &'static str,
+        text: impl Into<SharedString>,
+        links: &[(&str, &'static str)],
+    ) -> Div {
+        let text: SharedString = text.into();
+        let (ranges, urls): (Vec<_>, Vec<_>) = links
+            .iter()
+            .filter_map(|&(words, url)| text.rfind(words).map(|at| (at..at + words.len(), url)))
+            .unzip();
+        let styled = StyledText::new(text)
+            .with_highlights(ranges.iter().map(|range| (range.clone(), link_style())));
+        div()
+            .line_height(self.scaled(DESCRIPTION_LINE_HEIGHT))
+            .child(
+                InteractiveText::new(id, styled)
+                    .on_click(ranges, move |index, _, cx| cx.open_url(urls[index])),
+            )
+    }
+
+    /// What this is, what it runs on and where its settings are.
+    fn version_text(&self) -> Div {
+        let mut text = format!(
+            "{}\nRunning on {} ({})",
+            app_core::version::full_version(),
+            std::env::consts::OS,
+            std::env::consts::ARCH
+        );
+        let directory = self.settings_file.as_ref().and_then(|file| file.parent());
+        let mut link = Vec::new();
         if let Some(directory) = directory {
-            version = version
+            text.push_str("\n\nYour settings directory is located at ");
+            let start = text.len();
+            text.push_str(&directory.display().to_string());
+            link.push(start..text.len());
+            text.push('.');
+        }
+        let directory = directory.map(std::path::Path::to_path_buf);
+        let styled = StyledText::new(text)
+            .with_highlights(link.iter().map(|range| (range.clone(), link_style())));
+        div()
+            .line_height(self.scaled(DESCRIPTION_LINE_HEIGHT))
+            .child(
+                InteractiveText::new("version", styled).on_click(link, move |_, _, cx| {
+                    if let Some(directory) = &directory {
+                        cx.reveal_path(directory);
+                    }
+                }),
+            )
+    }
+
+    /// The people who worked on this (`FlowLayout` in the C++): a heading for each part, and
+    /// below it their pictures and names.
+    fn people(&self) -> Div {
+        let mut list = div().flex().flex_col();
+        for (index, part) in contributors(CONTRIBUTORS).into_iter().enumerate() {
+            let people = part.people.into_iter().map(|person| {
+                div()
+                    .id(person.name)
+                    .flex()
+                    .flex_col()
+                    .items_center()
+                    .gap(self.scaled(6.0))
+                    .child(img(person.avatar).size(self.scaled(64.0)))
+                    .child(
+                        div()
+                            .id(person.url)
+                            .cursor_pointer()
+                            .line_height(self.scaled(DESCRIPTION_LINE_HEIGHT))
+                            .text_color(rgb(PALETTE_LINK))
+                            .underline()
+                            .child(person.name)
+                            .on_click(move |_, _, cx| cx.open_url(person.url)),
+                    )
+                    .map(|person_box| explained(person_box, person.url))
+            });
+            list = list
+                .when(index > 0, |list| {
+                    list.child(div().h(self.scaled(20.0)).flex_none())
+                })
                 .child(
                     div()
-                        .pt(self.scaled(12.0))
-                        .child("Your settings directory is located at"),
+                        .pb(self.scaled(8.0))
+                        .text_size(self.scaled(28.0))
+                        .line_height(self.scaled(33.0))
+                        .font_weight(FontWeight::BOLD)
+                        .child(part.title),
                 )
                 .child(
                     div()
-                        .id("settings-directory")
-                        .cursor_pointer()
-                        .text_color(self.color("accent"))
-                        .underline()
-                        .child(directory.display().to_string())
-                        .on_click(move |_, _, cx| cx.reveal_path(&directory)),
+                        .flex()
+                        .flex_wrap()
+                        .gap(self.scaled(6.0))
+                        .children(people),
                 );
         }
+        list
+    }
+
+    pub(super) fn about_page(&self) -> Div {
+        // the rows of a `QVBoxLayout`
+        let lines = || div().flex().flex_col().gap(self.scaled(6.0));
+        let padding = if UNIX_CONTROLS { 19.0 } else { 16.0 };
+        let about = [
+            (
+                "Chatterino Wiki can be found here",
+                "here",
+                "https://wiki.chatterino.com",
+            ),
+            (
+                "All about Chatterino's features",
+                "features",
+                "https://chatterino.com/#features",
+            ),
+            (
+                "Join the official Chatterino Discord",
+                "Discord",
+                "https://discord.gg/7Y5AYhAK4z",
+            ),
+            (
+                "Join the official DGG Discord",
+                "Discord",
+                "https://discord.com/invite/destiny",
+            ),
+        ];
+        let about = about.map(|(text, words, url)| self.linked_line(text, text, &[(words, url)]));
+        let attributions = ATTRIBUTIONS.map(|(text, links)| self.linked_line(text, text, links));
         div()
+            // `PIXMAP_WIDTH`, and the height that keeps the picture's shape
             .child(
                 img("settings/aboutlogo.png")
-                    .w(self.scaled(470.0))
-                    .h(self.scaled(110.0)),
+                    .w(self.scaled(500.0))
+                    .h(self.scaled(104.0)),
             )
-            .child(self.group("Version", version))
-            .child(
-                self.group(
-                    "About Chatterino…",
-                    div()
-                        .child(line(
-                            "Chatterino Wiki can be found",
-                            "here",
-                            "https://wiki.chatterino.com",
-                        ))
-                        .child(line(
-                            "All about Chatterino's",
-                            "features",
-                            "https://chatterino.com/#features",
-                        ))
-                        .child(line(
-                            "Join the official Chatterino",
-                            "Discord",
-                            "https://discord.gg/7Y5AYhAK4z",
-                        ))
-                        .child(line(
-                            "Join the official DGG",
-                            "Destiny Discord",
-                            "https://discord.com/invite/destiny",
-                        )),
-                ),
-            )
+            .child(self.group("Version", padding, self.version_text()))
+            .child(self.group("About Chatterino...", padding, lines().children(about)))
             .child(self.group(
-                "Open source software used",
+                "Open source software used...",
+                padding,
                 div().child(
                     "Built with Rust and GPUI. The licenses are in the LICENSES folder of the \
                      source.",
                 ),
             ))
+            .child(self.group("Attributions...", padding, lines().children(attributions)))
+            .child(self.group("People", padding, self.people()))
+    }
+}
+
+fn link_style() -> HighlightStyle {
+    HighlightStyle {
+        color: Some(rgb(PALETTE_LINK).into()),
+        underline: Some(UnderlineStyle {
+            thickness: px(1.0),
+            ..Default::default()
+        }),
+        ..Default::default()
+    }
+}
+
+/// Someone on the About page.
+struct Contributor {
+    name: &'static str,
+    url: &'static str,
+    /// Below `resources/`.
+    avatar: &'static str,
+}
+
+/// A heading of `contributors.txt` and the people below it.
+struct Contributors {
+    title: &'static str,
+    people: Vec<Contributor>,
+}
+
+/// Reads the list of people as `AboutPage` does.
+fn contributors(text: &'static str) -> Vec<Contributors> {
+    let mut parts: Vec<Contributors> = Vec::new();
+    for line in text.lines() {
+        if line.is_empty() || line.starts_with('#') {
+            continue;
+        }
+        if let Some(title) = line.strip_prefix("@header") {
+            parts.push(Contributors {
+                title: title.trim(),
+                people: Vec::new(),
+            });
+            continue;
+        }
+        let fields: Vec<_> = line.split('|').map(str::trim).collect();
+        let (&[name, url, avatar], Some(part)) = (fields.as_slice(), parts.last_mut()) else {
+            tracing::warn!(line, "missing parts in the list of contributors");
+            continue;
+        };
+        let avatar = avatar.strip_prefix(":/").unwrap_or("avatars/anon.png");
+        part.people.push(Contributor { name, url, avatar });
+    }
+    parts
+}
+
+#[cfg(test)]
+mod tests {
+    use gpui::AssetSource;
+
+    use super::*;
+
+    /// `Contributors.AvatarsReadable`
+    #[test]
+    fn contributors_have_readable_avatars() {
+        let parts = contributors(CONTRIBUTORS);
+        let lines = CONTRIBUTORS
+            .lines()
+            .filter(|line| !line.is_empty() && !line.starts_with(['#', '@']));
+        let people: Vec<_> = parts.iter().flat_map(|part| &part.people).collect();
+        assert_eq!(people.len(), lines.count());
+        let titles: Vec<_> = parts.iter().map(|part| part.title).collect();
+        assert_eq!(titles[..2], ["Maintainers", "Collaborators"]);
+        let paths = people.iter().map(|person| person.avatar);
+        for path in paths.chain(["avatars/anon.png"]) {
+            let data = crate::icons::Icons.load(path);
+            let data = data.ok().flatten();
+            assert!(
+                data.is_some_and(|data| image::load_from_memory(&data).is_ok()),
+                "{path} can't be read"
+            );
+        }
+    }
+
+    #[test]
+    fn the_words_of_every_link_are_in_its_line() {
+        for (text, links) in ATTRIBUTIONS {
+            for (words, _) in links {
+                assert!(text.contains(words), "{words:?} is not in {text:?}");
+            }
+        }
     }
 }

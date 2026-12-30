@@ -23,7 +23,7 @@ use super::ChatWindow;
 use super::lists::{FAVOURITE_EMOJIS, FAVOURITE_EMOTES};
 use super::moderation::ACTIONS;
 use super::pages::{self, CACHE_PATH, CHANNELS};
-use super::settings::{DESCRIPTION_LINE_HEIGHT, Page};
+use super::settings::{DESCRIPTION_LINE_HEIGHT, Page, UNIX_CONTROLS};
 use crate::appearance::{FONT_FAMILY, LINE_COLOR, SEARCH_NAME, SEARCH_URL};
 use chat_rules::highlights::SavedHighlight;
 
@@ -633,7 +633,7 @@ impl ChatWindow {
     pub(super) fn settings_button(
         &self,
         id: &'static str,
-        label: &'static str,
+        label: impl IntoElement,
         enabled: bool,
     ) -> Stateful<Div> {
         div()
@@ -888,7 +888,7 @@ impl ChatWindow {
             .gap(self.scaled(if unix { 6.0 } else { 8.0 }))
             .px(self.scaled(if unix { 0.0 } else { 1.0 }))
             .pt(self.scaled(if unix { 0.0 } else { 3.0 }))
-            .pb(self.scaled(if unix { 6.0 } else { 7.0 }))
+            .pb(self.scaled(7.0))
             .child(
                 self.settings_button("add-row", "Add", true)
                     .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
@@ -1014,7 +1014,9 @@ impl ChatWindow {
             .map(|column| column.title.lines().count())
             .max();
         let tall = if lines == Some(2) {
-            41.0
+            if UNIX_CONTROLS { 38.0 } else { 41.0 }
+        } else if UNIX_CONTROLS {
+            HEADER_HEIGHT - 2.0
         } else {
             HEADER_HEIGHT
         };
@@ -1243,7 +1245,7 @@ impl ChatWindow {
             .items_center()
             .gap(self.scaled(6.0))
             .pt(self.scaled(3.0))
-            .pb(self.scaled(4.0))
+            .pb(self.scaled(if UNIX_CONTROLS { 3.0 } else { 4.0 }))
             .child(self.settings_check(on))
             .child(label);
         if !enabled {
@@ -1351,7 +1353,7 @@ impl ChatWindow {
                     .flex_none()
                     .gap(self.scaled(8.0))
                     .px(self.scaled(1.0))
-                    .pt(self.scaled(8.0))
+                    .pt(self.scaled(if UNIX_CONTROLS { 7.0 } else { 8.0 }))
                     .pb(self.scaled(6.0))
                     .child(
                         self.settings_button("log-directory", "Select log directory", true)
@@ -1373,8 +1375,8 @@ impl ChatWindow {
             )
             .child(
                 self.row()
-                    .mt(self.scaled(4.0))
-                    .pb(self.scaled(3.0))
+                    .mt(self.scaled(if UNIX_CONTROLS { 3.0 } else { 4.0 }))
+                    .pb(self.scaled(if UNIX_CONTROLS { 4.0 } else { 3.0 }))
                     .mr(self.scaled(1.0))
                     .child("Log file timestamp format:")
                     .child(
@@ -1395,7 +1397,10 @@ impl ChatWindow {
                 logging,
                 cx,
             ))
-            .child(self.table(LOG_CHANNELS, cx).mt(self.scaled(2.0)))
+            .child(
+                self.table(LOG_CHANNELS, cx)
+                    .mt(self.scaled(if UNIX_CONTROLS { 4.0 } else { 2.0 })),
+            )
     }
 
     /// The "Users" tab of the ignores. Twitch's list of blocked users is empty for a guest.
@@ -1491,7 +1496,7 @@ impl ChatWindow {
                         .flex()
                         .flex_none()
                         .pt(self.scaled(6.0))
-                        .gap(self.scaled(16.0))
+                        .gap(self.scaled(if UNIX_CONTROLS { 22.0 } else { 16.0 }))
                         .text_color(rgb(0xbb_bb_bb))
                         .child("{1} => first word")
                         .child("{1+} => first word and after")
@@ -1545,6 +1550,7 @@ impl ChatWindow {
                 root.child(self.tab_pages(&["Messages", "Users"], content, cx))
             }
             Page::Filters => root
+                .when(UNIX_CONTROLS, |root| root.pb(self.scaled(7.0)))
                 .child(note(
                     "Selectively display messages in Splits using channel filters. Set filters \
                      under a Split menu.",
@@ -1555,7 +1561,7 @@ impl ChatWindow {
             // one more margin than the others have
             Page::Hotkeys => root
                 .p(self.scaled(9.0))
-                .pt(self.scaled(17.0))
+                .pt(self.scaled(if UNIX_CONTROLS { 20.0 } else { 17.0 }))
                 .pb(self.scaled(18.0))
                 .child(self.table(HOTKEYS, cx)),
             Page::Moderation => {

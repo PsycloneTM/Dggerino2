@@ -44,10 +44,12 @@ const SECTION_GAP: f32 = 28.0;
 /// The height of a section's heading.
 const HEADING_HEIGHT: f32 = 32.0;
 // Qt Fusion's controls in the Linux reference captures are shorter than on Windows.
-const UNIX_CONTROLS: bool = cfg!(any(target_os = "linux", target_os = "freebsd"));
+pub(super) const UNIX_CONTROLS: bool = cfg!(any(target_os = "linux", target_os = "freebsd"));
 const INPUT_HEIGHT: f32 = if UNIX_CONTROLS { 22.0 } else { 25.0 };
 const COMBO_HEIGHT: f32 = if UNIX_CONTROLS { 23.0 } else { 25.0 };
-const CHECK_HEIGHT: f32 = if UNIX_CONTROLS { 24.0 } else { 27.0 };
+const CHECK_HEIGHT: f32 = if UNIX_CONTROLS { 23.0 } else { 27.0 };
+/// The same with an info icon, which makes the row a little taller on Linux.
+const HINTED_CHECK_HEIGHT: f32 = if UNIX_CONTROLS { 25.0 } else { 27.0 };
 const BUTTON_HEIGHT: f32 = if UNIX_CONTROLS { 23.0 } else { 26.0 };
 pub(super) const DESCRIPTION_LINE_HEIGHT: f32 = if UNIX_CONTROLS { 17.0 } else { 19.0 };
 
@@ -1701,7 +1703,8 @@ impl ChatWindow {
         };
         // The row's own element keeps the click area to the box and its label.
         div().flex().child(
-            row.when_some(general_tips::of(label).filter(|_| hint), explained)
+            row.when(hint, |row| row.min_h(self.scaled(HINTED_CHECK_HEIGHT)))
+                .when_some(general_tips::of(label).filter(|_| hint), explained)
                 .children(hint.then(|| self.hint(10.0))),
         )
     }
@@ -1772,7 +1775,12 @@ impl ChatWindow {
         let dgg = accounts.iter();
         let dgg = dgg.map(|account| account.display_name().to_owned());
         let sites = [("Twitch", twitch), ("Kick", kick), ("Dgg", dgg.collect())];
-        let mut list = div().min_h(self.scaled(448.0)).bg(rgb(0x33_33_33));
+        let mut list = div()
+            .flex_1()
+            .min_h(self.scaled(448.0))
+            // the frame of the list, which has its colour, is outside the page's margin
+            .when(UNIX_CONTROLS, |list| list.m(-self.scaled(1.0)))
+            .bg(rgb(0x33_33_33));
         let mut index = 0;
         for (name, accounts) in sites {
             if !accounts.is_empty() {
@@ -1783,7 +1791,14 @@ impl ChatWindow {
                 index += 1;
             }
         }
-        div().child(buttons).child(list)
+        // the list takes the room that is left, as in C++
+        div()
+            .flex()
+            .flex_col()
+            .min_h_full()
+            .pb(self.scaled(if UNIX_CONTROLS { 10.0 } else { 9.0 }))
+            .child(buttons.flex_none())
+            .child(list)
     }
 
     pub(super) fn settings_body(&self, cx: &mut Context<Self>) -> Div {
@@ -1864,7 +1879,7 @@ impl ChatWindow {
                     Page::General => content.children(self.general_sections(cx)),
                     _ => content.child(self.external_tools_page(cx)),
                 }),
-            Page::Accounts => content.child(self.accounts_page(cx)),
+            Page::Accounts => content.h_full().child(self.accounts_page(cx)),
             Page::Nicknames
             | Page::Commands
             | Page::Highlights
@@ -1874,7 +1889,11 @@ impl ChatWindow {
             | Page::Moderation => content.h_full().child(self.table_page(shown, cx)),
             Page::LiveNotifications => content.h_full().child(self.notifications_page(cx)),
             Page::Plugins => content.child(self.plugins_page()),
-            Page::About => content.child(self.about_page()),
+            Page::About => content
+                .h_full()
+                .pt(self.scaled(8.0))
+                .track_scroll(&self.settings_scroll)
+                .child(self.about_page()),
         };
         // both scroll in a panel with a scrollbar of its own
         let panel = general || shown == Page::ExternalTools;
@@ -1887,6 +1906,16 @@ impl ChatWindow {
                 // C++ keeps the scrollbar of External tools further in
                 .when(!general, |panel| panel.pr(self.scaled(17.0)))
                 .py(self.scaled(19.0))
+                .child(content)
+                .child(self.scrollbar(&self.settings_scroll, &self.settings_drag, 20.0))
+        } else if shown == Page::About {
+            div()
+                .flex_1()
+                .min_w_0()
+                .flex()
+                .pr(self.scaled(9.0))
+                .pt(self.scaled(11.0))
+                .pb(self.scaled(9.0))
                 .child(content)
                 .child(self.scrollbar(&self.settings_scroll, &self.settings_drag, 20.0))
         } else {

@@ -17,7 +17,7 @@ use Arial 11, resolved here by fontconfig to Nimbus Sans. Main windows are 600 b
 500 at scale 1; paired settings captures are 931 by 600. Earlier DejaVu chat-font
 captures were diagnostic and are superseded by the factory captures.
 
-The local screenshot gallery is `Downloads/Dggerino-ui-comparison/index.html`.
+The local screenshot gallery is `ui-comparison/index.html` in the main folder (`Downloads/Dggerino2-main`), outside Git.
 It includes all 13 initial settings pages, 11 General section anchors, channel
 picker pages and the main DGG banner/chat view. The plan distinguishes observed
 findings, local corrections, accepted differences and unverified surfaces.

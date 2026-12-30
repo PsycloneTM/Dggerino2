@@ -516,7 +516,7 @@ Every C++ test **case** (`TEST/TEST_F/TEST_P`) is in scope for porting unless it
 | `tests/src/ChatterSet.cpp` | 3 | chat-model | WP-103 | DONE |
 | `tests/src/ColorInput.cpp` | 1 | app-ui | WP-303 | PORTED (the case as a unit test in `live/dialogs.rs`) |
 | `tests/src/Commands.cpp` | 5 | chat-rules | WP-305 | PORTED (`E2E` is `commands::end_to_end` in `twitch-chat/tests/server.rs`) |
-| `tests/src/Contributors.cpp` | 1 | app-ui | WP-303 | TODO |
+| `tests/src/Contributors.cpp` | 1 | app-ui | WP-303 | PORTED (the case as a unit test in `live/pages.rs`) |
 | `tests/src/DggAccount.cpp` | 2 | dgg | WP-106 | DONE |
 | `tests/src/DggEmoteCss.cpp` | 51 | emote-css | WP-104 | DONE |
 | `tests/src/DggFrame.cpp` | 8 | dgg | WP-106 | DONE |
