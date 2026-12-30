@@ -783,6 +783,11 @@ impl ChatWindow {
                 bounds.origin -= point(px(10.0), px(10.0));
             }
         }
+        // `Split::showViewerList` gives the corner of the frame, and GPUI on Windows takes the
+        // corner of what is inside it.
+        if cfg!(windows) && kind == PopupKind::List(PanelKind::Viewers) {
+            bounds.origin.y += px(TITLE_HEIGHT - FRAME_SHIFT);
+        }
         // Qt keeps the title bar of a new window on the display.
         if !frameless && !cfg!(target_os = "macos") {
             let top = super::geometry::top_of_display(bounds, cx);
