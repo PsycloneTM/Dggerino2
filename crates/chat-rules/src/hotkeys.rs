@@ -532,8 +532,8 @@ fn build_action_definitions() -> ActionDefinitionsMap {
                 min_count_arguments: 1,
                 max_count_arguments: 1,
                 possible_arguments: vec![
-                    ("With selection".into(), vec!["withSelection".into()]),
-                    ("Without selection".into(), vec!["withoutSelection".into()]),
+                    ("No".into(), vec!["withoutSelection".into()]),
+                    ("Yes".into(), vec!["withSelection".into()]),
                 ],
                 arguments_prompt: "Select text from cursor to start:".into(),
                 ..Default::default()
@@ -547,8 +547,8 @@ fn build_action_definitions() -> ActionDefinitionsMap {
                 min_count_arguments: 1,
                 max_count_arguments: 1,
                 possible_arguments: vec![
-                    ("With selection".into(), vec!["withSelection".into()]),
-                    ("Without selection".into(), vec!["withoutSelection".into()]),
+                    ("No".into(), vec!["withoutSelection".into()]),
+                    ("Yes".into(), vec!["withSelection".into()]),
                 ],
                 arguments_prompt: "Select text from cursor to end:".into(),
                 ..Default::default()

@@ -128,7 +128,7 @@ impl PopupKind {
         }
     }
 
-    fn size(self) -> (f32, f32) {
+    pub(super) fn size(self) -> (f32, f32) {
         match self {
             // Only Windows draws the title bar inside the 500 pixels.
             Self::List(PanelKind::Emotes) if cfg!(windows) => {

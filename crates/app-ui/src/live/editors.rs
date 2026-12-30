@@ -528,16 +528,42 @@ impl ChatWindow {
     }
 
     /// A line of a dialog: its label and its control.
-    fn form_row(&self, label: impl IntoElement, control: impl IntoElement) -> Div {
+    /// A label and its control. `widest` is the longest label of the form, which its column
+    /// is made for, as a `QFormLayout` has it.
+    fn form_row(&self, label: impl IntoElement, control: impl IntoElement, widest: &str) -> Div {
+        let least = self.scaled(if cfg!(windows) { 74.0 } else { 84.0 });
+        // Qt makes a dialog wider rather than wrapping a long label
+        let widen = gpui::canvas(
+            move |bounds, window, cx| {
+                let more = bounds.size.width - least;
+                let width = gpui::px(super::popup::PopupKind::Hotkey.size().0) + more.ceil();
+                let now = window.viewport_size();
+                if more > gpui::px(0.0) && now.width < width {
+                    window.defer(cx, move |window, _| {
+                        window.resize(gpui::size(width, now.height));
+                    });
+                }
+            },
+            |_, (), _, _| (),
+        )
+        .absolute()
+        .size_full();
         div()
             .flex()
             .items_center()
             .gap(self.scaled(6.0))
             .child(
                 div()
+                    .relative()
+                    .flex()
+                    .flex_col()
                     .flex_none()
-                    .w(self.scaled(if cfg!(windows) { 74.0 } else { 84.0 }))
-                    .child(label),
+                    .min_w(least)
+                    .whitespace_nowrap()
+                    .child(label)
+                    // takes no height, but counts for the width
+                    .child(div().h_0().invisible().child(widest.to_owned()))
+                    .child(widen),
             )
             .child(div().flex_1().min_w_0().child(control))
     }
@@ -592,12 +618,16 @@ impl ChatWindow {
         let warning = editor
             .warning
             .map(|text| div().text_color(rgb(0xff_00_00)).child(text));
+        // only a list of arguments has a label of its own
+        let widest = definition
+            .filter(|definition| definition.max_count_arguments > 0 && editor.choice.is_some())
+            .map_or("", |definition| definition.arguments_prompt.as_str());
         self.dialog_frame()
             .children(warning)
-            .child(self.form_row("Name:", self.input_box(&editor.name, cx)))
-            .child(self.form_row("Category:", category))
-            .child(self.form_row("Action:", action))
-            .child(self.form_row("Keybinding:", keys))
+            .child(self.form_row("Name:", self.input_box(&editor.name, cx), widest))
+            .child(self.form_row("Category:", category, widest))
+            .child(self.form_row("Action:", action, widest))
+            .child(self.form_row("Keybinding:", keys, widest))
             .children(arguments)
             .child(div().flex_1())
             .child(
@@ -642,7 +672,8 @@ impl ChatWindow {
                 },
                 cx,
             );
-            return self.form_row(definition.arguments_prompt.clone(), list);
+            let prompt = &definition.arguments_prompt;
+            return self.form_row(prompt.clone(), list, prompt);
         }
         let typed = editor.arguments.clone();
         let area = div()
@@ -661,7 +692,7 @@ impl ChatWindow {
             .flex()
             .flex_col()
             .gap(self.scaled(6.0))
-            .child(self.form_row("Arguments:", definition.argument_description.clone()))
+            .child(self.form_row("Arguments:", definition.argument_description.clone(), ""))
             .child(area)
             .child(
                 div()
