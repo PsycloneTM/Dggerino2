@@ -15,7 +15,7 @@ Nothing is pushed. The detailed differences, evidence and work order are in
 - WIN-08: Pick Font list spacing differs slightly; its overall size already matches.
 - WIN-09: check the user-card avatar background on Windows.
 - WIN-10: highlight outcome-group spacing and initial focus.
-- WIN-11: hotkey editor size matches on Windows; its label column remains about ten pixels too wide.
+- WIN-11: hotkey editor size and default-form label column now match in Windows pictures; check action-specific argument labels.
 
 ## Not checked yet
 

@@ -55,7 +55,7 @@ Existing code is not treated as fixed until tested and rendered.
 | WIN-08 | Confirmed, small | Pick Font's list starts several pixels higher in Rust; preview and lower buttons are close. Overall window size already matches. | Compare the top row and list/preview spacing after family enumeration is corrected; avoid changing a matching overall size. |
 | WIN-09 | Earlier finding | A grey square behind the user-card avatar remained in the broader comparison notes. | Confirm on Windows with the same avatar/loading state and theme. Do not treat unrelated live-account data as a rendering difference. |
 | WIN-10 | Confirmed | Highlight editor's outcome group starts lower in Rust; group padding/baselines and initial Name-field focus differ slightly. | Compare the builtin/user-defined forms together and match their shared layout without disabling valid editing. |
-| WIN-11 | Confirmed in paired editor captures | The pending Windows hotkey-editor size matches C++ (415 × 400 client area). Rust's field column starts about ten pixels farther right. | Replace the fixed label allocation with sizing to the labels, including action-specific argument labels. Keep readable long labels. |
+| WIN-11 | Fixed for the default form; argument forms remain open | The Windows hotkey-editor size matches C++ (415 × 400 client area). The field column now starts at the C++ position in a fresh portable capture. | Check action-specific argument labels and preserve readable long labels. Evidence: `cpp-hotkey-editor-before.jpg` and `rust-hotkey-editor-aligned.jpg`. |
 
 ### Font evidence before changes
 

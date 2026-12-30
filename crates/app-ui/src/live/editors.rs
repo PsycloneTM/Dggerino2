@@ -525,7 +525,12 @@ impl ChatWindow {
             .flex()
             .items_center()
             .gap(self.scaled(6.0))
-            .child(div().flex_none().w(self.scaled(84.0)).child(label))
+            .child(
+                div()
+                    .flex_none()
+                    .w(self.scaled(if cfg!(windows) { 74.0 } else { 84.0 }))
+                    .child(label),
+            )
             .child(div().flex_1().min_w_0().child(control))
     }
 
