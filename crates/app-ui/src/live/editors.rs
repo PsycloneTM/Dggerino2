@@ -743,6 +743,7 @@ impl ChatWindow {
         div()
             .flex()
             .gap(self.scaled(6.0))
+            .p(self.scaled(5.0))
             .child(div().flex_none().child(kind))
             .child(div().flex_1().min_w_0().child(value))
     }
@@ -767,11 +768,19 @@ impl ChatWindow {
         let alone = OPERATIONS[creator.operation].1.is_empty();
         self.dialog_frame()
             .child(self.input_box(&creator.title, cx))
-            .child(self.side_row(0, ("filter-kind-1", "filter-variable-1"), cx))
-            .child(operation)
+            // the margins of the nested layouts of the C++ expression
             .child(
-                self.side_row(1, ("filter-kind-2", "filter-variable-2"), cx)
-                    .when(alone, |side| side.opacity(0.4)),
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap(self.scaled(6.0))
+                    .p(self.scaled(5.0))
+                    .child(self.side_row(0, ("filter-kind-1", "filter-variable-1"), cx))
+                    .child(operation)
+                    .child(
+                        self.side_row(1, ("filter-kind-2", "filter-variable-2"), cx)
+                            .when(alone, |side| side.opacity(0.4)),
+                    ),
             )
             .child(div().flex_1())
             .child(

@@ -795,16 +795,15 @@ impl ChatWindow {
                 color.a, color.r, color.g, color.b
             )
         });
-        let color_button = self
-            .settings_button("highlight-color", "", true)
-            .min_w(self.scaled(40.0))
-            .h(self.scaled(24.0))
-            .p(self.scaled(4.0))
-            .child(
-                div()
-                    .size_full()
-                    .when_some(shown, |fill, color| fill.bg(rgba(color))),
-            )
+        // a `ColorButton`, as wide as the form lets it be
+        let color_button = div()
+            .id("highlight-color")
+            .flex_1()
+            .h(self.scaled(30.0))
+            .cursor_pointer()
+            .child(super::dialogs::color_face(
+                shown.unwrap_or_default().to_be_bytes(),
+            ))
             .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
                 this.open_color_dialog(ColorTarget::Highlight, &picked, cx);
             }));
@@ -821,9 +820,8 @@ impl ChatWindow {
             choices.push((sound.clone(), SoundChoice::Current));
         }
         let url = saved.sound_url();
-        let sounds = self.dropdown(
+        let sounds = self.dropdown_box(
             Setting::Sound.label(),
-            false,
             sound,
             choices,
             Self::choose_highlight_sound,
@@ -833,6 +831,7 @@ impl ChatWindow {
             .flex()
             .flex_col()
             .flex_1()
+            .pt(self.scaled(6.0))
             .child("When highlight matches:")
             .child(
                 div()
@@ -847,7 +846,7 @@ impl ChatWindow {
                     .child(self.draft_check(Setting::Mentions, saved.shows_in_mentions(), cx))
                     .child(self.draft_check(Setting::Alert, saved.alerts(), cx))
                     .child(self.draft_row(Setting::Color, color_button, cx))
-                    .child(self.with_menu(Setting::Sound, sounds, cx))
+                    .child(self.draft_row(Setting::Sound, div().flex_1().child(sounds), cx))
                     .child(playing)
                     .child(
                         self.settings_button("highlight-test", "Test sound", url.is_some())

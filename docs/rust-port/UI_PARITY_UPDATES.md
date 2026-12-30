@@ -300,7 +300,7 @@ layouts throughout.
   high outside Windows, dialogs use the palette grey, OK and Cancel have icons on Unix, menu
   rows are 22 pixels there, buttons have the Fusion hover and pressed shades, a focused line
   edit has a blue line, and Select filters, Rename Tab and Channel Filter Creator have the C++
-  sizes. Still open: pressed checkbox and radio shades, keyboard focus on buttons, checkboxes,
-  radios and dropdowns, menu width and font, the highlight window's colour button and sound
-  list, colour picker spacing, filter creator indents, Pick Font's families and weights, and
-  the grey square behind the user card picture.
+  sizes. A held checkbox darkens, the filter creator has the indents of the C++ layouts, and the
+  highlight window's colour button and sound list fill their row. Still open: keyboard focus on
+  buttons, checkboxes and dropdowns, menu width and font, colour picker spacing, Pick Font's
+  families and weights, and the grey square behind the user card picture.

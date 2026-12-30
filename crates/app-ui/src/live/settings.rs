@@ -518,12 +518,18 @@ impl ChatWindow {
     ) -> Stateful<Div> {
         div()
             .id(id)
+            .group(id)
             .flex()
             .items_center()
             .gap(self.scaled(6.0))
             .min_h(self.scaled(CHECK_HEIGHT))
             .cursor_pointer()
-            .child(self.check_box(on))
+            // Fusion darkens the box while it is held down
+            .child(
+                self.check_box(on)
+                    .id(id)
+                    .group_active(id, |style| style.bg(rgb(0x51_51_51))),
+            )
             .child(label.into())
     }
 
