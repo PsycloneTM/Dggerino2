@@ -444,7 +444,13 @@ impl ChatWindow {
                 // QWidget controls keep the UI font when the chat font changes.
                 body.font_family(crate::fonts::control_family())
                     .text_size(px(14.0))
-                    .line_height(px(18.0))
+                    .line_height(px(
+                        if cfg!(any(target_os = "linux", target_os = "freebsd")) {
+                            17.0
+                        } else {
+                            18.0
+                        },
+                    ))
                     .child(settings)
             }
             PopupKind::Search => body.child(self.search_body()),

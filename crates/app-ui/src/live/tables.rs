@@ -23,7 +23,7 @@ use super::ChatWindow;
 use super::lists::{FAVOURITE_EMOJIS, FAVOURITE_EMOTES};
 use super::moderation::ACTIONS;
 use super::pages::{self, CACHE_PATH, CHANNELS};
-use super::settings::Page;
+use super::settings::{DESCRIPTION_LINE_HEIGHT, Page};
 use crate::appearance::{FONT_FAMILY, LINE_COLOR, SEARCH_NAME, SEARCH_URL};
 use chat_rules::highlights::SavedHighlight;
 
@@ -880,14 +880,15 @@ impl ChatWindow {
 
     /// The buttons over a table, which act on the selected row (`EditableModelView`).
     fn table_buttons(&self, path: &'static str, cx: &mut Context<Self>) -> Div {
+        let unix = cfg!(any(target_os = "linux", target_os = "freebsd"));
         let bar = div()
             .flex()
             .flex_none()
             .items_center()
-            .gap(self.scaled(8.0))
-            .px(self.scaled(1.0))
-            .pt(self.scaled(3.0))
-            .pb(self.scaled(7.0))
+            .gap(self.scaled(if unix { 6.0 } else { 8.0 }))
+            .px(self.scaled(if unix { 0.0 } else { 1.0 }))
+            .pt(self.scaled(if unix { 0.0 } else { 3.0 }))
+            .pb(self.scaled(if unix { 6.0 } else { 7.0 }))
             .child(
                 self.settings_button("add-row", "Add", true)
                     .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
@@ -1120,10 +1121,16 @@ impl ChatWindow {
 
     /// One tab of a `QTabWidget` as Fusion draws it: a dark line with a light one inside it.
     pub(super) fn fusion_tab(&self, name: &'static str, first: bool, open: bool) -> Stateful<Div> {
+        let unix = cfg!(any(target_os = "linux", target_os = "freebsd"));
         div()
             .id(name)
             .flex()
-            .h(self.scaled(if open { 31.0 } else { 27.0 }))
+            .h(self.scaled(match (unix, open) {
+                (true, true) => 28.0,
+                (true, false) => 24.0,
+                (false, true) => 31.0,
+                (false, false) => 27.0,
+            }))
             // neighbours share the dark line between them
             .when(!first, |tab| tab.ml(-self.scaled(1.0)))
             // the open one reaches over the pane's edge, and belongs to it
@@ -1328,11 +1335,16 @@ impl ChatWindow {
                     .mt(-self.scaled(3.0))
                     .mb(self.scaled(3.0)),
             )
-            .child(div().line_height(self.scaled(19.0)).child(
-                InteractiveText::new("open-logs", styled).on_click(vec![path], move |_, _, cx| {
-                    cx.reveal_path(directory.as_ref());
-                }),
-            ))
+            .child(
+                div()
+                    .line_height(self.scaled(DESCRIPTION_LINE_HEIGHT))
+                    .child(InteractiveText::new("open-logs", styled).on_click(
+                        vec![path],
+                        move |_, _, cx| {
+                            cx.reveal_path(directory.as_ref());
+                        },
+                    )),
+            )
             .child(
                 div()
                     .flex()
@@ -1356,7 +1368,7 @@ impl ChatWindow {
             .child(
                 div()
                     .mt(self.scaled(1.0))
-                    .line_height(self.scaled(19.0))
+                    .line_height(self.scaled(DESCRIPTION_LINE_HEIGHT))
                     .child(taken),
             )
             .child(
@@ -1469,30 +1481,32 @@ impl ChatWindow {
                     .collect();
                 triggers.sort_unstable();
                 let repeated = triggers.windows(2).any(|pair| pair[0] == pair[1]);
-                // C++ starts this page a little higher than the others
-                root.mt(-self.scaled(2.0))
-                    .child(self.table(COMMANDS, cx))
-                    .child(
-                        div()
-                            .flex()
-                            .flex_none()
-                            .pt(self.scaled(6.0))
-                            .gap(self.scaled(16.0))
-                            .text_color(rgb(0xbb_bb_bb))
-                            .child("{1} => first word")
-                            .child("{1+} => first word and after")
-                            .child("{{ => {")
-                            .child(
-                                self.info_link("more info", COMMAND_INFO)
-                                    .text_color(rgb(0x2a_82_da)),
-                            ),
-                    )
-                    .when(repeated, |root| {
-                        root.child(div().flex_none().text_color(rgb(0xff_ff_00)).child(
-                            "Multiple commands with the same trigger found. Only one of the \
+                root.when(
+                    !cfg!(any(target_os = "linux", target_os = "freebsd")),
+                    |root| root.mt(-self.scaled(2.0)),
+                )
+                .child(self.table(COMMANDS, cx))
+                .child(
+                    div()
+                        .flex()
+                        .flex_none()
+                        .pt(self.scaled(6.0))
+                        .gap(self.scaled(16.0))
+                        .text_color(rgb(0xbb_bb_bb))
+                        .child("{1} => first word")
+                        .child("{1+} => first word and after")
+                        .child("{{ => {")
+                        .child(
+                            self.info_link("more info", COMMAND_INFO)
+                                .text_color(rgb(0x2a_82_da)),
+                        ),
+                )
+                .when(repeated, |root| {
+                    root.child(div().flex_none().text_color(rgb(0xff_ff_00)).child(
+                        "Multiple commands with the same trigger found. Only one of the \
                              commands will work.",
-                        ))
-                    })
+                    ))
+                })
             }
             Page::Highlights => {
                 let content = if self.settings_tab == 0 {

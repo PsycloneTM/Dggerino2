@@ -245,3 +245,16 @@ layouts throughout.
   request through fontconfig. The existing macOS system-font fallback remains
   until a native missing-Segoe reference is available. This is not a claim that
   UI-12 or all platform font matching is complete.
+- UI-05/06/08/09/10/11 shared spacing: Unix settings use the reference's 17-pixel
+  text line and 24-pixel checkbox-row minimum, smaller Fusion inner tabs and
+  six-pixel table-toolbar spacing. Wrapped checkbox labels can increase row height;
+  do not reintroduce C++'s clipped-label behaviour. Per-page details such as
+  Notifications' extra wrapped sentence and remaining Logs spacing are not claimed
+  closed by the common adjustment.
+- UI-08 colour/sound investigation: the frozen C++ `FirstMessageHighlight.hpp`
+  specifies `(72, 127, 63, 60)`, matching Rust. C++ `controllers/highlights/Model.cpp`
+  also uses the same music-note/mute resources selected by Rust. The captured
+  reference executable shows different swatches for some default rows even though
+  both anonymous profiles serialize only their built-in IDs. Keep the source-matched
+  values until the reference executable/source agreement is established; do not
+  change highlight behaviour merely to match an unexplained screenshot difference.

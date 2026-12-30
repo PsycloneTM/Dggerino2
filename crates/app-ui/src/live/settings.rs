@@ -47,7 +47,7 @@ const HEADING_HEIGHT: f32 = 32.0;
 const UNIX_CONTROLS: bool = cfg!(any(target_os = "linux", target_os = "freebsd"));
 const INPUT_HEIGHT: f32 = if UNIX_CONTROLS { 22.0 } else { 25.0 };
 const COMBO_HEIGHT: f32 = if UNIX_CONTROLS { 23.0 } else { 25.0 };
-const CHECK_HEIGHT: f32 = if UNIX_CONTROLS { 25.0 } else { 27.0 };
+const CHECK_HEIGHT: f32 = if UNIX_CONTROLS { 24.0 } else { 27.0 };
 const BUTTON_HEIGHT: f32 = if UNIX_CONTROLS { 23.0 } else { 26.0 };
 pub(super) const DESCRIPTION_LINE_HEIGHT: f32 = if UNIX_CONTROLS { 17.0 } else { 19.0 };
 
@@ -519,7 +519,7 @@ impl ChatWindow {
             .flex()
             .items_center()
             .gap(self.scaled(6.0))
-            .h(self.scaled(CHECK_HEIGHT))
+            .min_h(self.scaled(CHECK_HEIGHT))
             .cursor_pointer()
             .child(self.check_box(on))
             .child(label.into())
