@@ -287,7 +287,10 @@ layouts throughout.
   its height up and left (`/usercard` puts it right at the pointer), and a new card opens
   there again. Reply threads open near the pointer and the chatter list over its split. Other
   dialogs open in the middle of the window they were asked for in, which can be a popup chat
-  window. Windows past an edge are moved back by the rules of `util/WidgetHelpers.cpp`.
+  window. Windows past an edge are moved back by the rules of `util/WidgetHelpers.cpp`, on the
+  display of the window they belong to: the pointer being on another monitor doesn't move them,
+  as Cyclone wants. C++ on Windows does move some (Settings, search, the highlight window) to the
+  pointer's monitor when the pointer is elsewhere, seen with the 2.5.6 nightly.
 - On X11 the window manager is now told where a window goes, which GPUI doesn't do, and which
   window a dialog belongs to. Checked with openbox under Xvfb, including a restart. Wayland
   leaves both to the desktop. Windows and macOS have the unit tests only.

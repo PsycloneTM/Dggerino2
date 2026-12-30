@@ -727,10 +727,8 @@ impl ChatWindow {
             _ => match around {
                 Some(around) => {
                     let bounds = Bounds::centered_at(around.center(), size);
-                    let at = Some(around.center());
-                    // `BoundsCheckOnShow` is for Windows only
-                    let at = if cfg!(windows) { pointer.or(at) } else { at };
-                    moved_into_display(bounds, at, None, cx)
+                    // kept on the display of that window, wherever the pointer is
+                    moved_into_display(bounds, Some(around.center()), None, cx)
                 }
                 None => super::geometry::centered_at_pointer(size, cx),
             },
