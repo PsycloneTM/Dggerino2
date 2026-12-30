@@ -125,6 +125,92 @@ fn general_navigation_keeps_readable_line_spacing(cx: &mut TestAppContext) {
     assert!(beta.top() >= previews.bottom() + px(30.0));
 }
 
+/// Keyboard focus must reach the controls and activate the same handlers as the mouse.
+#[gpui::test]
+fn settings_controls_can_be_reached_and_activated_by_keyboard(cx: &mut TestAppContext) {
+    let chat = open(cx, json!({}));
+    chat.window.update(chat.cx, |chat, cx| {
+        chat.settings_page = Page::General;
+        chat.open_popup(PopupKind::Settings, cx);
+    });
+    chat.cx.run_until_parked();
+    let handle = chat.window.read_with(chat.cx, |chat, _| {
+        chat.popups
+            .iter()
+            .find(|(kind, _)| *kind == PopupKind::Settings)
+            .unwrap()
+            .1
+            .unwrap()
+    });
+    let popup = VisualTestContext::from_window(handle.into(), chat.cx).into_mut();
+    let search = chat.window.read_with(popup, |chat, cx| {
+        chat.settings_search.read(cx).focus_handle.clone()
+    });
+    handle
+        .update(popup, |_, window, cx| window.focus(&search, cx))
+        .unwrap();
+    popup.run_until_parked();
+    popup.simulate_keystrokes("tab");
+    popup.refresh().unwrap();
+    popup.simulate_keystrokes("space");
+    popup.simulate_event(gpui::KeyUpEvent {
+        keystroke: gpui::Keystroke::parse_with_os("space", popup.read(|cx| cx.platform_info().os))
+            .unwrap(),
+    });
+    popup.run_until_parked();
+    assert_eq!(
+        chat.window.read_with(popup, |chat, _| chat.dropdown),
+        Some("Theme")
+    );
+    popup.simulate_keystrokes("down enter");
+    popup.simulate_event(gpui::KeyUpEvent {
+        keystroke: gpui::Keystroke::parse_with_os("enter", popup.read(|cx| cx.platform_info().os))
+            .unwrap(),
+    });
+    popup.run_until_parked();
+    assert_eq!(chat.window.read_with(popup, |chat, _| chat.dropdown), None);
+    assert_eq!(
+        chat.window
+            .read_with(popup, |chat, _| chat.theme_name.clone()),
+        "Black"
+    );
+    // A closed combo changes with arrows; Escape dismisses only its open list.
+    popup.simulate_keystrokes("up space escape");
+    popup.run_until_parked();
+    assert_eq!(chat.window.read_with(popup, |chat, _| chat.dropdown), None);
+    assert_eq!(
+        chat.window
+            .read_with(popup, |chat, _| chat.theme_name.clone()),
+        "Dark"
+    );
+    popup.simulate_keystrokes("space");
+    popup.simulate_keystrokes("tab");
+    popup.run_until_parked();
+    assert_eq!(chat.window.read_with(popup, |chat, _| chat.dropdown), None);
+    let check = popup.debug_bounds("checkbox-tab-close").unwrap();
+    let original = chat
+        .window
+        .read_with(popup, |chat, _| chat.appearance.tabs.close_button);
+    popup.simulate_click(check.center(), Modifiers::default());
+    popup.run_until_parked();
+    assert_ne!(
+        chat.window
+            .read_with(popup, |chat, _| chat.appearance.tabs.close_button),
+        original
+    );
+    popup.simulate_keystrokes("space");
+    popup.simulate_event(gpui::KeyUpEvent {
+        keystroke: gpui::Keystroke::parse_with_os("space", popup.read(|cx| cx.platform_info().os))
+            .unwrap(),
+    });
+    popup.run_until_parked();
+    assert_eq!(
+        chat.window
+            .read_with(popup, |chat, _| chat.appearance.tabs.close_button),
+        original
+    );
+}
+
 /// Opens the window with two destiny.gg tabs, the first one open. Nothing is read or saved.
 fn open<'a>(cx: &'a mut TestAppContext, hotkeys: serde_json::Value) -> Chat<'a> {
     let root = std::env::temp_dir().join("dggerino-ui-tests-never-written");

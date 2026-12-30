@@ -50,7 +50,7 @@ const DEFAULT_COLORS: [u32; 15] = [
     0xffbe_3c64,
 ];
 /// The blue edge of a dialog's default button.
-const DEFAULT_EDGE: u32 = 0x53_a0_ed;
+pub(super) const DEFAULT_EDGE: u32 = 0x53_a0_ed;
 /// The smallest and largest size in the box, as the `QSpinBox` of the C++ has them.
 const SIZE_LIMITS: (i32, i32) = (1, 99);
 /// The side of the saturation and brightness square, and the width of the sliders.
@@ -208,7 +208,11 @@ fn families() -> &'static [(String, Vec<i32>)] {
                 weights.insert(index, weight);
             }
         }
-        families.into_iter().collect()
+        let mut families: Vec<_> = families.into_iter().collect();
+        // QFontDatabase lists names without putting all-capital prefixes before
+        // the rest of the alphabet (for example SF after Segoe, not before Sans).
+        families.sort_by_cached_key(|(name, _)| name.to_lowercase());
+        families
     })
 }
 
@@ -1067,7 +1071,7 @@ impl ChatWindow {
             .flex()
             .flex_col()
             .flex_none()
-            .w(self.scaled(226.0))
+            .w(self.scaled(if cfg!(windows) { 224.0 } else { 226.0 }))
             .gap(self.scaled(6.0))
             .child("Recently used")
             .child(self.color_grid("recent", &self.recent_colors(), cx))
@@ -1103,6 +1107,8 @@ impl ChatWindow {
             .flex_col()
             .flex_none()
             .w(self.scaled(CANVAS))
+            // ColorInput's layout leaves a bottom margin below its last field.
+            .when(cfg!(windows), |controls| controls.pb(self.scaled(10.0)))
             .gap(self.scaled(6.0))
             .child(self.color_area(Part::Shade, cx))
             .child(self.color_area(Part::Hue, cx))
@@ -1123,7 +1129,9 @@ impl ChatWindow {
             .size_full()
             .flex()
             .flex_col()
-            .px(self.scaled(20.0))
+            // QDialogButtonBox uses the outer layout margin; the picker content
+            // has its own ten-pixel margin inside that layout.
+            .px(self.scaled(if cfg!(windows) { 9.0 } else { 20.0 }))
             .pt(self.scaled(18.0))
             .pb(self.scaled(10.0))
             .bg(rgb(0x11_11_11))
@@ -1132,6 +1140,9 @@ impl ChatWindow {
                 div()
                     .flex()
                     .justify_between()
+                    .when(cfg!(windows), |body| {
+                        body.pl(self.scaled(10.0)).pr(self.scaled(9.0))
+                    })
                     .child(presets)
                     .child(controls),
             )

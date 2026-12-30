@@ -45,15 +45,17 @@ Existing code is not treated as fixed until tested and rendered.
 
 | ID | Status | Difference and evidence | Required update / check |
 | --- | --- | --- | --- |
-| WIN-01 | Confirmed | Tab stays in the Rust Settings search field. Buttons, checkboxes and dropdowns lack the expected focus indication. | Add a usable Tab/Shift+Tab sequence, skip disabled controls, show the appropriate keyboard focus treatment and support keyboard activation. Test navigation and activation, not just a border. |
-| WIN-02 | Earlier finding | Colour picker size/spacing differs. Its current local window-control patch also needs checking. | Capture both pickers at the same colour, compare preview/gradient/sliders/fields/default swatches/button rows, then adjust shared layout. Preserve colour values and Cancel behaviour. |
-| WIN-03 | Confirmed | Pick Font's family lists differ. Around Segoe UI, Rust offers entries such as SF Sports Night while C++ offers ROG Fonts, Roman and Script in the corresponding neighbourhood. See the font captures below. | Compare native family enumeration, aliases/private/vertical/raster font handling and sort order. Match the native Windows family list rather than hard-coding the visible example names. |
+| WIN-01 | Shared controls fixed and tested; specialised controls remain open | Settings now has Tab/Shift+Tab navigation and focus indications on shared buttons, checkboxes and dropdowns. Dropdowns support arrows, Home/End, Enter/Space and Escape. | Native pictures confirm Theme focus, opening with Space and skipping the disabled system-theme controls to Zoom. Automated tests additionally verify selection, Escape, activation and restoring a checkbox. Check specialised pickers/editor controls separately. |
+| WIN-02 | Main spacing fixed; native before/after captured | Overall size was already correct. Windows content now uses separate inner and footer margins, and the Selected preview aligns with the bottom of the C++ content. | The new capture matches the gradient's horizontal start and the preview's vertical start; footer allocation is within roughly one pixel. Small preset-row baseline differences remain. Recent-colour order comes from a C++ QSet and is not a stable ordering target. |
+| WIN-03 | Ordering fixed; legacy font coverage remains open | Names now sort without putting capital prefixes first. ROG Fonts appears in the expected neighbourhood; SF Sports Night was an ordering difference, not evidence of an extra family. Roman and Script are still absent in the Rust capture. | Investigate legacy Windows font support separately. A native GDI query finds these families but exposes only 400/700 for Segoe UI, so replacing the current weights with that query would regress the six correct Segoe UI weights. No such replacement was made. |
 | WIN-04 | Needs more cases | The old list says weights differ, but **Segoe UI already shows the same 300, 350, 400, 600, 700 and 900 weights in both Windows captures**. | Check additional families, including variable fonts, before changing the weight list. Preserve correct per-family weights; do not replace them with a fixed list. |
 | WIN-05 | Earlier finding | Split menu was measured as 12 pixels narrower in Rust. | Recapture the same service/split/rights state and compare text, font, padding, shortcut columns and submenu placement. Size to the same content without clipping longer labels. |
-| WIN-06 | Existing patch; native check pending | Highlight editor previously exposed only Close where C++ also has Minimize/Maximize. Pending changes update Windows window options; the colour picker is affected too. | Verify the actual titlebar controls and parent/topmost behaviour, and ensure other dialogs keep their intended controls. |
-| WIN-07 | Confirmed | At the same Settings client size, Rust's General content scrollbar and right-side controls sit about 10 pixels left of C++'s. The right navigation is correspondingly wider. | Compare navigation width/margins and the available form width. Keep Rust's readable text and do not reproduce C++ overflow. |
+| WIN-06 | Existing patch verified in Windows captures | Highlight editor and colour picker now show Minimize/Maximize/Close like C++. Current dialog captures verify the pending window-options changes. | Retain the patch, test parent/topmost behaviour and ensure other dialogs keep their intended controls. |
+| WIN-07 | Fixed and captured on Windows | The Windows navigation width no longer reserves ten extra pixels. At equal client size, the right-side controls and scrollbar line up with the reference. | Preserve the existing Unix allocation and readable labels. Other DPI values remain unverified. |
 | WIN-08 | Confirmed, small | Pick Font's list starts several pixels higher in Rust; preview and lower buttons are close. Overall window size already matches. | Compare the top row and list/preview spacing after family enumeration is corrected; avoid changing a matching overall size. |
 | WIN-09 | Earlier finding | A grey square behind the user-card avatar remained in the broader comparison notes. | Confirm on Windows with the same avatar/loading state and theme. Do not treat unrelated live-account data as a rendering difference. |
+| WIN-10 | Confirmed | Highlight editor's outcome group starts lower in Rust; group padding/baselines and initial Name-field focus differ slightly. | Compare the builtin/user-defined forms together and match their shared layout without disabling valid editing. |
+| WIN-11 | Confirmed in paired editor captures | The pending Windows hotkey-editor size matches C++ (415 × 400 client area). Rust's field column starts about ten pixels farther right. | Replace the fixed label allocation with sizing to the labels, including action-specific argument labels. Keep readable long labels. |
 
 ### Font evidence before changes
 
@@ -85,6 +87,35 @@ These are coverage gaps, not claims of missing functionality.
 macOS, FreeBSD and Wayland remain in the broader plan; they are not validated by
 this Windows work.
 
+## Batched Settings-page review
+
+All 13 initial pages were captured in both portable builds. The local
+[26-picture gallery](../../target/windows-ui-review/index.html) retains the
+unscaled originals. Five `contact-*.jpg` sheets make the whole pass easy to scan.
+The reference About page confirms commit `5efc6db23`, Qt 6.12.0 and Windows 11
+26H2 (kernel 10.0.26300). This Windows binary has a different Qt version from the
+Linux reference in the earlier report.
+
+| Page | Differences / disposition from this pass |
+| --- | --- |
+| General | WIN-01 keyboard navigation; WIN-07 content/navigation proportions. Keep each application's actual startup-registration state. |
+| Accounts | Empty-list layout is close. Populated rows and account-state indicators are not covered by an anonymous baseline; do not add a real account for this test. |
+| Nicknames | Rust's full checkbox-column labels are readable where C++ clips them. Keep Rust. Some column proportions remain different by design to fit the labels. |
+| Commands | Keep Rust's readable “Show In Message Menu” heading. Toolbar and initial table layout are close; populated editor states remain a separate check. |
+| Highlights | This Windows reference and Rust have matching built-in swatches. The earlier Linux source/binary discrepancy is not a Windows default-value bug. Tips vary randomly and are not a defect. Compare editor forms under WIN-06 and WIN-10. |
+| Ignores | Keep Rust's readable headers where C++ truncates them. Small inner-tab/table offsets remain; the Users tab is not covered by this initial-page capture. |
+| Filters | Initial content is close; lower-checkbox/table allocation differs slightly. Quick Add/editor and populated/error states still need checking. |
+| Hotkeys | The content-sized first column is now close to C++; remaining toolbar/group baseline and font-raster differences are small. Native hotkey-editor validation is still open. |
+| Moderation | Logs page is close after the shared spacing changes. Description wrap/path text and timestamp-selector width/baselines still vary slightly. Paths/usage are truthful data, not missing features. Other inner tabs are not covered here. |
+| Live Notifications | Initial controls and text now largely fit like C++. Custom-sound button allocation and a few baselines differ slightly. Selected Channels and enabled/disabled states remain separate checks. |
+| External Tools | Main Streamlink/player form is close. Small text/link/group-spacing differences remain. Scroll to uploader/spelling controls before marking the entire page matched. |
+| Plugins | Missing Lua controls are an accepted deviation. Keep the honest unsupported-plugin explanation. |
+| About | Logo size/hierarchy are close. Rust's shorter build/dependency information changes group heights; do not copy C++/Qt version or license claims into Rust. Lower groups require a scrolled check. |
+
+These observations add coverage, not a blanket pass for all subpages, rows, hover,
+focus, disabled states or dialogs. Preserve the readable-layout exceptions while
+fixing the actionable differences above.
+
 ## Work order and verification record
 
 1. Establish the baseline and preserve intentional differences in this document.
@@ -98,3 +129,21 @@ this Windows work.
 Baseline validation: the current uncommitted Windows source builds successfully;
 app-ui library tests pass with 232 passed, no failures and one ignored. No keyboard
 focus fix is included in that baseline result.
+
+### First shared-control and layout batch
+
+- Clippy passed with warnings denied; app-ui library tests: **233 passed, one ignored**.
+  The Windows application also built successfully with the lockfile unchanged.
+- The keyboard regression covers opening a dropdown, selecting with Down/Enter,
+  changing a closed dropdown with Up, Escape dismissing its list, Tab leaving the
+  list, and Space toggling a focused checkbox back to its original value.
+- An eight-action native script captured Theme focus, opening its list, Down/Enter
+  selecting Black, Up restoring Dark, reopening the list, Escape dismissing it,
+  and Tab skipping the disabled controls to Zoom. The temporary profile ends at
+  its original Dark theme. The script targets only the identified portable
+  Settings window and stops if it leaves the primary monitor or loses focus.
+- Updated native captures: `rust-general-after.jpg`, `rust-font-after.jpg`,
+  `rust-colour-after.jpg` and `rust-hotkey-editor-after.jpg`. The gallery below
+  includes these beside their C++ references. No real account was used.
+- Keep WIN-03/04/05/08/09/10/11 and specialised-control coverage open. This batch
+  does not claim the entire Windows UI is finished.

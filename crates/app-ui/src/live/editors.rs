@@ -594,6 +594,7 @@ impl ChatWindow {
                     .gap(self.scaled(8.0))
                     .child(
                         self.dialog_button("hotkey-ok", "OK", "buttons/dialog-ok.svg")
+                            .border_color(rgb(super::dialogs::DEFAULT_EDGE))
                             .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
                                 this.confirm_hotkey(cx);
                             })),

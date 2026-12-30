@@ -519,6 +519,9 @@ impl ChatWindow {
         div()
             .id(id)
             .group(id)
+            .debug_selector(move || format!("checkbox-{id}"))
+            .tab_index(0)
+            .focus_visible(|style| style.shadow(ring(self.scaled(1.0), 0x53_a0_ed)))
             .flex()
             .items_center()
             .gap(self.scaled(6.0))
@@ -1144,11 +1147,68 @@ impl ChatWindow {
         cx: &mut Context<Self>,
     ) -> Div {
         let selected = choices.iter().position(|(label, _)| *label == value);
+        let keyboard_choices = choices.clone();
         let button = self
             .combo_box(value, false)
             .id(name)
+            .tab_index(0)
+            .focus_visible(|style| {
+                style
+                    .border_color(rgb(0x53_a0_ed))
+                    .shadow(ring(self.scaled(1.0), 0x53_a0_ed))
+            })
+            .on_key_down(cx.listener(move |this, event: &KeyDownEvent, window, cx| {
+                if event.keystroke.modifiers.modified() || keyboard_choices.is_empty() {
+                    return;
+                }
+                let key = event.keystroke.key.as_str();
+                let open = this.dropdown == Some(name);
+                let last = keyboard_choices.len() - 1;
+                let current = if open {
+                    this.dropdown_hover.or(selected)
+                } else {
+                    selected
+                }
+                .unwrap_or(0)
+                .min(last);
+                match key {
+                    "up" | "down" | "home" | "end" => {
+                        let next = match key {
+                            "up" => current.saturating_sub(1),
+                            "down" => (current + 1).min(last),
+                            "home" => 0,
+                            _ => last,
+                        };
+                        if open {
+                            this.dropdown_hover = Some(next);
+                        } else {
+                            choose(this, keyboard_choices[next].1, cx);
+                        }
+                    }
+                    "enter" | "space" => {
+                        this.dropdown = (!open).then_some(name);
+                        this.dropdown_hover = None;
+                        if open {
+                            choose(this, keyboard_choices[current.min(last)].1, cx);
+                        }
+                    }
+                    "escape" if open => {
+                        this.dropdown = None;
+                        this.dropdown_hover = None;
+                    }
+                    _ => return,
+                }
+                // Handle activation here rather than letting the key-up click open the
+                // list again, or letting Enter accept the parent dialog.
+                window.prevent_default();
+                cx.stop_propagation();
+                cx.notify();
+            }))
             .cursor_pointer()
-            .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+            .on_click(cx.listener(move |this, event: &ClickEvent, _, cx| {
+                if matches!(event, ClickEvent::Keyboard(_)) {
+                    return;
+                }
                 this.dropdown = (this.dropdown != Some(name)).then_some(name);
                 this.dropdown_hover = None;
                 cx.notify();
@@ -1994,7 +2054,7 @@ impl ChatWindow {
                 .flex()
                 .flex_col()
                 .flex_none()
-                .w(px(width.ceil()) + self.scaled(40.0))
+                .w(px(width.ceil()) + self.scaled(if cfg!(windows) { 30.0 } else { 40.0 }))
                 .pl(self.scaled(22.0))
                 .pt(self.scaled(25.0))
                 .whitespace_nowrap()

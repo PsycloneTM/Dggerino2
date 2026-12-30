@@ -655,6 +655,22 @@ impl ChatWindow {
             ))
             .when(enabled, |button| {
                 button
+                    .tab_index(0)
+                    .focus_visible(|style| {
+                        style
+                            .border_color(rgb(super::dialogs::DEFAULT_EDGE))
+                            .shadow(super::settings::ring(
+                                self.scaled(1.0),
+                                super::dialogs::DEFAULT_EDGE,
+                            ))
+                    })
+                    .on_key_down(|event: &KeyDownEvent, _, cx| {
+                        if !event.keystroke.modifiers.modified()
+                            && matches!(event.keystroke.key.as_str(), "enter" | "space")
+                        {
+                            cx.stop_propagation();
+                        }
+                    })
                     .cursor_pointer()
                     .hover(|style| style.bg(rgb(0x5f_5f_5f)))
                     .active(|style| style.bg(rgb(0x4b_4b_4b)))
@@ -1252,7 +1268,14 @@ impl ChatWindow {
         if !enabled {
             return line.text_color(rgb(GREYED));
         }
-        line.cursor_pointer()
+        line.tab_index(0)
+            .focus_visible(|style| {
+                style.shadow(super::settings::ring(
+                    self.scaled(1.0),
+                    super::dialogs::DEFAULT_EDGE,
+                ))
+            })
+            .cursor_pointer()
             .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
                 this.put(path, Value::Bool(!on), cx);
             }))

@@ -150,7 +150,9 @@ impl PopupKind {
             Self::ColorPicker => (533.0, 550.0),
             Self::Login => (390.0, 370.0),
             Self::Highlight => (515.0, 500.0),
-            Self::Hotkey => (400.0, 400.0),
+            Self::Hotkey if super::settings::UNIX_CONTROLS => (400.0, 400.0),
+            // the C++ one is as wide as its form asks on Windows
+            Self::Hotkey => (415.0, 400.0),
             Self::FilterCreator if super::settings::UNIX_CONTROLS => (481.0, 200.0),
             Self::FilterCreator => (431.0, 211.0),
             Self::RenameTab if super::settings::UNIX_CONTROLS => (238.0, 104.0),
@@ -197,6 +199,24 @@ impl Popup {
             return;
         }
         let own = self.focus.clone();
+        if event.keystroke.key == "tab"
+            && event.keystroke.modifiers.number_of_modifiers()
+                == u8::from(event.keystroke.modifiers.shift)
+            && self.kind != PopupKind::ChangeChannel
+        {
+            chat.update(cx, |chat, cx| {
+                chat.dropdown = None;
+                chat.dropdown_hover = None;
+                cx.notify();
+            });
+            if event.keystroke.modifiers.shift {
+                window.focus_prev(cx);
+            } else {
+                window.focus_next(cx);
+            }
+            cx.stop_propagation();
+            return;
+        }
         if self.kind == PopupKind::ChangeChannel
             && chat.update(cx, |chat, cx| {
                 chat.channel_dialog_key(event, &own, window, cx)
@@ -354,7 +374,7 @@ impl Render for Popup {
                 .chat
                 .upgrade()
                 .and_then(|chat| chat.update(cx, |chat, cx| chat.popup_window(id, window, cx)));
-            return div().size_full().children(content);
+            return div().id("popup-root").size_full().children(content);
         }
         let body = self.chat.upgrade().map(|chat| {
             chat.update(cx, |chat, cx| {
@@ -383,7 +403,9 @@ impl Render for Popup {
             })
         });
         div()
+            .id("popup-root")
             .size_full()
+            .tab_group()
             .track_focus(&self.focus)
             .on_key_down(cx.listener(Self::key_down))
             .children(body)
@@ -786,7 +808,9 @@ impl ChatWindow {
             // On Windows the window is shown once the main window owns it, and like a dialog
             // of the C++ it can't be minimized by itself.
             show: !cfg!(windows),
-            is_minimizable: !cfg!(windows),
+            // the C++ highlight editor and colour picker have all three buttons
+            is_minimizable: !cfg!(windows)
+                || matches!(kind, PopupKind::Highlight | PopupKind::ColorPicker),
             ..Default::default()
         };
         // stays above it, wherever the user clicks
@@ -939,7 +963,6 @@ impl ChatWindow {
                         kind,
                         PopupKind::Settings
                             | PopupKind::FontPicker
-                            | PopupKind::ColorPicker
                             | PopupKind::Login
                             | PopupKind::Search
                             | PopupKind::Filters

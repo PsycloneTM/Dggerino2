@@ -6,14 +6,16 @@ Nothing is pushed. The detailed differences, evidence and work order are in
 
 ## Differences to address
 
-- WIN-01: keyboard navigation and focus outlines on buttons, checkboxes and dropdowns.
-- WIN-02: colour picker layout and native window controls, pending Windows comparison.
-- WIN-03/04: Pick Font family enumeration and weights for additional families. Segoe UI's weights already match.
+- WIN-01: shared controls now support keyboard focus and activation; check specialised picker/editor controls next.
+- WIN-02: main colour-picker spacing and native window controls verified in Windows pictures; small preset-row baselines remain.
+- WIN-03/04: font ordering corrected. Legacy Windows families and additional per-family weights still need checking; Segoe UI's weights already match.
 - WIN-05: confirm and correct the split-menu width/content measurements.
-- WIN-06: verify the pending highlight-editor Minimize/Maximize changes on Windows.
-- WIN-07: General content/sidebar proportions differ by roughly 10 pixels at equal size.
+- WIN-06: highlight-editor and colour-picker window buttons verified in Windows pictures.
+- WIN-07: General content/sidebar proportions corrected and captured on Windows.
 - WIN-08: Pick Font list spacing differs slightly; its overall size already matches.
 - WIN-09: check the user-card avatar background on Windows.
+- WIN-10: highlight outcome-group spacing and initial focus.
+- WIN-11: hotkey editor size matches on Windows; its label column remains about ten pixels too wide.
 
 ## Not checked yet
 
