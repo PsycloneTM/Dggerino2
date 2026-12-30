@@ -775,6 +775,35 @@ impl ChatWindow {
         }
     }
 
+    /// Keep the header and data columns aligned while fitting the resolved UI font.
+    fn table_columns(&self, path: &str, cx: &Context<Self>) -> Vec<Column> {
+        let mut columns = columns(path);
+        let font = gpui::font(crate::fonts::control_family());
+        let text_system = gpui::WindowTextSystem::new(cx.text_system().clone());
+        let unit = f32::from(self.scaled(1.0));
+        for column in &mut columns {
+            if column.width <= 0.0 {
+                continue;
+            }
+            for line in column.title.lines() {
+                let run = gpui::TextRun {
+                    len: line.len(),
+                    font: font.clone(),
+                    color: Default::default(),
+                    background_color: None,
+                    underline: None,
+                    strikethrough: None,
+                };
+                let text =
+                    text_system.shape_line(line.to_owned().into(), self.scaled(14.0), &[run], None);
+                column.width = column
+                    .width
+                    .max((f32::from(text.width()) / unit).ceil() + 8.0);
+            }
+        }
+        columns
+    }
+
     fn add_row(&mut self, path: &'static str, cx: &mut Context<Self>) {
         let row = match path {
             HOTKEYS => return self.edit_hotkey(None, cx),
@@ -902,6 +931,7 @@ impl ChatWindow {
     fn table_line(
         &self,
         path: &'static str,
+        columns: &[Column],
         index: usize,
         row: &Value,
         cx: &mut Context<Self>,
@@ -917,8 +947,9 @@ impl ChatWindow {
                 line.bg(rgb(0x2a_82_da))
             })
             .children(
-                columns(path)
-                    .into_iter()
+                columns
+                    .iter()
+                    .copied()
                     .map(|column| self.table_cell(path, index, row, column, cx)),
             )
     }
@@ -941,7 +972,7 @@ impl ChatWindow {
     /// A table with its buttons. It takes the height that is left, and scrolls in it.
     pub(super) fn table(&self, path: &'static str, cx: &mut Context<Self>) -> Div {
         let query = self.settings_query.to_lowercase();
-        let columns = columns(path);
+        let columns = self.table_columns(path, cx);
         let lines = columns
             .iter()
             .map(|column| column.title.lines().count())
@@ -954,15 +985,23 @@ impl ChatWindow {
         let last = columns.len() - 1;
         let header = header_strip(self.scaled(tall + 1.0))
             .border_color(rgb(0x10_10_10))
-            .children(columns.into_iter().enumerate().map(|(index, column)| {
+            .children(columns.iter().copied().enumerate().map(|(index, column)| {
                 self.column_box(column)
+                    .debug_selector(move || format!("table-heading-{}", column.key))
                     .flex()
                     .flex_col()
                     .items_center()
                     .justify_center()
                     .overflow_hidden()
                     .when(index != last, header_edge)
-                    .children(column.title.lines().map(|line| div().child(line)))
+                    .children(column.title.lines().enumerate().map(|(index, line)| {
+                        div()
+                            .debug_selector(move || {
+                                format!("table-heading-label-{}-{index}", column.key)
+                            })
+                            .whitespace_nowrap()
+                            .child(line)
+                    }))
             }))
             .child(header_shine());
         let shown: Vec<(usize, Value)> = self
@@ -1004,13 +1043,13 @@ impl ChatWindow {
                 body = body.child(title);
                 for (index, row) in &shown {
                     if text_of(row, "category") == category.name() {
-                        body = body.child(self.table_line(path, *index, row, cx));
+                        body = body.child(self.table_line(path, &columns, *index, row, cx));
                     }
                 }
             }
         } else {
             for (index, row) in &shown {
-                body = body.child(self.table_line(path, *index, row, cx));
+                body = body.child(self.table_line(path, &columns, *index, row, cx));
             }
         }
         // known from the last frame, so watched for a change

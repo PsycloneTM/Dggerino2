@@ -48,6 +48,56 @@ fn an_empty_split_uses_the_chat_font_size(cx: &mut TestAppContext) {
     assert_eq!(chat.bounds("tab-0").size.height, tab.size.height);
 }
 
+/// Fixed-width headers must fit the actual UI font, including explicit two-line labels.
+#[gpui::test]
+fn table_headings_fit_without_clipping_their_labels(cx: &mut TestAppContext) {
+    let chat = open(cx, json!({}));
+    for (page, cell, label) in [
+        (
+            Page::Nicknames,
+            "table-heading-isRegex",
+            "table-heading-label-isRegex-0",
+        ),
+        (
+            Page::Ignores,
+            "table-heading-caseSensitive",
+            "table-heading-label-caseSensitive-0",
+        ),
+        (
+            Page::Commands,
+            "table-heading-showInMsgContextMenu",
+            "table-heading-label-showInMsgContextMenu-1",
+        ),
+    ] {
+        chat.window.update(chat.cx, |chat, cx| {
+            chat.settings_page = page;
+            chat.open_popup(PopupKind::Settings, cx);
+            cx.notify();
+        });
+        chat.cx.run_until_parked();
+        let handle = chat.window.read_with(chat.cx, |chat, _| {
+            chat.popups
+                .iter()
+                .find(|(kind, _)| *kind == PopupKind::Settings)
+                .unwrap()
+                .1
+                .unwrap()
+        });
+        let popup = VisualTestContext::from_window(handle.into(), chat.cx).into_mut();
+        popup.run_until_parked();
+        let frame = popup.debug_bounds(cell).expect(cell);
+        let text = popup.debug_bounds(label).expect(label);
+        assert!(
+            text.left() >= frame.left() && text.right() <= frame.right(),
+            "{label}: {text:?} outside {frame:?}"
+        );
+        assert!(
+            text.top() >= frame.top() && text.bottom() <= frame.bottom(),
+            "{label}: {text:?} outside {frame:?}"
+        );
+    }
+}
+
 /// Opens the window with two destiny.gg tabs, the first one open. Nothing is read or saved.
 fn open<'a>(cx: &'a mut TestAppContext, hotkeys: serde_json::Value) -> Chat<'a> {
     let root = std::env::temp_dir().join("dggerino-ui-tests-never-written");

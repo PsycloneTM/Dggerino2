@@ -65,11 +65,12 @@ above are OS-family choices, not per-version choices. Qt-version branches also
 exist, for example timestamp `tnum` support in `Fonts.cpp` for Qt 6.7 and later.
 Record OS build, Qt version, DPI and display backend with future captures.
 
-## Confirmed remaining differences
+## Findings and required updates
 
-These are observations in the current Linux captures. Their existence on Windows,
+These are observations in the baseline Linux captures. Their existence on Windows,
 macOS or FreeBSD has not been established. Priority describes visual/readability
-impact, not an assertion of a crash or lost feature.
+impact, not an assertion of a crash or lost feature. The implementation log below
+records subsequent fixes; keep the baseline evidence for before/after comparison.
 
 | ID | Priority | Surface and evidence pair | Difference | Update / acceptance check | Likely Rust source |
 | --- | --- | --- | --- | --- | --- |
@@ -221,3 +222,10 @@ layouts throughout.
 - The font changes pass WSL2 app-ui Clippy and four font tests, including missing
   family substitution and unavailable smoothing-query behaviour. Windows/macOS
   font selection remains unchanged.
+- UI-01, UI-02 and UI-03: table columns now measure the actual control font and
+  retain one line for each explicit header line. Data rows use the same widths.
+  Linux release captures `rust-nicknames-updated.png`, `rust-ignores-updated.png`
+  and `rust-commands-updated.png` show complete labels. A rendered regression test
+  checks that label bounds stay inside their cells. Formatting and app-ui Clippy
+  pass; 228 app-ui tests and five additional checks pass, with one ignored test.
+  Native Windows/macOS/FreeBSD confirmation remains pending.
