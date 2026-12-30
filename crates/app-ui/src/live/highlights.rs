@@ -433,14 +433,20 @@ impl ChatWindow {
             ("buttons/shield.svg", "Badge highlight", "badge"),
             ("settings/filters.svg", "Filter highlight", "filter"),
         ];
+        // Qt draws this menu natively on Windows, smaller than the window around it
+        let (width, row, gap, side) = if cfg!(windows) {
+            (157.0, 23.5, 6.0, 5.0)
+        } else {
+            (175.0, 26.0, 8.0, 8.0)
+        };
         let entries = kinds.map(|(icon, label, kind)| {
             div()
                 .id(label)
                 .flex()
                 .items_center()
-                .gap(self.scaled(8.0))
-                .h(self.scaled(26.0))
-                .px(self.scaled(8.0))
+                .gap(self.scaled(gap))
+                .h(self.scaled(row))
+                .px(self.scaled(side))
                 .child(sharp_svg(icon, self.scaled(16.0)))
                 .child(label)
                 .hover(|style| style.bg(rgb(SELECTED)))
@@ -452,7 +458,8 @@ impl ChatWindow {
             self.popup_menu()
                 .top(self.scaled(27.0))
                 .left_0()
-                .w(self.scaled(175.0))
+                .w(self.scaled(width))
+                .when(cfg!(windows), |menu| menu.text_size(self.scaled(12.0)))
                 .on_mouse_down_out(cx.listener(|this, _, _, cx| {
                     this.highlight_editor.adding = false;
                     cx.notify();
