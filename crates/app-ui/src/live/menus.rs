@@ -1025,6 +1025,14 @@ impl ChatWindow {
         cx: &mut Context<Self>,
     ) -> Div {
         let surface = self.current;
+        // Qt starts the shortcuts of a menu in one column, as wide as the longest.
+        let column: Vec<_> = entries
+            .iter()
+            .filter_map(|entry| match entry {
+                Entry::Item(item) => item.keys.clone(),
+                _ => None,
+            })
+            .collect();
         let rows = entries.into_iter().enumerate().map(|(index, entry)| {
             let Entry::Item(item) = entry else {
                 return div()
@@ -1054,7 +1062,13 @@ impl ChatWindow {
                 .children(item.check.map(check_box))
                 .children(item.icon.filter(|_| cfg!(windows)).map(menu_icon))
                 .child(div().flex_1().child(menu_label(item.label, item.letter)))
-                .children(item.keys)
+                .children(item.keys.map(|keys| {
+                    // the others take no height, but count for the width
+                    let others = column
+                        .iter()
+                        .map(|other| div().h_0().invisible().child(other.clone()));
+                    div().flex().flex_col().child(keys).children(others)
+                }))
                 .when(arrow, |row| row.child(submenu_arrow(enabled)));
             // Resting on an entry opens its submenu and closes another's.
             if open.is_some() {
