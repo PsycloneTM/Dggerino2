@@ -4,10 +4,11 @@
 //! added once a channel is picked; the C++ adds it empty first.
 
 use app_core::{notebook::TabId, split_tree::Direction, window_layout::SplitDescriptor};
+use chat_model::font_style::FontStyle;
 use gpui::prelude::*;
 use gpui::{
     ClickEvent, Context, Div, Entity, FocusHandle, FontWeight, HighlightStyle, KeyDownEvent,
-    StyledText, Window, div, px, rgb,
+    Stateful, StyledText, Window, div, linear_color_stop, linear_gradient, px, rgb,
 };
 
 use super::{ChatWindow, PanelKind, popup::PopupKind, settings_input_style, tabs};
@@ -379,13 +380,14 @@ impl ChatWindow {
                 }));
             let name_box = (on && index == 0).then(|| {
                 let name = self.channel_dialog.name.clone();
-                let margin = if cfg!(any(target_os = "linux", target_os = "freebsd")) {
+                let margin = if super::settings::UNIX_CONTROLS {
                     0.0
                 } else {
                     1.0
                 };
                 self.channel_name_frame(&name, window, cx)
                     .flex_none()
+                    .when(super::settings::UNIX_CONTROLS, |frame| frame.h(px(20.0)))
                     .m(px(margin))
             });
             div()
@@ -396,7 +398,7 @@ impl ChatWindow {
                 .children(on.then_some(about))
                 .children(name_box)
         });
-        let gap = if cfg!(any(target_os = "linux", target_os = "freebsd")) {
+        let gap = if super::settings::UNIX_CONTROLS {
             9.0
         } else {
             6.0
@@ -404,8 +406,28 @@ impl ChatWindow {
         div().flex().flex_col().gap(px(gap)).children(rows)
     }
 
+    /// A button of a `QDialogButtonBox`, which has icons only on the Unix desktops.
+    fn dialog_button(
+        &self,
+        id: &'static str,
+        label: &'static str,
+        icon: &'static str,
+    ) -> Stateful<Div> {
+        let contents = div()
+            .flex()
+            .items_center()
+            .gap(px(4.0))
+            .when(super::settings::UNIX_CONTROLS, |contents| {
+                contents.child(crate::icons::sharp_svg(icon, px(16.0)))
+            })
+            .child(label);
+        self.settings_button(id, contents, true)
+            .when(super::settings::UNIX_CONTROLS, |button| button.px(px(8.0)))
+    }
+
     pub(super) fn change_channel_body(&self, window: &Window, cx: &mut Context<Self>) -> Div {
-        let line = rgb(0x3a_3a_3a);
+        let line = self.color("tabs.dividerLine");
+        let (tab_font, tab_size) = self.appearance.fonts.resolve(FontStyle::UiTabs, 1.0);
         let open = self.channel_dialog.page;
         let tabs = [
             ("Twitch", Some(Page::Twitch)),
@@ -416,23 +438,36 @@ impl ChatWindow {
         let tabs = tabs.map(|(label, page)| {
             let chosen = page == Some(open);
             let (edge, background) = if chosen {
-                (rgb(0x2a_82_da), rgb(0x3a_3a_3a))
+                (
+                    self.color("tabs.selected.line.regular"),
+                    self.color("tabs.selected.backgrounds.regular"),
+                )
             } else {
-                (rgb(0x2a_2a_2a), rgb(0x2a_2a_2a))
+                (
+                    self.color("tabs.regular.line.regular"),
+                    self.color("tabs.regular.backgrounds.regular"),
+                )
             };
             let text = match page {
-                Some(_) if chosen => rgb(0xff_ff_ff),
-                Some(_) => rgb(0xcc_cc_cc),
+                Some(_) if chosen => self.color("tabs.selected.text"),
+                Some(_) => self.color("tabs.regular.text"),
                 None => rgb(0x7f_7f_7f),
             };
             div()
                 .id(label)
                 .debug_selector(move || format!("service-{label}"))
-                .px(px(8.0))
-                .h(px(if chosen { 29.0 } else { 27.0 }))
+                .px(px(7.5))
+                // as the tabs of the main window: the open one is a little taller
+                .h(px(if chosen { 28.0 } else { 26.0 }))
+                .mb(px(if chosen { 0.0 } else { 1.0 }))
+                // the words are centred in the tab and the room below it
+                .pt(px(if chosen { 4.0 } else { 7.0 }))
                 .flex()
                 .items_center()
-                .border_t_2()
+                .map(|tab| match chosen {
+                    true => tab.border_t_2(),
+                    false => tab.border_t_1(),
+                })
                 .border_color(edge)
                 .bg(background)
                 .text_color(text)
@@ -461,13 +496,18 @@ impl ChatWindow {
                 .gap(px(8.0))
                 .child("Join a Kick channel's chat.")
                 .child(self.channel_name_frame(&self.channel_dialog.kick, window, cx)),
-            Page::Dgg => div().child(about()),
+            // a paragraph has the lines of the font, and starts a little higher than a choice
+            Page::Dgg => div()
+                .when(super::settings::UNIX_CONTROLS, |page| {
+                    page.mt(px(-1.5)).line_height(px(14.0))
+                })
+                .child(about()),
         };
         div()
             .size_full()
             .flex()
             .flex_col()
-            .bg(rgb(0x11_11_11))
+            .bg(rgb(0x0016_1616))
             .text_color(rgb(0xff_ff_ff))
             .text_size(px(12.0))
             .line_height(px(16.0))
@@ -476,7 +516,10 @@ impl ChatWindow {
                     .flex()
                     .items_end()
                     .gap(px(1.0))
-                    .border_b_1()
+                    .pl(px(2.0))
+                    .font(tab_font)
+                    .text_size(px(tab_size))
+                    .border_b_2()
                     .border_color(line)
                     .children(tabs),
             )
@@ -489,7 +532,13 @@ impl ChatWindow {
                     .gap(px(6.0))
                     .p(px(11.0))
                     .child(
-                        self.settings_button("channel-ok", "OK", true)
+                        self.dialog_button("channel-ok", "OK", "buttons/dialog-ok.svg")
+                            // Fusion tints the default button
+                            .bg(linear_gradient(
+                                180.0,
+                                linear_color_stop(rgb(0x67_6c_73), 0.0),
+                                linear_color_stop(rgb(0x57_5c_62), 1.0),
+                            ))
                             .border_1()
                             .border_color(rgb(0x2a_82_da))
                             .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
@@ -498,7 +547,7 @@ impl ChatWindow {
                             })),
                     )
                     .child(
-                        self.settings_button("channel-cancel", "Cancel", true)
+                        self.dialog_button("channel-cancel", "Cancel", "buttons/dialog-cancel.svg")
                             .on_click(|_, window, _| window.remove_window()),
                     ),
             )

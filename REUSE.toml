@@ -55,6 +55,12 @@ SPDX-FileCopyrightText = "2013 Cal Henderson"
 SPDX-License-Identifier = "MIT"
 
 [[annotations]]
+# Drawn for the Rust port, after the look of the buttons of Qt's Fusion style.
+path = ["resources/buttons/dialog-cancel.svg", "resources/buttons/dialog-ok.svg"]
+SPDX-FileCopyrightText = "2026 Contributors to Chatterino <https://chatterino.com>"
+SPDX-License-Identifier = "MIT"
+
+[[annotations]]
 # Assets identical to Chatterino2 (d0b309f7), or edited from it; MIT is that repository's licence.
 # Third-party artwork and marks among them remain their owners'.
 path = [

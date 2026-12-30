@@ -34,7 +34,7 @@ is not by itself a UI defect.
   resolves it to Nimbus Sans. Settings controls resolve to DejaVu Sans. The older
   manually selected DejaVu chat-font captures are diagnostic only, not the final
   default baseline.
-- Evidence directory: `Dggerino-ui-comparison` beside the worktrees in Downloads.
+- Evidence directory: `ui-comparison` in the main folder, `Downloads/Dggerino2-main`, outside Git.
   `index.html` displays paired captures. Names in the tables below identify exact
   image pairs: `cpp-<name>.png` and `rust-<name>.png`.
 - Reviewed captures: all 13 initial settings pages, all 11 General section anchors,
@@ -258,3 +258,26 @@ layouts throughout.
   both anonymous profiles serialize only their built-in IDs. Keep the source-matched
   values until the reference executable/source agreement is established; do not
   change highlight behaviour merely to match an unexplained screenshot difference.
+- UI-05, UI-06, UI-07, UI-09, UI-10, UI-11, UI-14 and UI-15, second pass on Linux: a
+  checkbox row is 23 pixels high, or 25 with an info icon, as Fusion lays them out. Table
+  headings, Hotkeys, Filters, Logs, Notifications and External Tools follow the measured
+  positions, and the Notifications sentence fits on one line. Rows compared at 931 × 600
+  are now within about two pixels of the C++ captures. The Accounts list fills the page
+  when the window grows; that part applies to every OS.
+- UI-13: OK and Cancel have icons on Unix, where Qt's platform themes ask for them. They are
+  drawn for this port, not copied from Qt. The dialog's tabs use the theme's tab colours and
+  the tab font on every OS, like the notebook in C++. Multi stays greyed.
+- UI-16: the logo has its C++ size (500 × 104), the page scrolls with its own scrollbar,
+  link lines have the C++ spacing, and the missing "Attributions..." and "People" groups are
+  there, the latter read from `resources/contributors.txt`. The version, settings path and
+  open source text describe the Rust application, not the C++ one.
+- UI-17: part of the difference comes from the reference's substitute font. Qt sizes a line
+  of Nimbus Sans by the font's Windows metrics (about 20.6 pixels at 11 pt), GPUI by its
+  `hhea` table (15 pixels). Both give the same height for Liberation Sans and DejaVu Sans.
+  Compare again with one of those before changing message heights.
+- UI-19 stays open on purpose: the native messaging manifest is not written yet (WP-503), so
+  the sentence about `$XDG_CONFIG_HOME` would describe something that does not work.
+- The second pass was captured on Ubuntu under Xvfb, at scale 1, with the same substitute
+  fonts as the reference. The new sizes are limited to Linux and FreeBSD, except for the
+  About page and the dialog's tab look, which are the same everywhere in C++. Windows,
+  macOS, FreeBSD and Wayland are still unverified.

@@ -138,6 +138,8 @@ const ICONS: &[(&str, &[u8])] = &[
     icon!("buttons/clearSearch.png"),
     icon!("buttons/copyDark.png"),
     icon!("buttons/copyLight.png"),
+    icon!("buttons/dialog-cancel.svg"),
+    icon!("buttons/dialog-ok.svg"),
     icon!("buttons/dismiss-circle.svg"),
     icon!("buttons/dismiss-square.svg"),
     icon!("buttons/edit.svg"),
