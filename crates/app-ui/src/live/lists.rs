@@ -559,9 +559,13 @@ impl ChatWindow {
     }
 
     /// Where the chatter list opens: over the split, half as wide (`Split::showViewerList`).
-    pub(super) fn user_list_bounds(&self, cx: &gpui::App) -> Bounds<Pixels> {
+    /// `window` is the corner of the window that the split is in.
+    pub(super) fn user_list_bounds(
+        &self,
+        window: gpui::Point<Pixels>,
+        cx: &gpui::App,
+    ) -> Bounds<Pixels> {
         let split = self.view.read(cx).painted_bounds();
-        let window = self.main_bounds.unwrap_or_default().origin;
         let top = self.header_bottom.get().min(split.top());
         let height = split.bottom() - top;
         Bounds::new(

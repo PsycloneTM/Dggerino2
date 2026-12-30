@@ -281,3 +281,13 @@ layouts throughout.
   fonts as the reference. The new sizes are limited to Linux and FreeBSD, except for the
   About page and the dialog's tab look, which are the same everywhere in C++. Windows,
   macOS, FreeBSD and Wayland are still unverified.
+- Window positions follow the C++ source on every OS. The main window, popup chat windows and
+  the emote menu open where they last were; an emote menu that was never moved starts in the
+  corner of the screen. A user card opens at the pointer, a third of its width and a fifth of
+  its height up and left (`/usercard` puts it right at the pointer), and a new card opens
+  there again. Reply threads open near the pointer and the chatter list over its split. Other
+  dialogs open in the middle of the window they were asked for in, which can be a popup chat
+  window. Windows past an edge are moved back by the rules of `util/WidgetHelpers.cpp`.
+- On X11 the window manager is now told where a window goes, which GPUI doesn't do, and which
+  window a dialog belongs to. Checked with openbox under Xvfb, including a restart. Wayland
+  leaves both to the desktop. Windows and macOS have the unit tests only.

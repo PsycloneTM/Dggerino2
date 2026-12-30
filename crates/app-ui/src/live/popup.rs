@@ -7,14 +7,17 @@
 use chat_rules::hotkeys::HotkeyCategory;
 use gpui::prelude::*;
 use gpui::{
-    App, Bounds, Context, Div, FocusHandle, KeyDownEvent, Pixels, SharedString, TitlebarOptions,
-    WeakEntity, Window, WindowBounds, WindowDecorations, WindowHandle, WindowOptions, div, img, px,
-    size,
+    App, Bounds, Context, Div, FocusHandle, KeyDownEvent, Pixels, Point, SharedString,
+    TitlebarOptions, WeakEntity, Window, WindowBounds, WindowDecorations, WindowHandle,
+    WindowOptions, div, img, point, px, size,
 };
 use tokio::sync::oneshot;
 
-use super::{ChatWindow, PanelKind, hotkeys};
-use crate::{owned, topmost};
+use super::{ChatWindow, PanelKind, geometry::moved_into_display, hotkeys, surfaces::MAIN};
+use crate::{
+    owned::{self, Corner},
+    topmost,
+};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum PopupKind {
@@ -74,9 +77,12 @@ impl PopupKind {
         }
     }
 
-    /// Whether this is a dialog of the settings window.
-    fn over_settings(self) -> bool {
-        !self.parents().is_empty()
+    /// Whether this belongs to the main window, whichever one it was asked for in.
+    fn over_main(self) -> bool {
+        matches!(
+            self,
+            Self::Settings | Self::StreamQuality | Self::StreamlinkError
+        )
     }
 
     fn title(self) -> &'static str {
@@ -517,16 +523,6 @@ impl ChatWindow {
 
     /// Opens the window of `kind`, or brings it to the front if it is open.
     pub(super) fn open_popup(&mut self, kind: PopupKind, cx: &mut Context<Self>) {
-        if kind.over_settings() {
-            // the settings window can't be asked anything while it handles the click
-            let this = cx.entity();
-            cx.defer(move |cx| this.update(cx, |this, cx| this.open_now(kind, cx)));
-        } else {
-            self.open_now(kind, cx);
-        }
-    }
-
-    fn open_now(&mut self, kind: PopupKind, cx: &mut Context<Self>) {
         if kind == PopupKind::Search {
             self.search_sources = if self.search_everywhere {
                 self.split_views()
@@ -535,11 +531,30 @@ impl ChatWindow {
                 pane.map(|pane| pane.view.clone()).into_iter().collect()
             };
         }
+        // the window in use can't be asked where it is while it handles the click
+        let from = self.current;
+        let this = cx.entity();
+        cx.defer(move |cx| {
+            this.update(cx, |this, cx| {
+                this.in_window(from, |this| this.open_now(kind, cx));
+            });
+        });
+    }
+
+    fn open_now(&mut self, kind: PopupKind, cx: &mut Context<Self>) {
         if let Some(index) = self.popups.iter().position(|(open, _)| *open == kind) {
             let Some(handle) = self.popups[index].1 else {
                 // Still opening.
                 return;
             };
+            if kind == PopupKind::UserCard {
+                // Each card opens at the pointer, and GPUI can't move a window. Fails if the
+                // user closed it.
+                let _ = handle.update(cx, |_, window, _| window.remove_window());
+                self.popups.remove(index);
+                self.open_now(kind, cx);
+                return;
+            }
             let emotes = kind == PopupKind::List(PanelKind::Emotes);
             let title = emotes.then(|| self.list_title(kind)).flatten();
             let raised = handle.update(cx, |_, window, _| {
@@ -655,34 +670,51 @@ impl ChatWindow {
         let size = size(px(width), px(height));
         let parent = self.dialog_parent(kind, cx);
         let emotes = kind == PopupKind::List(PanelKind::Emotes);
-        let emote_place = emotes.then(|| self.emote_popup_bounds(cx)).flatten();
-        let bounds = if let Some(bounds) = emote_place {
-            bounds
-        } else if kind == PopupKind::List(PanelKind::Viewers) {
-            self.user_list_bounds(cx)
-        } else if let Some((_, _, corner)) = thread {
-            Bounds::new(corner, size)
-        } else {
-            let over_chat = [
-                PopupKind::Settings,
-                PopupKind::List(PanelKind::Emotes),
-                PopupKind::RenameTab,
-                PopupKind::ModeQuestion,
-                PopupKind::ChangeChannel,
-                PopupKind::Followed,
-                PopupKind::StreamQuality,
-                PopupKind::StreamlinkError,
-            ]
-            .contains(&kind);
-            let around = parent.map(|(bounds, _)| bounds);
-            around
-                .or(self
-                    .main_bounds
-                    .filter(|_| over_chat || kind.over_settings()))
-                .map_or_else(
-                    || Bounds::centered(None, size, cx),
-                    |around| Bounds::centered_at(around.center(), size),
-                )
+        // a dialog belongs to the window it was asked for in
+        let from = if kind.over_main() { MAIN } else { self.current };
+        let (around, owner) = parent.map_or_else(
+            || self.window_of(from, cx),
+            |(bounds, window)| (Some(bounds), window),
+        );
+        let pointer = super::geometry::pointer(cx);
+        let bounds = match kind {
+            PopupKind::List(PanelKind::Emotes) => self.emote_popup_bounds(size, cx),
+            PopupKind::List(PanelKind::Viewers) => {
+                let corner = around.unwrap_or_default().origin;
+                let bounds = self.user_list_bounds(corner, cx);
+                moved_into_display(bounds, pointer, pointer, cx)
+            }
+            PopupKind::Thread(_) => {
+                let corner = thread.map_or_else(Point::default, |(_, _, corner)| corner);
+                moved_into_display(Bounds::new(corner, size), pointer, pointer, cx)
+            }
+            PopupKind::UserCard if pointer.is_some() => {
+                let typed = self.user_card.as_ref().is_some_and(|card| card.typed);
+                let offset = if typed {
+                    Point::default()
+                } else {
+                    point(size.width / 3.0, size.height / 5.0)
+                };
+                let corner = pointer.unwrap_or_default() - offset;
+                moved_into_display(Bounds::new(corner, size), pointer, pointer, cx)
+            }
+            // Qt centres a window on the one it belongs to.
+            _ => match around {
+                Some(around) => {
+                    let bounds = Bounds::centered_at(around.center(), size);
+                    let at = Some(around.center());
+                    // `BoundsCheckOnShow` is for Windows only
+                    let at = if cfg!(windows) { pointer.or(at) } else { at };
+                    moved_into_display(bounds, at, None, cx)
+                }
+                None => super::geometry::centered_at_pointer(size, cx),
+            },
+        };
+        let corner_of = match kind {
+            PopupKind::List(PanelKind::Viewers) | PopupKind::Thread(_) | PopupKind::UserCard => {
+                Corner::Frame
+            }
+            _ => Corner::Content,
         };
         let options = WindowOptions {
             titlebar: Some(TitlebarOptions {
@@ -701,13 +733,14 @@ impl ChatWindow {
             ..Default::default()
         };
         // stays above it, wherever the user clicks
-        let owner = parent.and_then(|(_, window)| window).or(self.native_window);
+        let owner = owner.or(self.native_window);
         let chat = cx.entity();
         let on_top = self.appearance.always_on_top;
         let (handle_found, native) = oneshot::channel();
         let opened = cx.open_window(options, move |window: &mut Window, cx: &mut App| {
             // the receiver waits below
-            let _ = handle_found.send(owned::native_handle(window));
+            let _ = handle_found.send(owned::owner_handle(window));
+            owned::place(window, bounds.origin, corner_of);
             // Otherwise it would open behind the chat.
             if on_top {
                 topmost::set_on_top(window, true, cx);
@@ -916,7 +949,7 @@ impl ChatWindow {
             // fails if it was closed
             (*handle)?
                 .update(cx, |_, window, _| {
-                    (window.bounds(), owned::native_handle(window))
+                    (window.bounds(), owned::owner_handle(window))
                 })
                 .ok()
         })
@@ -967,7 +1000,7 @@ mod tests {
             PopupKind::Hotkey,
             PopupKind::FilterCreator,
         ] {
-            assert!(kind.over_settings(), "{kind:?}");
+            assert!(!kind.parents().is_empty(), "{kind:?}");
             assert_eq!(
                 kind.parents().last(),
                 Some(&PopupKind::Settings),
@@ -975,7 +1008,7 @@ mod tests {
             );
         }
         assert_eq!(PopupKind::ColorPicker.parents()[0], PopupKind::Highlight);
-        assert!(!PopupKind::Settings.over_settings());
-        assert!(!PopupKind::UserCard.over_settings());
+        assert!(PopupKind::Settings.parents().is_empty());
+        assert!(PopupKind::UserCard.parents().is_empty());
     }
 }

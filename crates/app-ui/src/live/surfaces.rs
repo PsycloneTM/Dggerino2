@@ -15,6 +15,7 @@ use app_core::{
 use gpui::Bounds;
 
 use super::*;
+use crate::owned;
 
 /// The main window's number. Popups have their `popupID`, counted from 1.
 pub(super) const MAIN: u64 = 0;
@@ -241,18 +242,17 @@ impl ChatWindow {
             .iter()
             .find(|popup| popup.id == id)
             .and_then(|popup| popup.placement);
-        let (bounds, display_id) = if saved.is_some() {
-            let (bounds, display, _) = geometry::opening(saved, self.appearance.scale, cx);
-            (bounds, display)
-        } else {
-            let (width, height) = self.last_popup_size();
-            let size = gpui::size(px(width), px(height));
-            let bounds = Bounds::centered(None, size, cx);
-            (WindowBounds::Windowed(bounds), None)
-        };
-        // Unlike the dialogs it has no owner, so it minimizes by itself and has its own
+        let is_new = saved.is_none();
+        let (bounds, display_id, _) = geometry::opening(saved, self.appearance.scale, cx);
+        let (width, height) = self.last_popup_size();
+        let size = gpui::size(px(width), px(height));
+        // A new one belongs to the main window, but not on Windows
+        // (`WindowManager::createWindow`).
+        let main = self.main_bounds.filter(|_| !cfg!(windows));
+        let main_window = self.native_window;
+        // On Windows, unlike the dialogs, it has no owner, so it minimizes by itself and has its own
         // place in the task bar.
-        let options = WindowOptions {
+        let mut options = WindowOptions {
             titlebar: Some(TitlebarOptions {
                 title: Some(super::window_title().into()),
                 ..Default::default()
@@ -267,7 +267,27 @@ impl ChatWindow {
         // after this update, as the window draws what `ChatWindow` holds
         cx.spawn(async move |this, cx| {
             let opened = cx.update(|cx| {
+                if is_new {
+                    let bounds = main.map_or_else(
+                        || geometry::centered_at_pointer(size, cx),
+                        |main| Bounds::centered_at(main.center(), size),
+                    );
+                    options.window_bounds = Some(WindowBounds::Windowed(bounds));
+                    options.display_id = geometry::display_of(bounds, cx);
+                }
+                let corner = options
+                    .window_bounds
+                    .map(|bounds| bounds.get_bounds().origin);
                 cx.open_window(options, move |window, cx| {
+                    if let Some(corner) = corner {
+                        owned::place(window, corner, owned::Corner::Content);
+                    }
+                    // It stays above the main window, but not on Windows, where that has
+                    // unwanted effects (`WindowManager::createWindow`).
+                    let handles = owned::owner_handle(window).zip(main_window);
+                    if let Some((window, main)) = handles.filter(|_| !cfg!(windows)) {
+                        owned::give_to(window, main);
+                    }
                     if on_top {
                         topmost::set_on_top(window, true, cx);
                     }

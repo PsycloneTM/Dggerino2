@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: MIT
 //! Making a window belong to another one, as the C++ dialogs belong to the main window: it has
 //! no button of its own in the taskbar, stays above its owner and is minimized with it. GPUI
-//! can only do this for modal dialogs, so Windows is asked directly. Other systems are left
-//! as they are.
+//! can only do this for modal dialogs, so Windows and X11 are asked directly. Other systems are
+//! left as they are.
 
 use gpui::Window;
 
@@ -91,8 +91,108 @@ pub(crate) fn give_to(owned: isize, owner: isize) {
     }
 }
 
-#[cfg(not(windows))]
+#[cfg(any(target_os = "linux", target_os = "freebsd"))]
+pub(crate) fn give_to(owned: isize, owner: isize) {
+    let (Ok(owned), Ok(owner)) = (u32::try_from(owned), u32::try_from(owner)) else {
+        return;
+    };
+    if let Err(error) = set_transient(owned, owner) {
+        tracing::warn!(%error, "could not give a window its owner");
+    }
+}
+
+#[cfg(any(target_os = "linux", target_os = "freebsd"))]
+fn set_transient(owned: u32, owner: u32) -> Result<(), Box<dyn std::error::Error>> {
+    use x11rb::protocol::xproto::{AtomEnum, PropMode};
+    use x11rb::wrapper::ConnectionExt as _;
+
+    let (connection, _) = x11rb::connect(None)?;
+    connection
+        .change_property32(
+            PropMode::REPLACE,
+            owned,
+            AtomEnum::WM_TRANSIENT_FOR,
+            AtomEnum::WINDOW,
+            &[owner],
+        )?
+        .check()?;
+    Ok(())
+}
+
+#[cfg(not(any(windows, target_os = "linux", target_os = "freebsd")))]
 pub(crate) fn give_to(_owned: isize, _owner: isize) {}
+
+/// The handle of `window` for [`give_to`]; `None` where windows can't be given an owner here.
+#[cfg(any(target_os = "linux", target_os = "freebsd"))]
+pub(crate) fn owner_handle(window: &Window) -> Option<isize> {
+    use raw_window_handle::{HasWindowHandle, RawWindowHandle};
+
+    match HasWindowHandle::window_handle(window).ok()?.as_raw() {
+        RawWindowHandle::Xcb(handle) => isize::try_from(handle.window.get()).ok(),
+        _ => None,
+    }
+}
+
+#[cfg(not(any(target_os = "linux", target_os = "freebsd")))]
+pub(crate) fn owner_handle(window: &Window) -> Option<isize> {
+    native_handle(window)
+}
+
+/// What the place given to [`place`] is the corner of.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Corner {
+    /// The window with its title bar (`QWidget::move`).
+    Frame,
+    /// What is inside of that (`QWidget::setGeometry`).
+    Content,
+}
+
+/// Puts a new `window` at `corner`. X11 window managers choose a place themselves unless they
+/// are told that this one was chosen, which GPUI doesn't do.
+#[cfg(any(target_os = "linux", target_os = "freebsd"))]
+pub(crate) fn place(window: &Window, corner: gpui::Point<gpui::Pixels>, of: Corner) {
+    let Some(id) = owner_handle(window).and_then(|id| u32::try_from(id).ok()) else {
+        return;
+    };
+    let scale = window.scale_factor();
+    #[allow(clippy::cast_possible_truncation)]
+    let whole = |side: gpui::Pixels| (f32::from(side) * scale).round() as i32;
+    if let Err(error) = ask_to_move(id, whole(corner.x), whole(corner.y), of) {
+        tracing::warn!(%error, "could not move a new window");
+    }
+}
+
+#[cfg(any(target_os = "linux", target_os = "freebsd"))]
+fn ask_to_move(window: u32, x: i32, y: i32, of: Corner) -> Result<(), Box<dyn std::error::Error>> {
+    use x11rb::connection::Connection as _;
+    use x11rb::protocol::xproto::{ClientMessageEvent, ConnectionExt as _, EventMask, Gravity};
+
+    let (connection, screen) = x11rb::connect(None)?;
+    let root = connection
+        .setup()
+        .roots
+        .get(screen)
+        .ok_or("no screen")?
+        .root;
+    let message = connection
+        .intern_atom(false, b"_NET_MOVERESIZE_WINDOW")?
+        .reply()?
+        .atom;
+    let gravity = u32::from(match of {
+        Corner::Frame => Gravity::NORTH_WEST,
+        Corner::Content => Gravity::STATIC,
+    });
+    // that x and y are given, by an application
+    let flags = gravity | 1 << 8 | 1 << 9 | 1 << 12;
+    let data = [flags, x.cast_unsigned(), y.cast_unsigned(), 0, 0];
+    let event = ClientMessageEvent::new(32, window, message, data);
+    let mask = EventMask::SUBSTRUCTURE_REDIRECT | EventMask::SUBSTRUCTURE_NOTIFY;
+    connection.send_event(false, root, mask, event)?.check()?;
+    Ok(())
+}
+
+#[cfg(not(any(target_os = "linux", target_os = "freebsd")))]
+pub(crate) fn place(_window: &Window, _corner: gpui::Point<gpui::Pixels>, _of: Corner) {}
 
 /// Takes the minimize and maximize buttons off `window`, which can still be resized. As
 /// [`give_to`], not to be called during a GPUI update.

@@ -6,9 +6,11 @@
 use std::time::Duration;
 
 use app_core::window_layout::{Rect, WindowLayout, WindowState, WindowType};
-use gpui::{App, Bounds, Context, DisplayId, Pixels, Window, WindowBounds, point, px, size};
+use gpui::{
+    App, Bounds, Context, DisplayId, Pixels, Point, Size, Window, WindowBounds, point, px, size,
+};
 
-use super::{ChatWindow, tabs};
+use super::{ChatWindow, popup::PopupKind, tabs};
 use crate::appearance::Saved;
 
 /// How long the window has to stay put before it is saved, as in C++.
@@ -114,6 +116,70 @@ pub(super) fn display_of(bounds: Bounds<Pixels>, cx: &App) -> Option<DisplayId> 
         .or_else(|| on(&|display| display.intersects(&bounds)))
 }
 
+/// Where the pointer is on the screen (`QCursor::pos`), from the window in use. Not to be called
+/// while that window handles an event.
+pub(super) fn pointer(cx: &mut App) -> Option<Point<Pixels>> {
+    let active = cx.active_window()?;
+    let at = |_, window: &mut Window, _: &mut App| window.bounds().origin + window.mouse_position();
+    active.update(cx, at).ok()
+}
+
+/// The part of a display that windows can use, of the one that `point` is on or else of the
+/// primary one (`QScreen::availableGeometry`).
+fn area_at(point: Option<Point<Pixels>>, cx: &App) -> Option<Bounds<Pixels>> {
+    let displays = cx.displays();
+    let under = |point| displays.iter().find(|on| on.bounds().contains(&point));
+    let display = point.and_then(under).cloned();
+    let display = display.or_else(|| cx.primary_display())?;
+    Some(display.visible_bounds())
+}
+
+/// `bounds` moved into the display that `point` is on, by the rules of `applyBounds` in
+/// `util/WidgetHelpers.cpp`. `pointer` is where the pointer is.
+pub(super) fn moved_into_display(
+    bounds: Bounds<Pixels>,
+    point: Option<Point<Pixels>>,
+    pointer: Option<Point<Pixels>>,
+    cx: &App,
+) -> Bounds<Pixels> {
+    area_at(point, cx).map_or(bounds, |area| moved_into(bounds, area, pointer))
+}
+
+fn moved_into(
+    mut bounds: Bounds<Pixels>,
+    area: Bounds<Pixels>,
+    pointer: Option<Point<Pixels>>,
+) -> Bounds<Pixels> {
+    // `QRect::right` and `bottom` are the last pixel inside
+    let (right, bottom) = (area.right() - px(1.0), area.bottom() - px(1.0));
+    let size = bounds.size;
+    bounds.origin.x = bounds.origin.x.max(area.left());
+    bounds.origin.y = bounds.origin.y.max(area.top());
+    let past_right = bounds.right() > right;
+    let past_bottom = bounds.bottom() > bottom;
+    if past_right {
+        bounds.origin.x = right - size.width;
+    }
+    if past_bottom {
+        bounds.origin.y = bottom - size.height;
+    }
+    // in the corner it would be under the pointer, so it goes above it
+    if let Some(pointer) = pointer.filter(|_| past_right && past_bottom) {
+        bounds.origin.y = pointer.y - size.height - px(16.0);
+    }
+    bounds
+}
+
+/// A window of `size` in the middle of the display that the pointer is on, where Qt opens one
+/// without a parent.
+pub(super) fn centered_at_pointer(size: Size<Pixels>, cx: &mut App) -> Bounds<Pixels> {
+    let pointer = pointer(cx);
+    area_at(pointer, cx).map_or_else(
+        || Bounds::centered(None, size, cx),
+        |area| Bounds::centered_at(area.center(), size),
+    )
+}
+
 /// The saved place as the bounds to open the window with, for the answer that keeps it.
 /// `WindowManager.cpp` applies the saved geometry unless the out-of-bounds question is
 /// answered with Yes.
@@ -174,18 +240,38 @@ impl ChatWindow {
         }
     }
 
-    /// Where the emote menu was last, unless that is on no display.
-    pub(super) fn emote_popup_bounds(&self, cx: &App) -> Option<Bounds<Pixels>> {
+    /// Where the emote menu was last, moved onto a display if it is on none. One that was never
+    /// moved starts in the corner of the screen (`EmotePopup::EmotePopup`).
+    pub(super) fn emote_popup_bounds(&self, new: Size<Pixels>, cx: &App) -> Bounds<Pixels> {
         let place = self.emote_place.or_else(|| {
             let file = self.settings_file.as_ref()?;
             let layout = WindowLayout::load(&file.with_file_name(tabs::LAYOUT_FILE)).ok()?;
             Some(layout.emote_popup)
-        })?;
-        let state = WindowState::Normal;
-        let bounds = kept_bounds(placement_of(state, place)?).get_bounds();
-        let shown =
-            |display: &std::rc::Rc<dyn gpui::PlatformDisplay>| display.bounds().intersects(&bounds);
-        cx.displays().iter().any(shown).then_some(bounds)
+        });
+        let place = place.and_then(|place| placement_of(WindowState::Normal, place));
+        let bounds = place.map_or_else(
+            || Bounds::new(Point::default(), new),
+            |place| kept_bounds(place).get_bounds(),
+        );
+        moved_into_display(bounds, Some(bounds.origin), None, cx)
+    }
+
+    /// The bounds and the system's handle of the window `id`, which can be a popup.
+    pub(super) fn window_of(
+        &self,
+        id: u64,
+        cx: &mut App,
+    ) -> (Option<Bounds<Pixels>>, Option<isize>) {
+        let popup = self.popups.iter().find_map(|(kind, handle)| {
+            let handle = handle.filter(|_| *kind == PopupKind::Window(id))?;
+            // fails if it was closed
+            handle
+                .update(cx, |_, window, _| {
+                    (Some(window.bounds()), crate::owned::owner_handle(window))
+                })
+                .ok()
+        });
+        popup.unwrap_or((self.main_bounds, self.native_window))
     }
 
     fn save_layout_later(&mut self, cx: &mut Context<Self>) {
@@ -224,5 +310,22 @@ mod tests {
                 assert_eq!(bounds.get_bounds().size, size(px(420.0), px(680.0)));
             }
         });
+    }
+
+    /// `applyBounds`
+    #[test]
+    fn a_window_past_an_edge_is_moved_into_the_display() {
+        let area = Bounds::new(point(px(100.0), px(50.0)), size(px(1000.0), px(800.0)));
+        let moved = |x: f32, y: f32| {
+            let bounds = Bounds::new(point(px(x), px(y)), size(px(300.0), px(200.0)));
+            let origin = moved_into(bounds, area, Some(point(px(1090.0), px(840.0)))).origin;
+            (f32::from(origin.x), f32::from(origin.y))
+        };
+        assert_eq!(moved(400.0, 300.0), (400.0, 300.0));
+        assert_eq!(moved(0.0, 0.0), (100.0, 50.0));
+        assert_eq!(moved(1000.0, 300.0), (799.0, 300.0));
+        assert_eq!(moved(400.0, 800.0), (400.0, 649.0));
+        // in the corner it goes above the pointer
+        assert_eq!(moved(1000.0, 800.0), (799.0, 624.0));
     }
 }

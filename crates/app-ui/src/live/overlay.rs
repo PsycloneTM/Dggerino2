@@ -140,6 +140,7 @@ impl ChatWindow {
                 };
                 cx.open_window(options, move |window, cx| {
                     window.set_window_title("Chatterino - Overlay");
+                    crate::owned::place(window, bounds.origin, crate::owned::Corner::Frame);
                     topmost::set_on_top(window, true, cx);
                     topmost::frame_overlay(window, cx);
                     cx.new(|cx| OverlayRoot::new(&chat, id, view, welcome, window, cx))

@@ -3404,3 +3404,43 @@ fn a_moderator_deletes_a_kick_message_from_its_menu(cx: &mut TestAppContext) {
     let expected = kick::moderation::Action::Delete { message };
     assert_eq!((action, slug.as_str()), (expected, "streamer"));
 }
+
+/// `ChannelView::showUserInfoPopup`, `Split::openChatterList` and Qt's place for a window with
+/// a parent: a card opens at the pointer, a dialog in the middle of the chat window.
+#[gpui::test]
+fn windows_open_where_the_cpp_ones_do(cx: &mut TestAppContext) {
+    let chat = open(cx, json!({}));
+    let main = chat.cx.update(|window, _| window.bounds());
+    let pointer = gpui::point(px(300.0), px(200.0));
+    chat.cx
+        .simulate_mouse_move(pointer, None, Modifiers::default());
+    let mut opened = |kind: PopupKind| {
+        chat.window
+            .update(chat.cx, |chat, cx| chat.open_popup(kind, cx));
+        chat.cx.run_until_parked();
+        let popup = chat.cx.windows().pop().unwrap();
+        let bounds = popup
+            .update(chat.cx, |_, window, _| window.bounds())
+            .unwrap();
+        chat.window
+            .update(chat.cx, |chat, cx| chat.close_popup(kind, cx));
+        chat.cx.run_until_parked();
+        bounds
+    };
+    for kind in [
+        PopupKind::Settings,
+        PopupKind::Search,
+        PopupKind::Embeds,
+        PopupKind::Filters,
+        PopupKind::Moving,
+    ] {
+        let bounds = opened(kind);
+        let at = Bounds::centered_at(main.center(), bounds.size).origin;
+        // moved back if that is past an edge of the display
+        let at = gpui::point(at.x.max(px(0.0)), at.y.max(px(0.0)));
+        assert_eq!(bounds.origin, at, "{kind:?}");
+    }
+    // One that was never moved is in the corner of the display.
+    let emotes = opened(PopupKind::List(PanelKind::Emotes));
+    assert_eq!(emotes.origin, gpui::point(px(0.0), px(0.0)));
+}

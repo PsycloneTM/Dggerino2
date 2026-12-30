@@ -61,6 +61,8 @@ pub(super) struct UserCard {
     notes: Option<Notes>,
     /// The notes box is open.
     editing: bool,
+    /// Whether it was opened with `/usercard`, which puts it right at the pointer.
+    pub(super) typed: bool,
     /// Closes when another window gets the keyboard, unless pinned.
     auto_close: bool,
     /// The height the window was last fitted to; resizing it by hand stays until this changes.
@@ -194,6 +196,7 @@ impl ChatWindow {
             ignored,
             notes: None,
             editing: false,
+            typed: false,
             auto_close,
             fitted: Rc::default(),
             menu: None,

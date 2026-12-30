@@ -3184,7 +3184,10 @@ impl ChatWindow {
                 None => self.view.update(cx, |view, cx| view.clear_messages(cx)),
             },
             Builtin::UserCard { user, channel } => {
-                self.run_user_card(&user, channel.as_deref(), cx)
+                self.run_user_card(&user, channel.as_deref(), cx);
+                if let Some(card) = &mut self.user_card {
+                    card.typed = true;
+                }
             }
             Builtin::Debug(name, words) => self.run_debug(name, &words, cx),
             Builtin::Nothing => {}
@@ -3389,7 +3392,7 @@ impl ChatWindow {
 
 impl Render for ChatWindow {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        self.native_window = owned::native_handle(window);
+        self.native_window = owned::owner_handle(window);
         self.main_bounds = Some(window.bounds());
         let before = self.current;
         self.enter(surfaces::MAIN);
@@ -3608,6 +3611,7 @@ pub(crate) fn open_chat(saved: Option<Saved>, replaced: Option<AnyWindowHandle>,
     let dirty = Arc::new(AtomicBool::new(false));
     let clock = emotes::start(dirty.clone(), cache_directory.clone());
     let (bounds, display_id, out_of_bounds) = geometry::opening(placement, appearance.scale, cx);
+    let is_restored = placement.is_some();
     // Opens the chat window with the given bounds, and then closes `replaced`. Split off
     // because gpui cannot move a window after it has opened: when the saved place is on no
     // display, the question that `WindowManager.cpp` asks before `window.show()` has to be
@@ -3627,6 +3631,10 @@ pub(crate) fn open_chat(saved: Option<Saved>, replaced: Option<AnyWindowHandle>,
             ..Default::default()
         };
         let opened = cx.open_window(options, move |window, cx| {
+            // i3 places its windows itself, and any other place is left to the desktop
+            if is_restored && std::env::var_os("I3SOCK").is_none() {
+                owned::place(window, bounds.get_bounds().origin, owned::Corner::Content);
+            }
             if appearance.always_on_top {
                 topmost::set_on_top(window, true, cx);
             }
