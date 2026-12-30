@@ -528,6 +528,9 @@ impl ChatWindow {
             .child(
                 self.check_box(on)
                     .id(id)
+                    // GPUI watches the mouse for an element with a hover style, but not for one
+                    // with a `group_active` style alone
+                    .hover(|style| style)
                     .group_active(id, |style| style.bg(rgb(0x51_51_51))),
             )
             .child(label.into())
