@@ -878,7 +878,7 @@ impl ChatWindow {
             .flex_none()
             .items_center()
             .justify_center()
-            .h(self.scaled(62.0))
+            .h(self.scaled(if cfg!(windows) { 61.0 } else { 62.0 }))
             .overflow_hidden()
             .bg(rgb(0x2d_2d_2d))
             .child(
@@ -892,6 +892,9 @@ impl ChatWindow {
             );
         let apply = self
             .settings_button("font-apply", "Apply", true)
+            .when(cfg!(windows), |button| {
+                button.min_w(self.scaled(80.0)).py(self.scaled(3.0))
+            })
             .border_color(rgb(DEFAULT_EDGE))
             .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.apply_font(cx)));
         let accept = self
@@ -911,6 +914,9 @@ impl ChatWindow {
             .flex_col()
             .gap(self.scaled(8.0))
             .p(self.scaled(10.0))
+            .when(cfg!(windows), |body| {
+                body.pt(self.scaled(11.0)).pb(self.scaled(12.0))
+            })
             .bg(rgb(0x0016_1616))
             .text_color(rgb(0xff_ff_ff))
             .child(
@@ -929,6 +935,7 @@ impl ChatWindow {
                     .flex()
                     .flex_none()
                     .gap(self.scaled(8.0))
+                    .when(cfg!(windows), |buttons| buttons.mt(self.scaled(-4.0)))
                     .child(apply)
                     .child(div().flex_1())
                     .child(accept)
@@ -1158,9 +1165,19 @@ impl ChatWindow {
             .w(self.scaled(if cfg!(windows) { 224.0 } else { 226.0 }))
             .gap(self.scaled(6.0))
             .child("Recently used")
-            .child(self.color_grid("recent", &self.recent_colors(), cx))
-            .child(div().mt(self.scaled(10.0)).child("Default colors"))
-            .child(self.color_grid("default", &DEFAULT_COLORS.map(u32::to_be_bytes), cx))
+            .child(
+                self.color_grid("recent", &self.recent_colors(), cx)
+                    .when(cfg!(windows), |grid| grid.mt(self.scaled(2.0))),
+            )
+            .child(
+                div()
+                    .mt(self.scaled(if cfg!(windows) { 8.0 } else { 10.0 }))
+                    .child("Default colors"),
+            )
+            .child(
+                self.color_grid("default", &DEFAULT_COLORS.map(u32::to_be_bytes), cx)
+                    .when(cfg!(windows), |grid| grid.mt(self.scaled(3.0))),
+            )
             .child(div().flex_1())
             .child("Selected")
             .child(

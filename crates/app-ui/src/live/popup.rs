@@ -845,8 +845,11 @@ impl ChatWindow {
                 }
             }
             // Without a search box the window itself takes the keys, so that Escape works. So
-            // it does for the settings, whose search waits for a click, as in C++.
-            let waits = matches!(kind, PopupKind::Settings | PopupKind::Login);
+            // it does for the settings and "Pick Font", whose search waits for a click, as in C++.
+            let waits = matches!(
+                kind,
+                PopupKind::Settings | PopupKind::Login | PopupKind::FontPicker
+            );
             let typed_in = search.as_ref().filter(|_| !waits);
             let typing = typed_in.map_or_else(
                 || focus.clone(),

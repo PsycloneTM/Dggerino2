@@ -423,6 +423,10 @@ impl ChatWindow {
             .child(label);
         self.settings_button(id, contents, true)
             .when(super::settings::UNIX_CONTROLS, |button| button.px(px(8.0)))
+            // the buttons of a `QDialogButtonBox` are 80 by 26 on Windows
+            .when(cfg!(windows), |button| {
+                button.min_w(self.scaled(80.0)).py(self.scaled(3.0))
+            })
     }
 
     pub(super) fn change_channel_body(&self, window: &Window, cx: &mut Context<Self>) -> Div {
