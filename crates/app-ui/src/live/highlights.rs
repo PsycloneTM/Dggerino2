@@ -788,7 +788,7 @@ impl ChatWindow {
             .items_center()
             .gap(self.scaled(6.0))
             .child(self.draft_label("Badge"))
-            .child(list)
+            .child(div().flex_1().child(list))
     }
 
     /// "When highlight matches:"
