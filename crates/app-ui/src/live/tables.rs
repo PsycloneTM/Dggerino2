@@ -1229,7 +1229,7 @@ impl ChatWindow {
         let logging = self.tables.get(LOG_ENABLED) == Some(&Value::Bool(true));
         let link = "Logs are saved at\u{a0}".len();
         let text = format!(
-            "Logs are saved at\u{a0}{shortened} They are saved as plain text files per channel, \
+            "Logs are saved at\u{a0}{shortened}. They are saved as plain text files per channel, \
              containing the messages with timestamps."
         );
         let path = link..link + shortened.len();

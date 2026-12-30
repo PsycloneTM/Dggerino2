@@ -434,7 +434,9 @@ impl ChatWindow {
                 self.unscaled.set(true);
                 let settings = self.settings_body(cx);
                 self.unscaled.set(false);
-                body.text_size(px(14.0))
+                // QWidget controls keep the UI font when the chat font changes.
+                body.font_family(crate::fonts::control_family())
+                    .text_size(px(14.0))
                     .line_height(px(18.0))
                     .child(settings)
             }
@@ -470,7 +472,7 @@ impl ChatWindow {
                     _ => self.color_dialog_body(cx),
                 };
                 self.unscaled.set(false);
-                body.font_family(crate::fonts::DEFAULT_FAMILY)
+                body.font_family(crate::fonts::control_family())
                     .text_size(px(14.0))
                     .line_height(px(18.0))
                     .child(dialog)

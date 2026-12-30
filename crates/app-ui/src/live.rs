@@ -3437,7 +3437,7 @@ impl ChatWindow {
             .flex_col()
             .bg(self.color("splits.background"))
             .text_color(self.color("messages.textColors.regular"))
-            .font_family(self.appearance.fonts.family.clone())
+            .font_family(crate::fonts::DEFAULT_FAMILY)
             .text_size(px(self
                 .appearance
                 .fonts

@@ -26,6 +26,28 @@ struct Chat<'a> {
     cx: &'a mut VisualTestContext,
 }
 
+/// SplitContainer draws its empty prompt with ChatMedium; UiTabs keeps its own size.
+#[gpui::test]
+fn an_empty_split_uses_the_chat_font_size(cx: &mut TestAppContext) {
+    let mut chat = open(cx, json!({}));
+    chat.window.update(chat.cx, |chat, cx| {
+        chat.tabs = tabs::book(vec![tabs::empty_tab()]);
+        chat.appearance.fonts.size = 10;
+        cx.notify();
+    });
+    chat.cx.run_until_parked();
+    let small = chat.bounds("add-split-prompt");
+    let tab = chat.bounds("tab-0");
+    chat.window.update(chat.cx, |chat, cx| {
+        chat.appearance.fonts.size = 20;
+        cx.notify();
+    });
+    chat.cx.run_until_parked();
+    let large = chat.bounds("add-split-prompt");
+    assert!(large.size.width > small.size.width * 1.8);
+    assert_eq!(chat.bounds("tab-0").size.height, tab.size.height);
+}
+
 /// Opens the window with two destiny.gg tabs, the first one open. Nothing is read or saved.
 fn open<'a>(cx: &'a mut TestAppContext, hotkeys: serde_json::Value) -> Chat<'a> {
     let root = std::env::temp_dir().join("dggerino-ui-tests-never-written");

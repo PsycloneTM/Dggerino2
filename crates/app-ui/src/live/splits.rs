@@ -161,6 +161,11 @@ impl ChatWindow {
 
     /// A tab without splits (`SplitContainer::paintEvent` and `mouseReleaseEvent`).
     fn empty_page(&self, cx: &mut Context<Self>) -> AnyElement {
+        // SplitContainer::paintEvent uses ChatMedium, including the user's chat size.
+        let (font, size) = self.appearance.fonts.resolve(
+            chat_model::font_style::FontStyle::ChatMedium,
+            self.appearance.scale,
+        );
         div()
             .id("add-split")
             .flex()
@@ -168,8 +173,15 @@ impl ChatWindow {
             .items_center()
             .justify_center()
             .flex_col()
+            .font_family(font.family)
+            .font_weight(font.weight)
+            .text_size(px(size))
             .text_color(self.color("splits.header.text"))
-            .child("Click to add a split")
+            .child(
+                div()
+                    .debug_selector(|| "add-split-prompt".to_owned())
+                    .child("Click to add a split"),
+            )
             // as in the C++ once there is another tab to move to; a line apart
             .children((self.tabs.tabs().len() > 1).then(|| {
                 div()

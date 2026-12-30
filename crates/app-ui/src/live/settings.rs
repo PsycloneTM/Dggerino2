@@ -43,6 +43,12 @@ const LINK_BLUE: u32 = 0x48_93_d8;
 const SECTION_GAP: f32 = 28.0;
 /// The height of a section's heading.
 const HEADING_HEIGHT: f32 = 32.0;
+// Qt Fusion's controls in the Linux reference captures are shorter than on Windows.
+const UNIX_CONTROLS: bool = cfg!(any(target_os = "linux", target_os = "freebsd"));
+const INPUT_HEIGHT: f32 = if UNIX_CONTROLS { 22.0 } else { 25.0 };
+const COMBO_HEIGHT: f32 = if UNIX_CONTROLS { 23.0 } else { 25.0 };
+const CHECK_HEIGHT: f32 = if UNIX_CONTROLS { 25.0 } else { 27.0 };
+const BUTTON_HEIGHT: f32 = if UNIX_CONTROLS { 23.0 } else { 26.0 };
 
 /// The shading of a button or a dropdown in Qt's Fusion style.
 pub(super) fn face() -> Background {
@@ -462,7 +468,7 @@ impl ChatWindow {
 
     pub(super) fn heading(&self, text: impl Into<SharedString>) -> Div {
         div()
-            .pb(self.scaled(3.0))
+            .pb(self.scaled(if UNIX_CONTROLS { 1.0 } else { 3.0 }))
             .text_size(self.scaled(24.0))
             .line_height(self.scaled(HEADING_HEIGHT))
             .font_weight(FontWeight::LIGHT)
@@ -512,7 +518,7 @@ impl ChatWindow {
             .flex()
             .items_center()
             .gap(self.scaled(6.0))
-            .h(self.scaled(27.0))
+            .h(self.scaled(CHECK_HEIGHT))
             .cursor_pointer()
             .child(self.check_box(on))
             .child(label.into())
@@ -541,7 +547,7 @@ impl ChatWindow {
             .relative()
             .flex()
             .items_center()
-            .h(self.scaled(25.0))
+            .h(self.scaled(INPUT_HEIGHT))
             .rounded(self.scaled(2.0))
             .bg(rgb(0x33_33_33))
             .shadow(ring(self.scaled(1.0), ring_color))
@@ -586,7 +592,7 @@ impl ChatWindow {
             .justify_between()
             .items_center()
             .min_w(self.scaled(148.0))
-            .h(self.scaled(25.0))
+            .h(self.scaled(COMBO_HEIGHT))
             .border_1()
             .rounded(self.scaled(3.0))
             .overflow_hidden()
@@ -1851,7 +1857,7 @@ impl ChatWindow {
                 .bg(rgb(0x161616))
                 .pl(self.scaled(9.0))
                 .pr(self.scaled(11.0))
-                .py(self.scaled(9.0))
+                .py(self.scaled(if UNIX_CONTROLS { 7.0 } else { 9.0 }))
                 .track_scroll(&self.settings_scroll)
                 .map(|content| match shown {
                     Page::General => content.children(self.general_sections(cx)),
@@ -1971,7 +1977,7 @@ impl ChatWindow {
                     .child(
                         self.settings_button("ok", "Ok", true)
                             .w(self.scaled(78.0))
-                            .h(self.scaled(26.0))
+                            .h(self.scaled(BUTTON_HEIGHT))
                             .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
                                 this.before = None;
                                 this.close_dialogs(cx);
@@ -1981,7 +1987,7 @@ impl ChatWindow {
                     .child(
                         self.settings_button("cancel", "Cancel", true)
                             .w(self.scaled(78.0))
-                            .h(self.scaled(26.0))
+                            .h(self.scaled(BUTTON_HEIGHT))
                             .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
                                 this.close_dialogs(cx);
                                 this.revert(cx);
