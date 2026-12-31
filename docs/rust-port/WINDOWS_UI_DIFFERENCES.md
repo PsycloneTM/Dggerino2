@@ -75,12 +75,19 @@ Existing code is not treated as fixed until tested and rendered.
 | WIN-17 | Fixed and captured | Chatter list scrollbar: same width as C++, but Rust filled the track and the handle where C++ draws only raised edges. | Matched in the dark theme; the light theme was not compared. |
 | WIN-18 | Fixed and captured | Settings search drew no blue outline when clicked. | None found. |
 | WIN-19 | Fixed, not captured | The input menu greyed out Paste for a copied picture with the image uploader off; C++ offers it. | The menu was not captured with a picture on the clipboard. |
-| WIN-20 | Fixed and captured before the fix only | The line between splits used the wrong theme colour, the input box was 2 px wider, and every split header had a "+". C++ draws `tabs.dividerLine` and has "+" on the top-right split only. Dark, Black, Light, White and System otherwise matched on destiny.gg and Twitch, as did a switch from Dark to Light while running. | Look at the three fixes beside C++. Custom themes and other live switches are not checked. |
+| WIN-20 | Fixed and captured | The line between splits used the wrong theme colour, the input box was 2 px wider, and every split header had a "+". C++ draws `tabs.dividerLine` and has "+" on the top-right split only. Dark, Black, Light, White and System otherwise matched on destiny.gg and Twitch, as did a switch from Dark to Light while running. | The "+" fix first had no effect on screen (the header is built after all splits are placed); fixed again 2026-12-30 and captured. Custom themes and other live switches are not checked. |
 | WIN-21 | Fixed, tested | A tooltip already counting down appeared after the pointer had left the window. | None found. |
 | WIN-22 | Built, partly captured | Multi (combined channels) was missing. Merged messages, the platform badges, title and input hint were captured with three live chats. | The dialog tab, Set Context menu, replies and moderation from a combined split are not checked on screen. With destiny.gg typed into and not logged in, early captures showed the hint without "in destiny.gg"; a test of the same setup passes. |
-| WIN-23 | Open | 7TV name paints are drawn for Twitch names only; C++ draws Kick users' paints too. | Needs Kick cosmetics from 7TV. |
-| WIN-24 | Open | The name in a channel-point redemption line was green in C++ and grey in Rust (one live example). | Find where C++ gets the colour. |
-| WIN-25 | Open | With emote scale 2, Rust wrapped a large emote to the next line where C++ kept it at the end of the line. | Compare the room left for a line beside the scrollbar. |
+| WIN-23 | Fixed and captured | 7TV name paints were drawn for Twitch names only; C++ draws Kick paints too. | None found. |
+| WIN-24 | No code difference found | The name in a channel-point redemption line was green in C++ and grey in Rust (one live example). Both paint any user link, so the 7TV paint had probably not arrived yet. | Look again if seen. |
+| WIN-25 | Fixed, tested | With emote scale 2, Rust wrapped a large emote where C++ did not: it left 16 px for the scrollbar, C++ leaves 8. | None found. |
+| WIN-26 | Fixed and captured | Multi: the input menu lacked the line under Set Context, its choices used boxes instead of a dot, and the dialog tab lacked the report link and the list box. | Replies and moderation from a combined split need a login and are not checked. |
+| WIN-27 | Fixed, tested | With emote images off, the pinned banner still drew pictures; SEND was blue instead of the text colour. | None found. |
+| WIN-28 | Fixed, not captured | Kick split headers read "name (Kick)"; C++ shows the name alone. | Capture. |
+| WIN-29 | Open | Kick splits start empty; C++ loads the channel's recent messages (`privateChannelHistory`). | Port with WP-501. |
+| WIN-30 | Open | Kick has no reply button, reply sending or reply threads. | Port with WP-501. |
+| WIN-31 | Open, listed in DEVIATIONS | Kick channel 7TV emotes show as words. | WP-501. |
+| WIN-32 | Open | C++ shows a moderation-mode button in the Kick header; Rust shows none (seen not logged in). | Check `hasModRights` and the button. |
 
 ### Font evidence before changes
 
@@ -175,3 +182,26 @@ focus fix is included in that baseline result.
 - Both portable copies were driven only with messages posted to their own windows
   and captured with `PrintWindow`. The mouse and keyboard were not used. The test
   processes were closed afterwards.
+
+## General settings by platform (2026-12-30)
+
+Side by side with destiny.gg, Twitch `hexy` and Kick `gemzar`, not logged in. "Seen" means the
+same effect in both apps unless noted.
+
+| Setting | destiny.gg | Twitch | Kick |
+| --- | --- | --- | --- |
+| Timestamp format; show timestamps off | seen | seen | seen |
+| Bold and coloured usernames off (mentions only) | no visible change in either | no visible change | no visible change |
+| Separate with lines, alternate background | seen | seen | seen |
+| Reduce opacity of history | seen | seen | no history in Rust (WIN-29) |
+| Reply button | not offered | seen | missing in Rust (WIN-30) |
+| Send button | seen | seen | seen |
+| Hide reply context | no replies | not told apart in these captures | not told apart |
+| Vanity and subscription badges off | none seen | vanity seen | not seen |
+| Emote images off | seen; banner fixed (WIN-27) | seen | not captured with gemzar in Rust |
+| Emote size, hover size 2x, spacing | seen | seen | size seen; 7TV emotes are words in Rust (WIN-31) |
+| Header title, uptime, viewers, game | seen for destiny.gg | offline | Rust shows them; C++ showed the name alone |
+| Input box hidden when empty | seen | seen | seen |
+| Last-message line | needs a window to lose focus; not checked | not checked | not checked |
+
+This records what was on screen. It was not checked against the C++ source setting by setting.

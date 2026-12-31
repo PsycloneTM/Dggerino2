@@ -510,7 +510,7 @@ impl ChatWindow {
             .chats
             .get(slug)
             .and_then(|chat| chat.info.as_ref());
-        let mut title = format!("{slug} (Kick)");
+        let mut title = slug.to_owned();
         let Some(stream) = info.and_then(|info| info.stream.as_ref()) else {
             return title;
         };
