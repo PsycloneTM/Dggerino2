@@ -28,6 +28,21 @@ python -B tools/ui_tour.py --cpp 'C:\tour\cpp' --rust 'C:\tour\rust' --rust-exe 
 python -B tools/ui_tour.py --cpp 'C:\tour\cpp' --rust 'C:\tour\rust' --rust-exe target/debug/app.exe --only settings-general-scroll-1 settings-general-scroll-3 settings-general-scroll-6
 ```
 
+The [hotkey audit](../../tools/audit_hotkeys.py) compares the C++ and Rust
+built-in category, key and action tables. Run it with the reference source:
+
+```powershell
+python -B tools/audit_hotkeys.py --cpp-source 'C:\reference\src\controllers\hotkeys\HotkeyController.cpp'
+```
+
+The audited reference and Rust source had zero binding differences on
+2026-12-31. The result is written to `target/ui-tour/hotkeys.json`. This is
+source parity, not a live key delivery check. The tour lists
+`hotkey-open-settings` as skipped: posting Ctrl+P to a Qt window did not
+establish the modifier state needed to activate its shortcut. Physical
+keyboard delivery, focus conflicts, custom bindings and action results still
+need separate evidence. Rust action tests run with `cargo test -p app-ui --locked`.
+
 The [scene list](../../fixtures/pixel/scenes.json) includes the original Settings,
 menu and tab tour, General scroll checkpoints, semantic section jumps, popup lifecycle checks, and
 appearance presets for themes, tab layout, zoom, input and messages. The

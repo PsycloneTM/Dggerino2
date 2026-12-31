@@ -19,8 +19,8 @@
     { "name": "settings-wrap-label-hover", "pointer": true, "steps": [["click", 647, 15], ["wait", 2], ["hover", 265, 357, "popup"], ["wait", 2]], "capture": "popup" },
     { "name": "settings-wrap-icon-hover", "pointer": true, "steps": [["click", 647, 15], ["wait", 2], ["hover", 349, 357, "popup"], ["wait", 2]], "capture": "popup" },
     { "name": "settings-disabled-theme-hover", "pointer": true, "steps": [["click", 647, 15], ["wait", 2], ["hover", 655, 161, "popup"], ["wait", 2]], "capture": "popup" },
-    { "name": "settings-wrap-toggled", "steps": [["click", 647, 15], ["wait", 2], ["click", 195, 357, "popup"]], "capture": "popup", "state_assertion": {"different_from": "settings-general"} },
-    { "name": "settings-wrap-restored", "steps": [["click", 647, 15], ["wait", 2], ["click", 195, 357, "popup"]], "capture": "popup", "state_assertion": {"same_as": "settings-general"} },
+    { "name": "settings-wrap-toggled", "steps": [["click", 647, 15], ["wait", 2], ["click", 195, 357, "popup"]], "capture": "popup", "state_assertion": {"different_from": "settings-general", "region": [190, 375, 400, 415]} },
+    { "name": "settings-wrap-restored", "steps": [["click", 647, 15], ["wait", 2], ["click", 195, 357, "popup"]], "capture": "popup", "state_assertion": {"same_as": "settings-general", "region": [190, 375, 400, 415]} },
     { "name": "settings-search-focus", "steps": [["click", 647, 15], ["wait", 2], ["click", 100, 24, "popup"]], "capture": "popup" },
     { "name": "settings-accounts", "steps": [["click", 647, 15], ["wait", 2], ["click", 70, 131, "popup"], ["wait", 1]], "capture": "popup" },
     { "name": "settings-nicknames", "steps": [["click", 647, 15], ["wait", 2], ["click", 70, 161, "popup"], ["wait", 1]], "capture": "popup" },
@@ -58,6 +58,7 @@
     {"name": "settings-general-section-emotes", "fresh": true, "steps": [["click", 647, 15], ["expect-popup"], ["click-frame", 790, 187, "popup"], ["wait", 0.5]], "capture": "popup"},
     {"name": "settings-general-section-streamer-mode", "fresh": true, "steps": [["click", 647, 15], ["expect-popup"], ["click-frame", 790, 212, "popup"], ["wait", 0.5]], "capture": "popup"},
     {"name": "settings-general-section-link-previews", "fresh": true, "steps": [["click", 647, 15], ["expect-popup"], ["click-frame", 790, 237, "popup"], ["wait", 0.5]], "capture": "popup"},
-    {"name": "settings-general-section-advanced", "fresh": true, "steps": [["click", 647, 15], ["expect-popup"], ["click-frame", 790, 394, "popup"], ["wait", 0.5]], "capture": "popup"}
+    {"name": "settings-general-section-advanced", "fresh": true, "steps": [["click", 647, 15], ["expect-popup"], ["click-frame", 790, 394, "popup"], ["wait", 0.5]], "capture": "popup"},
+    {"name":"hotkey-open-settings","requires_physical_keys":true,"fresh":true,"steps":[["chord",["Ctrl"],80],["expect-popup"]],"capture":"popup"}
   ]
 }

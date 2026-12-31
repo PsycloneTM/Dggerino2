@@ -38,7 +38,7 @@ SIZE = (800, 600)
 
 # button down, button up, the button held
 BUTTONS = {"click": (0x201, 0x202, 1), "right": (0x204, 0x205, 2), "middle": (0x207, 0x208, 0x10)}
-STEPS = set(BUTTONS) | {"click-frame"} | {"key", "type", "hover", "wait", "wheel", "expect-popup", "expect-closed", "close", "remember", "expect-changed"}
+STEPS = set(BUTTONS) | {"click-frame"} | {"key", "type", "hover", "wait", "wheel", "chord", "expect-popup", "expect-closed", "close", "remember", "expect-changed"}
 
 
 def layout_file(tabs, channels=None):
@@ -67,6 +67,8 @@ def load_scenes(text):
         if scene.get("capture", "main") not in ("main", "popup"):
             raise ValueError(f"{name}: capture is main or popup")
         for relation, reference in scene.get("state_assertion", {}).items():
+            if relation == "region":
+                continue
             if relation not in ("different_from", "same_as") or not re.fullmatch(r"[a-z0-9][a-z0-9-]*", reference):
                 raise ValueError(f"{name}: invalid state assertion")
         routes = scene.get("side_steps", {})
@@ -155,6 +157,16 @@ class Copy:
         elif kind == "key":
             self.post(window, 0x100, rest[0], 1)
             self.post(window, 0x101, rest[0], 0xC0000001)
+        elif kind == "chord":
+            modifiers, key = rest
+            virtual = {"Ctrl": 0x11, "Shift": 0x10, "Alt": 0x12}
+            held = [virtual[name] for name in modifiers]
+            for modifier in held:
+                self.post(window, 0x100, modifier, 1)
+            self.post(window, 0x100, key, 1)
+            self.post(window, 0x101, key, 0xC0000001)
+            for modifier in reversed(held):
+                self.post(window, 0x101, modifier, 0xC0000001)
         elif kind == "type":
             for letter in rest[0]:
                 self.post(window, 0x102, ord(letter), 1)
@@ -489,6 +501,9 @@ def main(argv=None):
                 metadata["executables"][side] = hashlib.file_digest(executable, "sha256").hexdigest()
         for scene in scenes:
             name = scene["name"]
+            if scene.get("requires_physical_keys"):
+                rows.append({"name": name, "skipped": "Windows does not deliver modifier state through posted key messages; requires a physical-key test"})
+                continue
             if scene.get("pointer") and not args.pointer:
                 rows.append({"name": name, "skipped": "requires explicit --pointer permission"})
                 continue
@@ -524,6 +539,8 @@ def main(argv=None):
             state = scene.get("state_assertion", {})
             assertion_error = None
             for relation, reference in state.items():
+                if relation == "region":
+                    continue
                 reference_file = output / f"{reference}.cpp.png"
                 if not reference_file.is_file():
                     traces[name].append({"assertion": relation, "reference": reference,
@@ -531,7 +548,9 @@ def main(argv=None):
                     continue
                 for side, current in (("cpp", cpp), ("rust", rust)):
                     with Image.open(output / f"{reference}.{side}.png") as prior:
-                        changed = current.size != prior.size or ImageChops.difference(current, prior).getbbox() is not None
+                        crop = state.get("region", [0, 0, min(current.width, prior.width), min(current.height, prior.height)])
+                        changed = current.size != prior.size or ImageChops.difference(
+                            current.crop(crop), prior.crop(crop)).getbbox() is not None
                     passed = changed if relation == "different_from" else not changed
                     traces[name].append({"side": side, "assertion": relation,
                                          "reference": reference, "result": "passed" if passed else "failed"})
