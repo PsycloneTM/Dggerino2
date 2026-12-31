@@ -495,6 +495,32 @@ impl ChatWindow {
     }
 }
 
+/// How many splits `node` holds.
+fn leaves(node: &LayoutNode) -> usize {
+    match &node.node {
+        Node::Split(_) => 1,
+        Node::Container { items, .. } => items.iter().map(leaves).sum(),
+    }
+}
+
+/// The place of the split at the top right (`SplitContainer::getTopRightSplit`): the first of
+/// splits one above another, the last of splits side by side.
+fn top_right(node: &LayoutNode) -> usize {
+    match &node.node {
+        Node::Split(_) => 0,
+        Node::Container { vertical, items } => {
+            let Some((last, before)) = items.split_last() else {
+                return 0;
+            };
+            if *vertical {
+                top_right(items.first().unwrap_or(last))
+            } else {
+                before.iter().map(leaves).sum::<usize>() + top_right(last)
+            }
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -542,31 +568,5 @@ mod tests {
         let mut root = Some(split(false));
         assert!(!moderate(&mut root, 1, None));
         assert_eq!(modes(&root), [false]);
-    }
-}
-
-/// How many splits `node` holds.
-fn leaves(node: &LayoutNode) -> usize {
-    match &node.node {
-        Node::Split(_) => 1,
-        Node::Container { items, .. } => items.iter().map(leaves).sum(),
-    }
-}
-
-/// The place of the split at the top right (`SplitContainer::getTopRightSplit`): the first of
-/// splits one above another, the last of splits side by side.
-fn top_right(node: &LayoutNode) -> usize {
-    match &node.node {
-        Node::Split(_) => 0,
-        Node::Container { vertical, items } => {
-            let Some((last, before)) = items.split_last() else {
-                return 0;
-            };
-            if *vertical {
-                top_right(items.first().unwrap_or(last))
-            } else {
-                before.iter().map(leaves).sum::<usize>() + top_right(last)
-            }
-        }
     }
 }
