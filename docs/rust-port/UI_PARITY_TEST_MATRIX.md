@@ -55,7 +55,8 @@ selected. The default selected service is destiny.gg.
 
 Each run writes raw screenshots, a pixel diff, an HTML index and
 `results.json` under `target/ui-tour/`. The JSON records executable hashes,
-display metadata, Python and Pillow versions, portable plugin names, scene fixtures and the steps attempted separately in each app.
+display metadata, Python and Pillow versions, portable plugin names,
+foreground-window state, scene fixtures and the steps attempted separately in each app.
 The wrapped tabs setting is checked for a visible change in both apps and for
 returning to the original pixels after restoration; that three-scene check
 passed on 2026-12-31 (`target/ui-tour/20261231-131530-464470/`).

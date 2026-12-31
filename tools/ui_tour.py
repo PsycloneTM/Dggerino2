@@ -222,6 +222,7 @@ def prepare_api():
     api = capture_pixels.windows_api()
     user = api[0]
     user.PostMessageW.argtypes = [wintypes.HWND, wintypes.UINT, wintypes.WPARAM, wintypes.LPARAM]
+    user.GetForegroundWindow.restype = wintypes.HWND
     return api
 
 
@@ -332,6 +333,9 @@ def run_scene(api, folders, scene, copies, settings_open=False, *, trace, output
                 trace.append({"side": side, "capture": scene.get("capture", "main"),
                               "frame": box, "client_size": capture_pixels.client_size(user, target),
                               "offset_from_main": [box[0] - parent[0], box[1] - parent[1]]})
+                active = user.GetForegroundWindow()
+                trace.append({"side": side, "foreground": bool(active and
+                              capture_pixels.process_of(user, active) == copy.process.pid)})
                 pictures.append(take(user, target))
         finally:
             if scene.get("pointer"):
@@ -358,7 +362,7 @@ def verdict(row):
         return "failed"
     if row.get("skipped"):
         return "skipped"
-    if row.get("review") or row.get("visual_only"):
+    if row.get("review") or row.get("visual_only") or row.get("focus_mismatch"):
         return "review"
     return "different" if row["exact"] or row["resized"] else "identical"
 
@@ -379,6 +383,8 @@ def report(rows):
         if row.get("error"):
             parts.append(f"<h2>{name}: not captured</h2><p>{html.escape(row['error'])}</p>")
             continue
+        if row.get("focus_mismatch"):
+            parts.append(f"<p>{name}: window focus differed during capture.</p>")
         if row.get("review"):
             parts.append(f"<p>{name}: {html.escape(row['review'])}</p>")
         if row.get("visual_only"):
@@ -562,7 +568,10 @@ def main(argv=None):
                                          "reference": reference, "result": "passed" if passed else "failed"})
                     if not passed:
                         assertion_error = f"{side}: {name} did not meet {relation} {reference}"
+            focused = [entry["foreground"] for entry in traces[name] if "foreground" in entry]
+            focus_mismatch = len(focused) == 2 and focused[0] != focused[1]
             rows.append({"name": name, "exact": exact, "solid": solid, "resized": resized,
+                         "focus_mismatch": focus_mismatch,
                          "sizes": f"C++ {cpp.size}, Rust {rust.size}",
                          "visual_only": scene.get("visual_only", False), "review": scene.get("review"),
                          "error": assertion_error})
