@@ -3653,3 +3653,30 @@ fn windows_open_where_the_cpp_ones_do(cx: &mut TestAppContext) {
         assert_eq!(bounds.origin, at, "{kind:?}");
     }
 }
+
+/// Once the pointer has left the window, nothing counts as under it, however often the window is
+/// drawn again: a jump straight out sends no move over anything else.
+#[gpui::test]
+fn leaving_the_window_ends_every_hover(cx: &mut TestAppContext) {
+    let chat = &mut open(cx, json!([]));
+    // a header button, which the stream preview of the header is up over too
+    let button = chat.bounds("header-viewers").center();
+    let hovered = |chat: &mut Chat| {
+        chat.cx.run_until_parked();
+        chat.window
+            .read_with(chat.cx, |chat, _| chat.header_hovered.is_some())
+    };
+    chat.cx
+        .simulate_mouse_move(button, None, Modifiers::default());
+    assert!(hovered(chat));
+    chat.cx.simulate_event(MouseExitEvent::default());
+    assert!(!hovered(chat));
+    // as when a new message arrives
+    for _ in 0..2 {
+        chat.window.update(chat.cx, |_, cx| cx.notify());
+        assert!(!hovered(chat));
+    }
+    chat.cx
+        .simulate_mouse_move(button, None, Modifiers::default());
+    assert!(hovered(chat));
+}
