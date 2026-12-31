@@ -1,9 +1,20 @@
 # Windows UI differences and work order
 
-This is the Windows work register. Document the baseline first, then update each
-row as it is fixed and checked. It is not a claim that uninspected screens match.
+This compares the portable C++ Chatterino DGG build with the Rust build on
+Windows. The table below records observed differences, fixes, intentional
+departures, and checks still needed. It does not imply that uninspected screens
+match.
 Use it with [UI_PARITY_UPDATES.md](UI_PARITY_UPDATES.md) and the full
 [UI_SOURCE_CHECKLIST.md](UI_SOURCE_CHECKLIST.md).
+
+**Current result:** All 13 initial Settings pages were photographed in both
+builds. The documented Windows fixes cover controls, pickers, menus, cards,
+highlight forms, and chatter-list placement. WIN-04 (variable font weights),
+the badge image in WIN-10, some keyboard-only controls in WIN-01, and the
+coverage gaps listed below remain open. See the
+[paired picture gallery](../../target/windows-ui-review/index.html) for the
+captured baseline and follow-up views. Pictures under `target/` are local build
+artifacts and are not stored in Git.
 
 ## Comparison setup
 
