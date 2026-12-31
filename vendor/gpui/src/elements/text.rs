@@ -1331,7 +1331,7 @@ impl Element for InteractiveText {
                         let text_layout = text_layout.clone();
                         let pending_mouse_down = interactive_state.mouse_down_index.clone();
                         move |window: &Window| {
-                            text_layout
+                            !window.pointer_has_left() && text_layout
                                 .index_for_position(window.mouse_position())
                                 .is_ok()
                                 && source_bounds.contains(&window.mouse_position())

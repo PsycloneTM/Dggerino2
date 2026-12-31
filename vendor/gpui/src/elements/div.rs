@@ -3329,7 +3329,7 @@ impl Interactivity {
                     let pending_mouse_down = pending_mouse_down.clone();
                     let source_bounds = element_state.tooltip_source_bounds.clone();
                     move |window: &Window| {
-                        !window.last_input_was_keyboard()
+                        !window.pointer_has_left() && !window.last_input_was_keyboard()
                             && pending_mouse_down.borrow().is_none()
                             && source_bounds.as_ref().is_some_and(|bounds| {
                                 bounds.get().contains(&window.mouse_position())

@@ -4966,6 +4966,11 @@ impl Window {
         })
     }
 
+    /// Whether the pointer has left the window and not come back.
+    pub(crate) fn pointer_has_left(&self) -> bool {
+        self.pointer_gone
+    }
+
     /// Sets a tooltip to be rendered for the upcoming frame. This method should only be called
     /// during the paint phase of element drawing.
     pub fn set_tooltip(&mut self, tooltip: AnyTooltip) -> TooltipId {

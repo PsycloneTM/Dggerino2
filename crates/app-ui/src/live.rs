@@ -461,6 +461,7 @@ struct Tip {
 impl Render for Tip {
     fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
         div()
+            .debug_selector(|| "button-tip".to_owned())
             .px_2()
             .py_1()
             .border_1()

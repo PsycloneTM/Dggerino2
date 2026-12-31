@@ -3722,3 +3722,36 @@ fn only_the_top_right_split_has_the_plus(cx: &mut TestAppContext) {
     let input = chat.bounds("input-row");
     assert_eq!(alone.right() - input.right(), px(2.0), "{input:?}");
 }
+
+/// A tooltip that was counting down when the pointer left stays away.
+#[gpui::test]
+fn a_waiting_tooltip_does_not_appear_once_the_pointer_has_left(cx: &mut TestAppContext) {
+    struct Button;
+    impl Render for Button {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            gpui::div().id("button").size(px(40.0)).tooltip(|_, cx| {
+                cx.new(|_| Tip {
+                    text: "Tip".into(),
+                    background: gpui::rgb(0),
+                    foreground: gpui::rgb(0x00ff_ffff),
+                })
+                .into()
+            })
+        }
+    }
+    let window = cx.add_window(|_, _| Button);
+    let cx = VisualTestContext::from_window(window.into(), cx).into_mut();
+    let wait = |cx: &mut VisualTestContext| {
+        cx.executor().advance_clock(Duration::from_secs(2));
+        cx.run_until_parked();
+        cx.debug_bounds("button-tip").is_some()
+    };
+    let inside = point(px(10.0), px(10.0));
+    cx.simulate_mouse_move(inside, None, Modifiers::default());
+    assert!(wait(cx));
+    cx.simulate_mouse_move(point(px(100.0), px(100.0)), None, Modifiers::default());
+    assert!(!wait(cx));
+    cx.simulate_mouse_move(inside, None, Modifiers::default());
+    cx.simulate_event(MouseExitEvent::default());
+    assert!(!wait(cx));
+}
