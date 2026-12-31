@@ -305,11 +305,16 @@ impl ChatWindow {
         banners_placed: &mut bool,
         cx: &mut Context<Self>,
     ) -> AnyElement {
+        if path.is_empty() {
+            // each header asks whether it is this one
+            self.plus_split.set(top_right(node));
+        }
         match &node.node {
             Node::Split(split) => {
                 let index = *next;
                 *next += 1;
                 let selected = index == self.selected_split();
+                self.drawn_split.set(index);
                 let pane = self.pane(index).filter(|pane| {
                     let source = &pane.source;
                     pane.is_dgg() || pane.twitch.is_some() || source.kick_slug().is_some()
@@ -350,7 +355,8 @@ impl ChatWindow {
                         .when(vertical, |cell| cell.min_w_0().min_h(smallest))
                         .when(!vertical, |cell| cell.min_h_0().min_w(smallest))
                         .overflow_hidden()
-                        .border_color(self.color("splits.messageSeperator"))
+                        // `paintSplitBorder` strokes each split with the tabs' line
+                        .border_color(self.color("tabs.dividerLine"))
                         .when(index > 0 && vertical, |cell| cell.border_t_1())
                         .when(index > 0 && !vertical, |cell| cell.border_l_1())
                         .child(measure)
@@ -536,5 +542,31 @@ mod tests {
         let mut root = Some(split(false));
         assert!(!moderate(&mut root, 1, None));
         assert_eq!(modes(&root), [false]);
+    }
+}
+
+/// How many splits `node` holds.
+fn leaves(node: &LayoutNode) -> usize {
+    match &node.node {
+        Node::Split(_) => 1,
+        Node::Container { items, .. } => items.iter().map(leaves).sum(),
+    }
+}
+
+/// The place of the split at the top right (`SplitContainer::getTopRightSplit`): the first of
+/// splits one above another, the last of splits side by side.
+fn top_right(node: &LayoutNode) -> usize {
+    match &node.node {
+        Node::Split(_) => 0,
+        Node::Container { vertical, items } => {
+            let Some((last, before)) = items.split_last() else {
+                return 0;
+            };
+            if *vertical {
+                top_right(items.first().unwrap_or(last))
+            } else {
+                before.iter().map(leaves).sum::<usize>() + top_right(last)
+            }
+        }
     }
 }

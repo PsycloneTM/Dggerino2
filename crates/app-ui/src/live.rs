@@ -1178,6 +1178,10 @@ struct ChatWindow {
     tab_wheel_delta: f32,
     /// Set from when a split is dragged until it is let go.
     moving_split: bool,
+    /// The split whose header is being drawn, and the one at the top right, which alone has a
+    /// `+` (`getTopRightSplit`).
+    drawn_split: std::cell::Cell<usize>,
+    plus_split: std::cell::Cell<usize>,
     /// The split divider being dragged.
     resizing: Option<resize::Drag>,
     /// Where the cells of the split rows and columns are.
@@ -2391,6 +2395,7 @@ impl ChatWindow {
             );
         let add = div()
             .id("split-add")
+            .debug_selector(|| "split-add".to_owned())
             .flex()
             .flex_none()
             .items_start()
@@ -2471,7 +2476,7 @@ impl ChatWindow {
             .bg(self.color(header_color(selected, "background")))
             .text_color(self.color(header_color(selected, "text")))
             .child(bar)
-            .child(add)
+            .children((self.drawn_split.get() == self.plus_split.get()).then_some(add))
     }
 
     /// A split's input box with the emote and send buttons.
@@ -2592,6 +2597,8 @@ impl ChatWindow {
             .pt(self.scaled(3.0))
             .pb(self.scaled(13.0))
             .min_h(self.scaled(37.0))
+            // inside the split's own background, as the C++ input has its margins
+            .m(self.scaled(2.0))
             .bg(self.color("splits.input.background"))
             .border_1()
             .border_color(if self.appearance.theme.is_light() {
@@ -3861,6 +3868,8 @@ pub(crate) fn open_chat(saved: Option<Saved>, replaced: Option<AnyWindowHandle>,
                     closed_splits: ClosedSplits::default(),
                     adding: false,
                     moving_split: false,
+                    drawn_split: std::cell::Cell::new(0),
+                    plus_split: std::cell::Cell::new(0),
                     marks: HashMap::new(),
                     tab_wheel_delta: 0.0,
                     placement: None,

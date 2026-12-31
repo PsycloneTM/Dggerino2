@@ -3706,3 +3706,19 @@ fn a_closed_window_does_not_end_the_tasks_of_a_view(cx: &mut TestAppContext) {
     assert!(weak.update_in(&mut task, |_, _, _| ()).is_err());
     assert_eq!(update_from_task(&weak, &mut task, |_, _, _| ()), Some(()));
 }
+
+#[gpui::test]
+fn only_the_top_right_split_has_the_plus(cx: &mut TestAppContext) {
+    let mut chat = open(cx, json!({}));
+    let alone = chat.bounds("split-add");
+    chat.window.update(chat.cx, |chat, cx| {
+        chat.add_split(change_channel::dgg_split(), cx);
+    });
+    chat.cx.run_until_parked();
+    let plus = chat.bounds("split-add");
+    // drawn once, at the right of the split at the right
+    assert!((plus.right() - alone.right()).abs() < px(2.0), "{plus:?}");
+    // the input box leaves the margin the C++ one has
+    let input = chat.bounds("input-row");
+    assert_eq!(alone.right() - input.right(), px(2.0), "{input:?}");
+}
