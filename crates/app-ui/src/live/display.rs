@@ -8,7 +8,7 @@ use app_core::notebook::TabId;
 use gpui::{Context, Div, Entity, Modifiers};
 use serde_json::Value;
 
-use super::{BannerView, ChatWindow};
+use super::{BannerView, ChatWindow, banner_flags};
 use crate::appearance::{self as keys, Appearance};
 use crate::channel_view::{Clicks, NameClick, Preview, Search};
 use crate::more_settings as more;
@@ -340,6 +340,7 @@ impl ChatWindow {
         for view in std::iter::once(&self.pin_view).chain(&self.poll_views) {
             view.update(cx, |view, cx| {
                 view.set_elements(elements.clone());
+                view.set_flags(banner_flags(&self.appearance));
                 view.relayout(cx);
             });
         }

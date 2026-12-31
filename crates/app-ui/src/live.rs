@@ -401,9 +401,18 @@ fn banner_view(appearance: &Appearance, text_factor: f32) -> BannerView {
     let mut view = BannerView::new(1, theme, Box::new(ImageSetSource));
     view.set_fonts(appearance.fonts.clone(), appearance.scale * text_factor);
     view.set_elements(appearance.elements.clone());
-    view.set_flags(Flags::TEXT | Flags::EMOTE_IMAGE | Flags::EMOJI_TEXT | Flags::ALWAYS_SHOW);
+    view.set_flags(banner_flags(appearance));
     view.set_banner();
     view
+}
+
+/// What a banner shows: emotes as pictures or names, as the chat has them.
+fn banner_flags(appearance: &Appearance) -> Flags {
+    let emotes = match appearance.emote_images {
+        true => Flags::EMOTE_IMAGE,
+        false => Flags::EMOTE_TEXT,
+    };
+    Flags::TEXT | emotes | Flags::EMOJI_TEXT | Flags::ALWAYS_SHOW
 }
 
 /// The text of a banner, as tall as it is.
@@ -2520,7 +2529,7 @@ impl ChatWindow {
             .id("send")
             .flex_none()
             .cursor_pointer()
-            .text_color(self.color("messages.textColors.link"))
+            .text_color(self.color("messages.textColors.regular"))
             .child("SEND")
             .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
                 this.activate(send_view.clone(), send_input.clone(), window, cx);
