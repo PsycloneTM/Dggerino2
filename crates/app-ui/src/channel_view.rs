@@ -1088,12 +1088,12 @@ impl<Img: Clone + PaintImage + 'static, Set: ImageLinks + 'static> ChannelView<I
         online: Option<&Online>,
         moving: &mut Moving<Img>,
         rendered: &mut RenderCache,
-        (login, name): (&str, &Name<'_>),
+        (login, kick, name): (&str, bool, &Name<'_>),
         window: &mut Window,
         cx: &mut App,
     ) -> bool {
         let Some((online, paint)) =
-            online.and_then(|online| online.paint(login).map(|paint| (online, paint)))
+            online.and_then(|online| online.paint(login, kick).map(|paint| (online, paint)))
         else {
             return false;
         };
@@ -2884,6 +2884,7 @@ impl<Img: Clone + PaintImage + 'static, Set: ImageLinks + 'static> ChannelView<I
         let Some(container) = layout.container() else {
             return;
         };
+        let kick = layout.message().platform == MessagePlatform::Kick;
         let regular = self.theme.color("messages.backgrounds.regular");
         let alternate = self
             .look
@@ -3091,7 +3092,7 @@ impl<Img: Clone + PaintImage + 'static, Set: ImageLinks + 'static> ChannelView<I
                     self.online.as_deref(),
                     &mut self.moving,
                     &mut self.rendered,
-                    (&element.link.value, &name),
+                    (&element.link.value, kick, &name),
                     window,
                     cx,
                 ) {

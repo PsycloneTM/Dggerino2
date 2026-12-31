@@ -153,9 +153,12 @@ fn description() -> InteractiveText {
         ..HighlightStyle::default()
     };
     let words = StyledText::new(text).with_highlights([(at..at + 4, link)]);
-    InteractiveText::new("multi-about", words).on_click(vec![at..at + 4], |_, _, cx| {
-        cx.open_url("https://github.com/PsycloneTM/dggerino/issues");
-    })
+    InteractiveText::new("multi-about", words).on_click(
+        std::iter::once(at..at + 4).collect(),
+        |_, _, cx| {
+            cx.open_url("https://github.com/PsycloneTM/dggerino/issues");
+        },
+    )
 }
 
 impl ChatWindow {

@@ -16,7 +16,7 @@ use chat_model::message_sink::MessageContext;
 use chat_rules::{filters::Subject, highlights::Highlights, highlights::Line};
 use chat_util::{helpers::grouped, link_parser};
 use dgg::stream::format_uptime;
-use emote_providers::EmoteProviders;
+use emote_providers::{ChannelSubscriptions, EmoteProviders, seventv::Platform};
 use gpui::{AnyWindowHandle, Context, Task, Window};
 use kick::account::Account;
 use kick::api::{ChannelInfo, RoomModes};
@@ -51,6 +51,8 @@ struct KickChat {
     wait: SendWait,
     limit: SendLimit,
     elevated: Option<Elevated>,
+    /// Brings the 7TV paints of those who chat here, while the chat is open.
+    cosmetics: Option<ChannelSubscriptions>,
 }
 
 /// The account whose latest message had a moderator's or VIP's badge.
@@ -627,6 +629,13 @@ impl ChatWindow {
                     let _ = self
                         .typed
                         .send(Command::Thumbnail(stream.thumbnail.clone()));
+                }
+                if chat.cosmetics.is_none()
+                    && let Some(twitch) = &self.twitch
+                {
+                    let id = info.user_id.to_string();
+                    let providers = twitch.server.providers();
+                    chat.cosmetics = Some(providers.subscribe_channel(Platform::Kick, &id, ""));
                 }
                 chat.info = Some(info);
                 // the header shows the stream

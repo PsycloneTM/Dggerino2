@@ -112,12 +112,13 @@ impl Online {
     }
 
     /// How the name of a user looks.
-    pub(crate) fn paint(&self, login: &str) -> Option<Arc<Paint>> {
+    pub(crate) fn paint(&self, login: &str, kick: bool) -> Option<Arc<Paint>> {
         let shown = self.settings.paints;
-        shown.then(|| {
-            self.providers
-                .paint(Platform::Twitch, &login.to_lowercase())
-        })?
+        let platform = match kick {
+            true => Platform::Kick,
+            false => Platform::Twitch,
+        };
+        shown.then(|| self.providers.paint(platform, &login.to_lowercase()))?
     }
 
     /// The picture of a paint.
