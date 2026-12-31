@@ -53,6 +53,8 @@ use crate::{
 };
 
 const SCROLLBAR_WIDTH: f32 = 16.0;
+/// What messages leave free for it (`SCROLLBAR_PADDING`): it lies over their right margin.
+const SCROLLBAR_PADDING: f32 = 8.0;
 const THUMB_WIDTH: f32 = 4.0;
 /// Pixels per wheel line.
 const WHEEL_LINE: f32 = 20.0;
@@ -1843,7 +1845,7 @@ impl<Img: Clone + PaintImage + 'static, Set: ImageLinks + 'static> ChannelView<I
     fn bar_room(&self) -> f32 {
         // MessageView wraps a banner to its full width and has no scrollbar.
         if self.scrolls && !self.banner {
-            self.scrollbar_width()
+            SCROLLBAR_PADDING * self.scale
         } else {
             0.0
         }
