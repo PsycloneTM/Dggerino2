@@ -2236,6 +2236,7 @@ impl ChatWindow {
     fn header(
         &self,
         selected: bool,
+        has_plus: bool,
         pane: &panes::Pane,
         cx: &mut Context<Self>,
     ) -> impl IntoElement + use<> {
@@ -2493,7 +2494,7 @@ impl ChatWindow {
             .bg(self.color(header_color(selected, "background")))
             .text_color(self.color(header_color(selected, "text")))
             .child(bar)
-            .children((self.drawn_split.get() == self.plus_split.get()).then_some(add))
+            .children(has_plus.then_some(add))
     }
 
     /// A split's input box with the emote and send buttons.

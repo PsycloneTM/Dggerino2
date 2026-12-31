@@ -428,6 +428,7 @@ impl ChatWindow {
                     view: pane.view.entity_id(),
                     selected: selected && self.window_active,
                     filtered: pane.filters.is_active(),
+                    plus: self.drawn_split.get() == self.plus_split.get(),
                 },
                 cx,
             ))

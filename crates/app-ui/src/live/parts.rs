@@ -28,6 +28,8 @@ pub(super) enum Part {
         view: EntityId,
         selected: bool,
         filtered: bool,
+        /// It has the `+`.
+        plus: bool,
     },
     /// The input box of the split with this view.
     Input(EntityId),
@@ -144,6 +146,16 @@ impl Element for Measured {
 }
 
 impl ChatWindow {
+    /// How many of the headers that were built have the `+`.
+    #[cfg(test)]
+    pub(super) fn headers_with_plus(&self, cx: &App) -> usize {
+        let parts = self.parts.borrow();
+        let parts = parts.values().map(|view| view.read(cx).part);
+        parts
+            .filter(|part| matches!(part, Part::Header { plus: true, .. }))
+            .count()
+    }
+
     /// The parts have to be built again.
     pub(super) fn parts_changed(&mut self) {
         self.revision += 1;
@@ -230,9 +242,14 @@ impl ChatWindow {
         Some(match part {
             Part::TitleBar => self.title_bar(window, cx).into_any_element(),
             Part::Tabs => self.tab_strip(window, cx).into_any_element(),
-            Part::Header { view, selected, .. } => {
+            Part::Header {
+                view,
+                selected,
+                plus,
+                ..
+            } => {
                 let pane = self.shown_pane(view)?;
-                self.header(selected, pane, cx).into_any_element()
+                self.header(selected, plus, pane, cx).into_any_element()
             }
             Part::Input(view) => {
                 let pane = self.shown_pane(view)?;

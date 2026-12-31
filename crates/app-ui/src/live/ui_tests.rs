@@ -3718,6 +3718,10 @@ fn only_the_top_right_split_has_the_plus(cx: &mut TestAppContext) {
     let plus = chat.bounds("split-add");
     // drawn once, at the right of the split at the right
     assert!((plus.right() - alone.right()).abs() < px(2.0), "{plus:?}");
+    let headers = chat
+        .window
+        .update(chat.cx, |chat, cx| chat.headers_with_plus(cx));
+    assert_eq!(headers, 1);
     // the input box leaves the margin the C++ one has
     let input = chat.bounds("input-row");
     assert_eq!(alone.right() - input.right(), px(2.0), "{input:?}");
