@@ -469,7 +469,7 @@ impl Appearance {
             grow_tabs: flag(settings, GROW_TABS, false),
             stream_thumbnails: whole(settings, STREAM_THUMBNAILS, 2),
             smart_emotes: flag(settings, SMART_EMOTES, false),
-            compact_tabs: text(settings, TAB_STYLE, "Normal") == "Compact",
+            compact_tabs: text(settings, TAB_STYLE, "normal").eq_ignore_ascii_case("compact"),
             message_overflow: whole(settings, MESSAGE_OVERFLOW, 0),
             split_limit: whole(settings, SPLIT_LIMIT, DEFAULT_SCROLLBACK),
             card_limit: whole(settings, CARD_LIMIT, DEFAULT_SCROLLBACK),
@@ -587,9 +587,9 @@ impl Appearance {
             (
                 TAB_STYLE,
                 if self.compact_tabs {
-                    "Compact"
+                    "compact"
                 } else {
-                    "Normal"
+                    "normal"
                 }
                 .into(),
             ),
@@ -694,7 +694,7 @@ impl Appearance {
             SMART_EMOTES => flag(&mut self.smart_emotes),
             TAB_STYLE => {
                 if let Some(style) = value.as_str() {
-                    self.compact_tabs = style == "Compact";
+                    self.compact_tabs = style.eq_ignore_ascii_case("compact");
                 }
             }
             MESSAGE_OVERFLOW => {

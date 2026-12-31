@@ -2479,11 +2479,12 @@ impl ChatWindow {
         let searching = self.searching.as_ref().filter(|_| pane.input == self.input);
         let emote_view = pane.view.clone();
         let emote_input = pane.input.clone();
+        let emote_hover = self.hover_fill();
         let emotes = self
             .sized_icon_button(
                 "emotes",
                 self.themed_icon("buttons/emote.svg", "buttons/emoteDark.svg"),
-                "Emotes",
+                "",
                 if self.appearance.theme.is_light() {
                     self.icon_tint()
                 } else {
@@ -2492,6 +2493,9 @@ impl ChatWindow {
                 12.0,
             )
             .relative()
+            // SplitInput uses a 24 × 18 button around the 12-pixel icon.
+            .px(self.scaled(6.0))
+            .hover(move |style| style.bg(emote_hover))
             .child(ripple::ripple(self.appearance.theme.is_light()))
             .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
                 this.activate(emote_view.clone(), emote_input.clone(), window, cx);

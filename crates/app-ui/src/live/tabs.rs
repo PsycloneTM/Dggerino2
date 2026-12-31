@@ -374,35 +374,63 @@ pub(super) fn twitch_channels<'a>(node: &'a LayoutNode, names: &mut Vec<&'a str>
 }
 
 /// The names of the splits' channels, in order.
-fn channel_names(node: &LayoutNode, names: &mut Vec<String>) {
+fn channel_names(
+    node: &LayoutNode,
+    names: &mut Vec<String>,
+    display_name: &impl Fn(&SplitDescriptor) -> String,
+) {
     match &node.node {
         Node::Split(split) => {
-            let name = split_name(split);
+            let name = display_name(split);
             if !name.is_empty() {
-                names.push(name.to_owned());
+                names.push(name);
             }
         }
         Node::Container { items, .. } => {
             for item in items {
-                channel_names(item, names);
+                channel_names(item, names, display_name);
             }
         }
     }
 }
 
 /// The user's title, or one made of the channel names (`refreshTabTitle`).
-pub(super) fn title(tab: &TabDescriptor) -> String {
+fn title(tab: &TabDescriptor, display_name: impl Fn(&SplitDescriptor) -> String) -> String {
     if let Some(title) = tab.custom_title.as_ref().filter(|title| !title.is_empty()) {
         return title.clone();
     }
     let mut names = Vec::new();
     if let Some(root) = &tab.root {
-        channel_names(root, &mut names);
+        channel_names(root, &mut names, &display_name);
     }
     if names.is_empty() {
         "empty".to_owned()
     } else {
         names.join(", ")
+    }
+}
+
+impl ChatWindow {
+    pub(super) fn split_display_name(&self, split: &SplitDescriptor) -> String {
+        if !split.channel.is_empty() {
+            let name = match split.kind.as_str() {
+                "twitch" => self
+                    .twitch
+                    .as_ref()
+                    .and_then(|twitch| twitch.server.channel(&split.channel))
+                    .map(|channel| channel.channel().localized_name()),
+                "kick" => Some(self.kick.display_name(&split.channel)),
+                _ => None,
+            };
+            if let Some(name) = name.filter(|name| !name.is_empty()) {
+                return name;
+            }
+        }
+        split_name(split).to_owned()
+    }
+
+    pub(super) fn tab_display_title(&self, tab: &TabDescriptor) -> String {
+        title(tab, |split| self.split_display_name(split))
     }
 }
 
@@ -488,7 +516,7 @@ impl ChatWindow {
         };
         let mut untitled = tab.content.clone();
         untitled.custom_title = None;
-        let default_title = title(&untitled);
+        let default_title = self.tab_display_title(&untitled);
         self.rename.target = Some((self.current, id));
         self.rename
             .input
@@ -987,8 +1015,14 @@ impl ChatWindow {
     /// \"Sort Tabs Alphabetically\", by title and ignoring case. Not while the layout is locked.
     pub(super) fn sort_tabs(&mut self, cx: &mut Context<Self>) {
         if !self.appearance.tabs.locked {
+            let titles: std::collections::HashMap<_, _> = self
+                .tabs
+                .tabs()
+                .iter()
+                .map(|tab| (tab.id, self.tab_display_title(&tab.content).to_lowercase()))
+                .collect();
             self.change_tabs(cx, |tabs| {
-                tabs.sort_by_key(|tab| title(&tab.content).to_lowercase());
+                tabs.sort_by_key(|tab| titles.get(&tab.id).cloned().unwrap_or_default());
             });
         }
     }
@@ -1080,7 +1114,7 @@ impl ChatWindow {
             .tabs()
             .iter()
             .map(|tab| {
-                let name = SharedString::from(title(&tab.content));
+                let name = SharedString::from(self.tab_display_title(&tab.content));
                 let run = TextRun {
                     len: name.len(),
                     font: font.clone(),

@@ -1584,6 +1584,18 @@ fn a_split_shows_a_twitch_channel(cx: &mut TestAppContext) {
     let mut chat = open(cx, json!([]));
     let twitch = show_forsen(&mut chat);
     assert_eq!(twitch.channel().name(), "forsen");
+    let server = chat.window.read_with(chat.cx, |chat, _| {
+        chat.twitch.as_ref().unwrap().server.clone()
+    });
+    server.channel("forsen").unwrap().set_display_name("Forsen");
+    assert_eq!(
+        chat.window.read_with(chat.cx, |chat, _| {
+            let mut tab = chat.tabs.tabs()[0].content.clone();
+            tab.custom_title = None;
+            chat.tab_display_title(&tab)
+        }),
+        "Forsen"
+    );
     twitch.channel().add_system_message("before");
     chat.cx.run_until_parked();
     // destiny.gg's lines stay out of it
@@ -3158,6 +3170,14 @@ fn split_hotkey(action: &str) -> chat_rules::hotkeys::Hotkey {
 #[gpui::test]
 fn a_kick_split_leaves_destiny_gg_alone(cx: &mut TestAppContext) {
     let mut chat = open_kick(cx);
+    assert_eq!(
+        chat.window.read_with(chat.cx, |chat, _| {
+            let mut tab = chat.tabs.tabs()[0].content.clone();
+            tab.custom_title = None;
+            chat.tab_display_title(&tab)
+        }),
+        "Streamer"
+    );
     let labels = chat
         .window
         .read_with(chat.cx, |chat, _| chat.split_menu_labels());

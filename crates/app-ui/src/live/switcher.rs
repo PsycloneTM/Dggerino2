@@ -95,14 +95,14 @@ fn entries(tabs: &[Searched], visited: &[TabId], query: &str) -> Vec<Entry> {
     found
 }
 
-fn searched(id: TabId, tab: &TabDescriptor) -> Searched {
+fn searched(chat: &ChatWindow, id: TabId, tab: &TabDescriptor) -> Searched {
     let (_, splits) = tabs::indexed(tab.root.clone());
     Searched {
         id,
-        title: tabs::title(tab),
+        title: chat.tab_display_title(tab),
         splits: splits
             .iter()
-            .map(|split| tabs::split_name(split).to_owned())
+            .map(|split| chat.split_display_name(split))
             .collect(),
     }
 }
@@ -154,7 +154,7 @@ impl ChatWindow {
             .tabs
             .tabs()
             .iter()
-            .map(|tab| searched(tab.id, &tab.content))
+            .map(|tab| searched(self, tab.id, &tab.content))
             .collect();
         let visited = self.tabs.visited();
         let typed = self.switcher.as_ref().is_some_and(|open| open.typed);
