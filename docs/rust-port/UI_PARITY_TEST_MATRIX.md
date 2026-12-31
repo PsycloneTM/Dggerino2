@@ -29,7 +29,9 @@ python -B tools/ui_tour.py --cpp 'C:\tour\cpp' --rust 'C:\tour\rust' --rust-exe 
 ```
 
 The [hotkey audit](../../tools/audit_hotkeys.py) compares the C++ and Rust
-built-in category, key and action tables. Run it with the reference source:
+built-in category, key and action tables. It reads only bindings written out literally: the
+numbered Ctrl+1 to Ctrl+8 tab shortcuts, made in a loop in both sources, arguments and
+display names are not compared. Run it with the reference source:
 
 ```powershell
 python -B tools/audit_hotkeys.py --cpp-source 'C:\reference\src\controllers\hotkeys\HotkeyController.cpp'
@@ -168,7 +170,8 @@ Use **Match**, **Difference**, **Accepted**, **Unverified**, or **Not applicable
 Rust About now lists seven principal runtime libraries with project links,
 clickable "show license" links to SPDX texts for their primary declared
 licenses, and links to either license where the package is dual licensed.
-The list was captured in `target/ui-tour/20261231-133831-573148/`. The source `LICENSES` folder contains
-the bundled license texts. C++ lists more libraries; Rust omits the contributor
-portrait grid at the owner's request (see `DEVIATIONS.md`).
+The list was captured in `target/ui-tour/20261231-133831-573148/`, before the resvg row's
+"Apache-2.0" link was fixed. The source `LICENSES` folder contains the bundled license texts.
+C++ lists more libraries and shows each license in a popup. Rust omits the contributor
+portrait grid at the owner's request (see `DEVIATIONS.md`); the end of the page was captured in
 `target/ui-tour/20261231-133220-829548/`.

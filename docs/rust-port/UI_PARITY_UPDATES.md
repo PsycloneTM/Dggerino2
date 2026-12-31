@@ -269,7 +269,8 @@ layouts throughout.
   the tab font on every OS, like the notebook in C++. Multi stays greyed.
 - UI-16: the logo has its C++ size (500 × 104), the page scrolls with its own scrollbar,
   link lines have the C++ spacing, and the missing "Attributions..." and "People" groups are
-  there, the latter read from `resources/contributors.txt`. The version, settings path and
+  there, the latter read from `resources/contributors.txt` ("People" was removed again on 2026-12-31;
+  see `DEVIATIONS.md`). The version, settings path and
   open source text describe the Rust application, not the C++ one.
 - UI-17: part of the difference comes from the reference's substitute font. Qt sizes a line
   of Nimbus Sans by the font's Windows metrics (about 20.6 pixels at 11 pt), GPUI by its

@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: MIT
 //! The Live Notifications, External tools, Plugins and About pages, laid out as C++ has them.
 
+use std::ops::Range;
+
 use gpui::prelude::*;
 use gpui::{
     ClickEvent, Context, Div, HighlightStyle, InteractiveText, PathPromptOptions, SharedString,
@@ -67,6 +69,42 @@ const LIBRARIES: [(&str, &str, &str); 7] = [
 ];
 const MIT_LICENSE: &str = "https://spdx.org/licenses/MIT.html";
 const APACHE_LICENSE: &str = "https://spdx.org/licenses/Apache-2.0.html";
+
+/// The line About shows for a library of `LIBRARIES`, and the words in it that are links.
+fn library_line(
+    name: &'static str,
+    repository: &'static str,
+    license: &str,
+) -> (String, Vec<(&'static str, &'static str)>) {
+    let text = format!("{name}    show license ({license})");
+    let primary = if license.starts_with("MIT") {
+        MIT_LICENSE
+    } else {
+        APACHE_LICENSE
+    };
+    let mut links = vec![(name, repository), ("show license", primary)];
+    if license.contains("MIT") {
+        links.push(("MIT", MIT_LICENSE));
+    }
+    if license.contains("Apache-2.0") {
+        links.push(("Apache-2.0", APACHE_LICENSE));
+    }
+    (text, links)
+}
+
+/// Where each of the linked words is in `text` and where it leads, in the order they appear:
+/// `StyledText` needs its highlights in order.
+fn link_ranges(
+    text: &str,
+    links: &[(&str, &'static str)],
+) -> (Vec<Range<usize>>, Vec<&'static str>) {
+    let mut found: Vec<_> = links
+        .iter()
+        .filter_map(|&(words, url)| text.rfind(words).map(|at| (at..at + words.len(), url)))
+        .collect();
+    found.sort_by_key(|(range, _)| range.start);
+    found.into_iter().unzip()
+}
 
 /// The colour of links in the palette of the C++ application.
 const PALETTE_LINK: u32 = 0x2a_82_da;
@@ -654,10 +692,7 @@ impl ChatWindow {
         links: &[(&str, &'static str)],
     ) -> Div {
         let text: SharedString = text.into();
-        let (ranges, urls): (Vec<_>, Vec<_>) = links
-            .iter()
-            .filter_map(|&(words, url)| text.rfind(words).map(|at| (at..at + words.len(), url)))
-            .unzip();
+        let (ranges, urls) = link_ranges(&text, links);
         let styled = StyledText::new(text)
             .with_highlights(ranges.iter().map(|range| (range.clone(), link_style())));
         div()
@@ -728,19 +763,7 @@ impl ChatWindow {
         let about = about.map(|(text, words, url)| self.linked_line(text, text, &[(words, url)]));
         let attributions = ATTRIBUTIONS.map(|(text, links)| self.linked_line(text, text, links));
         let libraries = LIBRARIES.map(|(name, repository, license)| {
-            let text = format!("{name}    show license ({license})");
-            let primary_license = if license.starts_with("MIT") {
-                MIT_LICENSE
-            } else {
-                APACHE_LICENSE
-            };
-            let mut links = vec![(name, repository), ("show license", primary_license)];
-            if license.contains("MIT") {
-                links.push(("MIT", MIT_LICENSE));
-            }
-            if license.contains("Apache-2.0") {
-                links.push(("Apache-2.0", APACHE_LICENSE));
-            }
+            let (text, links) = library_line(name, repository, license);
             self.linked_line(name, text, &links)
         });
         div()
@@ -779,6 +802,17 @@ fn link_style() -> HighlightStyle {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn every_library_line_has_all_its_links_in_order() {
+        for (name, repository, license) in LIBRARIES {
+            let (text, links) = library_line(name, repository, license);
+            let (ranges, _) = link_ranges(&text, &links);
+            assert_eq!(ranges.len(), links.len(), "{text}");
+            let ordered = ranges.windows(2).all(|pair| pair[0].end <= pair[1].start);
+            assert!(ordered, "{text}: {ranges:?}");
+        }
+    }
 
     #[test]
     fn the_words_of_every_link_are_in_its_line() {

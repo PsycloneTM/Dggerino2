@@ -381,7 +381,12 @@ def report(rows):
             parts.append(f"<h2>{name}: skipped</h2><p>{html.escape(row['skipped'])}</p>")
             continue
         if row.get("error"):
-            parts.append(f"<h2>{name}: not captured</h2><p>{html.escape(row['error'])}</p>")
+            # A failed assertion still has its pictures; a failed capture has none.
+            captured = "exact" in row
+            parts.append(f"<h2>{name}: {'failed' if captured else 'not captured'}</h2>"
+                         f"<p>{html.escape(row['error'])}</p>")
+            if captured:
+                parts.append(f'<img src="{name}.cpp.png"><img src="{name}.rust.png">')
             continue
         if row.get("focus_mismatch"):
             parts.append(f"<p>{name}: window focus differed during capture.</p>")
