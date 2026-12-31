@@ -271,6 +271,7 @@ dependencies = [
  "tempfile",
  "tokio",
  "tracing",
+ "ttf-parser",
  "twitch-chat",
  "twitch-helix",
  "twitch-irc",

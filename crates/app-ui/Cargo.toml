@@ -12,6 +12,7 @@ workspace = true
 
 [dependencies]
 cosmic-text = "0.19"
+ttf-parser = "0.25"
 gpui = "=0.3.0"
 gpui_platform = { version = "=0.3.0", features = ["wayland", "x11", "font-kit"] }
 unicode-segmentation = "1.12"

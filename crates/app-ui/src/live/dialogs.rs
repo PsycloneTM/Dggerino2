@@ -203,9 +203,17 @@ fn families() -> &'static [(String, Vec<i32>)] {
                 continue;
             }
             let weights = families.entry(name.clone()).or_default();
-            let weight = i32::from(face.weight.0);
-            if let Err(index) = weights.binary_search(&weight) {
-                weights.insert(index, weight);
+            // A variable font is one face that names its other weights.
+            let named = database.with_face_data(face.id, |data, index| {
+                let face = ttf_parser::RawFace::parse(data, index).ok()?;
+                let table = face.table(ttf_parser::Tag::from_bytes(b"fvar"))?;
+                Some(named_weights(table))
+            });
+            let own = i32::from(face.weight.0);
+            for weight in named.flatten().into_iter().flatten().chain([own]) {
+                if let Err(index) = weights.binary_search(&weight) {
+                    weights.insert(index, weight);
+                }
             }
         }
         let mut families: Vec<_> = families.into_iter().collect();
@@ -214,6 +222,31 @@ fn families() -> &'static [(String, Vec<i32>)] {
         families.sort_by_cached_key(|(name, _)| name.to_lowercase());
         families
     })
+}
+
+/// The weights of the named instances in a font's `fvar` table.
+fn named_weights(table: &[u8]) -> Vec<i32> {
+    let word = |at: usize| {
+        let bytes = table.get(at..at + 2)?;
+        Some(usize::from(u16::from_be_bytes([bytes[0], bytes[1]])))
+    };
+    let read = || {
+        let (axes, count, size) = (word(4)?, word(8)?, word(10)?);
+        let weight = (0..count).find(|axis| {
+            let at = axes + axis * size;
+            table.get(at..at + 4) == Some(b"wght")
+        })?;
+        let (instances, instance_size) = (word(12)?, word(14)?);
+        // each is a name, flags and then a 16.16 number for every axis
+        let first = axes + count * size + 4 + weight * 4;
+        let weights = (0..instances).filter_map(|index| word(first + index * instance_size));
+        Some(
+            weights
+                .filter_map(|weight| i32::try_from(weight).ok())
+                .collect(),
+        )
+    };
+    read().unwrap_or_default()
 }
 
 fn weights_of(family: &str) -> &'static [i32] {
@@ -1269,5 +1302,25 @@ mod hex_tests {
         assert_eq!(parse_typed("#2468"), Some([0x22, 0x44, 0x66, 0x88]));
         assert_eq!(parse_typed("#246"), Some([0x22, 0x44, 0x66, 0xff]));
         assert_eq!(parse_typed("#+46"), None);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::named_weights;
+
+    #[test]
+    fn a_variable_font_names_its_weights() {
+        // one "wght" axis at byte 16 and two instances, at 300 and 700
+        let mut table = vec![0, 1, 0, 0, 0, 16, 0, 2, 0, 1, 0, 20, 0, 2, 0, 8];
+        table.extend(*b"wght");
+        table.extend([0; 16]);
+        for weight in [300_u16, 700] {
+            table.extend([1, 0, 0, 0]);
+            table.extend(weight.to_be_bytes());
+            table.extend([0, 0]);
+        }
+        assert_eq!(named_weights(&table), [300, 700]);
+        assert!(named_weights(&table[..10]).is_empty());
     }
 }

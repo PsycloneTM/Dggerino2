@@ -15,6 +15,8 @@ Results are in `target/ui-tour/interaction-states/20261230-201442-798607/`. See 
 
 Checked afterwards: the Subs groups went missing because the window stopped taking updates after the viewer list closed (WIN-15, fixed). The picker does have a title bar: the tour captures only the inside of a window, and C++ draws its title bar inside (WIN-16).
 
+Also rechecked: the tooltip is gone after ticking and unticking the box, and the search outline now shows (WIN-18). The colour square and sliders take no keys in C++ either, so that is not a difference.
+
 ## Earlier settings run
 
 Compared C++ Chatterino DGG Nightly 2.5.6 and the Rust debug build in separate anonymous portable profiles. Both used Compact tabs, Extend wrapped tabs enabled, and Show tab close button disabled. All 25 regular scenes captured. A separate pointer scene checked the emote button under the same settings. The tour kept the main windows open between scenes with the same layout.

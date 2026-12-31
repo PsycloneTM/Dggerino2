@@ -59,7 +59,7 @@ Existing code is not treated as fixed until tested and rendered.
 | WIN-01 | Fixed and tested for the listed controls | Highlight editor checkboxes and colour button, colour swatches, the three Pick Font lists, spin boxes (arrow keys) and hotkey shortcut boxes (Tab leaves them) now work from the keyboard. Commit `7b6c7c0`; tests `pickers_can_be_used_by_keyboard`, `tab_leaves_the_shortcut_box`. | The colour square and sliders remain mouse only. The highlight form's right-click setting menus have no keyboard route. No native focus pictures for the new controls. |
 | WIN-02 | Fixed and captured | Preset rows, Selected swatch and footer buttons are within about 2 px of the C++ picture. Windows dialog buttons are now 80 by 26. Commit `811a00d`; `rust-colour-spacing.png`. | Recent-colour order comes from a C++ QSet and is not a target. |
 | WIN-03 | Accepted by the owner | Roman and Script are vector `.fon` fonts that DirectWrite, which GPUI draws with, cannot use. Ordering was fixed earlier. | Nothing. Recorded in [DEVIATIONS.md](DEVIATIONS.md). |
-| WIN-04 | Open: needs more cases | Segoe UI shows the same six weights in both. Variable families (Bahnschrift, Cascadia, Segoe UI Variable) were not captured from C++. | Capture a variable family in both Pick Font windows before changing the weight list. |
+| WIN-04 | Weights fixed and captured; family names differ | A variable font offered only weight 400. Bahnschrift now offers 300, 350, 400, 600 and 700 as C++ does, and the preview follows the choice. | C++ also lists each width and weight as a family of its own ("Bahnschrift Condensed"); Rust lists one "Bahnschrift", and shows a scrollbar on a list that does not scroll. Cascadia and Segoe UI Variable not captured. |
 | WIN-05 | Fixed and captured | On Windows both menus are already 253 px wide, so the old 12 px finding (a Linux capture) does not apply. The difference was the shortcuts: C++ starts them in one column. Commit `6443d1c`; `cpp-split-menu-win.png`, `rust-split-menu-win.png`. | Submenu placement and hover states not compared. |
 | WIN-06 | Existing patch verified in Windows captures | Highlight editor and colour picker now show Minimize/Maximize/Close like C++. Current dialog captures verify the pending window-options changes. | Retain the patch, test parent/topmost behaviour and ensure other dialogs keep their intended controls. |
 | WIN-07 | Fixed and captured on Windows | The Windows navigation width no longer reserves ten extra pixels. At equal client size, the right-side controls and scrollbar line up with the reference. | Preserve the existing Unix allocation and readable labels. Other DPI values remain unverified. |
@@ -72,6 +72,9 @@ Existing code is not treated as fixed until tested and rendered.
 | WIN-14 | Fixed, real pointer not checked | The stream preview, button highlights and tooltips stayed, or came back with the next message, after the pointer jumped out of the window. | GPUI no longer counts anything as hovered once the pointer has left (`2a49e14`), and a click also asks Windows to report the leaving (`805108d`). Test `leaving_the_window_ends_every_hover`; scripted captures before and after. |
 | WIN-15 | Fixed and captured | After a popup such as the viewer list closed, the emote menu could stay empty ("no subscription emotes available"): the tasks that bring the window its updates had stopped for good. | Fixed in `44c18a4`; test `a_closed_window_does_not_end_the_tasks_of_a_view`. |
 | WIN-16 | Fixed and captured | The emote menu's search box was 2 px higher than in C++, which moved its tabs and groups down. Both have a title bar; a report that Rust had none came from a capture of the inside of the window only. | Rows now match. |
+| WIN-17 | Fixed and captured | Chatter list scrollbar: same width as C++, but Rust filled the track and the handle where C++ draws only raised edges. | Matched in the dark theme; the light theme was not compared. |
+| WIN-18 | Fixed and captured | Settings search drew no blue outline when clicked. | None found. |
+| WIN-19 | Fixed, not captured | The input menu greyed out Paste for a copied picture with the image uploader off; C++ offers it. | The menu was not captured with a picture on the clipboard. |
 
 ### Font evidence before changes
 
@@ -88,8 +91,8 @@ These are coverage gaps, not claims of missing functionality.
   `rust-chat-lines.png`).
 - Emote menu: checked from the main window, where it opens over the middle of it
   as intended. Not checked after moving the main window or from a popup chat window.
-- Chatter list: its scrollbar looks wider than the C++ one, and the title bar's
-  disabled button may differ. Neither was compared with both windows focused.
+- Chatter list: the title bar's disabled button may differ. Not compared with
+  both windows focused.
 - User card placement with the pointer near a screen edge; reply-thread window size.
 - Settings stays over its main window with the pointer on another monitor.
 - Split/menu hover, checked and submenu states.
