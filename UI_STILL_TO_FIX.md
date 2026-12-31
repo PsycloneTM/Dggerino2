@@ -6,7 +6,6 @@ Nothing is pushed. The detailed differences, evidence and work order are in
 
 ## Still open
 
-- WIN-03: Roman and Script are old vector fonts that the Rust drawing toolkit cannot use. Accept, or ask for extra work.
 - WIN-04: variable fonts (Bahnschrift, Cascadia) still need a C++ comparison of their weights.
 - WIN-10: the badge list has no badge pictures.
 - WIN-01: the colour square, sliders and right-click setting menus are mouse only.
@@ -31,6 +30,7 @@ Nothing is pushed. The detailed differences, evidence and work order are in
 
 ## Keep different on purpose
 
+- Roman and Script fonts are not listed in Pick Font (accepted).
 - Settings stays over the main window, regardless of the pointer's monitor.
 - The emote menu opens like Settings rather than restoring its last position.
 - Keep Rust's readable layout where C++ clips text.
