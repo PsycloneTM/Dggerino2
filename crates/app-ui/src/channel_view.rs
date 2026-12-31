@@ -730,6 +730,8 @@ pub struct ChannelView<Img, Set> {
     rights: Rights,
     /// Shows which channel each message is from.
     channel_names: bool,
+    /// How a combined chat marks where messages are from, and the service typed into.
+    origins: Option<(Flags, MessagePlatform)>,
     /// The message chosen with the hotkeys to reply to.
     reply_target: Option<ReplyTarget<Img, Set>>,
     /// The painted messages: index and top edge, relative to the view.
@@ -989,6 +991,7 @@ impl<Img: Clone + PaintImage + 'static, Set: ImageLinks + 'static> ChannelView<I
             moderation: false,
             rights: Rights::None,
             channel_names: false,
+            origins: None,
             reply_target: None,
             rows: Vec::new(),
             selection: Selection::default(),
@@ -1188,6 +1191,19 @@ impl<Img: Clone + PaintImage + 'static, Set: ImageLinks + 'static> ChannelView<I
     pub fn set_channel_names(&mut self, on: bool, cx: &mut Context<Self>) {
         self.channel_names = on;
         self.relayout(cx);
+    }
+
+    /// Marks each message with its channel's name or its service's badge. The badge is left
+    /// out for `selected` when `flags` ask for that.
+    pub(crate) fn set_origins(
+        &mut self,
+        origins: Option<(Flags, MessagePlatform)>,
+        cx: &mut Context<Self>,
+    ) {
+        if self.origins != origins {
+            self.origins = origins;
+            self.relayout(cx);
+        }
     }
 
     /// Makes this the view of a reply thread.
@@ -1635,13 +1651,16 @@ impl<Img: Clone + PaintImage + 'static, Set: ImageLinks + 'static> ChannelView<I
             flags |= Flags::CHANNEL_NAME;
             flags -= Flags::CHANNEL_POINT_REWARD;
         }
+        if let Some((marks, _)) = self.origins {
+            flags |= marks;
+        }
         let context = LayoutContext {
             flags,
             width: (f32::from(self.bounds.size.width) - self.bar_room()).max(0.0) as i32,
             scale,
             image_scale: scale,
             generation: self.generation,
-            selected_platform: None,
+            selected_platform: self.origins.map(|(_, platform)| platform),
             fixed_emote_height: self.emote_height,
             config: LayoutConfig {
                 max_collapsed_lines: self.collapse,

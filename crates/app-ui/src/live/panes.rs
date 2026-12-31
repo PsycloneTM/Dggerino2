@@ -15,6 +15,7 @@ use super::{
     BannerView, ChatMessage, ChatWindow, Place, chat_input_style, chat_view,
     filters::SplitFilters,
     menu_commands,
+    multi::{self, Indicator, Multi},
     replies::{Reply, ThreadPane, can_reply},
     scrollback,
     stream_tip::HeaderThumbnail,
@@ -28,10 +29,13 @@ use crate::input;
 use crate::twitch::{Chat, Listening};
 
 /// The channel that a pane shows, as saved.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub(super) struct Source {
     pub(super) kind: String,
     pub(super) channel: String,
+    /// The channels of a combined split, and how it marks their messages.
+    pub(super) parts: Vec<Source>,
+    pub(super) indicator: Indicator,
 }
 
 impl Source {
@@ -42,16 +46,41 @@ impl Source {
             "kick" => clean_slug(&split.channel),
             _ => split.channel.clone(),
         };
+        let (parts, indicator) = if split.kind == "multi" {
+            let indicator = Indicator::read(&split.indicator_mode);
+            (multi::parts_of(split), indicator)
+        } else {
+            Default::default()
+        };
         Self {
             kind: split.kind.clone(),
             channel,
+            parts,
+            indicator,
         }
+    }
+
+    pub(super) fn twitch(channel: &str) -> Self {
+        Self {
+            kind: "twitch".to_owned(),
+            channel: channel.to_owned(),
+            ..Self::default()
+        }
+    }
+
+    pub(super) fn is_multi(&self) -> bool {
+        self.kind == "multi"
+    }
+
+    /// Whether what arrives in the chat `from` is shown here.
+    pub(super) fn receives(&self, from: &Self) -> bool {
+        self == from || self.parts.contains(from)
     }
 
     pub(super) fn dgg() -> Self {
         Self {
             kind: "dgg".to_owned(),
-            channel: String::new(),
+            ..Self::default()
         }
     }
 
@@ -59,6 +88,7 @@ impl Source {
         Self {
             kind: "kick".to_owned(),
             channel: slug.to_owned(),
+            ..Self::default()
         }
     }
 
@@ -73,7 +103,7 @@ impl Source {
 
     /// Whether a split can show it.
     pub(super) fn has_chat(&self) -> bool {
-        self.is_dgg() || is_twitch(&self.kind) || self.kick_slug().is_some()
+        self.is_dgg() || self.is_multi() || is_twitch(&self.kind) || self.kick_slug().is_some()
     }
 
     /// Whether it has messages of several channels, which are named then.
@@ -100,7 +130,10 @@ impl TwitchPane {
 pub(super) struct Pane {
     pub(super) view: Entity<BannerView>,
     pub(super) input: Entity<input::TextInput>,
+    /// Of a combined split, the channel typed into.
     pub(super) source: Source,
+    /// Set if the split is a combined one.
+    pub(super) multi: Option<Multi>,
     /// `None` for destiny.gg and Kick.
     pub(super) twitch: Option<TwitchPane>,
     /// The ids of the split's filters, as saved.
@@ -124,6 +157,13 @@ pub(super) struct Pane {
 impl Pane {
     pub(super) fn is_dgg(&self) -> bool {
         self.source.is_dgg()
+    }
+
+    /// What the split shows, as saved.
+    pub(super) fn shown(&self) -> &Source {
+        self.multi
+            .as_ref()
+            .map_or(&self.source, |multi| &multi.source)
     }
 
     /// The Twitch chat it shows, if any.
@@ -151,9 +191,47 @@ pub(super) fn thread_placeholder(name: &str) -> String {
 }
 
 /// Whether a split below `node` shows something of Twitch.
+/// The hint of a combined split's input box, which names the channel typed into
+/// (`Split::updateInputPlaceholder`).
+fn multi_placeholder(part: &Source, user: &str) -> String {
+    if part.is_multi() {
+        return String::new();
+    }
+    let name = multi::channel_name(part);
+    if part.is_dgg() && user == "anonymous" {
+        format!("Log in to send messages in {name}...")
+    } else {
+        format!("Send message in {name}...")
+    }
+}
+
+fn part_at(source: &Source, index: u64) -> usize {
+    let index = usize::try_from(index).unwrap_or_default();
+    if index < source.parts.len() { index } else { 0 }
+}
+
+/// Sets what the pane shows, before it is filled.
+fn set_source(pane: &mut Pane, source: Source, active: u64) {
+    if !source.is_multi() {
+        pane.multi = None;
+        pane.source = source;
+        return;
+    }
+    let active = part_at(&source, active);
+    // without any channel nothing can be typed into
+    pane.source = source.parts.get(active).unwrap_or(&source).clone();
+    pane.multi = Some(Multi {
+        source,
+        active,
+        idle: Vec::new(),
+    });
+}
+
 fn shows_twitch(node: &LayoutNode) -> bool {
     match &node.node {
-        Node::Split(split) => is_twitch(&split.kind),
+        Node::Split(split) => {
+            is_twitch(&split.kind) || multi::parts_of(split).iter().any(|p| is_twitch(&p.kind))
+        }
         Node::Container { items, .. } => items.iter().any(shows_twitch),
     }
 }
@@ -275,12 +353,12 @@ impl ChatWindow {
     ) {
         let shown: Vec<_> = self
             .all_panes()
-            .filter(|pane| pane.source == *source && pane.filters.shows(message))
+            .filter(|pane| pane.shown().receives(source) && pane.filters.shows(message))
             .map(|pane| pane.view.clone())
             .collect();
         let overlaid = self.overlays.iter();
-        let overlaid =
-            overlaid.filter(|overlay| overlay.source == *source && overlay.filters.shows(message));
+        let overlaid = overlaid
+            .filter(|overlay| overlay.source.receives(source) && overlay.filters.shows(message));
         for view in shown
             .into_iter()
             .chain(overlaid.map(|overlay| overlay.view.clone()))
@@ -299,11 +377,12 @@ impl ChatWindow {
     ) {
         // a split whose filters reject the new version keeps the old one
         let overlaid = self.overlays.iter();
-        let overlaid = overlaid
-            .filter(|overlay| overlay.source == *source && overlay.filters.shows(&replacement));
+        let overlaid = overlaid.filter(|overlay| {
+            overlay.source.receives(source) && overlay.filters.shows(&replacement)
+        });
         let views: Vec<_> = self
             .all_panes()
-            .filter(|pane| pane.source == *source && pane.filters.shows(&replacement))
+            .filter(|pane| pane.shown().receives(source) && pane.filters.shows(&replacement))
             .map(|pane| pane.view.clone())
             .chain(overlaid.map(|overlay| overlay.view.clone()))
             .collect();
@@ -394,6 +473,7 @@ impl ChatWindow {
         cx: &mut Context<Self>,
     ) -> Pane {
         let mut pane = self.empty_pane(Source::of(split), &split.filters, window, cx);
+        set_source(&mut pane, Source::of(split), split.active_index);
         self.show_source(&mut pane, cx);
         pane
     }
@@ -463,6 +543,7 @@ impl ChatWindow {
             view,
             input,
             source,
+            multi: None,
             twitch: None,
             filter_ids: filters.to_vec(),
             filters: SplitFilters::default(),
@@ -481,25 +562,31 @@ impl ChatWindow {
     fn show_source(&self, pane: &mut Pane, cx: &mut Context<Self>) {
         let user = self.user_of(&pane.source);
         pane.filters = SplitFilters::new(&self.rules, &user, &pane.filter_ids);
-        let split = SplitDescriptor {
-            kind: pane.source.kind.clone(),
-            channel: pane.source.channel.clone(),
-            ..SplitDescriptor::default()
-        };
-        let twitch = self.twitch.as_ref().zip(self.twitch_chat(&split));
         // listens before the messages are read, so that none is missed
-        pane.twitch = twitch.map(|(twitch, chat)| TwitchPane {
-            _listening: twitch.listen(pane.view.entity_id(), &chat),
-            chat,
-            thumbnail: HeaderThumbnail::default(),
-        });
-        let messages = self.kept_messages(&pane.source, pane.twitch_chat(), &pane.filters);
+        let view = pane.view.entity_id();
+        let listened = |source: &Source| {
+            let twitch = self.twitch.as_ref().zip(self.chat_of(source));
+            twitch.map(|(twitch, chat)| TwitchPane {
+                _listening: twitch.listen(view, &chat),
+                chat,
+                thumbnail: HeaderThumbnail::default(),
+            })
+        };
+        pane.twitch = listened(&pane.source);
+        if let Some(multi) = &mut pane.multi {
+            let parts = multi.source.parts.iter().enumerate();
+            multi.idle = parts
+                .map(|(at, part)| listened(part).filter(|_| at != multi.active))
+                .collect();
+        }
+        let messages = self.history_of(pane.shown(), pane.twitch_chat(), &pane.filters);
         // it was in the channel shown before
         if pane.reply.take().is_some() {
             pane.input
                 .update(cx, |input, _| input.set_dimmed(String::new()));
         }
         let replies = pane.twitch.is_some() && can_reply(&pane.source.kind);
+        Self::mark_origins(pane, cx);
         let mixed = pane.source.is_mixed();
         pane.view.update(cx, |view, cx| {
             view.set_channel_names(mixed, cx);
@@ -510,9 +597,47 @@ impl ChatWindow {
                 view.push(message, cx);
             }
         });
-        let hint = placeholder(&user);
+        let hint = if pane.multi.is_some() {
+            multi_placeholder(&pane.source, &user)
+        } else {
+            placeholder(&user)
+        };
         pane.input
             .update(cx, |input, cx| input.set_placeholder(hint, cx));
+        pane.pin = PinBanner::default();
+        pane.refresh_pin(self.always_shows_pin(), cx);
+    }
+
+    /// Types into another channel of a combined split.
+    fn switch_part(&self, pane: &mut Pane, index: u64, cx: &mut Context<Self>) {
+        let Some(multi) = &mut pane.multi else {
+            return;
+        };
+        let index = part_at(&multi.source, index);
+        if index == multi.active {
+            return;
+        }
+        let Some(part) = multi.source.parts.get(index) else {
+            return;
+        };
+        if let Some(slot) = multi.idle.get_mut(multi.active) {
+            *slot = pane.twitch.take();
+        }
+        pane.twitch = multi.idle.get_mut(index).and_then(Option::take);
+        multi.active = index;
+        pane.source = part.clone();
+        // it was to a message of the channel left
+        if pane.reply.take().is_some() {
+            pane.input
+                .update(cx, |input, _| input.set_dimmed(String::new()));
+        }
+        let user = self.user_of(&pane.source);
+        let hint = multi_placeholder(&pane.source, &user);
+        pane.input
+            .update(cx, |input, cx| input.set_placeholder(hint, cx));
+        let replies = pane.twitch.is_some() && can_reply(&pane.source.kind);
+        pane.view.update(cx, |view, _| view.set_replies(replies));
+        Self::mark_origins(pane, cx);
         pane.pin = PinBanner::default();
         pane.refresh_pin(self.always_shows_pin(), cx);
     }
@@ -538,17 +663,18 @@ impl ChatWindow {
         panes.resize_with(splits.len(), || None);
         for (pane, split) in panes.iter_mut().zip(&splits) {
             let source = Source::of(split);
+            let active = split.active_index;
             if !source.has_chat() {
                 *pane = None;
                 continue;
             }
             match pane {
-                Some(pane) if pane.source != source => {
-                    pane.source = source;
+                Some(pane) if *pane.shown() != source => {
+                    set_source(pane, source, active);
                     pane.filter_ids.clone_from(&split.filters);
                     self.show_source(pane, cx);
                 }
-                Some(_) => {}
+                Some(pane) => self.switch_part(pane, active, cx),
                 None => *pane = Some(self.new_pane(split, window, cx)),
             }
         }

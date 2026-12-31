@@ -1201,6 +1201,11 @@ impl TextInput {
 }
 
 impl TextInput {
+    #[cfg(test)]
+    pub(crate) fn placeholder_text(&self) -> String {
+        self.placeholder.to_string()
+    }
+
     /// Changes the text shown while the box is empty.
     pub(crate) fn set_placeholder(&mut self, hint: String, cx: &mut Context<Self>) {
         if self.placeholder != hint {

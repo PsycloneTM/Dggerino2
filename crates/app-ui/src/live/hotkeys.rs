@@ -117,6 +117,7 @@ impl ChatWindow {
                     input.move_to_edge(start, select, window, cx);
                 });
             }
+            "changeMultichannelContext" => return self.change_context(first, window, cx),
             "openEmotesPopup" => self.open_list(PanelKind::Emotes, cx),
             "cancelReply" => return self.cancel_reply(window, cx),
             "selectReplyTarget" => {

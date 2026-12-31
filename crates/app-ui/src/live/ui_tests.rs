@@ -3755,3 +3755,73 @@ fn a_waiting_tooltip_does_not_appear_once_the_pointer_has_left(cx: &mut TestAppC
     cx.simulate_event(MouseExitEvent::default());
     assert!(!wait(cx));
 }
+
+/// The channels of a combined split, the way the layout is saved.
+fn multi_split(children: &[(&str, &str)]) -> SplitDescriptor {
+    SplitDescriptor {
+        kind: "multi".to_owned(),
+        children: children
+            .iter()
+            .map(
+                |(platform, channel)| app_core::window_layout::ChildChannel {
+                    platform: (*platform).to_owned(),
+                    channel: (*channel).to_owned(),
+                },
+            )
+            .collect(),
+        ..SplitDescriptor::default()
+    }
+}
+
+#[gpui::test]
+fn a_combined_split_shows_its_channels_and_types_into_one(cx: &mut TestAppContext) {
+    let chat = &mut open(cx, json!([]));
+    let split = multi_split(&[("Dgg", "destiny.gg"), ("Kick", "xqc")]);
+    let entity = chat.window.clone();
+    chat.cx.update(|window, cx| {
+        entity.update(cx, |chat, cx| {
+            chat.add_split(split, cx);
+            chat.sync_panes(window, cx);
+        });
+    });
+    chat.cx.run_until_parked();
+    let state = |chat: &mut Chat| {
+        chat.window.read_with(chat.cx, |chat, cx| {
+            let pane = chat.split_pane().unwrap();
+            let root = chat.selected_root().cloned();
+            let (_, splits) = tabs::indexed(root);
+            let saved = &splits[chat.selected_split()];
+            let title = chat.split_display_name(saved);
+            let hint = pane.input.read(cx).placeholder_text();
+            (pane.source.kind.clone(), saved.active_index, title, hint)
+        })
+    };
+    let (kind, saved, title, hint) = state(chat);
+    assert_eq!((kind.as_str(), saved), ("dgg", 0));
+    assert_eq!(title, "destiny.gg, xqc");
+    assert!(hint.ends_with("in destiny.gg..."), "{hint}");
+
+    let next = |chat: &mut Chat| {
+        let entity = chat.window.clone();
+        chat.cx.update(|window, cx| {
+            entity.update(cx, |chat, cx| chat.change_context(Some("next"), window, cx))
+        })
+    };
+    assert!(next(chat));
+    let (kind, saved, _, hint) = state(chat);
+    assert_eq!((kind.as_str(), saved), ("kick", 1));
+    assert_eq!(hint, "Send message in xqc...");
+
+    // back round to the first
+    assert!(next(chat));
+    assert_eq!(state(chat).0, "dgg");
+}
+
+#[test]
+fn a_channel_is_listed_once_in_a_combined_split() {
+    let split = multi_split(&[("Dgg", ""), ("Twitch", "Forsen"), ("Dgg", ""), ("Odd", "x")]);
+    let parts = multi::parts_of(&split);
+    assert_eq!(parts.len(), 2);
+    assert_eq!(multi::title(&parts), "destiny.gg, forsen");
+    assert_eq!(multi::title(&[]), "empty");
+}

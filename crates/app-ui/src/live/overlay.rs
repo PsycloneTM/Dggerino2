@@ -31,7 +31,7 @@ const BORDER: f32 = 8.0;
 pub(super) struct Overlay {
     pub(super) source: Source,
     /// The Twitch chat, and what tells of its messages.
-    twitch: Option<(Chat, Listening)>,
+    twitch: Vec<(Chat, Listening)>,
     pub(super) id: u64,
     /// The view of the split it was opened for.
     pub(super) of: EntityId,
@@ -60,8 +60,17 @@ impl ChatWindow {
             return;
         }
         let filter_ids = pane.filter_ids.clone();
-        let source = pane.source.clone();
-        let chat = pane.twitch_chat().cloned();
+        let source = pane.shown().clone();
+        // a combined chat is listened to channel by channel
+        let chats: Vec<Chat> = if source.is_multi() {
+            source
+                .parts
+                .iter()
+                .filter_map(|part| self.chat_of(part))
+                .collect()
+        } else {
+            pane.twitch_chat().cloned().into_iter().collect()
+        };
         let filters = SplitFilters::new(&self.rules, &self.user_of(&source), &filter_ids);
 
         let style = self.appearance.overlay;
@@ -77,13 +86,14 @@ impl ChatWindow {
             view
         });
         // listens before the messages are read, so that none is missed
-        let twitch = self.twitch.as_ref().zip(chat);
-        let twitch = twitch.map(|(twitch, chat)| {
+        let listen = |chat: Chat| {
+            let twitch = self.twitch.as_ref()?;
             let listening = twitch.listen(view.entity_id(), &chat);
-            (chat, listening)
-        });
-        let chat = twitch.as_ref().map(|(chat, _)| chat);
-        let kept = self.kept_messages(&source, chat, &filters);
+            Some((chat, listening))
+        };
+        let twitch: Vec<_> = chats.into_iter().filter_map(listen).collect();
+        let chat = twitch.first().map(|(chat, _)| chat);
+        let kept = self.history_of(&source, chat, &filters);
         view.update(cx, |view, cx| {
             for message in kept {
                 view.push(message, cx);
@@ -192,8 +202,8 @@ impl ChatWindow {
                 }
             }
             MessagesChange::Reloaded => {
-                let chat = overlay.twitch.as_ref().map(|(chat, _)| chat);
-                let messages = self.kept_messages(&overlay.source, chat, &overlay.filters);
+                let chat = overlay.twitch.first().map(|(chat, _)| chat);
+                let messages = self.history_of(&overlay.source, chat, &overlay.filters);
                 view.update(cx, |view, cx| {
                     view.clear_messages(cx);
                     for message in messages {
@@ -201,6 +211,7 @@ impl ChatWindow {
                     }
                 });
             }
+            MessagesChange::Cleared if overlay.source.is_multi() => {}
             MessagesChange::Cleared => view.update(cx, |view, cx| view.clear_messages(cx)),
         }
         true

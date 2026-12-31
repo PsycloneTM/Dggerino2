@@ -426,6 +426,9 @@ impl ChatWindow {
                 return name;
             }
         }
+        if split.kind == "multi" {
+            return super::multi::title(&super::multi::parts_of(split));
+        }
         split_name(split).to_owned()
     }
 
@@ -623,7 +626,7 @@ impl ChatWindow {
                 let (_, splits) = indexed(this.selected_root().cloned());
                 let chats = splits
                     .into_iter()
-                    .filter(|split| Source::of(split) == *source);
+                    .filter(|split| Source::of(split).receives(source));
                 on_screen.extend(chats.map(|split| split.filters));
             });
         }
@@ -655,7 +658,7 @@ impl ChatWindow {
             let (_, splits) = indexed(tab.content.root.clone());
             // nor one that is on screen already (`NotebookTab::shouldMessageHighlight`)
             let shown = splits.iter().any(|split| {
-                Source::of(split) == *source
+                Source::of(split).receives(source)
                     && !on_screen.contains(&split.filters)
                     && SplitFilters::new(&self.rules, &user, &split.filters).shows(message)
             });
@@ -677,7 +680,7 @@ impl ChatWindow {
         let Some(pane) = self.pane_of(view) else {
             return;
         };
-        let (source, filters) = (pane.source.clone(), pane.filter_ids.clone());
+        let (source, filters) = (pane.shown().clone(), pane.filter_ids.clone());
         for id in self.window_ids() {
             let on_screen = self.in_window(id, |this| {
                 let (_, splits) = indexed(this.selected_root().cloned());

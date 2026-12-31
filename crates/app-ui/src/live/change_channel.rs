@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: MIT
 //! The dialog that picks the channel of a split (`SelectChannelDialog`), for "Change channel" and
-//! for new splits. Combined channels can't be shown yet, so their tab is greyed. A new split is
-//! added once a channel is picked; the C++ adds it empty first.
+//! for new splits. A new split is added once a channel is picked; the C++ adds it empty first.
 
 use app_core::{notebook::TabId, split_tree::Direction, window_layout::SplitDescriptor};
 use chat_model::font_style::FontStyle;
@@ -11,7 +10,9 @@ use gpui::{
     Stateful, StyledText, Window, div, linear_color_stop, linear_gradient, px, rgb,
 };
 
-use super::{ChatWindow, PanelKind, popup::PopupKind, settings_input_style, tabs};
+use super::{
+    ChatWindow, PanelKind, multi_dialog::MultiPage, popup::PopupKind, settings_input_style, tabs,
+};
 use crate::input::{self, TextInput};
 use kick::api::clean_slug;
 
@@ -31,6 +32,7 @@ enum Page {
     Twitch,
     Kick,
     Dgg,
+    Multi,
 }
 
 /// The choices of the Twitch tab: the kind of split, its name and what it says about itself.
@@ -75,6 +77,7 @@ pub(super) struct ChannelDialog {
     /// The channels that the two boxes start with.
     text: String,
     kick_text: String,
+    pub(super) multi: MultiPage,
 }
 
 impl ChannelDialog {
@@ -98,6 +101,7 @@ impl ChannelDialog {
             kick,
             text: String::new(),
             kick_text: String::new(),
+            multi: MultiPage::new(cx),
         }
     }
 
@@ -121,7 +125,7 @@ impl ChannelDialog {
         match self.page {
             Page::Twitch if self.choice == 0 => Some(self.name.clone()),
             Page::Kick => Some(self.kick.clone()),
-            Page::Twitch | Page::Dgg => None,
+            Page::Twitch | Page::Dgg | Page::Multi => None,
         }
     }
 
@@ -237,8 +241,10 @@ impl ChatWindow {
         dialog.page = match kind {
             "dgg" => Page::Dgg,
             "kick" => Page::Kick,
+            "multi" => Page::Multi,
             _ => Page::Twitch,
         };
+        dialog.multi.fill(current);
         let choice = CHOICES.iter().position(|(choice, _, _)| *choice == kind);
         dialog.choice = choice.unwrap_or(0);
         let channel = |kind| {
@@ -260,6 +266,7 @@ impl ChatWindow {
         };
         let picked = match (self.channel_dialog.page, self.channel_dialog.choice) {
             (Page::Dgg, _) => dgg_split(),
+            (Page::Multi, _) => self.channel_dialog.multi.split(),
             (Page::Kick, _) => {
                 let slug = clean_slug(&self.channel_dialog.kick.read(cx).content);
                 if slug.is_empty() {
@@ -285,6 +292,9 @@ impl ChatWindow {
                         split.channel = picked.channel;
                         // the saved ids are another channel's
                         split.kick_ids = Default::default();
+                        split.children = picked.children;
+                        split.indicator_mode = picked.indicator_mode;
+                        split.active_index = picked.active_index;
                     }
                     content.root = tree.to_layout(|&at| splits[at].clone());
                 }
@@ -317,6 +327,9 @@ impl ChatWindow {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> bool {
+        if self.channel_dialog.page == Page::Multi {
+            return self.multi_dialog_key(event, cx);
+        }
         let modifiers = event.keystroke.modifiers;
         let next = match event.keystroke.key.as_str() {
             "tab" if modifiers.shift && modifiers.number_of_modifiers() == 1 => false,
@@ -337,7 +350,7 @@ impl ChatWindow {
     }
 
     /// A channel input with the focused frame used by the C++ dialog.
-    fn channel_name_frame(
+    pub(super) fn channel_name_frame(
         &self,
         input: &Entity<TextInput>,
         window: &Window,
@@ -437,7 +450,7 @@ impl ChatWindow {
             ("Twitch", Some(Page::Twitch)),
             ("Kick", Some(Page::Kick)),
             ("DGG", Some(Page::Dgg)),
-            ("Multi", None),
+            ("Multi", Some(Page::Multi)),
         ];
         let tabs = tabs.map(|(label, page)| {
             let chosen = page == Some(open);
@@ -454,8 +467,7 @@ impl ChatWindow {
             };
             let text = match page {
                 Some(_) if chosen => self.color("tabs.selected.text"),
-                Some(_) => self.color("tabs.regular.text"),
-                None => rgb(0x7f_7f_7f),
+                _ => self.color("tabs.regular.text"),
             };
             div()
                 .id(label)
@@ -506,6 +518,7 @@ impl ChatWindow {
                     page.mt(px(-1.5)).line_height(px(14.0))
                 })
                 .child(about()),
+            Page::Multi => self.multi_page(window, cx),
         };
         div()
             .size_full()

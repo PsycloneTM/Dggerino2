@@ -82,6 +82,8 @@ pub(super) enum Submenu {
     More,
     Stream(StreamLink),
     UnpinAfter,
+    /// The channels of a combined split, to type into one.
+    Context,
 }
 
 impl Submenu {
@@ -93,6 +95,7 @@ impl Submenu {
             Self::More => 250.0,
             Self::UnpinAfter => 140.0,
             Self::Stream(_) => 130.0,
+            Self::Context => 180.0,
         }
     }
 }
@@ -757,6 +760,11 @@ impl ChatWindow {
                 .check(self.spelling_enabled())
                 .into(),
         ]);
+        if !self.context_entries().is_empty() {
+            // above the spelling, as the C++ adds it
+            let at = entries.len() - 1;
+            entries.insert(at, opens("Set Context", Submenu::Context).into());
+        }
         entries
     }
 
@@ -910,6 +918,7 @@ impl ChatWindow {
             ],
             Submenu::More => self.more_entries(),
             Submenu::UnpinAfter => self.unpin_entries(),
+            Submenu::Context => self.context_entries(),
             Submenu::Stream(link) => link
                 .targets(self.live_streams())
                 .into_iter()

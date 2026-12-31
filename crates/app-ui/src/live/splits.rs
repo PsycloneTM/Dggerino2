@@ -317,7 +317,10 @@ impl ChatWindow {
                 self.drawn_split.set(index);
                 let pane = self.pane(index).filter(|pane| {
                     let source = &pane.source;
-                    pane.is_dgg() || pane.twitch.is_some() || source.kick_slug().is_some()
+                    pane.multi.is_some()
+                        || pane.is_dgg()
+                        || pane.twitch.is_some()
+                        || source.kick_slug().is_some()
                 });
                 let content = match pane {
                     Some(pane) => {
@@ -464,7 +467,6 @@ impl ChatWindow {
     /// A split without a chat.
     fn other_split(&self, split: &SplitDescriptor, selected: bool) -> Div {
         let reason = match split.kind.as_str() {
-            "multi" => "Combined channels can't be shown so far.",
             "watching" => "Requires the Chatterino browser extension",
             _ => "",
         };

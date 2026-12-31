@@ -57,6 +57,8 @@ mod lists;
 mod login;
 mod menus;
 mod moderation;
+mod multi;
+mod multi_dialog;
 mod notifications;
 mod overlay;
 mod pages;
@@ -1097,6 +1099,7 @@ fn is_dark(appearance: WindowAppearance) -> bool {
 }
 
 /// A chat that a command can run in.
+#[derive(Clone)]
 enum Place {
     Dgg,
     Twitch(Chat),
@@ -1882,6 +1885,8 @@ impl ChatWindow {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        let before = self.acting_in.clone();
+        self.act_where_clicked(view, event, window, cx);
         match event {
             // taken where a split's own chat or an overlay subscribes
             ViewEvent::Pressed | ViewEvent::Zoom(_) => {}
@@ -1917,6 +1922,7 @@ impl ChatWindow {
             ViewEvent::Favourite(link, add) => self.set_favourite(link, *add, cx),
             ViewEvent::GoToMessage(key) => self.go_to_message(*key, window, cx),
         }
+        self.acting_in = before;
     }
 
     fn is_kick_view(&self, view: &Entity<BannerView>) -> bool {
@@ -3211,6 +3217,11 @@ impl ChatWindow {
 
     /// Sends a line to the split's chat. Returns false if it could not be sent.
     fn say(&mut self, line: String, reply_to: Option<&str>, cx: &mut Context<Self>) -> bool {
+        // a combined split without channels has nowhere to send to
+        if self.acting_in.is_none() && self.split_pane().is_some_and(|pane| pane.source.is_multi())
+        {
+            return false;
+        }
         if let Some(slug) = self.active_kick() {
             return self.say_on_kick(slug, &line, cx);
         }

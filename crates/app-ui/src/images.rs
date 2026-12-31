@@ -10,13 +10,43 @@ use std::{
 
 use chat_images::{Bitmap, ImagePtr, ImageSet, image::MarginsF};
 use chat_layout::{ImageSource, ModerationButton};
+use chat_model::message::MessagePlatform;
 use gpui::{Bounds, Pixels, RenderImage, Window};
 
 /// How often unused GPUI copies are looked for, and how long one may stay unused.
 const SWEEP_INTERVAL: Duration = Duration::from_secs(5);
 const UNUSED_LIFETIME: Duration = Duration::from_secs(30);
 
+/// The 1x and 2x pictures of a service's badge, both drawn from the same SVG so they stay
+/// sharp (`svgBadge`).
+fn svg_badge(svg: &[u8]) -> Option<ImageSet> {
+    use resvg::{tiny_skia, usvg};
+
+    let tree = usvg::Tree::from_data(svg, &usvg::Options::default()).ok()?;
+    let drawn = |side: u32, scale: f64| {
+        let mut pixels = tiny_skia::Pixmap::new(side, side)?;
+        let size = tree.size();
+        let fit = tiny_skia::Transform::from_scale(
+            side as f32 / size.width(),
+            side as f32 / size.height(),
+        );
+        resvg::render(&tree, fit, &mut pixels.as_mut());
+        let bitmap = Bitmap::new(side, side, pixels.take())?;
+        Some(chat_images::Image::from_bitmap(Arc::new(bitmap), scale))
+    };
+    let (one, two) = (drawn(18, 1.0)?, drawn(36, 0.5)?);
+    Some(ImageSet::new(one, two, chat_images::Image::empty()))
+}
+
 thread_local! {
+    /// Those of Twitch, Kick and destiny.gg.
+    static PLATFORM_BADGES: [Option<ImageSet>; 3] = [
+        include_bytes!("../../../resources/badges/platform-twitch.svg").as_slice(),
+        include_bytes!("../../../resources/badges/platform-kick.svg").as_slice(),
+        include_bytes!("../../../resources/badges/platform-dgg.svg").as_slice(),
+    ]
+    .map(svg_badge);
+
     /// The buttons before the messages of splits in moderation mode. Every view lays them out,
     /// all on the thread of the windows.
     static MODERATION_BUTTONS: RefCell<Vec<ModerationButton<ImagePtr>>> = const { RefCell::new(Vec::new()) };
@@ -55,6 +85,19 @@ impl ImageSource<ImagePtr, ImageSet> for ImageSetSource {
             (width - margins.left - margins.right).max(0.0),
             (height - margins.top - margins.bottom).max(0.0),
         )
+    }
+
+    fn platform_badge(&self, platform: MessagePlatform) -> Option<ImageSet> {
+        PLATFORM_BADGES.with(|badges| {
+            let [twitch, kick, dgg] = badges;
+            Some(match platform {
+                MessagePlatform::AnyOrTwitch => twitch,
+                MessagePlatform::Kick => kick,
+                MessagePlatform::Dgg => dgg,
+            })
+            .cloned()
+            .flatten()
+        })
     }
 
     fn moderation_buttons(&self) -> Vec<ModerationButton<ImagePtr>> {

@@ -267,6 +267,7 @@ dependencies = [
  "objc2 0.6.5",
  "platform",
  "raw-window-handle",
+ "resvg",
  "serde_json",
  "tempfile",
  "tokio",

@@ -397,6 +397,19 @@ impl ChatWindow {
 
     /// Connects the chat of the selected split again.
     pub(super) fn reconnect_split(&mut self, cx: &mut Context<Self>) {
+        // every channel of a combined split
+        if let Some(multi) = self.split_pane().and_then(|pane| pane.multi.as_ref()) {
+            for part in multi.source.parts.clone() {
+                if part.is_dgg() {
+                    self.request_reconnect(cx);
+                } else if let Some(chat) = self.chat_of(&part)
+                    && chat.channel().can_reconnect()
+                {
+                    chat.channel().reconnect();
+                }
+            }
+            return;
+        }
         if self.split_pane().is_some_and(Pane::is_dgg) {
             self.request_reconnect(cx);
         } else if let Some(chat) = self.split_chat()

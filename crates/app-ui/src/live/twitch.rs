@@ -391,7 +391,7 @@ impl ChatWindow {
                 }
             }
             MessagesChange::Reloaded => {
-                let messages = self.kept_messages(&pane.source, pane.twitch_chat(), &pane.filters);
+                let messages = self.history_of(pane.shown(), pane.twitch_chat(), &pane.filters);
                 view.update(cx, |view, cx| {
                     view.clear_messages(cx);
                     for message in messages {
@@ -399,6 +399,8 @@ impl ChatWindow {
                     }
                 });
             }
+            // the others' messages stay in a combined split
+            MessagesChange::Cleared if pane.multi.is_some() => {}
             MessagesChange::Cleared => view.update(cx, |view, cx| view.clear_messages(cx)),
         }
     }
@@ -606,6 +608,7 @@ impl ChatWindow {
             None => Source {
                 kind: "twitch".to_owned(),
                 channel: name.to_owned(),
+                ..Source::default()
             },
         };
         self.in_main(cx, move |this, window, cx| {

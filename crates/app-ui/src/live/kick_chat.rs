@@ -470,6 +470,8 @@ impl ChatWindow {
             .map(|split| Source::of(&split))
             // an overlay keeps its chat after its split has gone
             .chain(self.overlays.iter().map(|overlay| overlay.source.clone()))
+            // a combined chat has its channels
+            .flat_map(|source| [vec![source.clone()], source.parts].concat())
             .filter_map(|source| source.kick_slug().map(str::to_owned))
             .collect();
         let left: Vec<String> = self
