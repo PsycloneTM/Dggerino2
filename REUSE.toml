@@ -34,7 +34,7 @@ SPDX-License-Identifier = "MIT"
 [[annotations]]
 # Rust port source and documentation.
 path = [
-    "README.md", "Cargo.toml", "Cargo.lock", "rust-toolchain.toml", "rustfmt.toml", "clippy.toml", "deny.toml", "about.toml", "about.hbs", ".gitignore",
+    "README.md", "UI_STILL_TO_FIX.md", "Cargo.toml", "Cargo.lock", "rust-toolchain.toml", "rustfmt.toml", "clippy.toml", "deny.toml", "about.toml", "about.hbs", ".gitignore",
     ".github/**", "apps/**", "crates/**", "benchmarks/**", "tools/**", "docs/**", "fixtures/**",
 ]
 SPDX-FileCopyrightText = "2026 Contributors to Chatterino <https://chatterino.com>"

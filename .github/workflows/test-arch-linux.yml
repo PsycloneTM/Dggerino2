@@ -95,7 +95,7 @@ jobs:
             bash -euo pipefail -c '''
               pacman -Syu --noconfirm --needed \
                 ca-certificates curl git pkgconf fontconfig freetype2 wayland \
-                libxkbcommon libxcb libxkbcommon-x11 vulkan-icd-loader alsa-lib
+                libxkbcommon libxcb libxkbcommon-x11 vulkan-icd-loader alsa-lib ttf-dejavu
               export PATH="/root/.cargo/bin:$PATH"
               rustc --version
               cargo test --workspace --locked

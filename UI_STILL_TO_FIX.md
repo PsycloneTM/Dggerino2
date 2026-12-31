@@ -1,7 +1,7 @@
 # Dggerino Windows UI: work register
 
-Work is active on local branch `fix/ui-cpp-parity` in `worktrees/ui-parity`.
-Nothing is pushed. The detailed differences, evidence and work order are in
+Work is on branch `fix/ui-cpp-parity` (locally in `worktrees/ui-parity`), which
+is pushed to GitHub and not merged. The detailed differences, evidence and work order are in
 [WINDOWS_UI_DIFFERENCES.md](docs/rust-port/WINDOWS_UI_DIFFERENCES.md).
 
 ## Still open
