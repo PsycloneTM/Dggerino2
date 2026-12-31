@@ -198,6 +198,19 @@ enum Connection {
     Refused,
 }
 
+/// What the chat thread sees at a check. It tells the window only of changes from `shown`.
+fn connection_now(open: bool, given_up: bool, shown: Connection) -> Connection {
+    if open {
+        Connection::Connected
+    } else if given_up {
+        Connection::Refused
+    } else if shown == Connection::Connecting {
+        Connection::Connecting
+    } else {
+        Connection::Lost
+    }
+}
+
 /// How long without a frame means that the window has none for now.
 const FRAMES_STOPPED: Duration = Duration::from_millis(100);
 
@@ -765,9 +778,13 @@ async fn serve(
                 match command {
                     None => break,
                     Some(Command::ChatShown(shown)) => chat_shown = shown,
-                    Some(Command::Reconnect) => server.channel().reconnect(),
+                    Some(Command::Reconnect) => {
+                        server.channel().reconnect();
+                        connection = reconnecting(&updates);
+                    }
                     Some(Command::Say(line)) if line.trim() == "/reconnect" => {
                         server.channel().reconnect();
+                        connection = reconnecting(&updates);
                     }
                     Some(Command::Say(line)) => server.channel().send_message(&line),
                     Some(Command::Vote(option)) => server.cast_poll_vote(option),
@@ -936,15 +953,7 @@ async fn serve(
                         let _ = updates.send(Update::Embeds(current));
                     }
                 }
-                let now = if socket.is_open() {
-                    Connection::Connected
-                } else if socket.has_given_up() {
-                    Connection::Refused
-                } else if connection == Connection::Connecting {
-                    Connection::Connecting
-                } else {
-                    Connection::Lost
-                };
+                let now = connection_now(socket.is_open(), socket.has_given_up(), connection);
                 if now != connection {
                     connection = now;
                     let _ = updates.send(Update::Connection(now));
@@ -956,6 +965,14 @@ async fn serve(
         socket.stop();
         live_socket.stop();
     }
+}
+
+/// The window shows "Connecting..." from a reconnect on. The thread has to remember that it
+/// does: the new connection can open before the next check, and without this it saw no change
+/// and the bar stayed for good.
+fn reconnecting(updates: &UnboundedSender<Update>) -> Connection {
+    let _ = updates.send(Update::Connection(Connection::Connecting));
+    Connection::Connecting
 }
 
 fn connect(
@@ -4036,4 +4053,20 @@ pub(crate) fn open_chat(saved: Option<Saved>, replaced: Option<AnyWindowHandle>,
         return;
     }
     open_window(bounds, cx);
+}
+
+#[cfg(test)]
+mod connection_tests {
+    use super::{Connection, connection_now, reconnecting};
+
+    #[test]
+    fn a_reconnect_faster_than_the_check_still_clears_the_bar() {
+        let (updates, mut window) = tokio::sync::mpsc::unbounded_channel();
+        let shown = reconnecting(&updates);
+        assert!(window.try_recv().is_ok());
+        // open again at the first check after it: a change, so the window hears of it
+        let now = connection_now(true, false, shown);
+        assert_eq!(now, Connection::Connected);
+        assert_ne!(now, shown);
+    }
 }

@@ -1274,6 +1274,42 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_server_that_goes_silent_is_closed() {
+        let l = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = l.local_addr().unwrap();
+        tokio::spawn(async move {
+            let (s, _) = l.accept().await.unwrap();
+            // held open and never read, so pings get no answer
+            let _ws = tokio_tungstenite::accept_async(s).await.unwrap();
+            std::future::pending::<()>().await;
+        });
+        let rec = Arc::new(Rec::default());
+        let pool = WebSocketPool::new("t").with_heartbeat(HeartbeatPolicy {
+            idle: Duration::from_millis(100),
+            probe_interval: Duration::from_millis(50),
+            max_probes: 2,
+        });
+        let _h = pool.create_socket(opts(addr), rec.clone());
+        wait_for(&rec, "close").await;
+        assert_eq!(rec.log().first().map(String::as_str), Some("open"));
+    }
+
+    #[tokio::test]
+    async fn a_handshake_that_never_finishes_times_out() {
+        let l = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = l.local_addr().unwrap();
+        tokio::spawn(async move {
+            let (_held, _) = l.accept().await.unwrap();
+            std::future::pending::<()>().await;
+        });
+        let rec = Arc::new(Rec::default());
+        let pool = WebSocketPool::new("t").with_connect_timeout(Duration::from_millis(200));
+        let _h = pool.create_socket(opts(addr), rec.clone());
+        wait_for(&rec, "close").await;
+        assert!(!rec.log().iter().any(|entry| entry == "open"));
+    }
+
+    #[tokio::test]
     async fn dropping_last_handle_closes() {
         let l = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let addr = l.local_addr().unwrap();
