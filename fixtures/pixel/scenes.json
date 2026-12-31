@@ -59,6 +59,7 @@
     {"name": "settings-general-section-streamer-mode", "fresh": true, "steps": [["click", 647, 15], ["expect-popup"], ["click-frame", 790, 212, "popup"], ["wait", 0.5]], "capture": "popup"},
     {"name": "settings-general-section-link-previews", "fresh": true, "steps": [["click", 647, 15], ["expect-popup"], ["click-frame", 790, 237, "popup"], ["wait", 0.5]], "capture": "popup"},
     {"name": "settings-general-section-advanced", "fresh": true, "steps": [["click", 647, 15], ["expect-popup"], ["click-frame", 790, 394, "popup"], ["wait", 0.5]], "capture": "popup"},
-    {"name":"hotkey-open-settings","requires_physical_keys":true,"fresh":true,"steps":[["chord",["Ctrl"],80],["expect-popup"]],"capture":"popup"}
+    {"name":"hotkey-open-settings","requires_physical_keys":true,"fresh":true,"steps":[["chord",["Ctrl"],80],["expect-popup"]],"capture":"popup"},
+    {"name":"settings-about-licenses","fresh":true,"steps":[["click",647,15],["expect-popup"],["click",70,515,"popup"],["wheel",600,400,-240,"popup"],["wait",0.5]],"capture":"popup"}
   ]
 }

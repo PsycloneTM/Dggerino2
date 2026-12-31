@@ -24,7 +24,7 @@ import time
 from datetime import datetime
 from ctypes import wintypes
 
-from PIL import Image, ImageChops
+from PIL import Image, ImageChops, __version__ as pillow_version
 
 import capture_pixels
 import capture_ui_parity
@@ -466,6 +466,9 @@ def main(argv=None):
         "primary_resolution": [api[0].GetSystemMetrics(axis) for axis in (0, 1)],
         "dpi": api[0].GetDpiForSystem(),
         "executables": {},
+        "python": sys.version.split()[0],
+        "pillow": pillow_version,
+        "portable_plugins": {},
         "rust_source_commit": capture_pixels.commit_of(REPO),
         "scenes": scenes,
     }
@@ -489,6 +492,9 @@ def main(argv=None):
         for side, program in PROGRAMS.items():
             source = getattr(args, side).resolve()
             destination = pathlib.Path(stage.name) / side
+            plugin_folder = source / "Plugins"
+            metadata["portable_plugins"][side] = sorted(
+                item.name for item in plugin_folder.iterdir()) if plugin_folder.is_dir() else []
             shutil.copytree(source, destination, ignore=shutil.ignore_patterns(
                 "Settings", "Cache", "Logs", "Crashes", "Profiles", "Misc", "IPC"
             ))

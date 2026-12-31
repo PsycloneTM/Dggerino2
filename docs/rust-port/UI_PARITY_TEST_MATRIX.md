@@ -55,7 +55,7 @@ selected. The default selected service is destiny.gg.
 
 Each run writes raw screenshots, a pixel diff, an HTML index and
 `results.json` under `target/ui-tour/`. The JSON records executable hashes,
-display metadata, scene fixtures and the steps attempted separately in each app.
+display metadata, Python and Pillow versions, portable plugin names, scene fixtures and the steps attempted separately in each app.
 The wrapped tabs setting is checked for a visible change in both apps and for
 returning to the original pixels after restoration; that three-scene check
 passed on 2026-12-31 (`target/ui-tour/20261231-131530-464470/`).
@@ -66,12 +66,11 @@ that the content moved. The section jump scenes select the same named General
 section in each app before comparing its layout. Review the saved checkpoints
 for row placement and styling. Pointer scenes are explicitly skipped in the default run.
 
-A full automated run on 2026-12-31 captured 53 scenes: 32 had exact
-pixel differences, 14 live scenes require visual review, six pointer scenes
-were skipped, and one emote picker capture failed because a native frame
-extended beyond the primary monitor. No pixel scene was identical. These
-counts describe captures, not 32 confirmed application defects. The HTML
-report and action traces are in `target/ui-tour/20261231-130633-605056/`.
+A full automated run on 2026-12-31 covered 60 scenes: 37 had exact
+pixel differences, 14 live scenes require visual review and nine pointer
+or physical-key scenes were skipped. No pixel scene was identical. These
+counts describe captures, not 37 confirmed application defects. The HTML
+report and action traces are in `target/ui-tour/20261231-132107-655967/`.
 The run used the freshly built Rust debug executable.
 
 The smoke run on 2026-12-31 found a repeatable difference in how far the
@@ -164,3 +163,8 @@ folder under `target/ui-parity-captures/`. Link the pair from the result row.
 | Example: Pick Font / variable weight | Windows, 100%, same installed font, select Bahnschrift | Record list and preview | Record list and preview | Unverified | Add paired captures | Compare list and selected default |
 
 Use **Match**, **Difference**, **Accepted**, **Unverified**, or **Not applicable**. Record a reason for Accepted and Not applicable. A screenshot supports the visible state it shows. Record interaction results separately and keep untested states open. Audit the surface list against both source trees before calling coverage complete.
+
+The Rust About page now names seven principal runtime libraries. Its scrolled
+render was captured against the C++ licenses list under
+`target/ui-tour/20261231-132931-367931/`. C++ has a longer list with per-library
+license links; Rust directs readers to the source `LICENSES` folder.

@@ -748,14 +748,24 @@ impl ChatWindow {
             )
             .child(self.group("Version", padding, self.version_text()))
             .child(self.group("About Chatterino...", padding, lines().children(about)))
-            .child(self.group(
-                "Open source software used...",
-                padding,
-                div().child(
-                    "Built with Rust and GPUI. The licenses are in the LICENSES folder of the \
-                     source.",
+            .child(
+                self.group(
+                    "Open source software used...",
+                    padding,
+                    lines()
+                        .child("Built with Rust. Open source software used includes:")
+                        .children([
+                            "GPUI (windows and interface)",
+                            "Tokio (background tasks and networking)",
+                            "Serde (settings and message data)",
+                            "reqwest (HTTP requests)",
+                            "resvg (SVG images)",
+                            "rodio (audio playback)",
+                            "ttf-parser (font data)",
+                        ])
+                        .child("Licenses are in the LICENSES folder of the source."),
                 ),
-            ))
+            )
             .child(self.group("Attributions...", padding, lines().children(attributions)))
             .child(self.group("People", padding, self.people()))
     }
