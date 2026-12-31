@@ -9,6 +9,7 @@ use super::{
         UPLOAD_URL,
     },
     tables::LOG_PATH,
+    update_from_task,
 };
 use chat_model::{
     flags::MessageFlags,
@@ -155,7 +156,7 @@ impl ChatWindow {
                 ));
                 return;
             };
-            let _ = this.update_in(cx, |this, window, cx| {
+            let _ = update_from_task(&this, cx, |this, window, cx| {
                 this.cell = None;
                 for (path, text) in [
                     (UPLOAD_URL, config.url),
@@ -311,7 +312,7 @@ impl ChatWindow {
                     }
                 };
                 let remaining = images.len();
-                let Ok(Some(dir)) = this.update_in(cx, |this, window, cx| {
+                let Some(Some(dir)) = update_from_task(&this, cx, |this, window, cx| {
                     let input = target.upgrade()?;
                     if !this.chat_inputs().contains(&input) {
                         return None;

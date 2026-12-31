@@ -23,7 +23,7 @@ use twitch_helix::MinimalUser;
 
 use super::{
     BannerView, ChatMessage, ChatWindow, HeaderParts, Place, panes, panes::Source, replies::Reply,
-    scrollback, stream_tip::StreamFacts, tabs::TabMark,
+    scrollback, stream_tip::StreamFacts, tabs::TabMark, update_from_task,
 };
 use crate::appearance::Saved;
 use crate::more_settings::{self as more, HIGHLIGHT_MENTIONS};
@@ -70,10 +70,10 @@ pub(super) fn start(
     }
     let task = cx.spawn_in(window, async move |this, cx| {
         while let Some(update) = received.recv().await {
-            let applied = this.update_in(cx, |this: &mut ChatWindow, window, cx| {
+            let applied = update_from_task(&this, cx, |this, window, cx| {
                 this.apply_twitch(update, window, cx);
             });
-            if applied.is_err() {
+            if applied.is_none() {
                 break;
             }
         }

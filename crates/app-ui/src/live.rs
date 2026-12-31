@@ -3352,15 +3352,37 @@ fn session(
     }
     let task = cx.spawn_in(window, async move |this, cx| {
         while let Some(update) = received.recv().await {
-            let applied = this.update_in(cx, |this: &mut ChatWindow, window, cx| {
+            let applied = update_from_task(&this, cx, |this, window, cx| {
                 this.apply(update, window, cx);
             });
-            if applied.is_err() {
+            if applied.is_none() {
                 break;
             }
         }
     });
     (typed, task)
+}
+
+/// Updates a view from a task, in the window it was last drawn in. For the chat that may be a
+/// popup that has just closed, so that it has none until it is drawn again; then it is the window
+/// the task started in. `update_in` alone fails there, which would end the task for good.
+/// `None` once the view or that window is gone.
+fn update_from_task<V: 'static, R>(
+    view: &gpui::WeakEntity<V>,
+    cx: &mut gpui::AsyncWindowContext,
+    update: impl FnOnce(&mut V, &mut Window, &mut Context<V>) -> R,
+) -> Option<R> {
+    let mut update = Some(update);
+    let drawn = view.update_in(cx, |view, window, cx| {
+        update.take().map(|update| update(view, window, cx))
+    });
+    if let Ok(Some(done)) = drawn {
+        return Some(done);
+    }
+    let update = update?;
+    cx.update(|window, cx| view.update(cx, |view, cx| update(view, window, cx)))
+        .ok()?
+        .ok()
 }
 
 impl ChatWindow {
@@ -3711,8 +3733,8 @@ pub(crate) fn open_chat(saved: Option<Saved>, replaced: Option<AnyWindowHandle>,
                     let mut wait = Duration::from_millis(FRAME_LENGTH_MS);
                     loop {
                         cx.background_executor().timer(wait).await;
-                        let next = this.update_in(cx, ChatWindow::timer_tick);
-                        let Ok(next) = next else {
+                        let next = update_from_task(&this, cx, ChatWindow::timer_tick);
+                        let Some(next) = next else {
                             break;
                         };
                         wait = next;

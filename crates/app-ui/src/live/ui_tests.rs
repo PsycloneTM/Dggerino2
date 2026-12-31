@@ -3680,3 +3680,29 @@ fn leaving_the_window_ends_every_hover(cx: &mut TestAppContext) {
         .simulate_mouse_move(button, None, Modifiers::default());
     assert!(hovered(chat));
 }
+
+/// A task still reaches the chat just after a popup that drew it has closed. Its updates ended
+/// for good there, and with them the emote menu, the viewer list and the connection's state.
+#[gpui::test]
+fn a_closed_window_does_not_end_the_tasks_of_a_view(cx: &mut TestAppContext) {
+    struct View;
+    impl Render for View {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            gpui::div()
+        }
+    }
+    let chat = open(cx, json!([]));
+    let mut task = chat.cx.update(|window, cx| window.to_async(cx));
+    // a view whose window has gone, as the chat's is once a popup that drew it closes
+    let other = chat.cx.cx.add_window(|_, _| View);
+    let view = other
+        .update(&mut chat.cx.cx, |_, _, cx| cx.new(|_| View))
+        .unwrap();
+    other
+        .update(&mut chat.cx.cx, |_, window, _| window.remove_window())
+        .unwrap();
+    chat.cx.run_until_parked();
+    let weak = view.downgrade();
+    assert!(weak.update_in(&mut task, |_, _, _| ()).is_err());
+    assert_eq!(update_from_task(&weak, &mut task, |_, _, _| ()), Some(()));
+}
