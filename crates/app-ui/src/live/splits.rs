@@ -57,7 +57,8 @@ pub(super) fn has_chat(node: &LayoutNode) -> bool {
 /// How many splits below `node` show the chat of destiny.gg.
 pub(super) fn count_chats(node: &LayoutNode) -> usize {
     match &node.node {
-        Node::Split(split) => usize::from(split.kind == "dgg"),
+        // a combined split shows it too if it has it
+        Node::Split(split) => usize::from(Source::of(split).receives(&Source::dgg())),
         Node::Container { items, .. } => items.iter().map(count_chats).sum(),
     }
 }

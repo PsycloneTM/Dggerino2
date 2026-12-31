@@ -608,6 +608,15 @@ impl ChatWindow {
         pane.refresh_pin(self.always_shows_pin(), cx);
     }
 
+    /// Names the channel typed into in every combined split's box again.
+    pub(super) fn hint_combined(&self, cx: &mut Context<Self>) {
+        for pane in self.all_panes().filter(|pane| pane.multi.is_some()) {
+            let hint = multi_placeholder(&pane.source, &self.user_of(&pane.source));
+            pane.input
+                .update(cx, |input, cx| input.set_placeholder(hint, cx));
+        }
+    }
+
     /// Types into another channel of a combined split.
     fn switch_part(&self, pane: &mut Pane, index: u64, cx: &mut Context<Self>) {
         let Some(multi) = &mut pane.multi else {

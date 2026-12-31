@@ -3799,6 +3799,11 @@ fn a_combined_split_shows_its_channels_and_types_into_one(cx: &mut TestAppContex
     let (kind, saved, title, hint) = state(chat);
     assert_eq!((kind.as_str(), saved), ("dgg", 0));
     assert_eq!(title, "destiny.gg, xqc");
+    // it keeps the chat connected, and its hint through a change of account
+    let shown = chat
+        .window
+        .read_with(chat.cx, |chat, _| chat.any_window_shows_chat());
+    assert!(shown);
     assert!(hint.ends_with("in destiny.gg..."), "{hint}");
 
     let next = |chat: &mut Chat| {

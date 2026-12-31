@@ -426,9 +426,11 @@ impl ChatWindow {
         }
         self.followed_user_changed(cx);
         let hint = panes::placeholder(&name);
-        for input in self.inputs_of(|pane| is_twitch(&pane.source.kind) && pane.thread.is_none()) {
+        let single = |pane: &panes::Pane| pane.thread.is_none() && pane.multi.is_none();
+        for input in self.inputs_of(|pane| is_twitch(&pane.source.kind) && single(pane)) {
             input.update(cx, |input, cx| input.set_placeholder(hint.clone(), cx));
         }
+        self.hint_combined(cx);
         let hint = panes::thread_placeholder(&name);
         for input in self.inputs_of(|pane| pane.thread.is_some()) {
             input.update(cx, |input, cx| input.set_placeholder(hint.clone(), cx));

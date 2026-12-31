@@ -1480,7 +1480,7 @@ impl ChatWindow {
             + self
                 .overlays
                 .iter()
-                .filter(|overlay| overlay.source.is_dgg())
+                .filter(|overlay| overlay.source.receives(&panes::Source::dgg()))
                 .count()
     }
 
@@ -1698,11 +1698,12 @@ impl ChatWindow {
                 self.fill_users(cx);
             }
             Update::Account(name) => {
-                for input in self.inputs_of(panes::Pane::is_dgg) {
+                for input in self.inputs_of(|pane| pane.is_dgg() && pane.multi.is_none()) {
                     let hint = panes::placeholder(&name);
                     input.update(cx, |input, cx| input.set_placeholder(hint, cx));
                 }
                 self.user_name = name;
+                self.hint_combined(cx);
                 // whose messages the filters let through depends on it
                 self.refresh_filters(cx);
             }

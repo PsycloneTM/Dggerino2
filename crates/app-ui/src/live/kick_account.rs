@@ -220,9 +220,11 @@ impl ChatWindow {
     /// Another Kick account is in use, which the input boxes of Kick splits name.
     fn kick_account_changed(&mut self, cx: &mut Context<Self>) {
         let hint = super::panes::placeholder(&self.kick_name());
-        for input in self.inputs_of(|pane| pane.source.kick_slug().is_some()) {
+        let kick = |pane: &super::panes::Pane| pane.source.kick_slug().is_some();
+        for input in self.inputs_of(|pane| kick(pane) && pane.multi.is_none()) {
             input.update(cx, |input, cx| input.set_placeholder(hint.clone(), cx));
         }
+        self.hint_combined(cx);
         self.refresh_filters(cx);
     }
 
