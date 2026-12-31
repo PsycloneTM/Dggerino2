@@ -165,10 +165,10 @@ folder under `target/ui-parity-captures/`. Link the pair from the result row.
 
 Use **Match**, **Difference**, **Accepted**, **Unverified**, or **Not applicable**. Record a reason for Accepted and Not applicable. A screenshot supports the visible state it shows. Record interaction results separately and keep untested states open. Audit the surface list against both source trees before calling coverage complete.
 
-The Rust About page now names seven principal runtime libraries. Its scrolled
-render was captured against the C++ licenses list under
-`target/ui-tour/20261231-132931-367931/`. C++ has a longer list with per-library
-license links; Rust directs readers to the source `LICENSES` folder. Rust
-omits the contributor portrait grid from About at the owner’s request; see
-`DEVIATIONS.md`. The Rust bottom of About was captured without People in
+Rust About now lists seven principal runtime libraries with project links,
+clickable "show license" links to SPDX texts for their primary declared
+licenses, and links to either license where the package is dual licensed.
+The list was captured in `target/ui-tour/20261231-133831-573148/`. The source `LICENSES` folder contains
+the bundled license texts. C++ lists more libraries; Rust omits the contributor
+portrait grid at the owner's request (see `DEVIATIONS.md`).
 `target/ui-tour/20261231-133220-829548/`.

@@ -30,6 +30,44 @@ pub(super) const DICTIONARY: &str = "/behaviour/spellChecking/defaultDictionary"
 pub(super) const SPELLING: &str = "/behaviour/spellChecking/enabled";
 pub(super) const SUGGESTIONS: &str = "/behaviour/spellChecking/suggestions/count";
 
+/// The runtime libraries named in About and their declared license choices.
+/// The URLs and licenses are from the vendored and registry Cargo manifests.
+const LIBRARIES: [(&str, &str, &str); 7] = [
+    (
+        "GPUI",
+        "https://github.com/zed-industries/gpui",
+        "Apache-2.0",
+    ),
+    ("Tokio", "https://github.com/tokio-rs/tokio", "MIT"),
+    (
+        "Serde",
+        "https://github.com/serde-rs/serde",
+        "MIT OR Apache-2.0",
+    ),
+    (
+        "reqwest",
+        "https://github.com/seanmonstar/reqwest",
+        "MIT OR Apache-2.0",
+    ),
+    (
+        "resvg",
+        "https://github.com/linebender/resvg",
+        "Apache-2.0 OR MIT",
+    ),
+    (
+        "rodio",
+        "https://github.com/RustAudio/rodio",
+        "MIT OR Apache-2.0",
+    ),
+    (
+        "ttf-parser",
+        "https://github.com/harfbuzz/ttf-parser",
+        "MIT OR Apache-2.0",
+    ),
+];
+const MIT_LICENSE: &str = "https://spdx.org/licenses/MIT.html";
+const APACHE_LICENSE: &str = "https://spdx.org/licenses/Apache-2.0.html";
+
 /// The colour of links in the palette of the C++ application.
 const PALETTE_LINK: u32 = 0x2a_82_da;
 /// The lines of "Attributions...": the text, and the words in it that are links.
@@ -689,6 +727,22 @@ impl ChatWindow {
         ];
         let about = about.map(|(text, words, url)| self.linked_line(text, text, &[(words, url)]));
         let attributions = ATTRIBUTIONS.map(|(text, links)| self.linked_line(text, text, links));
+        let libraries = LIBRARIES.map(|(name, repository, license)| {
+            let text = format!("{name}    show license ({license})");
+            let primary_license = if license.starts_with("MIT") {
+                MIT_LICENSE
+            } else {
+                APACHE_LICENSE
+            };
+            let mut links = vec![(name, repository), ("show license", primary_license)];
+            if license.contains("MIT") {
+                links.push(("MIT", MIT_LICENSE));
+            }
+            if license.contains("Apache-2.0") {
+                links.push(("Apache-2.0", APACHE_LICENSE));
+            }
+            self.linked_line(name, text, &links)
+        });
         div()
             // `PIXMAP_WIDTH`, and the height that keeps the picture's shape
             .child(
@@ -703,17 +757,8 @@ impl ChatWindow {
                     "Open source software used...",
                     padding,
                     lines()
-                        .child("Built with Rust. Open source software used includes:")
-                        .children([
-                            "GPUI (windows and interface)",
-                            "Tokio (background tasks and networking)",
-                            "Serde (settings and message data)",
-                            "reqwest (HTTP requests)",
-                            "resvg (SVG images)",
-                            "rodio (audio playback)",
-                            "ttf-parser (font data)",
-                        ])
-                        .child("Licenses are in the LICENSES folder of the source."),
+                        .children(libraries)
+                        .child("Licenses are also in the LICENSES folder of the source."),
                 ),
             )
             .child(self.group("Attributions...", padding, lines().children(attributions)))
