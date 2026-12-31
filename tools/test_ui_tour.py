@@ -2,7 +2,10 @@
 # SPDX-License-Identifier: MIT
 """usage: py tools/test_ui_tour.py (needs Pillow; starts no program)"""
 import json
+import pathlib
+import tempfile
 import unittest
+from unittest.mock import Mock, patch
 
 from PIL import Image
 
@@ -18,6 +21,28 @@ class UiTourTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             ui_tour.load_scenes(json.dumps(scene))
 
+    def test_scene_names_cannot_escape_the_report_folder(self):
+        with self.assertRaises(ValueError):
+            ui_tour.load_scenes(json.dumps({"scenes": [{"name": "../outside"}]}))
+
+    def test_checkpoint_requires_content_to_change(self):
+        steps = [["remember", "content", [0, 0, 8, 8]],
+                 ["expect-changed", "content", [0, 0, 8, 8]]]
+        before = Image.new("RGB", (12, 12))
+        after = before.copy()
+        after.putpixel((1, 1), (255, 255, 255))
+        with tempfile.TemporaryDirectory() as directory:
+            output = pathlib.Path(directory)
+            for picture, result in [(after, "passed"), (before, "failed")]:
+                trace = []
+                with patch.object(ui_tour, "take", side_effect=[before, picture]):
+                    if result == "passed":
+                        ui_tour.run_steps(Mock(), 1, steps, trace, "cpp", output)
+                    else:
+                        with self.assertRaisesRegex(RuntimeError, "no visual change"):
+                            ui_tour.run_steps(Mock(), 1, steps, trace, "cpp", output)
+                self.assertEqual(trace[-1]["result"], result)
+
     def test_the_layout_has_the_tabs_asked_for(self):
         tabs = json.loads(ui_tour.layout_file(2))["windows"][0]["tabs"]
         self.assertEqual([tab["selected"] for tab in tabs], [True, False])
@@ -29,14 +54,19 @@ class UiTourTest(unittest.TestCase):
         exact, solid, resized, _ = ui_tour.judge(a, b)
         self.assertEqual((exact, solid, resized), (1, 1, False))
 
-    def test_the_screen_picture_holds_only_the_two_windows(self):
-        screen = Image.new("RGB", (40, 20), (255, 0, 0))
-        crops, photo = ui_tour.composed(screen, [(0, 0, 18, 18), (22, 0, 40, 18)])
-        self.assertEqual([crop.size for crop in crops], [(18, 18), (18, 18)])
-        self.assertEqual(photo.getpixel((20, 9)), (90, 0, 90))
-        # the desktop behind a rounded corner is left out
-        self.assertEqual(crops[0].getpixel((0, 0)), (90, 0, 90))
-        self.assertEqual(crops[0].getpixel((9, 9)), (255, 0, 0))
+    def test_only_corner_pixels_are_masked(self):
+        picture = Image.new("RGB", (18, 18), (255, 0, 0))
+        ui_tour.cover_corners(picture)
+        self.assertEqual(picture.getpixel((0, 0)), (90, 0, 90))
+        self.assertEqual(picture.getpixel((9, 9)), (255, 0, 0))
+
+    def test_live_images_require_review_and_errors_still_fail(self):
+        findings = {"exact": 90, "resized": True}
+        self.assertEqual(ui_tour.verdict(findings), "different")
+        self.assertEqual(ui_tour.verdict(dict(findings, review="Live")), "review")
+        self.assertEqual(ui_tour.verdict({"error": "Popup missing", "review": "Live"}), "failed")
+        self.assertEqual(ui_tour.verdict({"skipped": "Needs pointer"}), "skipped")
+
     def test_the_report_puts_the_worst_first(self):
         rows = [{"name": "small", "exact": 1, "solid": 1, "resized": False},
                 {"name": "big", "exact": 9, "solid": 9, "resized": False},

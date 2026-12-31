@@ -14,28 +14,72 @@ Compare portable Chatterino DGG (C++) with portable Dggerino (Rust) on Windows f
 ### Automated Windows tour
 
 Run the [Windows tour](../../tools/ui_tour.py) with Python and Pillow. Give it
-two dedicated portable test directories with the runtime files and a `modes` file
-containing `portable`. Name their executables `DggCompareCpp.exe` and
-`DggCompareRust.exe`. The tour writes its fixture layout into each directory
-and opens its own copies on the primary monitor. It groups takes by layout and
-keeps the main windows open between takes in each group. Consecutive Settings
-pages use the same dialog.
+two dedicated portable distributions with their runtime files and a `modes`
+file containing `portable`. Name the executables `DggCompareCpp.exe` and
+`DggCompareRust.exe`. The tour stages disposable copies. Pass `--rust-exe target/debug/app.exe`
+after a fresh build to test the current source. It starts with blank
+settings unless a scene specifies overrides, and closes only its own processes.
+Close the staging inputs if they are running and avoid typing into the test
+windows during capture.
 
 ```powershell
-python -B tools/ui_tour.py --cpp 'C:\tour\cpp' --rust 'C:\tour\rust'
+python -B tools/ui_tour.py --list
+python -B tools/ui_tour.py --cpp 'C:\tour\cpp' --rust 'C:\tour\rust' --rust-exe target/debug/app.exe
+python -B tools/ui_tour.py --cpp 'C:\tour\cpp' --rust 'C:\tour\rust' --rust-exe target/debug/app.exe --only settings-general-scroll-1 settings-general-scroll-3 settings-general-scroll-6
 ```
 
-The scene list covers all 13 initial Settings pages, main window and tab
-states, menus and popups, a paired Twitch tab, and mixed service tabs with Kick
-in Rust. Each completed scene saves screenshots and updates the report under
-`target/ui-tour/`. Use `--only twitch-tab-title mixed-service-tabs` to run the
-channel batch. Inspect the Twitch title after the display name arrives. In an
-anonymous profile, a live badge request can fail while bundled global badges
-still render. Capture a message with a known global badge to verify that fallback.
+The [scene list](../../fixtures/pixel/scenes.json) includes the original Settings,
+menu and tab tour, General scroll checkpoints, semantic section jumps, popup lifecycle checks, and
+appearance presets for themes, tab layout, zoom, input and messages. The
+appearance presets open separate destiny.gg, Twitch and Kick tabs. Use the
+individual service scenes to review each chat independently. The default Twitch
+and Kick channels in the new presets are hexy and gemzar. The runner supports
+channel overrides. Pass `--appearance-service twitch` or
+`--appearance-service kick` to repeat the appearance presets with that service
+selected. The default selected service is destiny.gg.
 
-The tour covers the states defined in [scenes.json](../../fixtures/pixel/scenes.json).
-Use the single-pair capture for matrix rows that need additional fixtures or
-interaction, such as signed-in states, custom badges, or another DPI.
+Each run writes raw screenshots, a pixel diff, an HTML index and
+`results.json` under `target/ui-tour/`. The JSON records executable hashes,
+display metadata, scene fixtures and the steps attempted separately in each app.
+The wrapped tabs setting is checked for a visible change in both apps and for
+returning to the original pixels after restoration; that three-scene check
+passed on 2026-12-31 (`target/ui-tour/20261231-131530-464470/`).
+A failed capture or behavioral assertion exits nonzero. Exact pixel or size
+differences also exit nonzero for strict scenes. Live presets with changing chat
+content are flagged for manual visual review. General scroll assertions verify
+that the content moved. The section jump scenes select the same named General
+section in each app before comparing its layout. Review the saved checkpoints
+for row placement and styling. Pointer scenes are explicitly skipped in the default run.
+
+A full automated run on 2026-12-31 captured 53 scenes: 32 had exact
+pixel differences, 14 live scenes require visual review, six pointer scenes
+were skipped, and one emote picker capture failed because a native frame
+extended beyond the primary monitor. No pixel scene was identical. These
+counts describe captures, not 32 confirmed application defects. The HTML
+report and action traces are in `target/ui-tour/20261231-130633-605056/`.
+The run used the freshly built Rust debug executable.
+
+The smoke run on 2026-12-31 found a repeatable difference in how far the
+General page scrolls for the same four wheel notches. The C++ page reached
+well into Messages while Rust remained near the top of Messages. The capture
+pair is in `target/ui-tour/20261231-125724-943281/settings-general-scroll-3.png`.
+The same Messages section was later opened in both apps and visually
+confirmed at `target/ui-tour/20261231-131507-555400/`. Earlier section
+captures used the wrong click coordinate because the native frame offset was
+counted twice. Do not use the captures in `20261231-131300-264486` or
+`20261231-131428-049703` as section coverage. The section scenes
+now account for the native window frame when posting clicks. The scroll
+result is an open input behavior discrepancy. The run used posted Windows wheel
+messages, so a physical wheel confirmation is still needed before changing
+application scroll handling. The live Kick preset also reproduced WIN-29:
+C++ showed channel history and Rust showed only a connection line. This
+prevents strict pixel comparison of those live images.
+
+Use the broader matrix below to track what still needs scripted or manual
+evidence. In particular, live presets alone cannot prove a setting affects all
+services, and the tour still needs controlled messages, signed-in and error
+fixtures, additional DPI runs, Multi interaction, and keyboard and accessibility
+coverage.
 
 For a Windows screenshot pair, open the same state in both portable copies and
 run the [capture script](../../tools/capture_ui_parity.py) with Python and Pillow.
