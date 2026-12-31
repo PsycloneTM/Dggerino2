@@ -681,7 +681,9 @@ impl ChatWindow {
         let scroll = self.user_list.scroll.0.borrow().base_handle.clone();
         // known from the last frame, so watched for a change
         let scrolls = scroll.max_offset().y > px(0.0);
-        let bar = scrolls.then(|| self.scrollbar(&scroll, &self.user_list.drag, USER_ROW));
+        let flat = !self.appearance.theme.is_light();
+        let bar =
+            scrolls.then(|| self.styled_scrollbar(&scroll, &self.user_list.drag, USER_ROW, flat));
         let list = uniform_list(
             "chatters",
             rows.len(),

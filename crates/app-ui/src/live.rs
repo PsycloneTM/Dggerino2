@@ -2569,8 +2569,13 @@ impl ChatWindow {
                     this.activate(menu_view.clone(), menu_input.clone(), window, cx);
                     this.prepare_suggestions(event.position, cx);
                     let mut can = this.input.read(cx).editable();
+                    // as `canInsertFromMimeData`: a picture counts with the uploader off too
                     can.paste = cx.read_from_clipboard().is_some_and(|item| {
                         item.text().is_some()
+                            || item
+                                .entries()
+                                .iter()
+                                .any(|entry| matches!(entry, gpui::ClipboardEntry::Image(_)))
                             || (this.upload_enabled() && upload::clipboard(item).is_some())
                     });
                     this.open_menu(menus::MenuKind::Input(can), event.position, window, cx);

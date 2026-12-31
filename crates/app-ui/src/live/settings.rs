@@ -972,6 +972,18 @@ impl ChatWindow {
         drag: &Rc<std::cell::Cell<Option<Pixels>>>,
         step: f32,
     ) -> impl IntoElement + use<> {
+        self.styled_scrollbar(handle, drag, step, false)
+    }
+
+    /// [`Self::scrollbar`], or `flat`: only raised edges on what is under it, as the chatter
+    /// list draws its bar under the style sheet of the input box.
+    pub(super) fn styled_scrollbar(
+        &self,
+        handle: &ScrollHandle,
+        drag: &Rc<std::cell::Cell<Option<Pixels>>>,
+        step: f32,
+        flat: bool,
+    ) -> impl IntoElement + use<> {
         let handle = handle.clone();
         let drag = drag.clone();
         let arrow = self.scaled(13.0);
@@ -1013,56 +1025,86 @@ impl ChatWindow {
                     )
                 };
 
-                // the track, shaded at its sides and next to the buttons
-                window.paint_quad(fill(bounds, rgb(0x35_35_35)));
-                for x in [left, right - pixel] {
-                    rect(window, x, track_top, pixel, track, 0x2f_2f_2f);
-                }
-                rect(window, left, track_top, width, pixel, 0x1b_1b_1b);
-                rect(window, left, track_top + pixel, width, pixel, 0x2f_2f_2f);
-                rect(window, left, bottom - pixel * 2.0, width, pixel, 0x2f_2f_2f);
-                rect(window, left, bottom - pixel, width, pixel, 0x1b_1b_1b);
-                // the shadow it casts on what is at its left
-                rect(window, left - pixel, track_top, pixel, track, 0x18_18_18);
-
-                for (top, glyph) in [(bounds.top(), SCROLL_UP), (bottom, SCROLL_DOWN)] {
-                    rect(window, left - pixel, top, pixel, arrow, 0x12_12_12);
-                    let button = Bounds::new(point(left, top), size(width, arrow));
-                    window.paint_quad(fill(button, across(0x5d_5d_5d, 0x5a_5a_5a)));
-                    let inner = Bounds::new(
-                        point(left + pixel, top + pixel),
-                        size(width - pixel * 2.0, arrow - pixel * 2.0),
-                    );
-                    window.paint_quad(fill(inner, across(0x59_59_59, 0x54_54_54)));
-                    for y in [top, top + arrow - pixel] {
-                        rect(window, left, y, pixel, pixel, 0x54_54_54);
-                        rect(window, right - pixel, y, pixel, pixel, 0x52_52_52);
+                if flat {
+                    // a raised edge around each button and the thumb, which starts a pixel
+                    // lower than its place
+                    for (top, height) in [
+                        (bounds.top(), arrow),
+                        (bottom, arrow),
+                        (thumb_top + pixel, thumb - pixel),
+                    ] {
+                        let low = top + height - pixel * 2.0;
+                        rect(window, left, top, width - pixel * 2.0, pixel, 0x78_78_78);
+                        rect(window, left, top, pixel, height - pixel * 2.0, 0x78_78_78);
+                        rect(window, right - pixel * 2.0, top, pixel, height, 0x23_23_23);
+                        rect(window, left, low, width - pixel, pixel, 0x23_23_23);
+                        rect(window, right - pixel, top, pixel, height, 0x14_14_14);
+                        rect(
+                            window,
+                            left - pixel,
+                            low + pixel,
+                            width + pixel,
+                            pixel,
+                            0x14_14_14,
+                        );
                     }
-                    let at = point(left + pixel * 3.0, top + pixel * 5.0);
-                    paint_glyph(window, at, pixel, &glyph, 0xc0_c0_c0);
-                }
+                    rect(window, right - pixel, thumb_top, pixel, pixel, 0x14_14_14);
+                    for (top, glyph) in [(bounds.top(), SCROLL_UP), (bottom, SCROLL_DOWN)] {
+                        let at = point(left + pixel * 3.0, top + pixel * 5.0);
+                        paint_glyph(window, at, pixel, &glyph, 0xc0_c0_c0);
+                    }
+                } else {
+                    // the track, shaded at its sides and next to the buttons
+                    window.paint_quad(fill(bounds, rgb(0x35_35_35)));
+                    for x in [left, right - pixel] {
+                        rect(window, x, track_top, pixel, track, 0x2f_2f_2f);
+                    }
+                    rect(window, left, track_top, width, pixel, 0x1b_1b_1b);
+                    rect(window, left, track_top + pixel, width, pixel, 0x2f_2f_2f);
+                    rect(window, left, bottom - pixel * 2.0, width, pixel, 0x2f_2f_2f);
+                    rect(window, left, bottom - pixel, width, pixel, 0x1b_1b_1b);
+                    // the shadow it casts on what is at its left
+                    rect(window, left - pixel, track_top, pixel, track, 0x18_18_18);
 
-                // the thumb: raised, with a dark line above and below it
-                let end = thumb_top + thumb;
-                rect(window, left - pixel, thumb_top, pixel, thumb, 0x1b_1b_1b);
-                rect(window, left, thumb_top, width, pixel, 0x14_14_14);
-                rect(window, left, end - pixel, width, pixel, 0x20_20_20);
-                let raised = thumb - pixel * 2.0;
-                rect(window, left, thumb_top + pixel, width, raised, 0x6c_6c_6c);
-                rect(
-                    window,
-                    right - pixel,
-                    thumb_top + pixel,
-                    pixel,
-                    raised,
-                    0x53_53_53,
-                );
-                for y in [thumb_top + pixel, end - pixel * 2.0] {
-                    rect(window, right - pixel, y, pixel, pixel, 0x45_45_45);
+                    for (top, glyph) in [(bounds.top(), SCROLL_UP), (bottom, SCROLL_DOWN)] {
+                        rect(window, left - pixel, top, pixel, arrow, 0x12_12_12);
+                        let button = Bounds::new(point(left, top), size(width, arrow));
+                        window.paint_quad(fill(button, across(0x5d_5d_5d, 0x5a_5a_5a)));
+                        let inner = Bounds::new(
+                            point(left + pixel, top + pixel),
+                            size(width - pixel * 2.0, arrow - pixel * 2.0),
+                        );
+                        window.paint_quad(fill(inner, across(0x59_59_59, 0x54_54_54)));
+                        for y in [top, top + arrow - pixel] {
+                            rect(window, left, y, pixel, pixel, 0x54_54_54);
+                            rect(window, right - pixel, y, pixel, pixel, 0x52_52_52);
+                        }
+                        let at = point(left + pixel * 3.0, top + pixel * 5.0);
+                        paint_glyph(window, at, pixel, &glyph, 0xc0_c0_c0);
+                    }
+
+                    // the thumb: raised, with a dark line above and below it
+                    let end = thumb_top + thumb;
+                    rect(window, left - pixel, thumb_top, pixel, thumb, 0x1b_1b_1b);
+                    rect(window, left, thumb_top, width, pixel, 0x14_14_14);
+                    rect(window, left, end - pixel, width, pixel, 0x20_20_20);
+                    let raised = thumb - pixel * 2.0;
+                    rect(window, left, thumb_top + pixel, width, raised, 0x6c_6c_6c);
+                    rect(
+                        window,
+                        right - pixel,
+                        thumb_top + pixel,
+                        pixel,
+                        raised,
+                        0x53_53_53,
+                    );
+                    for y in [thumb_top + pixel, end - pixel * 2.0] {
+                        rect(window, right - pixel, y, pixel, pixel, 0x45_45_45);
+                    }
+                    let inside = size(width - pixel * 2.0, thumb - pixel * 4.0);
+                    let at = point(left + pixel, thumb_top + pixel * 2.0);
+                    window.paint_quad(fill(Bounds::new(at, inside), rgb(0x58_58_58)));
                 }
-                let inside = size(width - pixel * 2.0, thumb - pixel * 4.0);
-                let at = point(left + pixel, thumb_top + pixel * 2.0);
-                window.paint_quad(fill(Bounds::new(at, inside), rgb(0x58_58_58)));
 
                 let scroll = {
                     let handle = handle.clone();
@@ -2100,6 +2142,12 @@ impl ChatWindow {
             .text_color(rgb(0xff_ff_ff))
             .child(
                 self.sunken(RING)
+                    // the blue ring of a focused line edit
+                    .track_focus(&self.settings_search.read(cx).focus_handle)
+                    .focus({
+                        let ring = ring(self.scaled(1.0), 0x53_a0_ed);
+                        move |style| style.shadow(ring)
+                    })
                     .flex_none()
                     .mb(self.scaled(12.0))
                     .px(self.scaled(4.0))
