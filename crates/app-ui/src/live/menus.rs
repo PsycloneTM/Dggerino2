@@ -170,6 +170,8 @@ pub(super) struct Item {
     label: String,
     keys: Option<String>,
     check: Option<bool>,
+    /// The mark is the dot of a choice among several rather than a tick.
+    radio: bool,
     /// What stands before the label, a character of [`ICON_FONT`].
     icon: Option<&'static str>,
     /// Where the label has its underlined letter.
@@ -199,6 +201,7 @@ pub(super) fn item(
         label: label.into(),
         keys: None,
         check: None,
+        radio: false,
         icon: None,
         letter: None,
         does: Does::Run(Rc::new(run)),
@@ -211,6 +214,7 @@ fn disabled(label: impl Into<String>) -> Item {
         label: label.into(),
         keys: None,
         check: None,
+        radio: false,
         icon: None,
         letter: None,
         does: Does::Nothing,
@@ -233,6 +237,12 @@ impl Item {
     pub(super) fn check(mut self, on: bool) -> Self {
         self.check = Some(on);
         self
+    }
+
+    /// One of several of which one is chosen.
+    pub(super) fn radio(mut self, on: bool) -> Self {
+        self.radio = true;
+        self.check(on)
     }
 
     pub(super) fn enabled(mut self, enabled: bool) -> Self {
@@ -764,6 +774,7 @@ impl ChatWindow {
             // above the spelling, as the C++ adds it
             let at = entries.len() - 1;
             entries.insert(at, opens("Set Context", Submenu::Context).into());
+            entries.insert(at + 1, Entry::Line);
         }
         entries
     }
@@ -1068,7 +1079,10 @@ impl ChatWindow {
                 .when(!enabled, |row| row.text_color(rgb(0x7f_7f_7f)))
                 .when(enabled, |row| row.hover(|style| style.bg(rgb(0x2a_82_da))))
                 .when(shown, |row| row.bg(rgb(0x2a_82_da)))
-                .children(item.check.map(check_box))
+                .children(item.check.map(|on| match item.radio {
+                    true => radio_dot(on),
+                    false => check_box(on),
+                }))
                 .children(item.icon.filter(|_| cfg!(windows)).map(menu_icon))
                 .child(div().flex_1().child(menu_label(item.label, item.letter)))
                 .children(item.keys.map(|keys| {
@@ -1239,6 +1253,17 @@ fn menu_label(label: String, letter: Option<usize>) -> StyledText {
         ..Default::default()
     };
     StyledText::new(label).with_highlights(letter.map(|at| (at..at + 1, underlined)))
+}
+
+/// The dot before the chosen one of several.
+fn radio_dot(on: bool) -> Div {
+    div()
+        .absolute()
+        .left(px(13.0))
+        .top(px((ROW_HEIGHT - 5.0) / 2.0))
+        .size(px(5.0))
+        .rounded_full()
+        .when(on, |it| it.bg(rgb(0xff_ff_ff)))
 }
 
 fn check_box(on: bool) -> Div {

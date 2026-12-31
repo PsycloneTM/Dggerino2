@@ -5,7 +5,10 @@
 
 use app_core::window_layout::{ChildChannel, SplitDescriptor};
 use gpui::prelude::*;
-use gpui::{ClickEvent, Context, Div, Entity, KeyDownEvent, Stateful, Window, div, px, rgb};
+use gpui::{
+    ClickEvent, Context, Div, Entity, HighlightStyle, InteractiveText, KeyDownEvent, Stateful,
+    StyledText, UnderlineStyle, Window, div, px, rgb,
+};
 use kick::api::clean_slug;
 
 use super::{
@@ -134,6 +137,25 @@ impl MultiPage {
             self.picked = Some(to);
         }
     }
+}
+
+/// What the tab says about itself, with its link.
+fn description() -> InteractiveText {
+    let text = "Show multiple channels in one split. From the input box, you can select an \
+                active/context channel to send messages in. Report issues here.";
+    let at = text.rfind("here").unwrap_or_default();
+    let link = HighlightStyle {
+        color: Some(rgb(0x4a_9e_ff).into()),
+        underline: Some(UnderlineStyle {
+            thickness: px(1.0),
+            ..UnderlineStyle::default()
+        }),
+        ..HighlightStyle::default()
+    };
+    let words = StyledText::new(text).with_highlights([(at..at + 4, link)]);
+    InteractiveText::new("multi-about", words).on_click(vec![at..at + 4], |_, _, cx| {
+        cx.open_url("https://github.com/PsycloneTM/dggerino/issues");
+    })
 }
 
 impl ChatWindow {
@@ -267,7 +289,10 @@ impl ChatWindow {
                 .id(("multi-channel", index))
                 .debug_selector(move || format!("multi-channel-{index}"))
                 .px(px(4.0))
-                .py(px(2.0))
+                .h(px(16.0))
+                .flex_none()
+                .flex()
+                .items_center()
                 .when(page.picked == Some(index), |row| row.bg(rgb(0x2a_82_da)))
                 .child(text)
                 .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
@@ -287,6 +312,7 @@ impl ChatWindow {
         let buttons = div()
             .flex()
             .gap(px(6.0))
+            .mx(px(9.0))
             .child(self.multi_button("multi-add", "Add").on_click(cx.listener(
                 |this, _: &ClickEvent, window, cx| {
                     let page = &mut this.channel_dialog.multi;
@@ -309,10 +335,7 @@ impl ChatWindow {
             .flex()
             .flex_col()
             .gap(px(6.0))
-            .child(
-                "Show multiple channels in one split. From the input box, you can select an \
-                 active/context channel to send messages in.",
-            )
+            .child(description())
             .child(buttons)
             .children(self.new_channel_boxes(window, cx))
             .child(
@@ -320,7 +343,8 @@ impl ChatWindow {
                     .id("multi-channels")
                     .flex()
                     .flex_col()
-                    .h(px(110.0))
+                    .h(px(54.0))
+                    .bg(rgb(0x33_33_33))
                     .overflow_y_scroll()
                     .children(rows),
             )

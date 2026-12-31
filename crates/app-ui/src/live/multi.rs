@@ -195,7 +195,7 @@ impl ChatWindow {
                 item(label, move |this, window, cx| {
                     this.set_context(index, window, cx);
                 })
-                .check(index == multi.active)
+                .radio(index == multi.active)
                 .into()
             })
             .collect()
