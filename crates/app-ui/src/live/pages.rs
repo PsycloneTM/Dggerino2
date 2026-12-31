@@ -3,8 +3,8 @@
 
 use gpui::prelude::*;
 use gpui::{
-    ClickEvent, Context, Div, FontWeight, HighlightStyle, InteractiveText, PathPromptOptions,
-    SharedString, Stateful, StyledText, UnderlineStyle, div, img, px, rgb,
+    ClickEvent, Context, Div, HighlightStyle, InteractiveText, PathPromptOptions, SharedString,
+    Stateful, StyledText, UnderlineStyle, div, img, px, rgb,
 };
 use serde_json::Value;
 
@@ -32,8 +32,6 @@ pub(super) const SUGGESTIONS: &str = "/behaviour/spellChecking/suggestions/count
 
 /// The colour of links in the palette of the C++ application.
 const PALETTE_LINK: u32 = 0x2a_82_da;
-/// The people on the About page.
-const CONTRIBUTORS: &str = include_str!("../../../../resources/contributors.txt");
 /// The lines of "Attributions...": the text, and the words in it that are links.
 type Attribution = (&'static str, &'static [(&'static str, &'static str)]);
 const ATTRIBUTIONS: [Attribution; 8] = [
@@ -663,54 +661,6 @@ impl ChatWindow {
             )
     }
 
-    /// The people who worked on this (`FlowLayout` in the C++): a heading for each part, and
-    /// below it their pictures and names.
-    fn people(&self) -> Div {
-        let mut list = div().flex().flex_col();
-        for (index, part) in contributors(CONTRIBUTORS).into_iter().enumerate() {
-            let people = part.people.into_iter().map(|person| {
-                div()
-                    .id(person.name)
-                    .flex()
-                    .flex_col()
-                    .items_center()
-                    .gap(self.scaled(6.0))
-                    .child(img(person.avatar).size(self.scaled(64.0)))
-                    .child(
-                        div()
-                            .id(person.url)
-                            .cursor_pointer()
-                            .line_height(self.scaled(DESCRIPTION_LINE_HEIGHT))
-                            .text_color(rgb(PALETTE_LINK))
-                            .underline()
-                            .child(person.name)
-                            .on_click(move |_, _, cx| cx.open_url(person.url)),
-                    )
-                    .map(|person_box| explained(person_box, person.url))
-            });
-            list = list
-                .when(index > 0, |list| {
-                    list.child(div().h(self.scaled(20.0)).flex_none())
-                })
-                .child(
-                    div()
-                        .pb(self.scaled(8.0))
-                        .text_size(self.scaled(28.0))
-                        .line_height(self.scaled(33.0))
-                        .font_weight(FontWeight::BOLD)
-                        .child(part.title),
-                )
-                .child(
-                    div()
-                        .flex()
-                        .flex_wrap()
-                        .gap(self.scaled(6.0))
-                        .children(people),
-                );
-        }
-        list
-    }
-
     pub(super) fn about_page(&self) -> Div {
         // the rows of a `QVBoxLayout`
         let lines = || div().flex().flex_col().gap(self.scaled(6.0));
@@ -767,7 +717,6 @@ impl ChatWindow {
                 ),
             )
             .child(self.group("Attributions...", padding, lines().children(attributions)))
-            .child(self.group("People", padding, self.people()))
     }
 }
 
@@ -782,72 +731,9 @@ fn link_style() -> HighlightStyle {
     }
 }
 
-/// Someone on the About page.
-struct Contributor {
-    name: &'static str,
-    url: &'static str,
-    /// Below `resources/`.
-    avatar: &'static str,
-}
-
-/// A heading of `contributors.txt` and the people below it.
-struct Contributors {
-    title: &'static str,
-    people: Vec<Contributor>,
-}
-
-/// Reads the list of people as `AboutPage` does.
-fn contributors(text: &'static str) -> Vec<Contributors> {
-    let mut parts: Vec<Contributors> = Vec::new();
-    for line in text.lines() {
-        if line.is_empty() || line.starts_with('#') {
-            continue;
-        }
-        if let Some(title) = line.strip_prefix("@header") {
-            parts.push(Contributors {
-                title: title.trim(),
-                people: Vec::new(),
-            });
-            continue;
-        }
-        let fields: Vec<_> = line.split('|').map(str::trim).collect();
-        let (&[name, url, avatar], Some(part)) = (fields.as_slice(), parts.last_mut()) else {
-            tracing::warn!(line, "missing parts in the list of contributors");
-            continue;
-        };
-        let avatar = avatar.strip_prefix(":/").unwrap_or("avatars/anon.png");
-        part.people.push(Contributor { name, url, avatar });
-    }
-    parts
-}
-
 #[cfg(test)]
 mod tests {
-    use gpui::AssetSource;
-
     use super::*;
-
-    /// `Contributors.AvatarsReadable`
-    #[test]
-    fn contributors_have_readable_avatars() {
-        let parts = contributors(CONTRIBUTORS);
-        let lines = CONTRIBUTORS
-            .lines()
-            .filter(|line| !line.is_empty() && !line.starts_with(['#', '@']));
-        let people: Vec<_> = parts.iter().flat_map(|part| &part.people).collect();
-        assert_eq!(people.len(), lines.count());
-        let titles: Vec<_> = parts.iter().map(|part| part.title).collect();
-        assert_eq!(titles[..2], ["Maintainers", "Collaborators"]);
-        let paths = people.iter().map(|person| person.avatar);
-        for path in paths.chain(["avatars/anon.png"]) {
-            let data = crate::icons::Icons.load(path);
-            let data = data.ok().flatten();
-            assert!(
-                data.is_some_and(|data| image::load_from_memory(&data).is_ok()),
-                "{path} can't be read"
-            );
-        }
-    }
 
     #[test]
     fn the_words_of_every_link_are_in_its_line() {

@@ -167,4 +167,7 @@ Use **Match**, **Difference**, **Accepted**, **Unverified**, or **Not applicable
 The Rust About page now names seven principal runtime libraries. Its scrolled
 render was captured against the C++ licenses list under
 `target/ui-tour/20261231-132931-367931/`. C++ has a longer list with per-library
-license links; Rust directs readers to the source `LICENSES` folder.
+license links; Rust directs readers to the source `LICENSES` folder. Rust
+omits the contributor portrait grid from About at the owner’s request; see
+`DEVIATIONS.md`. The Rust bottom of About was captured without People in
+`target/ui-tour/20261231-133220-829548/`.
