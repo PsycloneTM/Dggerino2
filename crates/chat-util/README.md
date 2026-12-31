@@ -38,7 +38,7 @@ by hand.
 
 ## Not in this crate
 
-`util/MultiChannel*` (WP-301, with the split UI), `util/Twitch.*` (WP-404).
+`util/MultiChannel*` (in `app-ui/src/live/multi.rs`, with the split UI), `util/Twitch.*` (WP-404).
 
 Intentional differences from C++ are listed in `docs/rust-port/DEVIATIONS.md`.
 
