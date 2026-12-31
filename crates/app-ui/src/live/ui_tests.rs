@@ -3830,3 +3830,36 @@ fn a_channel_is_listed_once_in_a_combined_split() {
     assert_eq!(multi::title(&parts), "destiny.gg, forsen");
     assert_eq!(multi::title(&[]), "empty");
 }
+
+#[gpui::test]
+fn a_saved_combined_split_names_the_channel_typed_into(cx: &mut TestAppContext) {
+    let chat = &mut open(cx, json!([]));
+    let entity = chat.window.clone();
+    chat.cx.update(|window, cx| {
+        entity.update(cx, |chat, cx| {
+            let split = multi_split(&[("Dgg", "destiny.gg"), ("Kick", "xqc")]);
+            let tab = app_core::window_layout::TabDescriptor {
+                selected: true,
+                root: Some(LayoutNode {
+                    flex_h: 1.0,
+                    flex_v: 1.0,
+                    node: Node::Split(split),
+                }),
+                ..tabs::empty_tab()
+            };
+            chat.tabs = tabs::book(vec![tab]);
+            chat.panes.clear();
+            chat.sync_panes(window, cx);
+        });
+    });
+    chat.cx.run_until_parked();
+    let hint = chat.window.read_with(chat.cx, |chat, cx| {
+        let pane = chat.split_pane().unwrap();
+        (
+            pane.input.read(cx).placeholder_text(),
+            chat.input.read(cx).placeholder_text(),
+        )
+    });
+    assert!(hint.0.ends_with("in destiny.gg..."), "{hint:?}");
+    assert_eq!(hint.0, hint.1);
+}
