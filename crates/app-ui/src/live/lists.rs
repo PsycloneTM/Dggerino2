@@ -608,7 +608,9 @@ impl ChatWindow {
         let search = if self.appearance.theme.is_light() {
             div().child(self.emote_search.clone())
         } else {
+            // with its ring 24 high, as the line edit of the C++
             self.clearable_box("clear-emote-search", &self.emote_search, cx)
+                .h(self.scaled(22.0))
         };
         // what is found takes the place of the pages
         let strip = self.emote_query.is_empty().then(|| {

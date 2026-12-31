@@ -69,6 +69,9 @@ Existing code is not treated as fixed until tested and rendered.
 | WIN-11 | Fixed and captured | Selection hotkeys now offer No and Yes with No first, as `ActionNames.hpp` has them (Rust had With and Without selection, the wrong default). Long argument labels stay on one line and widen the window. Commit `b64e738`; `cpp-hotkey-long-label.png`, `rust-hotkey-long-label.png`. | Only the Split input box actions were stepped through. |
 | WIN-12 | Fixed, position checked | The chatter list opened 18 px higher than the C++ one, over the split header. Its frame now starts under the header (`cd01074`). | Popup chat windows, screen edges and other DPI not checked. |
 | WIN-13 | Fixed | The Rust app had a "Connecting... / Disconnected" bar with a Reconnect link above the chat, which C++ does not have. | Removed. The chat lines, the split menu's Reconnect and Ctrl+F5 are as before. |
+| WIN-14 | Fixed, real pointer not checked | The stream preview, button highlights and tooltips stayed, or came back with the next message, after the pointer jumped out of the window. | GPUI no longer counts anything as hovered once the pointer has left (`2a49e14`), and a click also asks Windows to report the leaving (`805108d`). Test `leaving_the_window_ends_every_hover`; scripted captures before and after. |
+| WIN-15 | Fixed and captured | After a popup such as the viewer list closed, the emote menu could stay empty ("no subscription emotes available"): the tasks that bring the window its updates had stopped for good. | Fixed in `44c18a4`; test `a_closed_window_does_not_end_the_tasks_of_a_view`. |
+| WIN-16 | Fixed and captured | The emote menu's search box was 2 px higher than in C++, which moved its tabs and groups down. Both have a title bar; a report that Rust had none came from a capture of the inside of the window only. | Rows now match. |
 
 ### Font evidence before changes
 
