@@ -571,13 +571,17 @@ impl ChatWindow {
                 self.dropdown(label, hint, value, choices, choose, cx)
             }
             "Emote & badge thumbnail size on hover" => {
+                let named = |size: &str| match size {
+                    "Medium" => "Medium (default)".to_owned(),
+                    other => other.to_owned(),
+                };
                 let choices: Vec<(String, &'static str)> = ["Small", "Medium", "Large", "Huge"]
-                    .map(|size| (size.to_owned(), size))
+                    .map(|size| (named(size), size))
                     .to_vec();
                 let choose = |this: &mut Self, size: &'static str, cx: &mut Context<Self>| {
                     this.set_display_option(keys::PREVIEW_SIZE, size.into(), cx);
                 };
-                let value = appearance.preview_size.clone();
+                let value = named(&appearance.preview_size);
                 self.dropdown(label, hint, value, choices, choose, cx)
             }
             "Tab style" => {
@@ -609,7 +613,7 @@ impl ChatWindow {
                 };
                 self.dropdown(label, hint, value, choices, choose, cx)
             }
-            "Emoji style (requires restart)" => {
+            "Emoji style" => {
                 let choices: Vec<(String, &'static str)> =
                     ["Twitter", "Facebook", "Apple", "Google"]
                         .map(|set| (set.to_owned(), set))

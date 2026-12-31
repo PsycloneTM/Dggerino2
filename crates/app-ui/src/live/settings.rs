@@ -49,6 +49,7 @@ const INPUT_HEIGHT: f32 = if UNIX_CONTROLS { 22.0 } else { 25.0 };
 const COMBO_HEIGHT: f32 = if UNIX_CONTROLS { 23.0 } else { 25.0 };
 const CHECK_HEIGHT: f32 = if UNIX_CONTROLS { 23.0 } else { 27.0 };
 /// The same with an info icon, which makes the row a little taller on Linux.
+const PLAIN_CHECK_HEIGHT: f32 = if UNIX_CONTROLS { 23.0 } else { 25.0 };
 const HINTED_CHECK_HEIGHT: f32 = if UNIX_CONTROLS { 25.0 } else { 27.0 };
 const BUTTON_HEIGHT: f32 = if UNIX_CONTROLS { 23.0 } else { 26.0 };
 pub(super) const DESCRIPTION_LINE_HEIGHT: f32 = if UNIX_CONTROLS { 17.0 } else { 19.0 };
@@ -648,7 +649,7 @@ impl ChatWindow {
     }
 
     /// A closed `QComboBox` that can be typed in: a field, and the arrow as its own button.
-    fn edit_box(&self, value: &'static str) -> Div {
+    fn edit_box(&self, value: impl IntoElement) -> Div {
         self.sunken(RING)
             .w(self.scaled(148.0))
             .child(div().flex_1().min_w_0().pl(self.scaled(4.0)).child(value))
@@ -1198,8 +1199,15 @@ impl ChatWindow {
     ) -> Div {
         let selected = choices.iter().position(|(label, _)| *label == value);
         let keyboard_choices = choices.clone();
-        let button = self
-            .combo_box(value, false)
+        let typed_in = GENERAL
+            .iter()
+            .any(|row| matches!(row, Row::Combo(label, ..) if *label == name));
+        let button = if typed_in {
+            self.edit_box(value)
+        } else {
+            self.combo_box(value, false)
+        };
+        let button = button
             .id(name)
             .tab_index(0)
             .focus_visible(|style| {
@@ -1710,6 +1718,18 @@ impl ChatWindow {
         cx: &mut Context<Self>,
     ) -> Div {
         let row = match label {
+            // C++ greys this out until links open that way (`conditionallyEnabledBy`)
+            "Open streams and players in incognito/private mode"
+                if self
+                    .tables
+                    .get(crate::links::OPEN_PRIVATE)
+                    .and_then(|saved| saved.as_bool())
+                    != Some(true) =>
+            {
+                self.checkbox(label, label, default)
+                    .cursor_default()
+                    .text_color(rgb(0x7f_7f_7f))
+            }
             "Show tab close button" => {
                 let on = self.appearance.tabs.close_button;
                 self.checkbox("tab-close", label, on).on_click(cx.listener(
@@ -1822,9 +1842,13 @@ impl ChatWindow {
         };
         // The row's own element keeps the click area to the box and its label.
         div().flex().child(
-            row.when(hint, |row| row.min_h(self.scaled(HINTED_CHECK_HEIGHT)))
-                .when_some(general_tips::of(label).filter(|_| hint), explained)
-                .children(hint.then(|| self.hint(10.0))),
+            row.min_h(self.scaled(if hint {
+                HINTED_CHECK_HEIGHT
+            } else {
+                PLAIN_CHECK_HEIGHT
+            }))
+            .when_some(general_tips::of(label).filter(|_| hint), explained)
+            .children(hint.then(|| self.hint(10.0))),
         )
     }
 
