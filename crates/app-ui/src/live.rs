@@ -967,9 +967,9 @@ async fn serve(
     }
 }
 
-/// The window shows "Connecting..." from a reconnect on. The thread has to remember that it
-/// does: the new connection can open before the next check, and without this it saw no change
-/// and the bar stayed for good.
+/// The window counts the chat as connecting from a reconnect on. The thread has to remember
+/// that: a new connection can be refused or open before the next check, and without this it saw
+/// no change and the window never heard of it.
 fn reconnecting(updates: &UnboundedSender<Update>) -> Connection {
     let _ = updates.send(Update::Connection(Connection::Connecting));
     Connection::Connecting
@@ -1949,10 +1949,6 @@ impl ChatWindow {
         }
     }
 
-    fn reconnect(&mut self, _: &ClickEvent, _: &mut Window, cx: &mut Context<Self>) {
-        self.request_reconnect(cx);
-    }
-
     fn request_reconnect(&mut self, cx: &mut Context<Self>) {
         // Fails only if the chat thread is gone.
         if self.typed.send(Command::Reconnect).is_ok() {
@@ -1961,38 +1957,17 @@ impl ChatWindow {
         }
     }
 
-    /// The bar above the chat, if there is something to say.
-    fn status_bar(&self, cx: &mut Context<Self>) -> Option<impl IntoElement + use<>> {
-        let state = match self.connection {
-            Connection::Connecting => Some("Connecting..."),
-            Connection::Connected => None,
-            Connection::Lost => Some("Disconnected, retrying..."),
-            Connection::Refused => Some("Disconnected"),
-        };
-        let report = self.perf.as_ref().map(|perf| perf.report.clone());
-        if state.is_none() && report.is_none() {
-            return None;
-        }
-        let offer = matches!(self.connection, Connection::Lost | Connection::Refused);
+    /// The bar above the chat with the figures of a performance check. What the connection does
+    /// is told by the lines in the chat, as in C++.
+    fn perf_bar(&self) -> Option<impl IntoElement + use<>> {
+        let report = self.perf.as_ref()?.report.clone();
         Some(
             div()
                 .px(self.scaled(8.0))
                 .py(self.scaled(4.0))
-                .flex()
-                .justify_between()
                 .border_b_1()
                 .border_color(self.color("splits.messageSeperator"))
-                .child(div().children(state).children(report))
-                .when(offer, |bar| {
-                    bar.child(
-                        div()
-                            .id("reconnect")
-                            .cursor_pointer()
-                            .text_color(self.color("messages.textColors.link"))
-                            .child("Reconnect")
-                            .on_click(cx.listener(Self::reconnect)),
-                    )
-                }),
+                .child(report),
         )
     }
 
@@ -4060,7 +4035,7 @@ mod connection_tests {
     use super::{Connection, connection_now, reconnecting};
 
     #[test]
-    fn a_reconnect_faster_than_the_check_still_clears_the_bar() {
+    fn a_reconnect_faster_than_the_check_is_still_reported() {
         let (updates, mut window) = tokio::sync::mpsc::unbounded_channel();
         let shown = reconnecting(&updates);
         assert!(window.try_recv().is_ok());

@@ -435,7 +435,7 @@ impl ChatWindow {
                 .flex_none()
                 .h(px(0.0))
             })
-            .children(pane.is_dgg().then(|| self.status_bar(cx)).flatten())
+            .children(pane.is_dgg().then(|| self.perf_bar()).flatten())
             .children(banners.then(|| self.pin_banner(cx)).flatten())
             .children(self.twitch_pin_banner(pane, cx))
             .children(banners.then(|| self.poll_banner(cx)).flatten())

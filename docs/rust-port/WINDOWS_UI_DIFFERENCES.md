@@ -68,6 +68,7 @@ Existing code is not treated as fixed until tested and rendered.
 | WIN-10 | Fixed and captured for all four user kinds | Message, User, Badge and Filter forms match within a few pixels, with no focus ring on Name. The Badge list now fills its row (`07fd47e`) and the Add menu has the native size (`50df1dd`). | The C++ badge list shows the badge picture beside its name; Rust has no badge images to show. Other built-in rows were not captured again. |
 | WIN-11 | Fixed and captured | Selection hotkeys now offer No and Yes with No first, as `ActionNames.hpp` has them (Rust had With and Without selection, the wrong default). Long argument labels stay on one line and widen the window. Commit `b64e738`; `cpp-hotkey-long-label.png`, `rust-hotkey-long-label.png`. | Only the Split input box actions were stepped through. |
 | WIN-12 | Fixed, position checked | The chatter list opened 18 px higher than the C++ one, over the split header. Its frame now starts under the header (`cd01074`). | Popup chat windows, screen edges and other DPI not checked. |
+| WIN-13 | Fixed | The Rust app had a "Connecting... / Disconnected" bar with a Reconnect link above the chat, which C++ does not have. | Removed. The chat lines, the split menu's Reconnect and Ctrl+F5 are as before. |
 
 ### Font evidence before changes
 
