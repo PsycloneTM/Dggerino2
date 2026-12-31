@@ -11,3 +11,6 @@ DragQueryFileW while the clipboard guard is live.
 
 In `events.rs`, `handle_mouse_leave_msg` also sends `MouseExited`, as the other platforms
 do. Without it the tooltip of the chat stayed when the pointer left the window.
+
+In `events.rs`, the button messages also ask for `WM_MOUSELEAVE`, as moves do. Without
+it, a click that no move followed left its button hovered for good.

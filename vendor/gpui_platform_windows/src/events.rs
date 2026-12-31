@@ -496,6 +496,9 @@ impl WindowsWindowInner {
         lparam: LPARAM,
     ) -> Option<isize> {
         unsafe { SetCapture(handle) };
+        // A button can be the first that is heard of a pointer, as from a pen or another
+        // program. Without a `WM_MOUSELEAVE` for it, what it was on would stay hovered.
+        self.start_tracking_mouse(handle, TME_LEAVE);
 
         let Some(mut func) = self.state.callbacks.input.take() else {
             return Some(1);
@@ -521,11 +524,12 @@ impl WindowsWindowInner {
 
     fn handle_mouse_up_msg(
         &self,
-        _handle: HWND,
+        handle: HWND,
         button: MouseButton,
         lparam: LPARAM,
     ) -> Option<isize> {
         unsafe { ReleaseCapture().log_err() };
+        self.start_tracking_mouse(handle, TME_LEAVE);
 
         let Some(mut func) = self.state.callbacks.input.take() else {
             return Some(1);
