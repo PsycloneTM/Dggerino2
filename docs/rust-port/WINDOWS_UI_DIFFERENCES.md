@@ -75,6 +75,12 @@ Existing code is not treated as fixed until tested and rendered.
 | WIN-17 | Fixed and captured | Chatter list scrollbar: same width as C++, but Rust filled the track and the handle where C++ draws only raised edges. | Matched in the dark theme; the light theme was not compared. |
 | WIN-18 | Fixed and captured | Settings search drew no blue outline when clicked. | None found. |
 | WIN-19 | Fixed, not captured | The input menu greyed out Paste for a copied picture with the image uploader off; C++ offers it. | The menu was not captured with a picture on the clipboard. |
+| WIN-20 | Fixed and captured before the fix only | The line between splits used the wrong theme colour, the input box was 2 px wider, and every split header had a "+". C++ draws `tabs.dividerLine` and has "+" on the top-right split only. Dark, Black, Light, White and System otherwise matched on destiny.gg and Twitch, as did a switch from Dark to Light while running. | Look at the three fixes beside C++. Custom themes and other live switches are not checked. |
+| WIN-21 | Fixed, tested | A tooltip already counting down appeared after the pointer had left the window. | None found. |
+| WIN-22 | Built, partly captured | Multi (combined channels) was missing. Merged messages, the platform badges, title and input hint were captured with three live chats. | The dialog tab, Set Context menu, replies and moderation from a combined split are not checked on screen. With destiny.gg typed into and not logged in, early captures showed the hint without "in destiny.gg"; a test of the same setup passes. |
+| WIN-23 | Open | 7TV name paints are drawn for Twitch names only; C++ draws Kick users' paints too. | Needs Kick cosmetics from 7TV. |
+| WIN-24 | Open | The name in a channel-point redemption line was green in C++ and grey in Rust (one live example). | Find where C++ gets the colour. |
+| WIN-25 | Open | With emote scale 2, Rust wrapped a large emote to the next line where C++ kept it at the end of the line. | Compare the room left for a line beside the scrollbar. |
 
 ### Font evidence before changes
 
